@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from ..deps import DB, CurrentPlayer, WorldDep
+from ..services import caravan as caravan_svc
 from ..services import docks as docks_svc
 from ..services import fun as fun_svc
+from ..services.common import GameError
 
 router = APIRouter(tags=["fun"])
 
@@ -62,9 +66,42 @@ async def merchant_submit(body: MerchantIn, db: DB, world: WorldDep, player: Cur
     return await fun_svc.merchant_submit(db, world, player, body.legs)
 
 
+# -- the Caravan: a haggle with a person (services/caravan.py, design/CARAVAN_API.md) --
+#
+# Every POST runs under the acting player's lock and the world's shared gate
+# (deps.current_player). The service decides the outcome and moves the money;
+# `flavoured` may then swap the visitor's canned line for a model-written one,
+# after committing and releasing everything the request held. It is never told
+# the visitor's limit and cannot change an outcome.
+
 @router.get("/worlds/{world_id}/haggle")
 async def haggle(db: DB, world: WorldDep, player: CurrentPlayer):
     return await fun_svc.haggle_state(db, world, player)
+
+
+@router.post("/worlds/{world_id}/haggle/open")
+async def haggle_open(db: DB, world: WorldDep, player: CurrentPlayer):
+    out = await caravan_svc.open_visitor(db, world, player)
+    return await caravan_svc.flavoured(db, world, player, out)
+
+
+class CounterIn(BaseModel):
+    price: int | None = Field(default=None, gt=0, le=100_000)
+    stance: Literal["hold", "sweeten", "middle"] | None = None
+
+
+@router.post("/worlds/{world_id}/haggle/counter")
+async def haggle_counter(body: CounterIn, db: DB, world: WorldDep, player: CurrentPlayer):
+    if (body.price is None) == (body.stance is None):
+        raise GameError("send a price or a stance (hold, sweeten, middle), one of the two")
+    out = await caravan_svc.counter(db, world, player, price=body.price, stance=body.stance)
+    return await caravan_svc.flavoured(db, world, player, out)
+
+
+@router.post("/worlds/{world_id}/haggle/accept")
+async def haggle_accept(db: DB, world: WorldDep, player: CurrentPlayer):
+    out = await caravan_svc.accept(db, world, player)
+    return await caravan_svc.flavoured(db, world, player, out)
 
 
 class OfferIn(BaseModel):
@@ -73,12 +110,15 @@ class OfferIn(BaseModel):
 
 @router.post("/worlds/{world_id}/haggle/offer")
 async def haggle_offer(body: OfferIn, db: DB, world: WorldDep, player: CurrentPlayer):
-    return await fun_svc.haggle_offer(db, world, player, body.price)
+    # The v1 route: a counter with a price, answered with the v1 keys as well.
+    out = await fun_svc.haggle_offer(db, world, player, body.price)
+    return await caravan_svc.flavoured(db, world, player, out)
 
 
 @router.post("/worlds/{world_id}/haggle/walk")
 async def haggle_walk(db: DB, world: WorldDep, player: CurrentPlayer):
-    return await fun_svc.haggle_walk(db, world, player)
+    out = await fun_svc.haggle_walk(db, world, player)
+    return await caravan_svc.flavoured(db, world, player, out)
 
 
 @router.get("/worlds/{world_id}/boutique")

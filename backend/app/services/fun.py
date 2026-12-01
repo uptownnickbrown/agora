@@ -7,6 +7,7 @@ from __future__ import annotations
 import random
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import template as T
@@ -22,7 +23,9 @@ from ..models import (
     World,
 )
 from ..puzzles import PUZZLES
+from . import caravan
 from .common import GameError, adjust_coins, adjust_goods, emit, spend_effort
+from .worlds import seed_root
 
 # -- Common Threads (the Daily Ledger puzzle) ---------------------------------
 #
@@ -38,13 +41,13 @@ PUZZLE_FLAWLESS_BONUS = 1
 
 def puzzle_of_the_day(world: World) -> dict:
     # Each world walks the bank from a seeded starting point, one per day.
-    start = random.Random(f"puzzle-cycle:{world.id}").randrange(len(PUZZLES))
+    start = random.Random(f"puzzle-cycle:{seed_root(world)}").randrange(len(PUZZLES))
     spec = PUZZLES[(start + world.world_day) % len(PUZZLES)]
     groups = [{"name": name, "terms": terms, "tier": tier}
               for tier, (name, terms) in enumerate(spec)]
     terms = [t for g in groups for t in g["terms"]]
     # The board layout is shared too (seeded by world + day, not player).
-    random.Random(f"puzzle:{world.id}:{world.world_day}").shuffle(terms)
+    random.Random(f"puzzle:{seed_root(world)}:{world.world_day}").shuffle(terms)
     return {"groups": groups, "terms": terms}
 
 
@@ -82,6 +85,23 @@ async def _attempt_today(db: AsyncSession, world: World, player: Player) -> Puzz
     )
 
 
+async def puzzle_class_block(db: AsyncSession, world: World) -> dict:
+    """The class's day at the Tavern, as counts only (never names): how many
+    merchants solved today's ledger, how many have finished it (solved or out
+    of mistakes) and how many there are. NPCs and demo visitors are not
+    counted."""
+    humans = (Player.world_id == world.id, Player.is_npc.is_(False),
+              Player.is_visitor.is_(False))
+    of = await db.scalar(select(func.count()).select_from(Player).where(*humans)) or 0
+    row = (await db.execute(
+        select(func.count().filter(PuzzleAttempt.solved.is_(True)),
+               func.count().filter(PuzzleAttempt.finished.is_(True)))
+        .join(Player, Player.id == PuzzleAttempt.player_id)
+        .where(PuzzleAttempt.world_id == world.id, PuzzleAttempt.world_day == world.world_day,
+               *humans))).one()
+    return {"solved": int(row[0] or 0), "finished": int(row[1] or 0), "of": int(of)}
+
+
 async def get_puzzle_state(db: AsyncSession, world: World, player: Player) -> dict:
     p = puzzle_of_the_day(world)
     attempt = await _attempt_today(db, world, player)
@@ -107,6 +127,7 @@ async def get_puzzle_state(db: AsyncSession, world: World, player: Player) -> di
         "streak_best": streak.best if streak else 0,
         "reward_effort": PUZZLE_REWARD_EFFORT,
         "flawless_bonus": PUZZLE_FLAWLESS_BONUS,
+        "class": await puzzle_class_block(db, world),
     }
 
 
@@ -172,6 +193,7 @@ async def guess_puzzle(db: AsyncSession, world: World, player: Player,
         "finished": attempt.finished,
         "reveal": p["groups"] if attempt.finished else None,
         "effort_gained": effort_gained,
+        "class": await puzzle_class_block(db, world),
     }
 
 
@@ -352,9 +374,19 @@ async def cast_line(db: AsyncSession, world: World, player: Player,
             FishingCatch.world_id == world.id, FishingCatch.player_id == player.id,
             FishingCatch.world_day == world.world_day)) or 0)
     seen_species = await _species_seen(db, player)
+    # The harbour's stock is one number the whole class draws down, and a
+    # cast holds only the SHARED gate: two anglers at once each read it, each
+    # wrote "stock minus my haul", and the commons lost only one haul. Take
+    # the world row and re-read it before the stock decides anything.
+    from . import locking
+
+    await locking.lock_world_row(db, world)
     spend_effort(player, T.BALANCE["fishing_effort_cost"])
     # Deterministic per world/player/day/cast: reproducible sims, no rerolls.
-    rng = random.Random(f"cast:{world.id}:{player.id}:{world.world_day}:{n_today}:{water}")
+    # Rooted in the world's secret (worlds.seed_root), not its public id: a
+    # cast cannot be previewed from values in /state.
+    rng = random.Random(
+        f"cast:{seed_root(world)}:{player.id}:{world.world_day}:{n_today}:{water}")
     ratio = stock_share(world)
     # Catch scales with stock: a depleted commons yields nothing (Week 6).
     qty = 0
@@ -530,16 +562,27 @@ def _optimal_profit(inst: dict) -> int:
     return coins - inst["bankroll"]
 
 
-async def merchant_state(db: AsyncSession, world: World, player: Player) -> dict:
-    run = await db.scalar(
+async def _merchant_run(db: AsyncSession, world: World, player: Player) -> MerchantRun | None:
+    return await db.scalar(
         select(MerchantRun).where(MerchantRun.world_id == world.id,
                                   MerchantRun.player_id == player.id)
     )
+
+
+async def merchant_state(db: AsyncSession, world: World, player: Player) -> dict:
+    run = await _merchant_run(db, world, player)
     if run is None:
         run = MerchantRun(world_id=world.id, player_id=player.id,
                           seed=random.Random(str(player.id)).randint(0, 2**30))
-        db.add(run)
-        await db.flush()
+        # This is a GET, so it holds no lock: a second tab loading the page at
+        # the same moment inserts the same row. The loser of that race reads
+        # the winner's row instead of failing on the unique key.
+        try:
+            async with db.begin_nested():
+                db.add(run)
+                await db.flush()
+        except IntegrityError:
+            run = await _merchant_run(db, world, player)
     inst = _merchant_instance(run.seed)
     out = {**inst, "completed": run.completed, "profit": run.profit}
     if run.completed:
@@ -596,161 +639,35 @@ async def merchant_submit(db: AsyncSession, world: World, player: Player,
 
 # -- The haggling caravan ---------------------------------------------------------
 #
-# One visitor a day, per merchant. They name a good and a quantity; you name a
-# price per unit; their true limit stays hidden until the deal closes. Consumer
-# and producer surplus, taught by an old woman who will absolutely walk away.
+# The haggle is a conversation now and lives in services/caravan.py (visitor,
+# hidden limit, concession model, line banks). These are the names the rest
+# of the app and the tests already import.
 
-HAGGLE_MAX_OFFERS = 3
-
-VISITORS = [
-    ("Mirela of the Dune Caravan", "mirela"),
-    ("Old Tam the Peddler", "tam"),
-    ("Brother Alms of the Abbey", "alms"),
-    ("Sable the Spice Runner", "sable"),
-    ("Grandmother Vex", "vex"),
-]
-
-HAGGLE_REJECTIONS = {
-    "far": ["\"Ha! Do I look freshly fallen off the turnip cart?\"",
-            "\"Outrageous. I've been insulted in nicer towns than this.\"",
-            "\"My dear, that is not a price. That is a dare.\""],
-    "close": ["\"Mm. Closer. But my purse still says no.\"",
-              "\"You're circling the number. Circle faster.\"",
-              "\"Almost worth shaking on. Almost.\""],
-}
+HAGGLE_MAX_OFFERS = caravan.MAX_EXCHANGES
+VISITORS = caravan.VISITORS
 
 
 def _haggle_rng(world: World, player: Player) -> random.Random:
-    return random.Random(f"haggle:{world.id}:{player.id}:{world.world_day}")
+    # The visitor's hidden limit is dealt from the world's secret, not its id.
+    return caravan.deal_rng(world, player)
 
 
 async def _haggle_today(db: AsyncSession, world: World, player: Player) -> HaggleSession | None:
-    return await db.scalar(
-        select(HaggleSession).where(
-            HaggleSession.world_id == world.id,
-            HaggleSession.player_id == player.id,
-            HaggleSession.world_day == world.world_day,
-        )
-    )
+    return await caravan.session_today(db, world, player)
 
 
 async def haggle_state(db: AsyncSession, world: World, player: Player) -> dict:
-    session = await _haggle_today(db, world, player)
-    if session is None:
-        rng = _haggle_rng(world, player)
-        visitor, portrait = VISITORS[
-            (world.world_day + rng.randint(0, len(VISITORS) - 1)) % len(VISITORS)]
-        # The visitor buys something you hold (else sells you something useful).
-        from ..models import Inventory
-
-        held = (
-            await db.execute(
-                select(Inventory.good_id, Inventory.qty).where(
-                    Inventory.world_id == world.id,
-                    Inventory.player_id == player.id,
-                    Inventory.qty >= 2,
-                )
-            )
-        ).all()
-        unlocked = [g.id for g in T.GOODS.values()
-                    if g.unlock_week <= world.current_week and not g.license_required]
-        sellable = sorted(g for g, _ in held if g in unlocked)
-        from .market import last_close   # late: market imports this module's helpers
-
-        async def going(good_id: str) -> int:
-            # The traveller knows what the square is paying. A limit set from
-            # the template's anchor reads as an insult once prices have moved.
-            return int(await last_close(db, world, good_id) or T.GOODS[good_id].anchor)
-
-        if sellable:
-            side = "npc_buys"
-            good = sellable[rng.randrange(len(sellable))]
-            reservation = max(5, round(await going(good) * rng.uniform(1.15, 1.7)))
-        else:
-            side = "npc_sells"
-            good = unlocked[rng.randrange(len(unlocked))]
-            reservation = max(3, round(await going(good) * rng.uniform(0.55, 0.95)))
-        session = HaggleSession(
-            world_id=world.id, player_id=player.id, world_day=world.world_day,
-            good_id=good, side=side, qty=rng.randint(2, 5),
-            reservation=reservation, visitor=visitor, portrait=portrait,
-            offers=[], state="open",
-        )
-        db.add(session)
-        await db.flush()
-    done = session.state != "open"
-    return {
-        "visitor": session.visitor,
-        "portrait": session.portrait,
-        "side": session.side,
-        "good": session.good_id,
-        "qty": session.qty,
-        "offers": session.offers,
-        "offers_left": HAGGLE_MAX_OFFERS - len(session.offers),
-        "state": session.state,
-        "accepted_price": session.accepted_price,
-        # The lesson: reveal their true limit only once the table clears.
-        "reservation": session.reservation if done else None,
-    }
+    # `_haggle_today` is looked up here, at call time, so the two-tabs test
+    # (and anything else that swaps it) still sits between the look and the deal.
+    return await caravan.state(db, world, player, lookup=_haggle_today)
 
 
 async def haggle_offer(db: AsyncSession, world: World, player: Player, price: int) -> dict:
-    session = await _haggle_today(db, world, player)
-    if session is None or session.state != "open":
-        raise GameError("no open deal — the caravan returns tomorrow")
-    if price <= 0:
-        raise GameError("name a real price")
-    rng = random.Random(
-        f"haggle-offer:{world.id}:{player.id}:{world.world_day}:{len(session.offers)}")
-    session.offers = list(session.offers) + [price]
-    # The player quotes a per-unit price. A buying visitor accepts any quote at
-    # or under their hidden ceiling; a selling visitor, at or over their floor.
-    accepted = (price <= session.reservation if session.side == "npc_buys"
-                else price >= session.reservation)
-    if accepted:
-        total = price * session.qty
-        if session.side == "npc_buys":
-            await adjust_goods(db, world.id, player, session.good_id, -session.qty)
-            adjust_coins(player, total)
-        else:
-            adjust_coins(player, -total)
-            await adjust_goods(db, world.id, player, session.good_id, session.qty)
-        session.state = "accepted"
-        session.accepted_price = price
-        left_on_table = abs(session.reservation - price) * session.qty
-        if left_on_table <= max(1, round(0.05 * session.reservation)) * session.qty:
-            await _award(db, world, player, "silver_tongue")
-        await emit(db, world, "haggle_closed",
-                   {"good": session.good_id, "qty": session.qty, "price": price,
-                    "side": session.side}, actor=player.id)
-        player.last_active_day = world.world_day
-        return {"result": "accepted", "price": price, "qty": session.qty,
-                "total": total if session.side == "npc_buys" else -total,
-                "reservation": session.reservation,
-                "left_on_table": left_on_table,
-                "offers_left": HAGGLE_MAX_OFFERS - len(session.offers)}
-    # Rejected: flavor scales with how far off the quote was.
-    gap = abs(price - session.reservation) / max(1, session.reservation)
-    flavor = rng.choice(HAGGLE_REJECTIONS["close" if gap <= 0.15 else "far"])
-    walked = len(session.offers) >= HAGGLE_MAX_OFFERS
-    if walked:
-        session.state = "walked"
-        await emit(db, world, "haggle_walked", {"good": session.good_id},
-                   actor=player.id)
-    player.last_active_day = world.world_day
-    return {"result": "walked" if walked else "rejected", "flavor": flavor,
-            "hint": "close" if gap <= 0.15 else "far",
-            "offers_left": HAGGLE_MAX_OFFERS - len(session.offers),
-            "reservation": session.reservation if walked else None}
+    return await caravan.legacy_offer(db, world, player, price)
 
 
 async def haggle_walk(db: AsyncSession, world: World, player: Player) -> dict:
-    session = await _haggle_today(db, world, player)
-    if session is None or session.state != "open":
-        raise GameError("no open deal — the caravan returns tomorrow")
-    session.state = "declined"
-    await emit(db, world, "haggle_declined", {"good": session.good_id}, actor=player.id)
-    return {"result": "declined", "reservation": session.reservation}
+    return await caravan.walk(db, world, player)
 
 
 # -- streaks, achievements, cosmetics ---------------------------------------------
@@ -802,10 +719,11 @@ COSMETICS = {
     },
     # boutique (coin sink, DECISIONS.md #10)
     "boutique": {
-        "awning_striped": {"name": "Striped Awning", "price": 80},
-        "sign_gilt": {"name": "Gilt Shop Sign", "price": 150},
-        "fountain_small": {"name": "Courtyard Fountain", "price": 400},
-        "peacock": {"name": "A Live Peacock", "price": 900},
+        # prices mirror services/shopkit.PIECES (balance v3 owns the ladder)
+        "awning_striped": {"name": "Striped Awning", "price": 280},
+        "sign_gilt": {"name": "Gilt Shop Sign", "price": 1400},
+        "fountain_small": {"name": "Courtyard Fountain", "price": 3000},
+        "peacock": {"name": "A Live Peacock", "price": 4200},
     },
 }
 
@@ -852,18 +770,40 @@ async def buy_cosmetic(db: AsyncSession, world: World, player: Player, cosmetic_
 
 # -- the daily streak chest ---------------------------------------------------------
 
-def _daily_bonus_coins(streak_count: int) -> int:
-    return min(25, 5 + 3 * streak_count)
+def _daily_bonus_coins(streak_count: int, week: int = 1) -> int:
+    """The login-streak bonus (template.REWARDS, balance v3): base + step per
+    day of streak, capped, then scaled by the week. Week 1, day 2: 20. A
+    two-week streak in week 4: 80, about an eighth of that day's income."""
+    r = T.REWARDS
+    base = min(r["streak_cap"], r["streak_base"] + r["streak_step"] * streak_count)
+    return T.scaled(base, week)
 
 
 async def login_streak(db: AsyncSession, world: World, player: Player) -> dict | None:
     """First visit of each world day: bump the login streak, and from the
     second consecutive day onward hand over a small coin bonus that grows with
-    the streak. Returns the grant (once) so the UI can make a moment of it."""
+    the streak. Returns the grant (once) so the UI can make a moment of it.
+
+    This runs inside GET /state, which takes no lock. So: a cheap unlocked
+    look first (a column, not the Streak entity, which would pin a stale copy
+    in the session), and the common poll stays a pure read. Only on the first
+    visit of a day does it do what a POST does: take the world's shared gate,
+    re-read the world (the day may just have turned), lock AND re-read the
+    player row, and only then read and bump the streak. The bonus is
+    therefore added to the committed balance, and two first-of-day requests
+    landing together pay it once. Keep this the first thing /state does: the
+    refresh would drop pending changes on the player."""
+    from . import locking
+
+    seen = await db.scalar(select(Streak.last_day).where(
+        Streak.player_id == player.id, Streak.kind == "login"))
+    if seen == world.world_day:
+        return None
+    await locking.relock_actor(db, world, player)
     bumped = await _bump_streak(db, world, player, "login")
     if bumped is None or bumped.count < 2:
         return None
-    coins = _daily_bonus_coins(bumped.count)
+    coins = _daily_bonus_coins(bumped.count, world.current_week)
     adjust_coins(player, coins)
     await emit(db, world, "daily_bonus", {"streak": bumped.count, "coins": coins},
                actor=player.id)
