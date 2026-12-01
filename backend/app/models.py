@@ -610,3 +610,46 @@ class DailyErrand(Base):
 Index("ix_game_events_actor_day", EconEvent.world_id, EconEvent.actor_player_id,
       EconEvent.world_day)
 Index("ix_game_trades_day", DbTrade.world_id, DbTrade.world_day)
+
+
+# -- shop v2: the Shop Rush (owned by services/rush.py) -------------------------------
+
+class RushSession(TimestampMixin, Base):
+    """One Shop Rush: the customers the server dealt (with their hidden
+    budgets), how far the player has got, and the revealed result. Every
+    session counts against the day's rush limit, open or finished. JSON blobs
+    are always reassigned, never mutated."""
+
+    __tablename__ = "rush_sessions"
+    __table_args__ = (UniqueConstraint("world_id", "player_id", "world_day", "ordinal"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    world_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("worlds.id"), index=True)
+    player_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("players.id"), index=True)
+    world_day: Mapped[int] = mapped_column(Integer)
+    ordinal: Mapped[int] = mapped_column(Integer, default=1)       # 1st, 2nd rush of the day
+    status: Mapped[str] = mapped_column(String(12), default="open")  # open | finished
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    duration_s: Mapped[int] = mapped_column(Integer, default=60)
+    seed: Mapped[str] = mapped_column(String(120), default="")
+    perks: Mapped[dict] = mapped_column(JSON, default=dict)
+    customers: Mapped[list] = mapped_column(JSON, default=list)    # hidden budgets inside
+    results: Mapped[list] = mapped_column(JSON, default=list)      # one row per customer met
+    current: Mapped[dict | None] = mapped_column(JSON)             # the opening on the counter
+    stock_start: Mapped[dict] = mapped_column(JSON, default=dict)  # good -> qty at the bell
+    tag_log: Mapped[list] = mapped_column(JSON, default=list)      # [{i, good, price}]
+    context: Mapped[dict] = mapped_column(JSON, default=dict)      # going prices, rivals, mood at the bell
+    idx: Mapped[int] = mapped_column(Integer, default=0)
+    streak: Mapped[int] = mapped_column(Integer, default=0)
+    best_streak: Mapped[int] = mapped_column(Integer, default=0)
+    stars: Mapped[int] = mapped_column(Integer, default=0)
+    revenue: Mapped[int] = mapped_column(Integer, default=0)
+    units: Mapped[int] = mapped_column(Integer, default=0)
+    walked: Mapped[int] = mapped_column(Integer, default=0)
+    tips: Mapped[int] = mapped_column(Integer, default=0)
+    renown: Mapped[int] = mapped_column(Integer, default=0)
+    reason: Mapped[str | None] = mapped_column(String(12))
+    reveal: Mapped[dict | None] = mapped_column(JSON)
+    question: Mapped[dict | None] = mapped_column(JSON)            # includes the answer key
+    answer_choice: Mapped[int | None] = mapped_column(Integer)
+    answer_correct: Mapped[bool | None] = mapped_column(Boolean)
