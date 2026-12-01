@@ -1,0 +1,96 @@
+/* AGORA 2 design tokens: "the painted table".
+   A lit painted world, wood and felt where your things sit, paper for
+   information. Every new class in the student game is prefixed `a2-` and
+   reads these variables; the legacy sheet (theme.css) keeps its own names.
+   Where a name is shared with theme.css (--ink, --wood, --sage, --gold,
+   --rose, --sky) the value is identical, so the two never fight. */
+
+:root {
+  /* paper and parchment */
+  --parch: #F6EFDD;
+  --parch2: #EDE2C6;
+  --parch3: #E0D1AC;
+  --paper: #FBF6E7;
+  --cream: #FFFBF0;
+  --line: #DCCBA4;
+
+  /* ink */
+  --ink: #3B3023;
+  --ink-strong: #2A2118;
+  --ink2: #5B4B3A;
+  --ink3: #8B7A66;
+
+  /* felt and wood */
+  --forest: #2D4A3A;
+  --forest-d: #1F3529;
+  --forest-dd: #13241B;
+  --wood: #8A6A48;
+  --wood-d: #5E4630;
+  --wood-dd: #3F2E1F;
+
+  /* accents */
+  --terra: #C4633E;
+  --terra-d: #8E4226;
+  --sage: #7A9460;
+  --sage-d: #4C6339;
+  --gold: #D9A93F;
+  --gold-l: #F3D683;
+  --gold-d: #8F6A16;
+  --rose: #B5485D;
+  --rose-d: #86304A;
+  --sky: #AECBD8;
+  --sky-d: #5E8CA3;
+
+  /* type */
+  --f-display: "Fraunces", Georgia, "Iowan Old Style", serif;
+  --f-ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  /* shape */
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 18px;
+  --r-xl: 24px;
+
+  /* spacing scale (4px grid) */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s8: 32px;
+
+  /* motion */
+  --spring: cubic-bezier(.34, 1.56, .64, 1);
+  --out: cubic-bezier(.22, 1, .36, 1);
+  --in-out: cubic-bezier(.45, 0, .55, 1);
+  --t-press: .07s;
+  --t-fast: .16s;
+  --t-med: .28s;
+  --t-slow: .5s;
+
+  /* elevation: hard "lip" shadows first, soft ambience second */
+  --lip-wood: 0 3px 0 var(--wood-dd);
+  --lip-gold: 0 6px 0 #7C5C12;
+  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, .9), 0 2px 0 rgba(94, 70, 48, .2);
+  --shadow-float: 0 3px 0 var(--wood-dd), 0 10px 22px rgba(30, 15, 5, .28);
+  --shadow-sheet: 0 -3px 0 var(--wood-dd), 0 -9px 0 var(--wood), 0 -10.5px 0 var(--wood-dd), 0 -22px 40px rgba(20, 10, 0, .45);
+
+  /* layers (the only z-index values the game uses) */
+  --z-art: 1;
+  --z-chrome: 20;
+  --z-sheet: 40;
+  --z-toast: 50;
+  --z-moment: 60;
+  --z-fx: 70;
+  --z-dev: 80;
+
+  /* shell metrics */
+  --hud-h: 56px;
+  --nav-h: 66px;
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+
+  /* paper grain, multiplied over parchment surfaces */
+  --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .38  0 0 0 0 .27  0 0 0 0 .12  0 0 0 .10 0'/></filter><rect width='180' height='180' filter='url(%23n)'/></svg>");
+}

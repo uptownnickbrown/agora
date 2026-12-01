@@ -1,30 +1,33 @@
 /* Pip's guided tour: overlay steps for demo visitors (and the curious).
    Navigates the real UI as it talks; explore freely, leave anytime. */
 import React, { useEffect, useState } from "react";
-import { Asset } from "./ui";
+import { Asset } from "./legacy/ui";
 
 type Step = { go?: string; title: string; text: string };
 
-const TOURS: Record<"student" | "instructor", Step[]> = {
+export const TOURS: Record<"student" | "instructor", Step[]> = {
+  // `go` targets are v2 place ids (game/places.ts); "town" is the map.
   student: [
+    { go: "town", title: "Welcome to the Agora",
+      text: "This is the town, and the town is the game. Every building is a place you can walk into, and a badge on a sign means something is waiting inside. Tap anything you like. Nothing here bites, except possibly the camel." },
     { go: "market", title: "The Market Square",
-      text: "That chart is real. Every point on it came from an actual trade between merchants in this town, because nobody assigns prices here; they happen on their own. A Bid buys, an Ask sells, and leaving the price blank takes the going rate." },
-    { go: "market", title: "Today's caravan visitor",
-      text: "See the trader at the top of the square? One deal a day: they name a good, you name a price, and their true limit stays hidden until the table clears. Quote too timidly and you leave coppers behind. That sting has a name — surplus — and you'll feel it before you can define it." },
-    { go: "crier", title: "The Agora Crier",
+      text: "Every price in here is real. It came from an actual trade between merchants in this town, because nobody assigns prices; they happen on their own. Sell what you have, buy what you need, and watch what your own orders do to the number." },
+    { go: "caravan", title: "The Caravan Camp",
+      text: "One traveller a day wants a deal. They name a good, you name a price, and their true limit stays hidden until the table clears. Quote too timidly and you leave coppers behind. That sting has a name, surplus, and you will feel it before you can define it." },
+    { go: "crier", title: "The Crier",
       text: "The market report arrives nightly, and when something big hits town (a festival, a drought, a royal decree) you read it here first. I'm quoted often, and always correctly." },
     { go: "workshop", title: "The Workshop",
-      text: "Gather with your starred specialty for triple yield, and craft goods worth more than their parts. Mind your effort bar up top: twenty fresh at dawn, forty at most, and the rest evaporates. Later, buildings will work while you sleep. Fixed costs, dear student." },
+      text: "Gather your starred specialty for triple yield, and craft goods worth more than their parts. Mind your effort up top: fresh at dawn, capped, and the rest evaporates. Later, buildings will work while you sleep. Fixed costs, dear student." },
     { go: "docks", title: "The Docks",
-      text: "Cast a line, wait for the strike, reel like you mean it. The fishery belongs to everyone — remember I said that, because it becomes extremely important around week six." },
-    { go: "puzzle", title: "The Daily Ledger",
-      text: "Sixteen tiles, four hidden groups, four mistakes — one board a day, the same for the whole class. Solve it for bonus effort and the right to gloat in the dining hall." },
-    { go: "study", title: "The Study",
-      text: "My favorite room. Every idea in the course sits here with a meter showing how well you've shown it to me, and you can practice any of them — some with charts to read. This mastery, not your coin purse, is what your grade grows from." },
-    { go: "boards", title: "Leaderboards",
-      text: "Wealth buys bragging rights, not grades — the Crown checked. Watch the puzzle streaks and the biggest-catch board if you want a rivalry worth having." },
-    { go: "market", title: "Your first move",
-      text: "Enough of me. Post a bid for something cheap, strike a deal with the caravan, or spend three effort at the Docks — and once you've made your first coppers, I'll be in the corner with today's question." },
+      text: "Cast a line, wait for the strike, reel like you mean it. The fishery belongs to everyone. Remember I said that, because it becomes extremely important around week six." },
+    { go: "tavern", title: "The Tavern",
+      text: "Common Threads lives on the big table: sixteen tiles, four hidden groups, four mistakes. One board a day, the same for the whole class. Solve it for bonus effort and the right to gloat in the dining hall." },
+    { go: "roost", title: "My Roost",
+      text: "My favourite room. Every idea in the course sits here with a meter showing how well you've shown it to me, and you can practise any of them. This mastery, not your coin purse, is what your grade grows from." },
+    { go: "guild", title: "The Guild Hall",
+      text: "Standings, licences and the Guild's books. Wealth buys bragging rights, not grades. The Crown checked. Watch the puzzle streaks and the biggest-catch board if you want a rivalry worth having." },
+    { go: "town", title: "Your first move",
+      text: "Enough of me. Sell something in the Market, strike a deal at the Caravan Camp, or spend three effort at the Docks. I perch in the corner of the bar below whenever you want a second opinion." },
   ],
   instructor: [
     { go: "dashboard", title: "Your dashboard",

@@ -1,6 +1,6 @@
 /* Professor Pip: chat dock + tutor checks + the daily puzzle. */
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api } from "../api";
 import { Asset, Confetti, Diagram, InlineMd } from "./ui";
 
 type Notify = (msg: string, error?: boolean) => void;
@@ -165,51 +165,27 @@ export function CheckCard({ wid, lo, notify, refresh, compact, onAnswered }: {
   );
 }
 
-export function PipDock({ wid, day, nudge, checkAvailable, inStudy, onGoStudy }: {
-  wid: string; day: number; nudge: string | null; checkAvailable?: boolean;
-  inStudy?: boolean; onGoStudy?: () => void;
+/** Pip's chat + quiz, as a panel. The v2 shell owns WHERE Pip lives (a perch
+    in the nav that opens a Sheet) and WHEN he speaks; this is only the
+    conversation itself. Nothing here opens on its own: the old once-a-day
+    auto-open quiz is gone on purpose (bible section 8). */
+export function PipPanel({ wid, mode, setMode, onGoStudy, notify, refresh }: {
+  wid: string; mode: "chat" | "check"; setMode: (m: "chat" | "check") => void;
+  onGoStudy?: () => void; notify?: Notify; refresh?: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<"chat" | "check">("chat");
   const [history, setHistory] = useState<{ role: string; content: string }[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
-  const [nudgeDismissed, setNudgeDismissed] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
-
-  // a fresh nudge un-dismisses; an old one stays dismissed
-  useEffect(() => { setNudgeDismissed(false); }, [nudge]);
-
-  // Anyone can summon Pip (welcome card, the Study, nudges).
-  useEffect(() => {
-    const summon = (e: Event) => {
-      setOpen(true);
-      setMode((e as CustomEvent).detail?.mode === "check" ? "check" : "chat");
-    };
-    window.addEventListener("agora-pip", summon);
-    return () => window.removeEventListener("agora-pip", summon);
-  }, []);
-
-  // Once per world day: if Pip has a question waiting, open with it. The
-  // single biggest thing between a shy student and the tutor is the click.
-  // (Not in the Study — the question is already front and center there.)
-  useEffect(() => {
-    if (!checkAvailable || inStudy) return;
-    const key = `agora_pip_auto_${wid}`;
-    if (localStorage.getItem(key) === String(day)) return;
-    localStorage.setItem(key, String(day));
-    const t = setTimeout(() => { setOpen(true); setMode("check"); }, 1500);
-    return () => clearTimeout(t);
-  }, [checkAvailable, inStudy, wid, day]);
 
   const loadHistory = useCallback(
     () => api.get(`/worlds/${wid}/tutor/history`).then(setHistory).catch(() => {}),
     [wid]);
-  useEffect(() => { if (open) loadHistory(); }, [open, loadHistory]);
+  useEffect(() => { loadHistory(); }, [loadHistory]);
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 99999 });
-  }, [history, busy]);
+  }, [history, busy, mode]);
 
   async function send() {
     if (!draft.trim() || busy) return;
@@ -226,115 +202,73 @@ export function PipDock({ wid, day, nudge, checkAvailable, inStudy, onGoStudy }:
     setBusy(false);
   }
 
-  if (!open) {
-    return (
-      <div className="pip-dock" style={{ width: "auto" }}>
-        {nudge && !nudgeDismissed && (
-          <div className="pip-bubble nudge" style={{ marginBottom: 8, maxWidth: 300,
-                                                     paddingRight: 26 }}>
-            <button className="dismiss" aria-label="dismiss"
-                    onClick={() => setNudgeDismissed(true)}>✕</button>
-            {nudge}
-            {checkAvailable && (
-              <div>
-                <button style={{ marginTop: 8, padding: "4px 12px" }}
-                        onClick={() => { setOpen(true); setMode("check"); }}>
-                  Take today's check</button>
-              </div>
-            )}
-          </div>
-        )}
-        <div style={{ display: "flex", justifyContent: "flex-end" }}>
-          <div role="button" className="pip-launcher"
-               title={checkAvailable ? "Pip has a question for you"
-                                     : "Ask Professor Pip"}
-               style={{ cursor: "pointer", textAlign: "center" }}
-               onClick={() => setOpen(true)}>
-            <div className="pip-avatar"
-                 style={{ position: "relative", overflow: "visible",
-                          margin: "0 auto" }}>
-              <Asset slot={nudge && !nudgeDismissed ? "pip/pip_talking" : "pip/pip_idle"}
-                     glyph="🐦" size={78} alt="Professor Pip" />
-              {checkAvailable && <span className="pip-badge" />}
-            </div>
-            <span className="pip-label">
-              {checkAvailable ? "Pip has a question" : "Ask Pip"}</span>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="pip-dock">
-      <div className="panel" style={{ padding: 10 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <div className="pip-avatar" style={{ width: 44, height: 44 }}>
-            <Asset slot={busy ? "pip/pip_talking"
-                     : celebrating ? "pip/pip_celebrating" : "pip/pip_idle"}
-                   glyph="🐦" size={38} alt="Professor Pip" />
-          </div>
-          <div>
-            <b>Professor Pip</b>
-            <div className="muted" style={{ fontSize: 11 }}>
-              market pigeon · tenured
-            </div>
-          </div>
-          <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-            <button className="quiet" style={{ padding: "3px 10px" }}
-                    onClick={() => setMode("chat")}>Chat</button>
-            <button className="quiet" style={{ padding: "3px 10px" }}
-                    onClick={() => setMode("check")}>Quiz</button>
-            <button className="quiet" style={{ padding: "3px 10px" }}
-                    aria-label="close" onClick={() => setOpen(false)}>✕</button>
+    <div className="pip-panel">
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div className="pip-avatar" style={{ width: 52, height: 52, flex: "none" }}>
+          <Asset slot={busy ? "pip/pip_talking"
+                   : celebrating ? "pip/pip_celebrating" : "pip/pip_idle"}
+                 glyph="" size={46} alt="Professor Pip" />
+        </div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <b style={{ fontFamily: "var(--font-display)", fontSize: 18 }}>Professor Pip</b>
+          <div className="muted" style={{ fontSize: 12 }}>
+            market pigeon · tenured
           </div>
         </div>
+        <div className="pip-tabs" role="tablist">
+          <button role="tab" aria-selected={mode === "chat"}
+                  className={mode === "chat" ? "" : "quiet"}
+                  onClick={() => setMode("chat")}>Chat</button>
+          <button role="tab" aria-selected={mode === "check"}
+                  className={mode === "check" ? "" : "quiet"}
+                  onClick={() => setMode("check")}>Quiz</button>
+        </div>
+      </div>
 
-        {mode === "chat" && (
-          <>
-            <div className="pip-chat" ref={scrollRef}>
-              {history.length === 0 && (
-                <div className="msg tutor">
-                  Ask me anything about your markets. I'll guide; I won't trade
-                  for you. A pigeon has principles.
-                </div>
-              )}
-              {history.map((m, i) => (
-                <div key={i} className={`msg ${m.role}`}>
-                  <InlineMd text={m.content} />
-                </div>
-              ))}
-              {busy && <div className="msg tutor muted">…preening thoughtfully…</div>}
-            </div>
-            <div style={{ display: "flex", gap: 6 }}>
-              <input style={{ flex: 1 }} value={draft} placeholder="Ask Pip…"
-                     onChange={(e) => setDraft(e.target.value)}
-                     onKeyDown={(e) => e.key === "Enter" && send()} />
-              <button onClick={send} disabled={busy}>Send</button>
-            </div>
-          </>
-        )}
-
-        {mode === "check" && (
-          <>
-            <div className="kicker" style={{ marginTop: 6 }}>tutor check</div>
-            <CheckCard wid={wid} compact
-                       onAnswered={(out) => {
-                         setCelebrating(!!out.correct);
-                         setTimeout(() => setCelebrating(false), 2500);
-                       }} />
-            {onGoStudy && (
-              <div className="muted" style={{ marginTop: 6, fontSize: 12 }}>
-                Want to pick the topic and see your mastery?{" "}
-                <a style={{ cursor: "pointer", fontWeight: 600,
-                            color: "var(--sage-dark)" }}
-                   onClick={() => { setOpen(false); onGoStudy(); }}>
-                  Open the Study</a>.
+      {mode === "chat" && (
+        <>
+          <div className="pip-chat" ref={scrollRef}>
+            {history.length === 0 && (
+              <div className="msg tutor">
+                Ask me anything about your markets. I'll guide; I won't trade
+                for you. A pigeon has principles.
               </div>
             )}
-          </>
-        )}
-      </div>
+            {history.map((m, i) => (
+              <div key={i} className={`msg ${m.role}`}>
+                <InlineMd text={m.content} />
+              </div>
+            ))}
+            {busy && <div className="msg tutor muted">…preening thoughtfully…</div>}
+          </div>
+          <div style={{ display: "flex", gap: 6 }}>
+            <input style={{ flex: 1, minWidth: 0 }} value={draft} placeholder="Ask Pip…"
+                   onChange={(e) => setDraft(e.target.value)}
+                   onKeyDown={(e) => e.key === "Enter" && send()} />
+            <button onClick={send} disabled={busy}>Send</button>
+          </div>
+        </>
+      )}
+
+      {mode === "check" && (
+        <div className="pip-check">
+          <CheckCard wid={wid} compact notify={notify} refresh={refresh}
+                     onAnswered={(out) => {
+                       setCelebrating(!!out.correct);
+                       setTimeout(() => setCelebrating(false), 2500);
+                     }} />
+          {onGoStudy && (
+            <div className="muted" style={{ marginTop: 8, fontSize: 12.5 }}>
+              Want to pick the topic and see your mastery?{" "}
+              <a style={{ cursor: "pointer", fontWeight: 600,
+                          color: "var(--sage-dark)" }}
+                 onClick={onGoStudy}>
+                Open the Study</a>.
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

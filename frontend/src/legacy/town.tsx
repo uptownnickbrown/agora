@@ -1,6 +1,6 @@
 /* The Crier, the Guild Hall, leaderboards, the Traveling Merchant, the recap. */
 import React, { useCallback, useEffect, useState } from "react";
-import { api, PlayerState } from "./api";
+import { api, PlayerState } from "../api";
 import { Asset, Coins, Confetti, GoodIcon, Sparkline } from "./ui";
 
 type Notify = (msg: string, error?: boolean) => void;

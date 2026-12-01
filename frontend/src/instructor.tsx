@@ -1,7 +1,7 @@
 /* The instructor's backstage: dashboard, feed, interventions, pedagogy. */
 import React, { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
-import { Asset, GoodIcon, Sparkline } from "./ui";
+import { Asset, GoodIcon, Sparkline } from "./legacy/ui";
 
 type Notify = (msg: string, error?: boolean) => void;
 type Prefill = { kind: string; params: Record<string, any> } | null;

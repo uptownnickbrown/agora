@@ -1,0 +1,239 @@
+/* The moments director. ONE full-screen stage, a queue, tap to continue.
+   Chest, achievement, trophy, event card, rank-up and the dawn report all
+   play here, one at a time, so rewards are never stacked pills.
+
+     game().pushMoment({ kind: "achievement", name: "Silver Tongue" });
+     game().pushMoment({ kind: "event", title: "The Lantern Festival opens",
+                         body: "...", means: "Bread and garments will fly.", art: "festival" });
+
+   <MomentStage/> (mounted once by the shell) plays the store's queue.
+   <MomentView/> plays a single moment from props: the Lab uses it. */
+import React, { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
+import { AnimatePresence, motion } from "motion/react";
+import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../juice";
+import { Art, Btn, Eyebrow, Icon, Portrait, useModalKeys } from "../../ui";
+import { useGame } from "../store";
+import type { Moment } from "../types";
+import { ChestMoment } from "./Chest";
+import { CratesMoment } from "./Crates";
+import { DawnMoment } from "./Dawn";
+import "./moments.css";
+
+export type MomentCtx = {
+  /** this moment is over: bring on the next */
+  done: () => void;
+  /** register what a tap anywhere (or Enter) does; null means "finish" */
+  bind: (fn: (() => void) | null) => void;
+  /** the purse number shown in the corner (the player's coppers) */
+  purse: number | null;
+  /** the player's merchant name, for portraits */
+  who: string;
+  /** more moments are waiting behind this one */
+  queued: number;
+};
+
+/** The frame every moment uses: purse + dots on top, body, CTA at the foot. */
+export function MomentFrame({ ctx, dots, at = 0, skip, foot, hint = "Tap to continue", children }: {
+  ctx: MomentCtx;
+  /** number of steps in this moment (shows progress dots) */
+  dots?: number; at?: number;
+  /** show a Skip link (long sequences) */
+  skip?: boolean;
+  foot?: React.ReactNode;
+  hint?: string | null;
+  children: React.ReactNode;
+}) {
+  return (
+    <>
+      <div className="a2-moment__top">
+        {ctx.purse != null
+          ? <span className="a2-moment__purse" data-fx-target="purse"><img src="/assets/ui/coin.png" alt="" /><RollNumber value={ctx.purse} /></span>
+          : <span style={{ width: 1 }} />}
+        <span className="a2-moment__dots">
+          {dots != null && dots > 1 && Array.from({ length: dots }, (_, i) => (
+            <i key={i} className={i === at ? "is-on" : i < at ? "is-done" : undefined} />
+          ))}
+        </span>
+        {skip && <button type="button" className="a2-moment__skip" onClick={(e) => { e.stopPropagation(); ctx.done(); }}>Skip</button>}
+      </div>
+      <div className="a2-moment__body">{children}</div>
+      <div className="a2-moment__foot" onClick={(e) => e.stopPropagation()}>
+        {foot}
+        {hint && <span className="a2-moment__hint">{ctx.queued > 0 ? `${hint} · ${ctx.queued} more` : hint}</span>}
+      </div>
+    </>
+  );
+}
+
+const pop = (delay = 0) => reducedMotion()
+  ? { initial: false as const }
+  : { initial: { opacity: 0, scale: 0.6, y: 20 }, animate: { opacity: 1, scale: 1, y: 0 }, transition: { type: "spring" as const, stiffness: 420, damping: 24, delay } };
+const rise = (delay = 0) => reducedMotion()
+  ? { initial: false as const }
+  : { initial: { opacity: 0, y: 16 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.4, delay, ease: [0.22, 1, 0.36, 1] as [number, number, number, number] } };
+
+function slug(name: string) {
+  return name.toLowerCase().replace(/^the\s+/, "").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+}
+
+function AchievementMoment({ m, ctx }: { m: Extract<Moment, { kind: "achievement" }>; ctx: MomentCtx }) {
+  const medal = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ctx.bind(null);
+    sfx.play(m.trophy ? "fanfare" : "star");
+    haptic("success");
+    const t = window.setTimeout(() => {
+      fx.burst({ at: medal.current, n: 18, dist: 120 });
+      if (m.trophy) fx.confetti();
+    }, 260);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const art = m.art ?? (m.trophy ? `/assets/trophies/${slug(m.name)}.png` : "/assets/ui/icon_medal_gold.png");
+  return (
+    <MomentFrame ctx={ctx} foot={<Btn variant="gold" size="lg" onClick={ctx.done}>{m.trophy ? "Mount it on the wall" : "Splendid"}</Btn>}>
+      <div className="a2-rays" />
+      <motion.div {...rise(0.05)} className="a2-m-eyebrow">{m.trophy ? "Trophy landed" : "Achievement unlocked"}</motion.div>
+      <motion.div ref={medal} className={`a2-medal ${m.trophy ? "a2-medal--wide" : ""}`} {...pop(0.12)}>
+        <Art src={art} fallback={<img src={m.trophy ? "/assets/ui/icon_trophy.png" : "/assets/ui/icon_medal.png"} alt="" />} />
+      </motion.div>
+      <motion.h1 className="a2-m-title" {...rise(0.3)}>{m.name}</motion.h1>
+      {m.blurb && <motion.p className="a2-m-sub" {...rise(0.42)}>{m.blurb}</motion.p>}
+    </MomentFrame>
+  );
+}
+
+function EventMoment({ m, ctx }: { m: Extract<Moment, { kind: "event" }>; ctx: MomentCtx }) {
+  useEffect(() => {
+    ctx.bind(null);
+    sfx.play("page");
+    const t = window.setTimeout(() => sfx.play("bell"), 280);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <MomentFrame ctx={ctx} foot={<Btn variant="gold" size="lg" onClick={ctx.done}>{m.variant ? "See the town" : "Noted"}</Btn>}>
+      <motion.div className="a2-m-card" onClick={(e) => e.stopPropagation()}
+                  initial={reducedMotion() ? false : { opacity: 0, y: 60, rotate: -3, scale: 0.92 }}
+                  animate={{ opacity: 1, y: 0, rotate: 0, scale: 1 }}
+                  transition={{ type: "spring", stiffness: 260, damping: 24 }}>
+        {m.art && <Art className="a2-m-card__art" src={`/assets/events/${m.art}.png`} />}
+        <div className="a2-m-card__pad">
+          <Eyebrow>{m.eyebrow ?? "The Crier · Extra"}</Eyebrow>
+          <h2>{m.title}</h2>
+          {m.body && <p>{m.body}</p>}
+          {m.means && (
+            <div className="a2-m-means">
+              <img src="/assets/pip/pip_talking.png" alt="" />
+              <div><b>What this means for you</b><span>{m.means}</span></div>
+            </div>
+          )}
+        </div>
+      </motion.div>
+    </MomentFrame>
+  );
+}
+
+function RankMoment({ m, ctx }: { m: Extract<Moment, { kind: "rankup" }>; ctx: MomentCtx }) {
+  const badge = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ctx.bind(null);
+    sfx.play("rankup");
+    haptic("success");
+    const t = window.setTimeout(() => { sfx.play("stamp"); fx.burst({ at: badge.current, n: 22, dist: 150 }); fx.confetti(); }, 620);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <MomentFrame ctx={ctx} foot={<Btn variant="gold" size="lg" onClick={ctx.done}>Wear it well</Btn>}>
+      <div className="a2-rays" />
+      <motion.div className="a2-m-eyebrow" {...rise(0.05)}>A new rank</motion.div>
+      <motion.div className="a2-rankart" {...pop(0.1)}>
+        <Art src={`/assets/rank/${m.to.toLowerCase()}.webp`} fallback={<Portrait name={ctx.who} size={104} ring={1} />} />
+      </motion.div>
+      <div className="a2-rankname" ref={badge}>
+        <motion.s {...rise(0.25)}>{m.from}</motion.s>
+        <motion.b initial={reducedMotion() ? false : { opacity: 0, scale: 3, rotate: -12 }}
+                  animate={{ opacity: 1, scale: 1, rotate: -3 }}
+                  transition={{ type: "spring", stiffness: 300, damping: 18, delay: 0.55 }}>{m.to}</motion.b>
+      </div>
+      {m.perks && m.perks.length > 0 && (
+        <motion.ul className="a2-perks" {...rise(0.9)}>
+          {m.perks.map((p) => <li key={p}><Icon.check />{p}</li>)}
+        </motion.ul>
+      )}
+    </MomentFrame>
+  );
+}
+
+function CardMoment({ m, ctx }: { m: Extract<Moment, { kind: "card" }>; ctx: MomentCtx }) {
+  useEffect(() => { ctx.bind(null); sfx.play("page"); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+  return (
+    <MomentFrame ctx={ctx} foot={<Btn variant="gold" size="lg" onClick={ctx.done}>{m.cta ?? "Continue"}</Btn>}>
+      <motion.div className="a2-m-card" onClick={(e) => e.stopPropagation()} {...pop(0.05)}>
+        {m.art && <Art className="a2-m-card__art" src={m.art} />}
+        <div className="a2-m-card__pad">
+          {m.eyebrow && <Eyebrow>{m.eyebrow}</Eyebrow>}
+          <h2>{m.title}</h2>
+          {m.body && <p>{m.body}</p>}
+        </div>
+      </motion.div>
+    </MomentFrame>
+  );
+}
+
+/** Play one moment. `purse` and `who` default to the signed-in player. */
+export function MomentView({ moment, onDone, queued = 0, purse, who }: {
+  moment: Moment; onDone: () => void; queued?: number; purse?: number | null; who?: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const advance = useRef<(() => void) | null>(null);
+  const coins = useGame((s) => s.state?.player.coins ?? null);
+  const merchant = useGame((s) => s.state?.player.merchant ?? "You");
+  useModalKeys(ref, true, onDone);
+  const go = () => (advance.current ?? onDone)();
+  const ctx: MomentCtx = {
+    done: onDone,
+    bind: (fn) => { advance.current = fn; },
+    purse: purse !== undefined ? purse : coins,
+    who: who ?? merchant,
+    queued,
+  };
+  // A body-level layer, so a moment always plays above an open sheet.
+  return createPortal(
+    <motion.div
+      ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label="A moment in town"
+      className="a2 a2-moment" data-kind={moment.kind}
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+      transition={{ duration: 0.25 }}
+      onClick={go}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " " || e.key === "ArrowRight") { e.preventDefault(); go(); } }}
+    >
+      {moment.kind === "dawn" && <DawnMoment m={moment} ctx={ctx} />}
+      {moment.kind === "chest" && <ChestMoment m={moment} ctx={ctx} />}
+      {moment.kind === "achievement" && <AchievementMoment m={moment} ctx={ctx} />}
+      {moment.kind === "event" && <EventMoment m={moment} ctx={ctx} />}
+      {moment.kind === "rankup" && <RankMoment m={moment} ctx={ctx} />}
+      {moment.kind === "card" && <CardMoment m={moment} ctx={ctx} />}
+      {moment.kind === "crates" && <CratesMoment m={moment} ctx={ctx} />}
+    </motion.div>,
+    document.body,
+  );
+}
+
+let seq = 0;
+const ids = new WeakMap<object, number>();
+const idOf = (m: Moment) => { let id = ids.get(m); if (id == null) { id = ++seq; ids.set(m, id); } return id; };
+
+/** Mounted once by the shell: plays the store's queue. */
+export function MomentStage() {
+  const moments = useGame((s) => s.moments);
+  const next = useGame((s) => s.nextMoment);
+  const current = moments[0];
+  return (
+    <AnimatePresence mode="wait">
+      {current && <MomentView key={current.key ?? idOf(current)} moment={current} onDone={next} queued={moments.length - 1} />}
+    </AnimatePresence>
+  );
+}

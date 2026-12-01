@@ -1,0 +1,114 @@
+/* The town, wired to the store: the map on its stage, Today, and the feed.
+   Phone: the map fills the width under the HUD with the Today tray beneath.
+   Desktop: the map is a framed painting between a Today panel and the feed. */
+import React, { useEffect, useRef } from "react";
+import { animate, usePresence } from "motion/react";
+import { api } from "../../api";
+import { fx, reducedMotion, sfx } from "../../juice";
+import { useIsDesktop } from "../../ui";
+import { badgesOf, crierUnread, errandsOf, feedOf, headlineOf, standingsOf } from "../model";
+import { placeDef, PlaceId } from "../places";
+import { useGame, useVariant } from "../store";
+import { Feed } from "./Feed";
+import { Today } from "./Today";
+import { TownMap } from "./TownMap";
+
+/** Re-evaluates the clock-driven repaint every few minutes. */
+function useNowTick(ms = 5 * 60_000) {
+  const [, force] = React.useReducer((n: number) => n + 1, 0);
+  useEffect(() => { const t = window.setInterval(force, ms); return () => window.clearInterval(t); }, [ms]);
+}
+
+export function TownView() {
+  const state = useGame((s) => s.state);
+  const signals = useGame((s) => s.signals);
+  const crierSeen = useGame((s) => s.crierSeenDay);
+  const place = useGame((s) => s.place);
+  const from = useGame((s) => s.from);
+  const go = useGame((s) => s.go);
+  const openPip = useGame((s) => s.openPip);
+  const pushMoment = useGame((s) => s.pushMoment);
+  const setProfileOpen = useGame((s) => s.setProfileOpen);
+  const offline = useGame((s) => s.offline);
+  const desktop = useIsDesktop();
+  const zoom = useRef<HTMLDivElement>(null);
+  const [isPresent, safeToRemove] = usePresence();
+  useNowTick();
+  const variant = useVariant();
+
+  // Travel: leaving, the camera pushes in on the building you tapped;
+  // arriving, it pulls back from the one you left.
+  useEffect(() => {
+    const el = zoom.current;
+    if (!el) { if (!isPresent) safeToRemove?.(); return; }
+    const spot = placeDef(isPresent ? (from ?? "town") : place).spot;
+    el.style.transformOrigin = spot ? `${spot.x * 100}% ${spot.y * 100}%` : "50% 50%";
+    if (reducedMotion()) { if (!isPresent) safeToRemove?.(); return; }
+    if (!isPresent) {
+      const a = animate(el, { scale: [1, 1.9], opacity: [1, 0] }, { duration: 0.34, ease: [0.5, 0, 0.75, 0] });
+      a.then(() => safeToRemove?.());
+      return () => a.stop();
+    }
+    if (from && from !== "town") {
+      const a = animate(el, { scale: [1.5, 1], opacity: [0, 1] }, { duration: 0.5, ease: [0.22, 1, 0.36, 1] });
+      return () => a.stop();
+    }
+    const a = animate(el, { scale: [1.06, 1], opacity: [0, 1] }, { duration: 0.6, ease: [0.22, 1, 0.36, 1] });
+    return () => a.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPresent]);
+
+  if (!state) return null;
+
+  /** Collect the renown for finished errands (POST /errands/collect, v2). */
+  const collect = async (el: HTMLElement) => {
+    const { wid, refresh, refreshSignals, notify, offline } = useGame.getState();
+    if (offline) { sfx.play("success"); fx.burst({ at: el, n: 10, dist: 60 }); fx.floatText({ at: el, text: "+15 renown", tone: "star" }); return; }
+    try {
+      const out = await api.post(`/worlds/${wid}/errands/collect`);
+      const gained = Number(out?.renown_gained) || 0;
+      if (gained > 0) {
+        sfx.play("success");
+        fx.burst({ at: el, n: 10, dist: 60 });
+        fx.floatText({ at: el, text: `+${gained} renown`, tone: "star" });
+      }
+      await refresh();
+      refreshSignals(true);
+      const up = out?.rank_up;
+      if (up?.name || up?.to) pushMoment({ kind: "rankup", from: String(up.from ?? ""), to: String(up.name ?? up.to), index: Number(up.index ?? 0) });
+    } catch (e: any) { notify(e?.message || "The Guild's clerk is out. Try again.", true); }
+  };
+
+  const badges = badgesOf(state, signals, crierSeen);
+  const errands = errandsOf(state, signals, crierSeen);
+  const headline = headlineOf(state, signals);
+  const unread = crierUnread(state, signals, crierSeen);
+  const onGo = (p: PlaceId) => go(p);
+
+  const today = (roomy: boolean) => (
+    <Today week={state.world.week} day={state.world.day} errands={errands.items} chestReady={errands.chestReady}
+           secsToClose={state.world.secs_to_close} headline={headline}
+           effort={state.player.effort} effortCap={state.effort_cap || 40} effortPerDay={state.effort_per_day || 20}
+           pipLine={state.nudge} crierUnread={unread} onGo={onGo} onPip={() => openPip()} roomy={roomy}
+           onChest={() => pushMoment({ kind: "crates", key: `crates:${state.world.day}` })}
+           onCollect={collect}
+           onName={state.player.profile_set?.shop_name === false && !offline ? () => setProfileOpen(true) : undefined} />
+  );
+
+  return (
+    <div className="a2-town" data-variant={variant} data-leaving={isPresent ? undefined : ""}>
+      {desktop && <aside className="a2-town__side a2-parchment">{today(true)}</aside>}
+      <div className="a2-town__stage" ref={zoom}>
+        <TownMap variant={variant} badges={badges} quiet={["ring"]} onPick={(p) => go(p)} />
+      </div>
+      {desktop
+        ? (
+          <aside className="a2-town__side a2-town__side--feed a2-parchment">
+            <Feed headline={headline} crierUnread={unread} items={feedOf(state, signals)}
+                  standings={standingsOf(signals)} me={state.player.merchant} onGo={onGo} />
+          </aside>
+        )
+        : <div className="a2-town__tray a2-parchment">{today(false)}</div>}
+    </div>
+  );
+}

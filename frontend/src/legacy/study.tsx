@@ -1,7 +1,7 @@
 /* The Study: Pip's room. Your mastery, objective by objective, and a desk
    where you practice whichever one wobbles. */
 import React, { useCallback, useEffect, useState } from "react";
-import { api, PlayerState } from "./api";
+import { api, PlayerState } from "../api";
 import { Asset } from "./ui";
 import { CheckCard, openPip } from "./pip";
 

@@ -44,7 +44,30 @@ export const api = {
   get: (path: string) => request("GET", path),
   post: (path: string, body?: unknown) => request("POST", path, body),
   del: (path: string) => request("DELETE", path),
+  /** For endpoints that may not exist on this backend yet (the v2 game layer
+      ships in stages). Resolves to `null` when the server answers 404, 405 or
+      501, so callers can fall back to fixtures or hide the feature. Any other
+      error still throws. */
+  maybe: async <T = any>(method: "GET" | "POST", path: string, body?: unknown): Promise<T | null> => {
+    try {
+      return await request(method, path, body);
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 405 || e.status === 501)) return null;
+      throw e;
+    }
+  },
 };
+
+/** ws(s)://host/api/worlds/{wid}/ws?token=... (same origin as the page). */
+export function worldSocketUrl(wid: string): string | null {
+  const token = getToken();
+  if (!token) return null;
+  const base = BASE || `${location.protocol}//${location.host}`;
+  const u = new URL(`${base}/api/worlds/${wid}/ws`);
+  u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
+  u.searchParams.set("token", token);
+  return u.toString();
+}
 
 export interface WorldRef {
   world_id: string;
@@ -66,6 +89,7 @@ export interface PlayerState {
   world: {
     id: string; week: number; day: number; state: string;
     market_rules: any; fishing_rules: any; smog: number | null;
+    demo?: boolean;
   };
   player: { id: string; merchant: string; coins: number; effort: number; aptitude: string };
   goods: { id: string; name: string; tier: string; gatherable: boolean;

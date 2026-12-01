@@ -1,0 +1,418 @@
+/* Pure selectors over /state and the town signals. This is the ONE seam where
+   "the server may or may not send this yet" is handled: every function reads
+   the v2 field when present (design/GAME_API.md) and otherwise derives a
+   truthful fallback from what v1 already gives us. Screens never poke at
+   optional fields directly. */
+import { PlaceId, resolvePlace, TOWN_VARIANTS, TownVariant } from "./places";
+import type { DawnReport, DawnSale, Errand, FeedItem, GameState, Headline, RankName, Signals, Standing } from "./types";
+
+const num = (v: unknown, d = 0): number => (typeof v === "number" && isFinite(v) ? v : d);
+const optNum = (v: unknown): number | undefined => (typeof v === "number" && isFinite(v) ? v : undefined);
+const arr = <T = any>(v: unknown): T[] => (Array.isArray(v) ? v : []);
+const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+
+/* ───────── art slots ───────── */
+
+/** "events/festival" or "festival" -> "festival". */
+export function artSlug(art: string | null | undefined): string | null {
+  if (!art) return null;
+  return art.replace(/^\/?(assets\/)?events\//, "").replace(/\.(png|webp)$/, "");
+}
+
+/** A portrait slot from the server ("avatars/a07") -> an image URL. */
+export function portraitUrl(slot: string | null | undefined): string | undefined {
+  if (!slot) return undefined;
+  if (/^(https?:)?\//.test(slot)) return slot;
+  if (/\.(png|webp|jpe?g)$/.test(slot)) return `/assets/${slot}`;
+  return `/assets/${slot}.${slot.startsWith("npc/") || slot.startsWith("pip/") ? "png" : "webp"}`;
+}
+
+/* ───────── rank ───────── */
+
+export const RANKS: { name: RankName; id: string; at: number; perk: string }[] = [
+  { name: "Peddler", id: "peddler", at: 0, perk: "A shopfront on Shop Row" },
+  { name: "Hawker", id: "hawker", at: 100, perk: "A second dressing slot for your shop" },
+  { name: "Shopkeeper", id: "shopkeeper", at: 300, perk: "A third dressing slot, and regulars who know your name" },
+  { name: "Trader", id: "trader", at: 700, perk: "A fourth dressing slot and a longer rush" },
+  { name: "Merchant", id: "merchant", at: 1500, perk: "A fifth dressing slot and caravans that seek you out" },
+  { name: "Magnate", id: "magnate", at: 3000, perk: "Every slot open. The town tips its hat." },
+];
+
+export interface RankView {
+  name: string;
+  /** the art slot: /assets/rank/{id}.webp */
+  id: string;
+  index: number;
+  renown: number;
+  /** 0..1 toward the next rank (1 at the top rank) */
+  progress: number;
+  next: { name: string; at: number } | null;
+  /** false when the server has not told us (v1): render quietly */
+  known: boolean;
+}
+
+export function rankFromRenown(renown: number): RankView {
+  let index = 0;
+  for (let i = 0; i < RANKS.length; i++) if (renown >= RANKS[i].at) index = i;
+  const here = RANKS[index], next = RANKS[index + 1] ?? null;
+  const progress = next ? (renown - here.at) / (next.at - here.at) : 1;
+  return { name: here.name, id: here.id, index, renown, progress: Math.max(0, Math.min(1, progress)), next, known: true };
+}
+
+export function rankOf(state: GameState | null): RankView {
+  const p = state?.player;
+  const r = p?.rank;
+  if (typeof p?.renown === "number") {
+    const view = rankFromRenown(p.renown);
+    if (r && typeof r === "object") {
+      if (r.name) view.name = r.name;
+      if (r.id) view.id = r.id;
+      if (typeof r.index === "number") view.index = r.index;
+      if (typeof r.progress === "number") view.progress = Math.max(0, Math.min(1, r.progress));
+      const nextName = typeof r.next === "string" ? r.next : r.next?.name;
+      const nextAt = r.next_at ?? (typeof r.next === "object" && r.next ? r.next.at : undefined);
+      if (r.next === null || r.next_at === null) view.next = null;
+      else if (typeof nextAt === "number") view.next = { name: nextName ?? view.next?.name ?? "the next rank", at: nextAt };
+    } else if (typeof r === "string" && r) view.name = r;
+    return view;
+  }
+  const view = rankFromRenown(0);
+  if (typeof r === "string" && r) { view.name = r; view.index = Math.max(0, RANKS.findIndex((x) => x.name === r)); }
+  view.known = false;
+  return view;
+}
+
+export function houseOf(state: GameState | null): { name: string; short: string; color?: string } | null {
+  const h = state?.player.house;
+  if (!h) return null;
+  if (typeof h === "string") return { name: h, short: h.replace(/^House\s+/, "") };
+  if (!h.name) return null;
+  return { name: h.name, short: h.short ?? h.name.replace(/^House\s+/, ""), color: h.color };
+}
+
+/* ───────── streak ───────── */
+
+export function streakOf(state: GameState | null, cached?: number | null): number {
+  const s = state?.streaks;
+  if (s && typeof s.login === "number") return s.login;
+  if (state?.daily_bonus?.streak) return state.daily_bonus.streak;
+  // v1 only reveals the streak on the one response that pays the bonus; the
+  // store caches it per day. Being here at all is day one.
+  return cached ?? 1;
+}
+
+/* ───────── town repaint ───────── */
+
+export function isVariant(v: unknown): v is TownVariant {
+  return typeof v === "string" && (TOWN_VARIANTS as readonly string[]).includes(v);
+}
+
+/** Which painting of the town to show. A world event wins (the server names
+    it); otherwise the town follows the player's own clock: dusk in the early
+    evening, night late. On v1, heavy week-6 smog stands in for the event. */
+export function variantOf(state: GameState | null, now: Date = new Date()): TownVariant {
+  const v = state?.world.variant;
+  if (isVariant(v)) return v;
+  if (v === undefined && (state?.world.smog ?? 0) >= 80) return "smog";
+  const h = now.getHours() + now.getMinutes() / 60;
+  if (h >= 20.5 || h < 5.5) return "night";
+  if (h >= 17) return "dusk";
+  return "day";
+}
+
+/* ───────── the Crier ───────── */
+
+/** Pick the event painting for a headline (same rules the v1 Crier used). */
+export function eventArt(title: string): string | null {
+  const t = title.toLowerCase();
+  if (/festival|lantern/.test(t)) return "festival";
+  if (/drought|withers|blight/.test(t)) return "drought";
+  if (/decree|ceiling|crown.*(price|bread)|repeal/.test(t)) return "decree";
+  if (/traveling merchant|caravan/.test(t)) return "merchant";
+  if (/charter/.test(t)) return "charter";
+  if (/license|licence|auction/.test(t)) return "auction";
+  if (/smog|gray skies|soot|levy/.test(t)) return "gray_skies";
+  if (/fishery|quota|fish/.test(t)) return "fishery_collapse";
+  if (/tournament|market wars|war/.test(t)) return "market_wars";
+  return null;
+}
+
+/** The repaint that goes with an event painting, if any. */
+export function variantForEvent(art: string | null | undefined): TownVariant | null {
+  switch (artSlug(art)) {
+    case "festival": return "festival";
+    case "drought": return "drought";
+    case "gray_skies": return "smog";
+    case "market_wars": return "tournament";
+    default: return null;
+  }
+}
+
+const isReport = (kind: string | undefined) => kind === "market_report" || kind === "report";
+
+export function headlineOf(state: GameState | null, signals: Signals): Headline | null {
+  const posts = signals.crier?.posts ?? [];
+  const h = state?.world.headline;
+  if (h?.title) {
+    // /state carries the lead without its body; borrow it from the paper.
+    // (A market report's body is the price table: the title says enough.)
+    const body = isReport(h.kind) ? undefined
+      : h.body ?? posts.find((p) => p.title === h.title || p.title.endsWith(h.title))?.body;
+    return { ...h, body, art: artSlug(h.art) ?? eventArt(h.title) };
+  }
+  const news = posts.find((p) => !isReport(p.kind)) ?? posts[0];
+  if (!news) return null;
+  return { title: news.title, body: isReport(news.kind) ? undefined : news.body, kind: news.kind, day: news.day, art: eventArt(news.title) };
+}
+
+export function crierUnread(state: GameState | null, signals: Signals, seenDay: number | null): number {
+  if (typeof state?.badges?.crier_unread === "number") return state.badges.crier_unread;
+  const posts = signals.crier?.posts ?? [];
+  if (!posts.length) return 0;
+  if (seenDay == null) return 1;
+  return new Set(posts.filter((p) => p.day > seenDay).map((p) => p.day)).size;
+}
+
+/* ───────── errands ───────── */
+
+/** One errand as GET /errands sends it -> the shell's Errand. */
+export function errandFrom(x: any, i = 0): Errand {
+  const renown = optNum(x?.renown);
+  return {
+    id: String(x?.id ?? i),
+    title: String(x?.title ?? x?.text ?? "An errand"),
+    detail: str(x?.detail ?? x?.blurb),
+    done: !!x?.done,
+    progress: optNum(x?.progress),
+    goal: optNum(x?.target ?? x?.goal),
+    reward: x?.reward ?? (renown ? `+${renown} renown` : null),
+    place: x?.go ?? x?.place ?? null,
+    collected: !!x?.collected,
+  };
+}
+
+export interface ErrandsView {
+  items: Errand[];
+  /** false: derived on the client from v1 reads */
+  fromServer: boolean;
+  done: number; of: number;
+  /** all three done and the Guild's chest not yet claimed */
+  chestReady: boolean;
+  claimed: boolean;
+}
+
+export function errandsOf(state: GameState | null, signals: Signals, crierSeenDay: number | null): ErrandsView {
+  const sum = state?.errands;
+  const list = signals.errands?.items;
+  if (list && list.length) {
+    const done = list.filter((e) => e.done).length;
+    return {
+      items: list, fromServer: true, done, of: list.length,
+      chestReady: sum?.claimable ?? signals.errands!.chest.claimable,
+      claimed: sum?.claimed ?? signals.errands!.chest.claimed,
+    };
+  }
+  if (sum && typeof sum.of === "number") {
+    // v2 server, items not loaded yet: the counts are still true.
+    return { items: [], fromServer: true, done: sum.done ?? 0, of: sum.of, chestReady: !!sum.claimable, claimed: !!sum.claimed };
+  }
+  if (!state) return { items: [], fromServer: false, done: 0, of: 0, chestReady: false, claimed: false };
+  // v1 fallback: three things the old API can already vouch for.
+  const items: Errand[] = [];
+  if (signals.puzzle) items.push({ id: "threads", title: "Solve today's Common Threads", done: signals.puzzle.finished, place: "tavern" });
+  if (signals.shop) items.push({ id: "stock", title: "Put something on your shelves", done: signals.shop.stocked > 0, place: "shop" });
+  if (signals.crier) items.push({ id: "news", title: "Read the Crier", done: crierUnread(state, signals, crierSeenDay) === 0, place: "crier" });
+  return { items, fromServer: false, done: items.filter((e) => e.done).length, of: items.length, chestReady: false, claimed: false };
+}
+
+/* ───────── map badges ───────── */
+
+export type BadgeView = { count?: number; tone: "terra" | "gold" | "forest"; hint: string };
+
+export function badgesOf(state: GameState | null, signals: Signals, crierSeenDay: number | null): Partial<Record<PlaceId, BadgeView>> {
+  const out: Partial<Record<PlaceId, BadgeView>> = {};
+  if (!state) return out;
+  const b = state.badges ?? null;
+  const cap = state.effort_cap || 40, perDay = state.effort_per_day || 20;
+
+  const unread = crierUnread(state, signals, crierSeenDay);
+  if (unread > 0) out.crier = { count: unread, tone: "terra", hint: unread === 1 ? "A fresh edition" : `${unread} unread editions` };
+
+  const pip = b ? !!b.check_ready || !!state.nudge : !!(state.nudge || state.check_available);
+  if (pip) out.roost = { tone: "gold", hint: "Pip has something for you" };
+
+  const shopEmpty = b ? !!b.shop_empty : signals.shop ? signals.shop.stocked === 0 : false;
+  if (shopEmpty) out.shop = { tone: "terra", hint: "Your shelves are bare" };
+  else if (signals.shop && signals.shop.soldYesterday > 0) out.shop = { count: signals.shop.soldYesterday, tone: "gold", hint: `${signals.shop.soldYesterday} sold overnight` };
+
+  const stalls = b?.open_stalls ?? state.open_orders.filter((o) => o.side === "sell").length;
+  if (stalls > 0) out.market = { count: stalls, tone: "forest", hint: `${stalls} stall${stalls === 1 ? "" : "s"} open` };
+
+  const puzzleOpen = b ? !!b.puzzle_open : signals.puzzle ? !signals.puzzle.finished : false;
+  if (puzzleOpen) out.tavern = { tone: "gold", hint: "Today's board is waiting" };
+
+  const brimming = b ? !!b.effort_brimming : state.player.effort > cap - perDay;
+  if (brimming) out.workshop = { tone: "terra", hint: "Effort will spill over at dawn" };
+
+  const caravan = b ? !!b.haggle_open : state.world.week === 1 || state.world.state === "onboarding";
+  if (caravan) out.caravan = { tone: "gold", hint: b ? "A traveller wants a word" : "A trade route is leaving" };
+
+  const errands = errandsOf(state, signals, crierSeenDay);
+  if (errands.chestReady) out.guild = { tone: "gold", hint: "The Guild's chest is waiting" };
+  else if ((b?.errands_collectable ?? 0) > 0) out.guild = { count: b!.errands_collectable, tone: "gold", hint: "Renown to collect" };
+  else if (errands.fromServer && errands.of > 0 && errands.done < errands.of) {
+    const left = errands.of - errands.done;
+    out.guild = { count: left, tone: "forest", hint: `${left} errand${left === 1 ? "" : "s"} left today` };
+  }
+  return out;
+}
+
+/* ───────── town feed and standings ───────── */
+
+export function feedOf(state: GameState | null, signals: Signals): FeedItem[] {
+  if (state?.feed?.length) return state.feed;
+  const out: FeedItem[] = [];
+  for (const p of signals.crier?.posts ?? []) {
+    if (out.length >= 6) break;
+    out.push({ id: `c${p.day}-${p.title}`, kind: p.kind, text: p.title.replace(/^Day \d+ Market Close:\s*/i, ""), day: p.day, place: "crier" });
+  }
+  return out;
+}
+
+export function standingsOf(signals: Signals): Standing[] {
+  return (signals.boards?.wealth ?? []).map((r, i) => ({ ...r, pos: r.pos ?? i + 1 }));
+}
+
+/* ───────── dawn ───────── */
+
+function sale(x: any, whoKey: "to" | "from"): DawnSale {
+  return {
+    good: String(x?.good ?? x?.good_id ?? "goods"),
+    qty: num(x?.qty ?? x?.quantity, 1),
+    price: num(x?.price ?? x?.unit_price),
+    who: str(x?.[whoKey] ?? x?.who ?? x?.buyer ?? x?.buyer_name ?? x?.seller ?? x?.seller_name) ?? null,
+    portrait: str(x?.portrait) ?? null,
+  };
+}
+
+/** GET /dawn (services/dawn.report) -> the card model the Dawn sequence
+    renders. Sections with nothing to say are left out, so the sequence only
+    shows cards that earn their tap. Returns null when there is no closed day
+    or nothing at all to report. */
+export function normalizeDawn(raw: any, today = 0): DawnReport | null {
+  if (!raw || typeof raw !== "object") return null;
+  const src = raw.report && typeof raw.report === "object" ? raw.report : raw;
+  if (src.day == null && src.today == null) return null;
+  const closed = optNum(src.day);
+  const out: DawnReport = {
+    day: num(src.today, closed != null ? closed + 1 : today),
+    closedDay: closed,
+    week: optNum(src.week),
+  };
+
+  const eff = src.effort;
+  if (eff && typeof eff === "object") {
+    const gained = num(eff.gained ?? eff.regen ?? eff.per_day);
+    if (gained > 0 || num(eff.now) > 0) out.effort = { gained, now: num(eff.now ?? eff.effort), cap: num(eff.cap, 40), wasted: optNum(eff.wasted ?? eff.spilled) };
+  }
+
+  const till = src.till ?? src.shop;
+  if (till && typeof till === "object") {
+    const sales = arr(till.sales ?? till.items).map((x) => sale(x, "to"));
+    const total = num(till.total ?? till.coins, sales.reduce((s, x) => s + x.qty * x.price, 0));
+    const w = till.walked ?? till.walkouts;
+    const walkedList = Array.isArray(w)
+      ? w.map((x: any) => ({ who: str(x?.who ?? x?.name) ?? null, good: str(x?.good) ?? null, why: str(x?.why ?? x?.reason ?? x?.line) ?? null, n: optNum(x?.n ?? x?.qty) }))
+      : typeof w === "number" && w > 0 ? [{ who: null, good: null, why: null, n: w }] : [];
+    const turnedAway = optNum(till.turned_away ?? till.turnedAway);
+    if (sales.length || total > 0 || walkedList.length || turnedAway) out.till = { total, sales, walked: walkedList, turnedAway };
+  }
+
+  const works = src.works ?? src.production;
+  if (works && typeof works === "object") {
+    const made = arr(works.produced ?? works.items ?? (Array.isArray(works) ? works : [])).map((w: any) => ({
+      name: String(w?.name ?? w?.facility ?? w?.kind ?? "Works"), kind: str(w?.facility ?? w?.kind),
+      good: str(w?.good ?? w?.output) ?? null, made: num(w?.qty ?? w?.made), upkeep: optNum(w?.upkeep), idle: null as string | null,
+    }));
+    const idle = arr(works.idle).map((w: any) => ({
+      name: String(w?.name ?? w?.facility ?? "Works"), kind: str(w?.facility ?? w?.kind),
+      good: null, made: 0, upkeep: undefined, idle: str(w?.detail ?? w?.reason) ?? "Nothing to work with.",
+    }));
+    const items = [...made, ...idle];
+    if (items.length) out.works = { items, upkeep: optNum(works.upkeep) || undefined };
+  }
+
+  const stalls = src.stalls ?? src.market;
+  const purchases = src.purchases;
+  if ((stalls && typeof stalls === "object") || (purchases && typeof purchases === "object")) {
+    const sold = arr(stalls?.sold ?? stalls?.sales).map((x) => sale(x, "to"));
+    const bought = arr(purchases?.bought ?? stalls?.bought).map((x) => sale(x, "from"));
+    const returned = arr(stalls?.returned ?? stalls?.unsold).map((r: any) => ({ good: String(r?.good ?? "goods"), qty: num(r?.qty, 1) }));
+    const earned = num(stalls?.total ?? stalls?.earned, sold.reduce((s, x) => s + x.qty * x.price, 0));
+    if (sold.length || bought.length || returned.length || earned) {
+      out.stalls = { earned, spent: optNum(purchases?.total), sold, bought: bought.length ? bought : undefined, returned: returned.length ? returned : undefined };
+    }
+  }
+
+  const movers = arr(Array.isArray(src.movers) ? src.movers : src.movers?.items).map((m: any) => ({
+    good: String(m?.good ?? "goods"), name: str(m?.name),
+    from: num(m?.prev ?? m?.from), to: num(m?.close ?? m?.to),
+    holding: optNum(m?.held ?? m?.holding), effect: optNum(m?.value_change ?? m?.effect),
+  })).filter((m) => m.from > 0 && m.to > 0 && m.from !== m.to);
+  if (movers.length) out.movers = { items: movers };
+
+  const worth = src.worth, st = src.standing, rn = src.renown, house = src.house;
+  if (worth && typeof worth === "object" && typeof worth.now === "number") {
+    const pos = optNum(st?.pos), prevPos = optNum(st?.prev_pos);
+    out.standing = {
+      netWorth: worth.now, delta: optNum(worth.delta),
+      place: pos, placeDelta: pos != null && prevPos != null ? prevPos - pos : undefined, of: optNum(st?.of),
+      renown: optNum(rn?.total), renownGained: optNum(rn?.earned) || undefined,
+      rank: str(rn?.rank?.name),
+      passed: arr<string>(st?.passed).filter((x) => typeof x === "string"),
+      passedBy: arr<string>(st?.passed_by).filter((x) => typeof x === "string"),
+      house: house && typeof house === "object" && house.name
+        ? { name: String(house.name), color: str(house.color), place: optNum(house.pos), placeDelta: house.pos != null && house.prev_pos != null ? house.prev_pos - house.pos : undefined, of: optNum(house.of) }
+        : undefined,
+      honours: arr(src.achievements).map((a: any) => ({ name: String(a?.name ?? "An honour"), trophy: !!a?.trophy })),
+    };
+  }
+
+  const hl = src.headline;
+  if (hl && typeof hl === "object" && hl.title) {
+    // A market report's body is the Crier's price table: the movers card has
+    // already told that story, so the headline stands alone.
+    const kind = str(hl.kind);
+    const body = kind === "market_report" || kind === "report" ? undefined : str(hl.body);
+    out.headline = { title: String(hl.title), body, kind, day: optNum(hl.day), art: artSlug(str(hl.art)) ?? eventArt(String(hl.title)) };
+  }
+
+  const fc = src.forecast;
+  if (fc && typeof fc === "object" && (fc.prompt || fc.question)) {
+    out.forecast = { prompt: String(fc.prompt ?? fc.question), yours: str(fc.yours ?? fc.answer ?? fc.call), actual: str(fc.actual ?? fc.outcome ?? fc.result), correct: typeof fc.correct === "boolean" ? fc.correct : undefined, note: str(fc.note ?? fc.feedback) };
+  }
+
+  const er = src.errands;
+  const erList = arr<any>(Array.isArray(er) ? er : er?.items);
+  if (erList.length) out.errands = erList.map(errandFrom);
+
+  const tz = src.teaser;
+  if (tz && typeof tz === "object" && tz.title) out.teaser = { title: String(tz.title), detail: str(tz.detail), art: artSlug(str(tz.art)) };
+
+  const hasNews = out.till || out.works || out.stalls || out.movers || out.standing || out.headline || out.forecast;
+  return hasNews || out.errands ? out : null;
+}
+
+/** The cards a report will show, in order (the stage's dots use the count). */
+export function dawnCards(r: DawnReport): string[] {
+  const cards: string[] = ["open"];
+  if (r.till) cards.push("till");
+  if (r.works) cards.push("works");
+  if (r.stalls) cards.push("stalls");
+  if (r.movers) cards.push("movers");
+  if (r.standing) cards.push("standing");
+  if (r.headline) cards.push("headline");
+  if (r.forecast) cards.push("forecast");
+  if (r.errands || r.teaser) cards.push("errands");
+  return cards;
+}

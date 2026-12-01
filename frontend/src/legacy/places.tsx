@@ -1,13 +1,13 @@
 /* The market square, your shop, the workshop, and the docks. */
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { api, getToken, PlayerState } from "./api";
+import { api, getToken, PlayerState } from "../api";
 import { Asset, Confetti, GoodIcon, Sparkline } from "./ui";
 
 type Notify = (msg: string, error?: boolean) => void;
 
 /* -- the caravan visitor: one haggle a day ------------------------------------- */
 
-function VisitorCard({ wid, notify, refresh }: {
+export function VisitorCard({ wid, notify, refresh }: {
   wid: string; notify: Notify; refresh: () => void;
 }) {
   const [deal, setDeal] = useState<any>(null);
@@ -135,8 +135,10 @@ function VisitorCard({ wid, notify, refresh }: {
   );
 }
 
-export function MarketSquare({ state, wid, notify, refresh }: {
+export function MarketSquare({ state, wid, notify, refresh, hideVisitor }: {
   state: PlayerState; wid: string; notify: Notify; refresh: () => void;
+  /** the v2 shell shows the caravan visitor at the Caravan Camp instead */
+  hideVisitor?: boolean;
 }) {
   const [good, setGood] = useState(state.goods[0]?.id || "grain");
   const [book, setBook] = useState<{ bids: [number, number][]; asks: [number, number][] }>();
@@ -212,7 +214,7 @@ export function MarketSquare({ state, wid, notify, refresh }: {
 
   return (
     <>
-      <VisitorCard wid={wid} notify={notify} refresh={refresh} />
+      {!hideVisitor && <VisitorCard wid={wid} notify={notify} refresh={refresh} />}
       <div className="panel goods-panel" style={{ padding: "10px 12px",
                                                   marginBottom: 16 }}>
         <div className="goods-items">
@@ -358,22 +360,45 @@ export function Workshop({ state, wid, notify, refresh }: {
     catch (e: any) { notify(e.message, true); }
   }
 
-  // [output, ingredients, effort] — mirrors template.py RECIPES.
-  const RECIPES: [string, string, number][] = [
-    ["flour", "2 grain", 2], ["lumber", "2 wood", 2], ["cloth", "2 wool", 2],
-    ["bread", "2 flour", 2], ["garments", "2 cloth", 2], ["medicine", "2 herbs", 3],
-    ["tapestries", "3 cloth", 4], ["iron", "2 ore", 3],
-    ["tools", "1 iron + 1 lumber", 3], ["glowdye", "2 herbs + 1 ore (license)", 4],
-  ];
-  const FACILITIES: [string, string][] = [
-    ["farm", "Farm Plot → grain"], ["pasture", "Pasture → wool"],
-    ["woodlot", "Woodlot → wood"], ["herb_garden", "Herb Garden → herbs"],
-    ["mine", "Mine → ore"], ["mill", "Mill → flour"],
-    ["loom", "Loom → cloth"], ["smelter", "Smelter → iron"],
-    ["bakery", "Bakery → bread"], ["tailor", "Tailor → garments"],
-    ["apothecary", "Apothecary → medicine"], ["atelier", "Atelier → tapestries"],
-    ["smithy", "Smithy → tools"], ["dyeworks", "Dyeworks → glowdye (license)"],
-  ];
+  // The game definition comes from GET /catalog (template.py is the source of
+  // truth). The lists below are only the fallback for a server without it.
+  const [catalog, setCatalog] = useState<any>(null);
+  useEffect(() => {
+    let live = true;
+    api.maybe("GET", `/worlds/${wid}/catalog`).then((c) => { if (live && c) setCatalog(c); }).catch(() => {});
+    return () => { live = false; };
+  }, [wid, state.world.week]);
+
+  // [output, ingredients, effort]
+  const RECIPES: [string, string, number][] = Array.isArray(catalog?.recipes)
+    ? catalog.recipes.map((r: any) => [
+        String(r.output),
+        Object.entries(r.inputs || {}).map(([g, n]) => `${n} ${g}`).join(" + ")
+          + (r.license_required ? " (license)" : ""),
+        Number(r.effort) || 0,
+      ] as [string, string, number])
+    : [
+        ["flour", "2 grain", 2], ["lumber", "2 wood", 2], ["cloth", "2 wool", 2],
+        ["bread", "1 flour", 2], ["garments", "1 cloth", 2], ["medicine", "2 herbs", 3],
+        ["tapestries", "2 cloth", 3], ["iron", "2 ore", 2],
+        ["tools", "1 iron + 1 lumber", 3], ["glowdye", "2 herbs + 1 ore (license)", 4],
+      ];
+  // [kind, "Name → output", build cost, upkeep per night, output per night]
+  const FACILITIES: [string, string, number, number, number][] = Array.isArray(catalog?.facilities)
+    ? catalog.facilities.map((f: any) => [
+        String(f.id), `${f.name} → ${f.output}${f.license_required ? " (license)" : ""}`,
+        Number(f.tiers?.[0]?.build_cost) || 0, Number(f.tiers?.[0]?.upkeep) || 0,
+        Number(f.tiers?.[0]?.output_per_day) || 0,
+      ] as [string, string, number, number, number])
+    : [
+        ["farm", "Farm Plot → grain", 120, 12, 12], ["pasture", "Pasture → wool", 120, 12, 12],
+        ["woodlot", "Woodlot → wood", 120, 12, 12], ["herb_garden", "Herb Garden → herbs", 120, 12, 4],
+        ["mine", "Mine → ore", 120, 12, 4], ["mill", "Mill → flour", 300, 60, 4],
+        ["loom", "Loom → cloth", 300, 60, 4], ["smelter", "Smelter → iron", 300, 60, 4],
+        ["bakery", "Bakery → bread", 400, 100, 4], ["tailor", "Tailor Shop → garments", 400, 100, 4],
+        ["apothecary", "Apothecary → medicine", 500, 130, 4], ["atelier", "Atelier → tapestries", 500, 130, 4],
+        ["smithy", "Smithy → tools", 500, 130, 4], ["dyeworks", "Dyeworks → glowdye (license)", 900, 300, 4],
+      ];
   const unlockedGoods = new Set(state.goods.map((g) => g.id));
 
   const effortChip = (n: number) => (
@@ -467,18 +492,19 @@ export function Workshop({ state, wid, notify, refresh }: {
         <hr className="divider" />
         <h3><Asset slot="places/workshop" glyph="🏗️" size={20} /> Build</h3>
         <div className="muted" style={{ marginBottom: 8 }}>
-          120 coppers of fixed cost, working for you every night thereafter.
+          A fixed cost up front, then it works for you every night. Mind the upkeep.
         </div>
         <div className="build-grid">
           {FACILITIES.filter(([, label]) =>
-            unlockedGoods.has(label.split("→ ")[1]?.split(" ")[0] || "")).map(([kind, label]) => {
+            unlockedGoods.has(label.split("→ ")[1]?.split(" ")[0] || "")).map(([kind, label, cost, upkeep, perDay]) => {
             const [name, output] = label.split(" → ");
             return (
               <div key={kind} className="build-card" role="button"
                    onClick={() => build(kind)}>
                 <GoodIcon good={output.split(" ")[0]} size={34} />
                 <div>{name}</div>
-                <div className="cost">→ {output} · 120c</div>
+                <div className="cost">→ {perDay} {output.split(" ")[0]}/night · {cost}c</div>
+                <div className="cost">upkeep {upkeep}c/night</div>
               </div>
             );
           })}
@@ -492,9 +518,28 @@ export function ShopScreen({ state, wid, notify, refresh }: {
   state: PlayerState; wid: string; notify: Notify; refresh: () => void;
 }) {
   const [listings, setListings] = useState<any[]>([]);
-  const [good, setGood] = useState("bread");
+  // Default to something this player can actually shelve this week (bread is
+  // not traded in week 1, which used to leave the form posting a locked good).
+  const [good, setGood] = useState(() =>
+    state.goods.find((g) => (state.inventory[g.id] || 0) > 0)?.id
+    || (state.goods.some((g) => g.id === "bread") ? "bread" : state.goods[0]?.id || "grain"));
   const [price, setPrice] = useState(50);
   const [qty, setQty] = useState(5);
+  // Start the tag at the Market's going price for the chosen good (a grain is
+  // worth a few coppers, a tapestry hundreds), until the merchant types one.
+  const [going, setGoing] = useState<Record<string, number>>({});
+  const priceTouched = useRef(false);
+  useEffect(() => {
+    let live = true;
+    api.maybe("GET", `/worlds/${wid}/market/board`).then((b: any) => {
+      if (!live || !Array.isArray(b?.goods)) return;
+      setGoing(Object.fromEntries(b.goods.filter((g: any) => g?.going > 0).map((g: any) => [g.id, g.going])));
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [wid]);
+  useEffect(() => {
+    if (!priceTouched.current && going[good]) setPrice(going[good]);
+  }, [good, going]);
 
   const load = useCallback(
     () => api.get(`/worlds/${wid}/shop`).then(setListings).catch(() => {}),
@@ -528,7 +573,7 @@ export function ShopScreen({ state, wid, notify, refresh }: {
           the wild.
         </div>
         <div className="row" style={{ alignItems: "center" }}>
-          <select value={good} onChange={(e) => setGood(e.target.value)}>
+          <select value={good} onChange={(e) => { priceTouched.current = false; setGood(e.target.value); }}>
             {state.goods.map((g) => (
               <option key={g.id} value={g.id}>
                 {g.name} ({state.inventory[g.id] || 0} held)
@@ -536,7 +581,8 @@ export function ShopScreen({ state, wid, notify, refresh }: {
             ))}
           </select>
           <label>price <input type="number" min={1} value={price} style={{ width: 72 }}
-                              onChange={(e) => setPrice(+e.target.value)} /></label>
+                              onChange={(e) => { priceTouched.current = true; setPrice(+e.target.value); }} /></label>
+          {going[good] ? <span className="muted">going price {going[good]}</span> : null}
           <label>stock <input type="number" min={0} value={qty} style={{ width: 64 }}
                               onChange={(e) => setQty(+e.target.value)} /></label>
           <button onClick={list}>Stock shelf</button>

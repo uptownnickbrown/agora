@@ -1,0 +1,192 @@
+/* Types for the v2 game shell. The server's /state grows in stages, so every
+   v2 field is OPTIONAL here and read through game/model.ts, which supplies a
+   sensible fallback when a field is missing (the frozen v1 API has none). */
+import type { PlayerState } from "../api";
+import type { PlaceId, TownVariant } from "./places";
+
+export type RankName = "Peddler" | "Hawker" | "Shopkeeper" | "Trader" | "Merchant" | "Magnate";
+
+/** `player.rank` as services/renown.rank_view sends it. */
+export interface ServerRank {
+  id?: string;
+  name?: string;
+  index?: number;
+  floor?: number;
+  next_at?: number | null;
+  next?: string | { name?: string; at?: number } | null;
+  to_next?: number;
+  progress?: number;
+  slots?: number;
+}
+
+export interface Errand {
+  id: string;
+  title: string;
+  /** optional second line */
+  detail?: string;
+  done: boolean;
+  progress?: number;
+  goal?: number;
+  /** renown (or other) reward shown as a chip */
+  reward?: string | number | null;
+  /** where tapping the errand takes you */
+  place?: PlaceId | string | null;
+  /** true once its reward has been collected */
+  collected?: boolean;
+}
+
+export interface FeedItem {
+  id?: string | number;
+  kind?: string;
+  /** who it is about (a classmate or townsperson) */
+  who?: string | null;
+  portrait?: string | null;
+  text: string;
+  day?: number;
+  place?: PlaceId | string | null;
+  good?: string | null;
+}
+
+export interface Headline {
+  title: string;
+  body?: string;
+  kind?: string;
+  /** an event painting slug such as "festival" (the server sends "events/festival"; model.artSlug trims it) */
+  art?: string | null;
+  day?: number;
+}
+
+export interface Standing { merchant: string; net_worth: number; you?: boolean; pos?: number; portrait?: string | null; shop_name?: string | null }
+
+/** The hub flags /state carries in v2 (api/student._badges). */
+export interface ServerBadges {
+  crier_unread?: number;
+  puzzle_open?: boolean;
+  check_ready?: boolean;
+  haggle_open?: boolean;
+  open_stalls?: number;
+  open_bids?: number;
+  shop_empty?: boolean;
+  effort_brimming?: boolean;
+  loan?: boolean;
+  errands_collectable?: number;
+  chest_ready?: boolean;
+  dawn_pending?: boolean;
+}
+
+/** /state as the v2 backend sends it (design/GAME_API.md). Everything beyond
+    PlayerState is optional: the frozen v1 API has none of it. */
+export interface GameState extends PlayerState {
+  world: PlayerState["world"] & {
+    /** "festival" | "drought" | "smog" | "tournament" | null (clock decides) */
+    variant?: string | null;
+    dev?: boolean;
+    secs_to_close?: number | null;
+    headline?: Headline | null;
+    conditions?: { kind: string; title?: string; goods?: string[]; since_day?: number | null; until_day?: number | null; art?: string | null }[];
+  };
+  player: PlayerState["player"] & {
+    renown?: number;
+    rank?: ServerRank | string | null;
+    house?: string | { id?: string; key?: string; name?: string; short?: string; color?: string } | null;
+    /** an asset slot such as "avatars/a07" */
+    portrait?: string | null;
+    shop_name?: string | null;
+    /** false until the player has chosen it (drive the name-your-shop prompt off this) */
+    profile_set?: { shop_name?: boolean; portrait?: boolean } | null;
+    net_worth?: number;
+    standing?: { pos: number | null; of: number; ahead?: { merchant: string; gap: number } | null; behind?: { merchant: string; gap: number } | null } | null;
+  };
+  streaks?: { login?: number; puzzle?: number; login_best?: number; puzzle_best?: number } | null;
+  /** the compact errands block; the items come from GET /errands */
+  errands?: { done?: number; of?: number; claimable?: boolean; claimed?: boolean; collectable?: number } | null;
+  badges?: ServerBadges | null;
+  dawn?: { day: number | null; pending: boolean } | null;
+  cosmetics_equipped?: string[];
+  feed?: FeedItem[] | null;
+}
+
+/** What the shell knows about the town beyond /state: the Crier's posts, the
+    standings, today's errands (v2), and on v1 the puzzle and shop reads that
+    stand in for the server's badge flags. */
+export interface Signals {
+  loadedAt: number;
+  puzzle?: { solved: boolean; finished: boolean; streak: number };
+  crier?: { latestDay: number; posts: { day: number; kind: string; title: string; body: string }[] };
+  shop?: { listings: number; stocked: number; soldYesterday: number };
+  boards?: { wealth: Standing[] };
+  /** GET /errands (v2): the day's three, with progress */
+  errands?: { items: Errand[]; allDone: boolean; chest: { claimable: boolean; claimed: boolean } };
+}
+
+/* ───────── moments ───────── */
+
+export interface DawnSale { good: string; qty: number; price: number; who?: string | null; portrait?: string | null }
+
+export interface DawnReport {
+  /** the morning being woken to (the day after the one that closed) */
+  day: number;
+  /** the day that closed: what POST /dawn/seen is told */
+  closedDay?: number;
+  week?: number;
+  /** effort restored at dawn */
+  effort?: { gained: number; now: number; cap: number; wasted?: number };
+  /** overnight sales from your shop shelves */
+  till?: { total: number; sales: DawnSale[]; walked?: { who?: string | null; good?: string | null; why?: string | null; n?: number }[]; turnedAway?: number };
+  /** what your works made, and what they cost */
+  works?: { items: { name: string; kind?: string; good?: string | null; made?: number; upkeep?: number; idle?: string | null }[]; upkeep?: number };
+  /** your market stalls: what sold, to whom, what came back */
+  stalls?: { earned: number; spent?: number; sold: DawnSale[]; bought?: DawnSale[]; returned?: { good: string; qty: number }[] };
+  /** yesterday's biggest price moves and what they did to what you hold */
+  movers?: { items: { good: string; name?: string; from: number; to: number; holding?: number; effect?: number }[] };
+  /** net worth and where it puts you */
+  standing?: {
+    netWorth: number; delta?: number;
+    place?: number; placeDelta?: number; of?: number;
+    renown?: number; renownGained?: number; rank?: string;
+    /** classmates you overtook yesterday, and those who overtook you */
+    passed?: string[]; passedBy?: string[];
+    rivals?: { name: string; netWorth: number; ahead: boolean; portrait?: string | null; gap?: number }[];
+    house?: { name: string; color?: string; place?: number; placeDelta?: number; of?: number };
+    honours?: { name: string; trophy?: boolean }[];
+  };
+  /** the Crier's lead story */
+  headline?: Headline;
+  /** yesterday's forecast, resolved */
+  forecast?: { prompt: string; yours?: string; actual?: string; correct?: boolean; note?: string };
+  /** today's three errands */
+  errands?: Errand[];
+  /** the next public beat the town knows about */
+  teaser?: { title: string; detail?: string; art?: string | null };
+}
+
+export type Moment = { key?: string } & (
+  | { kind: "dawn"; report: DawnReport }
+  | { kind: "chest"; streak: number; coins: number; best?: number; effort?: number; renown?: number; title?: string }
+  | { kind: "achievement"; name: string; trophy?: boolean; blurb?: string; art?: string }
+  | { kind: "event"; title: string; body?: string; means?: string; art?: string | null; variant?: TownVariant | null; eyebrow?: string }
+  | { kind: "rankup"; from: string; to: string; index: number; perks?: string[] }
+  | { kind: "card"; eyebrow?: string; title: string; body?: string; art?: string; cta?: string }
+  /** the errands chest: pick one of three crates. `result` (fixtures, the
+      Lab) plays the reveal without calling POST /errands/claim. */
+  | { kind: "crates"; result?: CrateResult }
+);
+
+export interface Crate { kind: "coins" | "effort" | "renown" | string; amount: number; label?: string; picked?: boolean; gained?: number }
+/** POST /errands/claim */
+export interface CrateResult {
+  crate: number;
+  reward: Crate;
+  crates: Crate[];
+  bonus_renown?: number;
+  renown_gained?: number;
+  rank_up?: any;
+}
+
+export type MomentKind = Moment["kind"];
+
+export type ToastTone = "info" | "good" | "error";
+export interface Toast { id: number; message: string; tone: ToastTone }
+
+/** A message on the world socket. v1 sends `trade` and `day_closed`. */
+export interface WorldEvent { type: string; [k: string]: any }
