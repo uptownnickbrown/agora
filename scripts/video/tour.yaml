@@ -1,0 +1,375 @@
+# The Agora tour film: script, timing and shot list in one place.
+#
+#   voice.py   reads `voice` and each beat's `say` (and optional `direction`).
+#   capture.py reads each shot's `capture` (the name of a shot function in capture.py).
+#   build.py   reads everything.
+#
+# TIMING. A beat lasts as long as its rendered line plus the gap after it, so the picture
+# always follows the voice. `target` is the length we are writing for; build.py warns when
+# a line lands more than 15% away from it. Inside a beat, shots share the time by `dur`
+# (a weight, default 1) unless a shot has `cue: "some words"`, which pins its start to the
+# moment those words are spoken (found from the line's text and its pauses, good to about
+# a quarter of a second; nudge with `cue_offset`).
+#
+# A SHOT
+#   capture:    shot function in capture.py; its file is qa/video/captures/<name>.png (still)
+#               or <name>/ (frame sequence). `image:` instead points at painted art under
+#               frontend/public/assets/. `card:` makes a title card.
+#   screen:     which screen and state this is, in words, for whoever re-captures it.
+#   size:       desktop | phone. Phone shots are composited into a drawn device over a blurred
+#               painting (`backdrop`, `place: left|center|right`, `scale`).
+#   camera:     {from: VIEW, to: VIEW, ease: soft|linear|in-out|out|in}
+#               VIEW is `full`, {zoom: 1.3, x: 0.5, y: 0.4} (centre, as fractions of the frame),
+#               or {region: [x0, y0, x1, y1]} (the tightest 16:9 view that holds that box).
+#               Shorthand: `move: push-in | pull-out | hold` with `amount` (default 1 = 8%).
+#   then:       [{capture: other, at: 0.5, fade: 1.2}] cross-fades a second picture in over the
+#               same camera move (the town repainting itself). `at` is a fraction of the shot,
+#               or use `cue:`.
+#   transition: how we arrive at this shot: cut (default) | crossfade | dip (through paper),
+#               with `transition_s`.
+#   captions:   bottom (default) | top | off, where burned-in captions sit during this shot.
+#   clip_in:    for frame sequences: seconds, or {mark: sale, offset: -0.5} using a mark the
+#               capture set. `speed` changes the playback rate. The last frame holds.
+
+film:
+  size: [1920, 1080]
+  fps: 30
+  fade_in: 0.7              # up from paper
+  fade_out: 0               # the film ends on its last frame (the end card), which is what a paused player shows
+  poster: {beat: b1_town, at: 2.2}
+
+voice:
+  voice: Sulafat
+  style: >-
+    A warm, wry storyteller, quietly amused by the small town being described.
+    Relaxed documentary narration at an easy, natural pace that keeps moving; plain
+    and friendly, with a smile in the voice, never salesy.
+  lead: 0.5                 # silence before the first line
+  gap: 0.42                 # between beats (a beat may set its own `gap`)
+  tail: 1.6                 # after the last line
+  max_pause: 0.6            # pauses inside a line longer than this are closed up to it (null to leave them)
+  tempo: 1.0                # 1.03 plays the read 3% faster without changing pitch; keep under 1.06
+  pronounce: {}             # respell a word for the voice only, e.g. {Agora: "AG-uh-ruh"}; captions keep the spelling
+  takes: 3                  # read each beat this many times and keep the take with the steadiest pace
+  wpm: null                 # the pace to match takes to; null uses the voice's own median
+  cut_lead: 0.22            # the picture cuts this long before the next line begins
+
+captions:
+  burn: false               # --captions burns them in for a build; a .vtt is always written.
+                            # Burned captions sit in the lower third, where a phone's buttons are:
+                            # give those shots `captions: top` or keep the push-in off the bottom edge.
+  font: Inter
+  size: 38
+  max_chars: 46             # per line, two lines at most
+
+music:
+  file: null                # a bed, e.g. music/bed.wav in this folder; ducked under the voice
+  gain_db: -20
+  duck_db: 8
+  fade_in: 1.2
+  fade_out: 2.5
+
+defaults:
+  backdrop: town/day.webp
+  phone_scale: 0.84          # device height as a fraction of the frame
+  phone_y: 0.46              # its centre; a little high keeps the caption band clear
+
+beats:
+  - id: b1_town
+    target: 8.5
+    say: >-
+      This is Agora, a small market town where an economics class spends seven weeks
+      running shops, working fields and trading with each other.
+    shots:
+      - id: town_open
+        capture: town_day
+        size: desktop
+        screen: Town hub on a quiet day, week 4 or later so the map has badges and the standings are full.
+        dur: 5
+        camera: {from: full, to: {region: [0.3, 0.1, 0.7, 0.98]}, ease: soft}
+      - id: glimpse_shop
+        capture: shop_home
+        size: phone
+        screen: Your Shop with dressed shopfront and stocked shelves (tycoon or shopkeeper preset).
+        cue: running shops
+        backdrop: scenes/shop_row.webp
+        camera: {move: push-in, amount: 0.6}
+      - id: glimpse_fields
+        capture: fields_work
+        size: phone
+        screen: Workshop and Fields, holding the work button while grain floats up.
+        cue: working fields
+        backdrop: scenes/fields.webp
+        camera: {move: push-in, amount: 0.6}
+      - id: glimpse_trade
+        capture: market_sale
+        size: phone
+        screen: Bread lane, sell now, buyers step forward and coins fly to the purse.
+        cue: trading with
+        clip_in: {mark: sale, offset: -0.2}
+        backdrop: scenes/market_lane.webp
+        camera: {move: push-in, amount: 0.6}
+
+  - id: b2_arrive
+    target: 7.5
+    say: >-
+      Each student arrives with a wagon of goods and a shopfront to name. Within a
+      minute, they have made their first sale.
+    shots:
+      - id: wagon
+        capture: arrival_wagon
+        size: phone
+        screen: Cold open on a fresh account, the wagon of starting goods rolling up to the gate.
+        dur: 3
+        backdrop: town/day.webp
+        camera: {move: push-in}
+      - id: name_shop
+        capture: arrival_name
+        size: phone
+        screen: Cold open, typing the shop name and choosing a portrait.
+        cue: a shopfront to name
+        backdrop: scenes/shop_row.webp
+        camera: {move: push-in, amount: 0.5}
+      - id: first_sale
+        capture: arrival_first_sale
+        size: phone
+        screen: Cold open guided first sale, the cheer and the coins.
+        cue: Within a minute
+        clip_in: {mark: sale, offset: -0.8}
+        backdrop: scenes/market_lane.webp
+        camera: {from: full, to: {zoom: 1.25, x: 0.5, y: 0.55}}
+
+  - id: b3_shop
+    target: 15
+    say: >-
+      Then they set a price and open the doors. Townsfolk walk in, haggle, check the
+      shop next door, and sometimes walk out. When the bell rings, each student sees
+      the demand curve their own customers just drew.
+    shots:
+      - id: set_price
+        capture: shop_price
+        size: phone
+        screen: Shop shelf price tag, the stepper nudged up past the going price, classmates' tags as pins.
+        dur: 3
+        backdrop: scenes/shop_counter.webp
+        camera: {from: full, to: {zoom: 1.3, x: 0.5, y: 0.5}}
+      - id: rush_walk_in
+        capture: shop_rush
+        size: phone
+        screen: Shop rush, a customer at the counter, ring the bell, coins.
+        cue: Townsfolk walk in
+        clip_in: {mark: open, offset: 0.6}
+        backdrop: scenes/shop_counter.webp
+        place: left
+      - id: rush_haggle
+        capture: shop_rush
+        size: phone
+        screen: Shop rush, a haggle (Take it, Meet halfway, Hold firm) and a customer naming a rival's price.
+        cue: haggle
+        clip_in: {mark: haggle, offset: -0.4}
+        backdrop: scenes/shop_counter.webp
+        place: left
+        camera: {from: {zoom: 1.15, x: 0.36, y: 0.5}, to: {zoom: 1.3, x: 0.34, y: 0.55}}
+      - id: rush_walk_out
+        capture: shop_walkout
+        size: phone
+        screen: Shop rush with a tag set too high, the customer shakes their head and leaves.
+        cue: and sometimes
+        clip_in: {mark: walkout, offset: -0.5}
+        backdrop: scenes/shop_counter.webp
+        place: left
+      - id: reveal
+        capture: shop_reveal
+        size: desktop
+        screen: Rush results, every customer's budget as a dot, the tag charged and the tag that would have earned most.
+        cue: When the bell rings
+        transition: crossfade
+        transition_s: 0.5
+        dur: 6
+        camera: {from: full, to: {region: [0.22, 0.2, 0.78, 0.82]}}
+
+  - id: b4_market
+    target: 11.5
+    say: >-
+      In the market square, supply and demand are people: classmates and townsfolk
+      lined up by price, so a student can see why the tenth sack sells for less than
+      the first.
+    shots:
+      - id: board
+        capture: market_board
+        size: desktop
+        screen: Market board, every good as a card with going price, change and sparkline.
+        dur: 2.5
+        camera: {from: {zoom: 1.12, x: 0.5, y: 0.42}, to: {zoom: 1.2, x: 0.5, y: 0.5}}
+      - id: lane_people
+        capture: market_lane
+        size: desktop
+        screen: Bread lane with classmates' named stalls among the townsfolk, buyers queued below.
+        cue: supply and demand are people
+        dur: 4
+        camera: {from: {zoom: 1.5, x: 0.3, y: 0.42}, to: {zoom: 1.5, x: 0.7, y: 0.6}, ease: soft}
+      - id: curves
+        capture: market_curves
+        size: phone
+        screen: The same lane after tapping Curves, stalls and queue morphing into the supply and demand staircase.
+        cue: so a student can see
+        clip_in: {mark: morph, offset: -0.6}
+        dur: 5
+        backdrop: scenes/market_lane.webp
+        camera: {from: full, to: {zoom: 1.35, x: 0.5, y: 0.42}}
+
+  - id: b5_events
+    target: 12.5
+    say: >-
+      The town changes with the course. A festival lifts demand in week two, a drought
+      and a bread ceiling arrive in week three, and the class feels the shortage before
+      the lecture names it.
+    shots:
+      - id: repaint
+        capture: town_day
+        size: desktop
+        screen: Town hub, same framing three times, day then festival night then drought.
+        dur: 9
+        camera: {from: {region: [0.3, 0.1, 0.7, 0.98]}, to: {zoom: 2.3, x: 0.5, y: 0.6}, ease: soft}
+        then:
+          - {capture: town_festival, cue: A festival, cue_offset: -0.3, fade: 1.2}
+          - {capture: town_drought, cue: a drought, cue_offset: -0.3, fade: 1.2}
+      - id: decree
+        capture: event_decree
+        size: phone
+        screen: The bread ceiling decree as a full-screen painted event card with its "what this means for you" line.
+        cue: a bread ceiling
+        backdrop: town/drought.webp
+        camera: {move: push-in, amount: 0.6}
+      - id: shortage
+        capture: lane_shortage
+        size: desktop
+        screen: Bread lane under the ceiling in the drought, stalls empty and a long queue of buyers.
+        cue: the class feels
+        transition: crossfade
+        transition_s: 0.5
+        camera: {from: {zoom: 1.3, x: 0.5, y: 0.4}, to: {zoom: 1.45, x: 0.5, y: 0.58}}
+
+  - id: b6_pip
+    target: 10.5
+    say: >-
+      Professor Pip is the tutor. He answers with the student's own numbers, takes a
+      daily forecast about tomorrow's market, and never plays the game for them.
+    shots:
+      - id: roost
+        capture: roost
+        size: phone
+        screen: Pip's Roost, Pip on his perch with a greeting.
+        dur: 2.2
+        backdrop: scenes/roost.webp
+        camera: {move: push-in}
+      - id: chat
+        capture: roost_chat
+        size: phone
+        screen: A student asks why their bread did not sell, Pip answers with their own tag and yesterday's sales.
+        cue: He answers
+        clip_in: {mark: answer, offset: -0.4}
+        backdrop: scenes/roost.webp
+        camera: {from: full, to: {zoom: 1.35, x: 0.5, y: 0.5}}
+      - id: forecast
+        capture: roost_forecast
+        size: phone
+        screen: Call It, today's forecast question with the confidence stake and the one-line because.
+        cue: takes a daily forecast
+        clip_in: {mark: stake, offset: -0.5}
+        backdrop: scenes/roost.webp
+        place: right
+      - id: nudge
+        capture: roost_nudge
+        size: phone
+        screen: A student asks Pip what price to set, Pip turns it back into a question about their own customers.
+        cue: and never plays
+        clip_in: {mark: answer, offset: -0.3}
+        backdrop: scenes/roost.webp
+        place: right
+
+  - id: b7_instructor
+    target: 22
+    say: >-
+      For instructors, every sale, forecast and answer becomes evidence against
+      learning objectives that follow OpenStax Principles of Microeconomics.
+      A mastery map shows where the class stands, and a Monday Brief arrives by email
+      with what happened, who needs help and what to teach from it. If you want a
+      drought for Thursday's lecture, it is one click.
+    shots:
+      - id: console
+        capture: instructor_home
+        size: desktop
+        screen: Instructor console landing view for a mid-course class.
+        dur: 3
+        transition: dip
+        transition_s: 0.6
+        camera: {move: push-in, amount: 0.8}
+      - id: objectives
+        capture: instructor_objectives
+        size: desktop
+        screen: Learning objectives list with OpenStax chapter references and evidence counts.
+        cue: learning objectives
+        dur: 3
+        camera: {from: {zoom: 1.25, x: 0.42, y: 0.4}, to: {zoom: 1.4, x: 0.42, y: 0.55}}
+      - id: heatmap
+        capture: instructor_heatmap
+        size: desktop
+        screen: Mastery heatmap, students by objective, a dense mid-course class.
+        cue: A mastery map
+        dur: 3.5
+        camera: {from: {zoom: 1.6, x: 0.32, y: 0.4}, to: {zoom: 1.6, x: 0.68, y: 0.55}, ease: soft}
+      - id: brief
+        capture: instructor_brief
+        size: desktop
+        screen: Monday Brief preview, what happened, who needs help, what to teach from it.
+        cue: and a Monday Brief
+        dur: 6
+        camera: {from: {zoom: 1.5, x: 0.5, y: 0.3}, to: {zoom: 1.5, x: 0.5, y: 0.7}, ease: soft}
+      - id: one_click
+        capture: instructor_drought
+        size: desktop
+        screen: Interventions panel, the pointer clicks Drought, the preview appears and is confirmed.
+        cue: If you want a drought
+        clip_in: {mark: click, offset: -0.9}
+        dur: 4
+        camera: {from: {zoom: 1.2, x: 0.5, y: 0.5}, to: {zoom: 1.45, x: 0.5, y: 0.5}}
+
+  - id: b8_grades
+    target: 4.5
+    say: Grades come from understanding and participation, never from wealth.
+    shots:
+      - id: gradebook
+        capture: instructor_grades
+        size: desktop
+        screen: Gradebook with the weights for understanding and participation, no column for coins.
+        camera: {from: {zoom: 1.15, x: 0.5, y: 0.45}, to: {zoom: 1.4, x: 0.5, y: 0.45}}
+
+  - id: b9_close
+    target: 8
+    say: >-
+      Students come back because their shop sold out overnight and they want to know
+      why. Agora is open for business.
+    shots:
+      - id: dawn
+        capture: dawn_report
+        size: phone
+        screen: Dawn report after a close, the till card with overnight shop sales.
+        dur: 3
+        clip_in: {mark: card0, offset: -1.0}
+        backdrop: scenes/dawn.webp
+        camera: {move: push-in}
+      - id: crier
+        capture: crier
+        size: desktop
+        screen: The Crier's front page with the day's lead story and painting.
+        cue: and they want to know
+        camera: {from: {zoom: 1.2, x: 0.5, y: 0.35}, to: {zoom: 1.3, x: 0.5, y: 0.45}}
+      - id: end
+        card: {title: Agora, line: Open for business, backdrop: town/dusk.webp, blur: 6, dim: 0.28}
+        cue: Agora is open
+        cue_offset: -0.5
+        transition: crossfade
+        transition_s: 0.8
+        dur: 4
+        camera: {move: push-in, amount: 0.5}
