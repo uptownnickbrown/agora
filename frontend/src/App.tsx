@@ -3,13 +3,13 @@
    instructor console (reached through the game shell when /state answers 403)
    keeps the legacy look. */
 import React, { useCallback, useEffect, useState } from "react";
-import { api, getToken, Me, setToken } from "./api";
+import { api, ApiError, getToken, Me, setToken } from "./api";
 import { Game, Splash, useA2Ground } from "./game/Game";
 import { Toasts } from "./game/hud/Toasts";
 import { variantOf } from "./game/model";
 import { townArt } from "./game/places";
-import { parseHash, hashFor, useGame } from "./game/store";
-import { sfx } from "./juice";
+import { parseHash, hashFor, plainMessage, sentence, useGame } from "./game/store";
+import { haptic, sfx } from "./juice";
 import { Art, Btn, Field, Icon, Paper, Seg, Sheet, Tag } from "./ui";
 import "./styles/base.css";
 import "./game/game.css";
@@ -151,11 +151,16 @@ function AuthCard({ onAuthed }: { onAuthed: () => void }) {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  // The server's refusal ("names use letters, numbers, spaces and ' . -") is shown under the form, where the fix is.
+  const [err, setErr] = useState<string | null>(null);
+  const [errKey, setErrKey] = useState(0);
+  const edit = (fn: (v: string) => void) => (e: React.ChangeEvent<HTMLInputElement>) => { fn(e.target.value); if (err) setErr(null); };
 
   async function go(e?: React.FormEvent) {
     e?.preventDefault();
     if (busy) return;
     setBusy(true);
+    setErr(null);
     try {
       if (mode === "register") {
         const out = await api.post("/auth/register", {
@@ -179,23 +184,32 @@ function AuthCard({ onAuthed }: { onAuthed: () => void }) {
       localStorage.setItem("agora_returning", "1");
       sfx.play("success");
       onAuthed();
-    } catch (err: any) { notify(err.message || "That did not work. Try again.", true); }
+    } catch (e2: any) {
+      const status = e2 instanceof ApiError ? e2.status : 0;
+      const msg = plainMessage(String(e2?.message || ""));
+      if (status >= 400 && status < 500 && msg) {
+        // A refusal about what was typed: say it under the form, and let the form shrug.
+        setErr(sentence(msg)); setErrKey((k) => k + 1);
+        sfx.play("deny"); haptic("error");
+      } else notify(msg || "That did not work. Try again.", true);
+    }
     setBusy(false);
   }
 
   return (
     <form className="a2-col" onSubmit={go}>
-      <Seg value={mode} onChange={setMode}
+      <Seg value={mode} onChange={(m) => { setMode(m); setErr(null); }}
            options={[{ id: "register", label: "New merchant" }, { id: "login", label: "Returning" }]} />
       <Field label="Email" type="email" autoComplete="email" inputMode="email" placeholder="you@school.edu"
-             value={email} onChange={(e) => setEmail(e.target.value)} required />
+             value={email} onChange={edit(setEmail)} required />
       {mode === "register" && (
-        <Field label="Merchant name" autoComplete="nickname" placeholder="What the town will call you"
-               value={name} onChange={(e) => setName(e.target.value)} required />
+        <Field label="Merchant name" autoComplete="nickname" placeholder="What the town will call you" maxLength={40}
+               value={name} onChange={edit(setName)} required aria-invalid={!!err && /name/i.test(err)} />
       )}
       <Field label={mode === "login" ? "Password" : "Password (optional)"} type="password"
              autoComplete={mode === "login" ? "current-password" : "new-password"}
-             value={password} onChange={(e) => setPassword(e.target.value)} />
+             value={password} onChange={edit(setPassword)} />
+      {err && <p key={errKey} className="a2-formerr" role="alert">{err}</p>}
       <Btn type="submit" variant="gold" size="lg" block shine busy={busy}>
         {mode === "register" ? "Enter the Agora" : "Sign in"}
       </Btn>
@@ -217,17 +231,24 @@ function WorldPicker({ me, onPick, onRefresh }: {
   const [creating, setCreating] = useState(false);
   const [courseTitle, setCourseTitle] = useState("Econ 101");
   const [sectionName, setSectionName] = useState("Section A");
+  const [joinErr, setJoinErr] = useState<string | null>(null);
 
   async function join(e?: React.FormEvent) {
     e?.preventDefault();
     if (!code.trim() || busy) return;
     setBusy(true);
+    setJoinErr(null);
     try {
       const out = await api.post("/join", { join_code: code.trim() });
       // The shell stages the arrival once the town has loaded.
       sessionStorage.setItem("a2_welcome", JSON.stringify({ wid: out.world_id, merchant: out.merchant, aptitude: out.aptitude }));
       onRefresh(); onPick(out.world_id);
-    } catch (err: any) { notify(err.message || "That code did not open any gate.", true); }
+    } catch (err: any) {
+      const msg = plainMessage(String(err?.message || ""));
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500 && msg) {
+        setJoinErr(sentence(msg)); sfx.play("deny"); haptic("error");
+      } else notify(msg || "That code did not open any gate.", true);
+    }
     setBusy(false);
   }
 
@@ -267,9 +288,10 @@ function WorldPicker({ me, onPick, onRefresh }: {
       ))}
       <form className="a2-joinrow" onSubmit={join}>
         <Field label="Join code" placeholder="e.g. f028cb95" autoCapitalize="none" autoCorrect="off" spellCheck={false}
-               value={code} onChange={(e) => setCode(e.target.value)} />
+               value={code} onChange={(e) => { setCode(e.target.value); setJoinErr(null); }} />
         <Btn type="submit" variant="gold" busy={busy} disabled={!code.trim()}>Join</Btn>
       </form>
+      {joinErr && <p className="a2-formerr" role="alert">{joinErr}</p>}
       <div style={{ textAlign: "center" }}>
         <Btn variant="ghost" size="sm" onClick={() => setCreating(true)}>Instructors: create a world</Btn>
       </div>

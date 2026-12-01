@@ -167,12 +167,22 @@ function RankMoment({ m, ctx }: { m: Extract<Moment, { kind: "rankup" }>; ctx: M
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const prestige = !!m.prestige;
+  const rankId = prestige ? "magnate" : m.to.toLowerCase();
+  const perks = m.perks ?? [];
+  // A new dressing spot is the most visible thing a rank opens: offer to go and fill it.
+  const dress = !useGame.getState().offline && perks.some((p) => /spot|front|showpiece|trophy shelf/i.test(p));
+  const toShop = () => { ctx.done(); useGame.getState().go("shop", { params: { room: "dress" } }); };
   return (
-    <MomentFrame ctx={ctx} foot={<Btn variant="gold" size="lg" onClick={ctx.done}>Wear it well</Btn>}>
+    <MomentFrame ctx={ctx} foot={<>
+      <Btn variant="gold" size="lg" onClick={ctx.done}>Wear it well</Btn>
+      {dress && <button type="button" className="a2-d-later" onClick={(e) => { e.stopPropagation(); toShop(); }}>Dress the shop now</button>}
+    </>}>
       <div className="a2-rays" />
-      <motion.div className="a2-m-eyebrow" {...rise(0.05)}>A new rank</motion.div>
-      <motion.div className="a2-rankart" {...pop(0.1)}>
-        <Art src={`/assets/rank/${m.to.toLowerCase()}.webp`} fallback={<Portrait name={ctx.who} size={104} ring={1} />} />
+      <motion.div className="a2-m-eyebrow" {...rise(0.05)}>{prestige ? `Prestige star ${m.prestige!.stars}` : "A new rank"}</motion.div>
+      <motion.div className={prestige ? "a2-rankart is-prestige" : "a2-rankart"} {...pop(0.1)}>
+        <Art src={`/assets/rank/${rankId}.webp`} fallback={<Portrait name={ctx.who} size={104} ring={1} />} />
+        {prestige && <span className="a2-rankart__stars" aria-hidden>{Array.from({ length: Math.min(5, m.prestige!.stars) }, (_, i) => <img key={i} src="/assets/ui/icon_star.png" alt="" style={{ "--i": i } as React.CSSProperties} />)}</span>}
       </motion.div>
       <div className="a2-rankname" ref={badge}>
         <motion.s {...rise(0.25)}>{m.from}</motion.s>
@@ -180,10 +190,26 @@ function RankMoment({ m, ctx }: { m: Extract<Moment, { kind: "rankup" }>; ctx: M
                   animate={{ opacity: 1, scale: 1, rotate: -3 }}
                   transition={{ type: "spring", stiffness: 300, damping: 18, delay: 0.55 }}>{m.to}</motion.b>
       </div>
-      {m.perks && m.perks.length > 0 && (
-        <motion.ul className="a2-perks" {...rise(0.9)}>
-          {m.perks.map((p) => <li key={p}><Icon.check />{p}</li>)}
-        </motion.ul>
+      {(perks.length > 0 || m.token) && (
+        <motion.div className="a2-opens" {...rise(0.9)}>
+          <span className="a2-opens__eyebrow">{prestige ? "What the star brings" : "What it opens"}</span>
+          <ul className="a2-perks">
+            {perks.map((p, i) => (
+              <motion.li key={p} initial={reducedMotion() ? false : { opacity: 0, x: -14 }} animate={{ opacity: 1, x: 0 }}
+                         transition={{ delay: 1.0 + i * 0.16, type: "spring", stiffness: 380, damping: 26 }}
+                         onAnimationStart={() => { if (!reducedMotion()) window.setTimeout(() => sfx.play("tick", { n: i }), 0); }}>
+                <Icon.check />{p}
+              </motion.li>
+            ))}
+            {m.token && (
+              <motion.li className="is-gift" initial={reducedMotion() ? false : { opacity: 0, scale: 0.6 }} animate={{ opacity: 1, scale: 1 }}
+                         transition={{ delay: 1.1 + perks.length * 0.16, type: "spring", stiffness: 420, damping: 16 }}
+                         onAnimationStart={() => { if (!reducedMotion()) window.setTimeout(() => sfx.play("bell"), 120); }}>
+                <img src="/assets/ui/bell.png" alt="" />A bell token: ring it at your shop for an extra rush
+              </motion.li>
+            )}
+          </ul>
+        </motion.div>
       )}
     </MomentFrame>
   );

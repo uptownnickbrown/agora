@@ -21,6 +21,8 @@ export interface ServerRank {
 
 export interface Errand {
   id: string;
+  /** the town swapped this in for one that could no longer be done today */
+  swapped?: boolean;
   title: string;
   /** optional second line */
   detail?: string;
@@ -75,6 +77,42 @@ export interface ServerBadges {
   errands_collectable?: number;
   chest_ready?: boolean;
   dawn_pending?: boolean;
+  /** the Auction Ring (stage 4): bells left today, and whether a cart of yours is on the clock */
+  ring?: number;
+  ring_cart_open?: boolean;
+}
+
+/** A bell token grant as rush.grant_bell_token returns it. */
+export interface BellToken { granted: number; tokens?: number; cap?: number; capped?: boolean; reason?: string }
+
+/** A house as profile.house_view sends it. */
+export interface HouseFace { id?: string; key?: string; name: string; short?: string; color?: string }
+
+/** GET /tournament, as much of it as the hub and the dawn read (design/FINALE_API.md). */
+export interface WarsView {
+  status: "idle" | "active" | "over" | string;
+  title?: string;
+  day?: number | null; of?: number | null;
+  starts?: { day: number; in_days: number } | null;
+  objective?: { key: string; title: string; blurb?: string; unit?: string; where?: string; target?: number; progress?: number; met?: boolean; bonus?: number } | null;
+  race: { house: HouseFace; pos: number; score: number; behind?: number; you?: boolean; days?: number[] }[];
+  me?: { points?: number; today?: { points?: number } } | null;
+  rules?: { lines?: string[] } | null;
+  final?: { champion?: (HouseFace & { score?: number }) | null; champions?: (HouseFace & { score?: number })[]; won?: boolean; title?: string } | null;
+}
+
+/** GET /project (the lighthouse fund). */
+export interface ProjectView {
+  exists: boolean;
+  key?: string; name: string; state: "open" | "funded" | "lit" | "failed" | string;
+  blurb?: string; refund_rule?: string;
+  target: number; raised: number; pct: number; remaining: number;
+  deadline_day?: number; days_left?: number; light_day?: number | null;
+  effects: { key: string; value: number; text: string }[];
+  merchants?: number; fair_share?: number;
+  givers: { merchant: string; portrait?: string | null; coins: number; you?: boolean; shop_name?: string | null }[];
+  givers_count?: number; silent?: number;
+  me: { given: number; can_give: boolean; min: number; max: number; fair_share_met?: boolean };
 }
 
 /** /state as the v2 backend sends it (design/GAME_API.md). Everything beyond
@@ -121,13 +159,16 @@ export interface Signals {
     /** what is on the shelves right now (v2 shop front): the Tonight card reads these */
     shelves?: { good: string; name: string; qty: number; price: number; going?: number | null }[];
     /** today's rushes (v2) */
-    rush?: { used: number; limit: number; available: boolean; open: boolean };
+    rush?: { used: number; limit: number; available: boolean; open: boolean; freeLeft?: number; tokens?: number };
   };
   /** today's forecast question, as far as the hub needs it */
   call?: { open: boolean; called: boolean; good?: string | null };
   boards?: { wealth: Standing[] };
   /** GET /errands (v2): the day's three, with progress */
   errands?: { items: Errand[]; allDone: boolean; chest: { claimable: boolean; claimed: boolean } };
+  /** the finale (stage 4): the Market Wars race and the lighthouse fund, when the town has them */
+  wars?: WarsView | null;
+  project?: ProjectView | null;
 }
 
 /* ───────── moments ───────── */
@@ -148,6 +189,10 @@ export interface DawnReport {
     /** of `total`: what the rush took at the counter (already seen landing in the purse) and what the shelves sold after dark.
         Known when the server says how each sale was made, or when this device watched the rush. */
     rush?: number; overnight?: number;
+    /** the rush, as the stage-4 server tells it apart (units sold at the counter, tips) */
+    rushUnits?: number; rushTips?: number;
+    /** the landlord's share, taken at the close: a fixed cost of the shop (`short`: what he let go when the purse ran dry) */
+    rent?: { coins: number; due: number; front?: string | null; short?: number };
   };
   /** what your works made, and what they cost */
   works?: { items: { name: string; kind?: string; good?: string | null; made?: number; upkeep?: number; idle?: string | null }[]; upkeep?: number };
@@ -204,6 +249,64 @@ export interface DawnReport {
   /** Coppers this report lets the player watch arrive: money that landed while they were away. The purse is shown
       this much short until the till and the stalls count it in (store.checkDawn works it out). */
   purse?: { till: number; stalls: number };
+  /** the Market Wars on the day that closed (week 7): the race, the house objective, my points; the final tally */
+  wars?: DawnWars;
+  /** the town project (the lighthouse fund) on the day that closed */
+  project?: DawnProject;
+  /** carts at the Auction Ring on the day that closed: yours, and who won the others */
+  ring?: { carts: DawnCart[] };
+  /** bell tokens handed over on the day that closed (each rings an extra rush), and how many are held now */
+  tokens?: { granted: { reason: string; n: number }[]; held?: number; cap?: number };
+}
+
+export interface DawnHouse { name: string; short?: string; color?: string; pos?: number; score?: number; dayScore?: number; you?: boolean; behind?: number; of?: number }
+
+export interface DawnWars {
+  opening: boolean; final: boolean;
+  /** day index within the Wars (1..of) */
+  index: number; of: number;
+  objective?: { title: string; blurb?: string; unit?: string; where?: string; met?: boolean; bonus?: number } | null;
+  house?: DawnHouse | null;
+  leader?: DawnHouse | null;
+  race: DawnHouse[];
+  me?: { points: number; sources: { label: string; units: number; points: number }[] } | null;
+  next?: { title: string; blurb?: string; where?: string } | null;
+  champion?: DawnHouse | null;
+  /** a dead heat at the top crowns every house in it */
+  champions?: DawnHouse[];
+  won?: boolean;
+  title?: string;
+  honours: { label: string; title?: string; merchant?: string; portrait?: string | null; value?: number; unit?: string; you?: boolean }[];
+}
+
+export interface DawnProject {
+  name: string;
+  /** what happened to the fund that day */
+  news?: "announced" | "funded" | "failed" | "lit" | null;
+  target: number; raised: number; pct: number; daysLeft?: number;
+  day: { coins: number; givers: number; mine: number };
+  given: number; refund: number;
+  lit: boolean; effortBonus?: number;
+  effects: string[];
+  patron?: boolean; founder?: boolean;
+}
+
+export interface DawnCart {
+  id?: string;
+  kind: "buy" | "sell" | string;
+  good: string; goodName?: string;
+  host?: { name: string; portrait?: string | null } | null;
+  /** you rang this one */
+  rang: boolean;
+  /** who rang it (a classmate's cart) */
+  ringer?: { name: string; portrait?: string | null } | null;
+  units?: number;
+  /** what the ringer took, and at what price */
+  took: number; coins?: number; price?: number | null;
+  stars: number;
+  verdict?: string | null;
+  /** everyone who dealt with the cart, in order */
+  takers: { name: string; qty: number; price: number; mine?: boolean; portrait?: string | null }[];
 }
 
 export type Moment = { key?: string } & (
@@ -212,12 +315,20 @@ export type Moment = { key?: string } & (
       mode?: "cards" | "page";
       /** shown again by hand (the Today panel, the dev drawer): nothing new lands in the purse */
       replay?: boolean }
-  | { kind: "chest"; streak: number; coins: number; best?: number; effort?: number; renown?: number; title?: string;
+  | { kind: "chest"; streak: number; coins: number; best?: number; effort?: number; renown?: number; title?: string; week?: number;
+      /** a bell token came with the purse (a streak milestone): it rings an extra rush */
+      token?: BellToken | null;
+      /** a streak milestone day on a stage-4 server: ask the shop's bell rope whether a token is waiting for it */
+      askRope?: boolean;
       /** the store is already holding these coppers back from the purse (the real streak purse) */
       held?: boolean }
   | { kind: "achievement"; id?: string; name: string; trophy?: boolean; blurb?: string; art?: string }
   | { kind: "event"; title: string; body?: string; means?: string; art?: string | null; variant?: TownVariant | null; eyebrow?: string }
-  | { kind: "rankup"; from: string; to: string; index: number; perks?: string[] }
+  | { kind: "rankup"; from: string; to: string; index: number; perks?: string[];
+      /** a rank-up rings a bell token (rush.grant_bell_token key rank:<id>) */
+      token?: boolean;
+      /** past the top rank: a prestige star, its title and its prize */
+      prestige?: { stars: number; title?: string | null } }
   | { kind: "card"; eyebrow?: string; title: string; body?: string; art?: string; cta?: string }
   /** the errands chest: pick one of three crates. `result` (fixtures, the
       Lab) plays the reveal without calling POST /errands/claim. */
@@ -233,6 +344,8 @@ export interface CrateResult {
   bonus_renown?: number;
   renown_gained?: number;
   rank_up?: any;
+  /** stage 4: the chest also rang a bell token (rush.grant_bell_token) */
+  bell_token?: BellToken | null;
 }
 
 export type MomentKind = Moment["kind"];

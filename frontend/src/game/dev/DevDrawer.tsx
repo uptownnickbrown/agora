@@ -10,6 +10,7 @@ import { Btn, Chip, Eyebrow, Sheet, Stepper, Tag } from "../../ui";
 import { arrival } from "../arrival/flow";
 import { pipSay } from "../pip/perch";
 import { fixtureEvents, fixtureMoments } from "../fixtures";
+import { stage4Moments } from "../lab/stage4";
 import { TOWN_VARIANTS, TownVariant } from "../places";
 import { useGame } from "../store";
 import type { Moment } from "../types";
@@ -104,6 +105,10 @@ export function DevDrawer() {
           <Btn {...b("e2")} onClick={() => grant("e2", { effort: 40 }, "+40 effort")}>+40 effort</Btn>
           <Btn {...b("r1")} onClick={() => grant("r1", { renown: 50 }, "+50 renown")}>+50 renown</Btn>
           <Btn {...b("r2")} onClick={() => grant("r2", { renown: 400 }, "+400 renown")}>+400 renown</Btn>
+          <Btn {...b("bt")} onClick={() => run("bt", "/grant", { bell_tokens: 1 }, (out) => {
+            const t = out?.bell_tokens;
+            return t && typeof t === "object" ? `Bell tokens: ${t.held ?? "?"} of ${t.cap ?? 3}` : "This server's kit cannot grant bell tokens yet.";
+          })}>+1 bell token</Btn>
         </Section>
 
         <section className="a2-dev__sec">
@@ -153,7 +158,12 @@ export function DevDrawer() {
           <Btn size="sm" onClick={() => stage(fixtureMoments.crates)}>Errand crates</Btn>
           <Btn size="sm" onClick={() => stage(fixtureMoments.achievement)}>Achievement</Btn>
           <Btn size="sm" onClick={() => stage(fixtureMoments.trophy)}>Trophy</Btn>
-          <Btn size="sm" onClick={() => stage(fixtureMoments.rankup)}>Rank up</Btn>
+          <Btn size="sm" onClick={() => stage(stage4Moments.rankupTrader)}>Rank up</Btn>
+          <Btn size="sm" onClick={() => stage(stage4Moments.prestige)}>Prestige star</Btn>
+          <Btn size="sm" onClick={() => stage(stage4Moments.chestToken)}>Purse with a bell token</Btn>
+          <Btn size="sm" onClick={() => stage(stage4Moments.cratesToken)}>Crates with a bell token</Btn>
+          <Btn size="sm" onClick={() => stage(stage4Moments.dawn4Page)}>Dawn, week seven</Btn>
+          <Btn size="sm" onClick={() => stage(stage4Moments.dawnFinal)}>Dawn, the final bell</Btn>
           <Btn size="sm" onClick={() => stage(fixtureMoments.welcome)}>Welcome</Btn>
           <Btn size="sm" variant="gold" onClick={() => { setOpen(false); arrival().start("gate", { rehearsal: true }); }}>Cold open</Btn>
           <Btn size="sm" onClick={() => { setOpen(false); useGame.getState().go("town"); arrival().start("guide", { rehearsal: true }); }}>Guided first sale</Btn>

@@ -1,0 +1,19 @@
+/* The lighthouse on the town map (town/Project.tsx). */
+/* on the map: a small inked lighthouse on the grassy point above the boats */
+.a2-maplh { position: absolute; left: 5.8%; top: 77%; width: 8.6%; min-width: 46px; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center; padding: 0; background: none; border: 0; cursor: pointer; z-index: 3;
+  filter: drop-shadow(0 3px 2px rgba(40, 25, 10, .35)); -webkit-tap-highlight-color: transparent; }
+.a2-maplh .a2-lh { width: 100%; height: auto; }
+.a2-maplh__plaque { margin-top: -4px; padding: 2px 7px; border-radius: 7px; background: #F4E6C8; border: 1.5px solid #5E4630; box-shadow: 0 2px 0 rgba(63, 46, 31, .5);
+  font: 800 clamp(13px, 1.4cqw, 15px)/1.15 var(--f-ui); color: var(--ink-strong); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.a2-maplh.is-lit .a2-maplh__plaque { background: #F7DC8B; }
+.a2-maplh:hover .a2-lh, .a2-maplh:focus-visible .a2-lh { transform: translateY(-2px); }
+.a2-maplh .a2-lh { transition: transform .2s var(--spring, ease-out); }
+.a2-maplh:active .a2-lh { transform: scale(.94); }
+.a2-maplh:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; border-radius: 10px; }
+.a2-maplh .a2-lh { flex: none; }
+/* On the busy painting the unbuilt part of the tower needs a ground to read against: an arched parchment niche. */
+.a2-maplh { padding: 5px 4px 0; border-radius: 999px 999px 10px 10px; background: radial-gradient(90% 70% at 50% 35%, rgba(255, 250, 236, .96), rgba(244, 230, 200, .9));
+  border: 1.5px solid #5E4630; box-shadow: 0 2px 0 rgba(63, 46, 31, .45); }
+.a2-maplh.is-lit { background: radial-gradient(90% 70% at 50% 30%, #FFF6D2, #F3D683); }
+.a2-maplh__plaque { margin: -2px -5px -9px; }

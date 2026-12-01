@@ -5,7 +5,10 @@ import React, { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../juice";
 import { Btn } from "../../ui";
-import type { Moment } from "../types";
+import { rewardScale } from "../model";
+import { bellRope } from "../store";
+import type { BellToken, Moment } from "../types";
+import { heavier, TokenNote } from "./Crates";
 import { MomentCtx, MomentFrame } from "./MomentStage";
 
 export function ChestArt({ open, onClick }: { open: boolean; onClick?: () => void }) {
@@ -48,7 +51,24 @@ export function ChestArt({ open, onClick }: { open: boolean; onClick?: () => voi
 
 export function ChestMoment({ m, ctx }: { m: Extract<Moment, { kind: "chest" }>; ctx: MomentCtx }) {
   const [open, setOpen] = useState(false);
+  const [tokenUp, setTokenUp] = useState(false);
   const chest = useRef<HTMLDivElement>(null);
+  const bell = useRef<HTMLDivElement>(null);
+  const heavy = heavier(rewardScale(m.week));
+  // A streak milestone on a stage-4 server: the token waits at the shop door, so ask the rope whether it fit.
+  const [token, setToken] = useState<BellToken | null>(m.token ?? null);
+  useEffect(() => {
+    if (!m.askRope || m.token) return;
+    let live = true;
+    bellRope().then((r) => {
+      if (!live || !r) return;
+      if (r.waiting.includes("streak")) setToken({ granted: 1, tokens: r.held, cap: r.cap });
+      else if (r.held >= r.cap) setToken({ granted: 0, tokens: r.held, cap: r.cap, capped: true });
+    });
+    return () => { live = false; };
+  }, [m.askRope, m.token]);
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
   // The purse has been holding these coppers back since the day began (store.detectMoments), so the count in the
   // corner starts short and climbs as each coin lands. A chest staged by hand (the dev drawer, the Lab) holds its own.
   const left = useRef(m.coins);
@@ -77,7 +97,15 @@ export function ChestMoment({ m, ctx }: { m: Extract<Moment, { kind: "chest" }>;
           landed = upto;
           if (step > 0) { left.current -= step; ctx.release(step); }
         },
-        onDone: () => { settle(); fx.bump("purse"); },
+        onDone: () => {
+          settle(); fx.bump("purse");
+          // A streak milestone rings a bell token too: it comes out last, on its own beat.
+          const tk = tokenRef.current;
+          if (tk) window.setTimeout(() => {
+            setTokenUp(true);
+            if ((tk.granted ?? 0) > 0) { sfx.play("bell"); haptic("success"); window.setTimeout(() => fx.burst({ at: bell.current, n: 14, dist: 80 }), 60); }
+          }, reducedMotion() ? 0 : 250);
+        },
       });
     }, reducedMotion() ? 0 : 320);
   };
@@ -106,7 +134,8 @@ export function ChestMoment({ m, ctx }: { m: Extract<Moment, { kind: "chest" }>;
           <i key={i} className={`${i < day ? "is-on" : ""} ${i === day - 1 ? "is-today" : ""}`} style={{ "--i": i } as React.CSSProperties}>{i + 1}</i>
         ))}
       </div>
-      {open && <p className="a2-m-sub">Come back tomorrow and the purse grows heavier.</p>}
+      {open && token && tokenUp && <div ref={bell}><TokenNote t={token} from="the Guild" /></div>}
+      {open && <p className="a2-m-sub">Come back tomorrow and the purse grows heavier.{heavy && m.week ? ` Week ${m.week} purses hold ${heavy} what they did in week one.` : ""}</p>}
     </MomentFrame>
   );
 }

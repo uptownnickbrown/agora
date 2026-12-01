@@ -4,10 +4,11 @@
 import React from "react";
 import { Art, Btn, cx, Eyebrow, GoodIcon, Icon, Meter, Paper, Tag } from "../../ui";
 import type { OpenThing, RankView, TonightLine } from "../model";
-import { RANKS } from "../model";
+import { RANKS, warsPlace } from "../model";
 import { resolvePlace, PlaceId } from "../places";
 import type { LiveLine } from "../store";
-import type { Errand, Headline } from "../types";
+import type { Errand, Headline, ProjectView, WarsView } from "../types";
+import { Lighthouse } from "./Lighthouse";
 
 export type TodayProps = {
   week: number; day: number;
@@ -44,7 +45,98 @@ export type TodayProps = {
   onGoTo?: (place: PlaceId, params?: Record<string, string>) => void;
   /** read this morning's report again */
   onDawn?: () => void;
+  /** the Market Wars (GET /tournament), when the town has them */
+  wars?: WarsView | null;
+  /** the town project (GET /project), when there is one */
+  project?: ProjectView | null;
+  /** open the project's sheet */
+  onProject?: () => void;
 };
+
+/** The Market Wars on the hub: the race in one strip, and today's house objective with its progress. */
+export function WarsHub({ w, onGo, onWars }: { w: WarsView; onGo: (p: PlaceId) => void; onWars?: () => void }) {
+  const toWars = onWars ?? (() => onGo("guild"));
+  if (w.status === "idle") {
+    if (!w.starts) return null;
+    return (
+      <Paper pad="tight" onClick={toWars}>
+        <span className="a2-wars__soon">
+          <img src="/assets/ui/icon_banner.png" alt="" />
+          <span className="a2-grow">
+            <Eyebrow>The Market Wars</Eyebrow>
+            <b>{w.starts.in_days <= 1 ? "Begin tomorrow" : `Begin in ${w.starts.in_days} days`}</b>
+            <span>The houses race on what members do: renown, rush stars, errands, good calls, fish put back. Coppers do not score.</span>
+          </span>
+          <Icon.chevron />
+        </span>
+      </Paper>
+    );
+  }
+  const max = Math.max(1, ...w.race.map((r) => r.score));
+  const mine = w.race.find((r) => r.you);
+  const champ = w.final?.champion;
+  const o = w.objective;
+  return (
+    <Paper pad="tight" className="a2-wars">
+      <button type="button" className="a2-wars__racebtn" onClick={toWars} aria-label="The Market Wars at the Guild Hall">
+      <span className="a2-wars__head">
+        <Eyebrow>{w.status === "over" ? "The Market Wars are over" : w.of != null && w.of <= 7 ? `Market Wars · day ${w.day ?? 1} of ${w.of}` : `Market Wars · day ${w.day ?? 1}`}</Eyebrow>
+        {mine && <Tag tone={mine.pos === 1 ? "gold" : undefined}>{mine.pos === 1 ? "You lead" : `You are ${ordinalOf(mine.pos)}`}</Tag>}
+      </span>
+      {w.status === "over" && champ && <b className="a2-wars__champ">{(w.final?.champions?.length ?? 0) > 1
+        ? `${w.final!.champions!.map((h) => h.name).join(" and ")} share the crown${w.final?.won ? ", yours among them" : ""}`
+        : `${champ.name} ${w.final?.won ? "won, and that is your house" : "took the banner"}`}</b>}
+      <span className="a2-wars__race" role="list" aria-label="The race between the houses">
+        {w.race.slice(0, 6).map((r, i) => (
+          <span key={r.house.name} role="listitem" className={cx("a2-wars__row", r.you && "is-you")} style={{ "--i": i } as React.CSSProperties}>
+            <span className="a2-wars__crest" style={{ background: r.house.color }}>{(r.house.short ?? r.house.name.replace(/^House\s+/, "")).charAt(0)}</span>
+            <span className="a2-wars__name">{r.house.short ?? r.house.name}</span>
+            <span className="a2-wars__bar"><i style={{ width: `${Math.max(4, (r.score / max) * 100)}%`, background: r.house.color }} /></span>
+            <span className="a2-wars__score">{r.score.toLocaleString()}</span>
+          </span>
+        ))}
+      </span>
+      </button>
+      {o && w.status === "active" && (
+        <div className={cx("a2-wars__obj", o.met && "is-met")}>
+          <span className="a2-grow">
+            <b>{o.met ? `${o.title}: met` : `Today: ${o.title}`}</b>
+            <span>{o.met ? `Your house has earned the day's bonus${o.bonus ? ` of ${o.bonus}` : ""}.` : o.blurb}</span>
+            {o.target != null && <Meter value={Math.min(o.target, o.progress ?? 0)} max={o.target} tone={o.met ? "forest" : "gold"} label={`${o.progress ?? 0} of ${o.target} ${o.unit ?? ""}`} />}
+          </span>
+          {!o.met && o.where && <Btn size="sm" variant="gold" onClick={() => onGo(warsPlace(o.where))}>Go</Btn>}
+        </div>
+      )}
+    </Paper>
+  );
+}
+
+function ordinalOf(n: number) {
+  const s = ["th", "st", "nd", "rd"], v = n % 100;
+  return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
+}
+
+/** The town project on the hub: the drawing, the fund, and a way in. */
+export function ProjectHub({ p, onOpen }: { p: ProjectView; onOpen: () => void }) {
+  if (p.state === "failed") return null;
+  const short = p.name.replace(/^The\s+/i, "").toLowerCase();
+  return (
+    <Paper pad="tight" onClick={onOpen} className="a2-projhub">
+      <span className="a2-projhub__in">
+        <Lighthouse pct={p.pct} lit={p.state === "lit"} size={44} />
+        <span className="a2-grow">
+          <Eyebrow>{p.state === "lit" ? `The ${short} is lit` : p.state === "funded" ? "Fully funded" : `The ${short} fund`}</Eyebrow>
+          <b>{p.state === "lit" ? "It shines on every shop" : `${p.raised.toLocaleString()} of ${p.target.toLocaleString()} raised`}</b>
+          <span>{p.state === "open"
+            ? (p.me.given ? `You gave ${p.me.given.toLocaleString()}. ${p.days_left != null ? (p.days_left <= 1 ? "Closes tonight." : `${p.days_left} days left.`) : ""}` : `Anyone may give, nobody has to.${p.days_left != null ? (p.days_left <= 1 ? " Closes tonight." : ` ${p.days_left} days left.`) : ""}`)
+            : p.effects[0]?.text ?? ""}</span>
+          {p.state === "open" && <Meter value={p.pct} max={100} tone="gold" label={`${p.pct}% raised`} />}
+        </span>
+        <Icon.chevron />
+      </span>
+    </Paper>
+  );
+}
 
 function ErrandRow({ e, onGo, onCollect }: { e: Errand; onGo: (p: PlaceId) => void; onCollect?: (el: HTMLElement) => void }) {
   const place = e.place ? resolvePlace(String(e.place)) : null;
@@ -62,6 +154,7 @@ function ErrandRow({ e, onGo, onCollect }: { e: Errand; onGo: (p: PlaceId) => vo
         {e.title}
         {showProgress && <small>{e.progress} of {e.goal}</small>}
         {!showProgress && e.detail && !e.done && <small className="a2-errand__detail">{e.detail}</small>}
+        {e.swapped && !e.done && <small className="a2-errand__detail">Swapped in for one that could not be done today.</small>}
       </span>
       {ripe && <Tag tone="gold">Collect {typeof e.reward === "number" ? `+${e.reward}` : e.reward}</Tag>}
       {e.reward != null && !e.done && <Tag tone="gold">{typeof e.reward === "number" ? `+${e.reward}` : e.reward}</Tag>}
@@ -141,9 +234,11 @@ export function DayArc({ secs }: { secs: number }) {
 }
 
 export function Today({ week, day, errands, chestReady, secsToClose, headline, effort, effortCap, effortPerDay, pipLine, crierUnread = 0, onGo, onPip, onChest, onCollect, onName, roomy,
-                        claimed, live = [], open = [], tonight = [], rank, onGoTo, onDawn }: TodayProps) {
+                        claimed, live = [], open = [], tonight = [], rank, onGoTo, onDawn, wars, project, onProject }: TodayProps) {
   const left = errands.filter((e) => !e.done).length;
-  const goTo = onGoTo ?? ((p: PlaceId) => onGo(p));
+  const goRaw = onGoTo ?? ((p: PlaceId) => onGo(p));
+  // The lighthouse fund lives in a sheet, not a place: its rows open it.
+  const goTo = goRaw;
   // The list is done: the card turns to what is left before the bell, and what the night will bring.
   const dayDone = errands.length > 0 && left === 0 && !chestReady;
   const nextPerk = rank?.next ? RANKS.find((r) => r.name === rank.next!.name)?.perk : null;
@@ -192,6 +287,20 @@ export function Today({ week, day, errands, chestReady, secsToClose, headline, e
       </span>
     </Paper>
   );
+  // Past the top rank, the next prestige star is the thing to reach for.
+  const starCard = rank?.known && !rank.next && rank.prestige && (
+    <Paper pad="tight" onClick={() => onGo("guild")}>
+      <span className="a2-goal">
+        <Art src="/assets/rank/magnate.webp" fallback={<img src="/assets/ui/icon_star.png" alt="" />} />
+        <span className="a2-grow">
+          <Eyebrow>{rank.prestige.title ?? "Magnate"}{rank.prestige.stars ? ` · ${rank.prestige.stars} ${rank.prestige.stars === 1 ? "star" : "stars"}` : ""}</Eyebrow>
+          <b>{rank.prestige.toNext.toLocaleString()} renown to the next star</b>
+          {rank.prestige.nextTitle && <span>It makes you {rank.prestige.nextTitle}, with a bell token for the shop.</span>}
+          <Meter value={rank.prestige.progress} tone="gold" label="Progress to the next prestige star" />
+        </span>
+      </span>
+    </Paper>
+  );
   const spill = Math.max(0, effort + effortPerDay - effortCap);
   const artSrc = headline?.art ? `/assets/events/${headline.art}.png` : "/assets/crier/masthead.png";
 
@@ -235,6 +344,8 @@ export function Today({ week, day, errands, chestReady, secsToClose, headline, e
       </div>
       {secsToClose != null && secsToClose > 0 && <DayArc secs={secsToClose} />}
 
+      {wars && wars.status !== "idle" && <WarsHub w={wars} onGo={onGo} onWars={() => goRaw("guild", { room: "wars" })} />}
+
       {onName && (
         <Paper pad="tight" tone="gold" onClick={onName}>
           <span className="a2-signcard">
@@ -266,8 +377,11 @@ export function Today({ week, day, errands, chestReady, secsToClose, headline, e
       )}
 
       <LiveNow lines={live} onGoTo={goTo} />
+      {project && onProject && <ProjectHub p={project} onOpen={onProject} />}
+      {wars && wars.status === "idle" && <WarsHub w={wars} onGo={onGo} onWars={() => goRaw("guild", { room: "wars" })} />}
       {roomy ? <>{effortCard}{pipLine && <PipLine line={pipLine} onPip={onPip} />}</> : <>{lead}{effortCard}{pipLine && <PipLine line={pipLine} onPip={onPip} />}</>}
       {rankCard}
+      {starCard}
       {onDawn && <button type="button" className="a2-today__link" onClick={onDawn}>Read this morning's report again</button>}
     </div>
   );

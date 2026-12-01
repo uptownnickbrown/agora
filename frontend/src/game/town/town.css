@@ -404,3 +404,30 @@ div.a2-tonight__row { color: rgba(255, 246, 224, .86); font-weight: 500; }
 .a2-walker__step b { font: 800 2.6cqw/1 var(--f-display); color: var(--wood-d); }
 @keyframes a2-step { from { transform: translateY(0); } to { transform: translateY(-.5cqw); } }
 @media (prefers-reduced-motion: reduce) { .a2-map__folk { display: none; } }
+
+/* ───────── stage 4 on the hub: the Market Wars race and the lighthouse fund ───────── */
+.a2-wars__soon, .a2-projhub__in { display: flex; align-items: center; gap: 12px; text-align: left; }
+.a2-wars__soon > img { width: 46px; height: 46px; object-fit: contain; flex: none; }
+.a2-wars__soon b, .a2-projhub__in b { display: block; margin: 3px 0 2px; font: 800 16px/1.15 var(--f-display); color: var(--ink-strong); }
+.a2-wars__soon span span, .a2-projhub__in span span { display: block; font: 500 13px/1.35 var(--f-ui); color: var(--ink2); margin-bottom: 6px; }
+.a2-projhub__in .a2-lh { flex: none; }
+.a2-wars { text-align: left; }
+.a2-wars__champ { display: block; margin: 0 0 6px; font: 800 16px/1.2 var(--f-display); color: var(--ink-strong); }
+.a2-wars__race { display: flex; flex-direction: column; gap: 4px; }
+.a2-wars__row { display: grid; grid-template-columns: 22px minmax(0, 5.5em) 1fr auto; align-items: center; gap: 8px; min-height: 26px; padding: 1px 6px; border-radius: 8px; font: 700 13px/1.2 var(--f-ui); color: var(--ink2); }
+.a2-wars__row.is-you { background: rgba(217, 169, 63, .24); color: var(--ink-strong); }
+.a2-wars__crest { display: inline-grid; place-items: center; width: 22px; height: 24px; border-radius: 5px 5px 11px 11px; border: 1.5px solid var(--wood-dd, #3F2E1F); font: 900 13px/1 var(--f-display); color: #FFF6E0; text-shadow: 0 1px 0 rgba(0, 0, 0, .35); }
+.a2-wars__name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.a2-wars__bar { height: 10px; border-radius: 5px; background: rgba(94, 70, 48, .12); overflow: hidden; }
+.a2-wars__bar i { display: block; height: 100%; border-radius: 5px; transform-origin: left; animation: a2-wars-grow .8s var(--out) both; animation-delay: calc(var(--i) * 90ms + 150ms); }
+@keyframes a2-wars-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.a2-wars__score { font: 800 13.5px/1 var(--f-ui); color: var(--ink-strong); font-variant-numeric: tabular-nums; }
+.a2-wars__obj { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 9px 10px; border-radius: 12px; background: rgba(217, 169, 63, .14); border: 1.5px solid rgba(143, 106, 22, .3); }
+.a2-wars__obj.is-met { background: rgba(122, 148, 96, .16); border-color: rgba(76, 99, 57, .35); }
+.a2-wars__obj b { display: block; font: 800 14.5px/1.2 var(--f-ui); color: var(--ink-strong); }
+.a2-wars__obj span span { display: block; margin: 2px 0 6px; font: 500 13px/1.35 var(--f-ui); color: var(--ink2); }
+@media (prefers-reduced-motion: reduce) { .a2-wars__bar i { animation: none; } }
+.a2-projhub__in > svg:last-child, .a2-wars__head > svg { width: 18px; height: 18px; flex: none; color: var(--ink2); }
+.a2-wars__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; margin-bottom: 6px; padding: 0; background: none; border: 0; cursor: pointer; text-align: left; min-height: 32px; }
+.a2-wars__racebtn { display: block; width: 100%; padding: 0; background: none; border: 0; cursor: pointer; text-align: left; }
+.a2-wars__soon > svg { width: 18px; height: 18px; flex: none; color: var(--ink2); }

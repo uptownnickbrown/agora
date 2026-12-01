@@ -14,17 +14,44 @@ import { motion } from "motion/react";
 import { api } from "../../api";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../juice";
 import { Btn, cx, Icon } from "../../ui";
-import { stillOpen, streakOf } from "../model";
-import { useGame } from "../store";
-import type { Crate, CrateResult, Moment } from "../types";
+import { rewardScale, stillOpen, streakOf } from "../model";
+import { bellRope, useGame } from "../store";
+import type { BellToken, Crate, CrateResult, Moment } from "../types";
 import { MomentCtx, MomentFrame } from "./MomentStage";
 
 const ICON: Record<string, string> = {
   coins: "/assets/ui/coin.png",
   effort: "/assets/ui/effort_token.png",
   renown: "/assets/ui/icon_star.png",
+  bell_token: "/assets/ui/bell.png",
 };
-const NOUN: Record<string, string> = { coins: "coppers", effort: "effort", renown: "renown" };
+const NOUN: Record<string, string> = { coins: "coppers", effort: "effort", renown: "renown", bell_token: "bell token" };
+
+/** "twice", for the week's reward scale (template.REWARD_SCALE_PCT): how much more a reward holds than in week one. */
+export function heavier(scale: number): string | null {
+  if (scale >= 2.45) return "two and a half times";
+  if (scale >= 1.95) return "twice";
+  if (scale >= 1.7) return "nearly twice";
+  if (scale >= 1.45) return "one and a half times";
+  return null;
+}
+
+/** The bell token a chest rang (or the reason it could not): the extra rush, said plainly. */
+export function TokenNote({ t, from }: { t: BellToken; from: string }) {
+  const got = (t.granted ?? 0) > 0;
+  return (
+    <motion.div className={cx("a2-token", !got && "is-full")} initial={reducedMotion() ? false : { scale: 0.3, opacity: 0, y: 16 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }} transition={{ type: "spring", stiffness: 420, damping: 15 }}>
+      <img src="/assets/ui/bell.png" alt="" />
+      <span>
+        <b>{got ? `And a bell token${t.granted > 1 ? `, times ${t.granted}` : ""}!` : "Your bell rope is full"}</b>
+        <small>{got
+          ? `Ring it at your shop for an extra rush today.${t.tokens != null && t.cap != null ? ` You hold ${t.tokens} of ${t.cap}.` : ""}`
+          : `You already hold ${t.tokens ?? t.cap ?? 3}, so ${from} kept this one. Spend one on a rush and the next will fit.`}</small>
+      </span>
+    </motion.div>
+  );
+}
 /** Decorative only: the band says nothing about what is inside. */
 const BANDS = ["#D6D9DB", "#E0A25A", "#F2C640"];
 
@@ -116,6 +143,10 @@ export function CratesMoment({ m, ctx }: { m: Extract<Moment, { kind: "crates" }
   const still = reducedMotion();
   const streak = useGame((s) => streakOf(s.state, s.streakCache));
   const day = useGame((s) => s.state?.world.day);
+  const week = useGame((s) => s.state?.world.week ?? 1);
+  const heavy = heavier(rewardScale(week));
+  const [tokenUp, setTokenUp] = useState(false);
+  const bellRef = useRef<HTMLDivElement>(null);
 
   const later = (fn: () => void, ms: number) => {
     if (still) { fn(); return; }
@@ -189,7 +220,19 @@ export function CratesMoment({ m, ctx }: { m: Extract<Moment, { kind: "crates" }
         fx.burst({ at: refs.current[k], n: 8, dist: 60, kind: "dot" });
       }, 140 + n * 300));
     }, 1250);
-    later(() => goStage("stamp"), 2650);
+    // A bell token rides in the chest on most days: it rings out after the crates have shown their hands.
+    const tok = r.bell_token;
+    const extra = tok ? 1100 : 0;
+    if (tok) {
+      later(() => {
+        setTokenUp(true);
+        if ((tok.granted ?? 0) > 0) {
+          sfx.play("bell"); haptic("success");
+          window.setTimeout(() => fx.burst({ at: bellRef.current, n: 14, dist: 80, kind: "spark" }), 60);
+        } else sfx.play("pop");
+      }, 2350);
+    }
+    later(() => goStage("stamp"), 2650 + extra);
   };
 
   const pick = async (i: number) => {
@@ -206,6 +249,12 @@ export function CratesMoment({ m, ctx }: { m: Extract<Moment, { kind: "crates" }
       else {
         const { wid } = useGame.getState();
         r = (await api.post(`/worlds/${wid}/errands/claim`, { crate: i })) as CrateResult;
+        // Stage 4 hangs the chest's bell token at the shop door (taken at the next rush): ask the rope whether it fit.
+        if (!r.bell_token) {
+          const rope = await bellRope();
+          if (rope?.waiting.includes("chest")) r = { ...r, bell_token: { granted: 1, tokens: rope.held, cap: rope.cap } };
+          else if (rope && rope.held >= rope.cap) r = { ...r, bell_token: { granted: 0, tokens: rope.held, cap: rope.cap, capped: true } };
+        }
       }
       await minShake;
       window.clearInterval(rattle);
@@ -301,10 +350,12 @@ export function CratesMoment({ m, ctx }: { m: Extract<Moment, { kind: "crates" }
                 {reward.kind === "effort" && reward.gained != null && reward.gained < reward.amount ? " (the rest would not fit in your pack)" : ""}
                 {result?.bonus_renown ? `, and +${result.bonus_renown} renown for the full set.` : "."}
               </p>
+              {result?.bell_token && tokenUp && !done && <div ref={bellRef}><TokenNote t={result.bell_token} from="the Guild" /></div>}
             </>
           ) : (
             <p className="a2-m-sub">
               {failed ?? (stage === "shake" ? "Something is knocking about in there." : "One holds coppers, one holds effort, one holds renown. You only get to open one.")}
+              {!failed && stage === "choose" && heavy && <><br /><span className="a2-m-scale">Week {week}: the coin crates hold {heavy} what they did in week one.</span></>}
             </p>
           )}
         </div>

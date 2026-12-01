@@ -27,6 +27,8 @@ import {
 import { GameShell, useA2Ground } from "../Game";
 import { isVariant, portraitUrl, RANKS } from "../model";
 import { MomentView } from "../moments/MomentStage";
+import { projectFunded, projectLit, projectNew, projectOpen, stage4Moments, state4, warsActive, warsOver, warsSoon } from "./stage4";
+import { Stage4Section } from "./Stage4Section";
 import { MAP_PLACES, PlaceId, PLACES, resolvePlace, TOWN_VARIANTS, TownVariant } from "../places";
 import { PlaceScene } from "../places/PlaceScene";
 import { parseHash, useGame } from "../store";
@@ -47,6 +49,8 @@ const RoostLabSection = React.lazy(() => import("../places/roost/RoostLab").then
 const CrierLabSection = React.lazy(() => import("../places/crier/CrierLab").then((m) => ({ default: m.CrierLabSection })));
 const DocksLabSection = React.lazy(() => import("../places/docks/DocksLab").then((m) => ({ default: m.DocksLabSection })));
 const GuildLabSection = React.lazy(() => import("../places/guild/GuildLab").then((m) => ({ default: m.GuildLabSection })));
+const RingLabSection = React.lazy(() => import("../places/ring/RingLab").then((m) => ({ default: m.RingLabSection })));
+const CaravanLabSection = React.lazy(() => import("../places/caravan/CaravanLab").then((m) => ({ default: m.CaravanLabSection })));
 import "../../styles/base.css";
 import "../game.css";
 import "./lab.css";
@@ -105,19 +109,25 @@ function LabPip() {
   );
 }
 
+/** Every moment the Lab can stage: the shared fixtures plus stage 4's (lab/stage4.ts). */
+const ALL_MOMENTS: Record<string, Moment> = { ...fixtureMoments, ...stage4Moments };
+
 function LabShell({ q }: { q: URLSearchParams }) {
   const [ready, setReady] = useState(false);
   useA2Ground(true);
   useEffect(() => {
-    const base = fixtureHudStates[Number(q.get("hud")) || 0]?.state ?? fixtureState();
+    const base = q.get("s4") ? state4() : fixtureHudStates[Number(q.get("hud")) || 0]?.state ?? fixtureState();
+    const finale = q.get("finale"), proj = q.get("project");
+    const wars = finale === "active" ? warsActive : finale === "over" ? warsOver : finale === "soon" ? warsSoon : null;
+    const project = proj === "open" ? projectOpen : proj === "funded" ? projectFunded : proj === "lit" ? projectLit : proj === "new" ? projectNew : null;
     const state = q.get("dev") || q.get("demo") ? { ...base, world: { ...base.world, dev: !!q.get("dev"), demo: !!q.get("demo") } } : base;
     const variant = q.get("variant");
     const stage = (key: string) => {
-      const m = fixtureMoments[key];
+      const m = ALL_MOMENTS[key];
       if (m) useGame.getState().pushMoment({ ...m, key: `lab:${key}:${Date.now()}` });
     };
     useGame.setState({
-      wid: FIXTURE_WID, status: "ready", offline: true, state, signals: { ...fixtureSignals, loadedAt: Date.now() },
+      wid: FIXTURE_WID, status: "ready", offline: true, state, signals: { ...fixtureSignals, loadedAt: Date.now(), wars, project },
       place: resolvePlace(q.get("place")), from: null, crierSeenDay: 22, moments: [],
       devVariant: isVariant(variant) ? variant : null,
       // No server here: the reads resolve to the fixtures they already hold.
@@ -437,7 +447,7 @@ function Moments({ play }: { play: (key: string) => void }) {
 }
 
 const NAV: [string, string][] = [
-  ["atoms", "Atoms"], ["juice", "Sound and FX"], ["hub", "Town and shell"], ["arrival", "Cold open"], ["hud", "HUD"], ["moments", "Moments"], ["chest", "Chest and perch"],
+  ["atoms", "Atoms"], ["juice", "Sound and FX"], ["hub", "Town and shell"], ["arrival", "Cold open"], ["hud", "HUD"], ["moments", "Moments"], ["chest", "Chest and perch"], ["stage4", "Rewards and finale"],
   ...(import.meta.env.DEV ? [["market", "Market"], ["workshop", "Workshop"], ["shop", "Shop"], ["roost", "Pip's Roost"], ["crier", "The Crier"], ["docks", "The Docks"], ["parlour", "Guild and parlours"]] as [string, string][] : []),
   ["dev", "Playtest"],
 ];
@@ -448,7 +458,7 @@ function LabIndex() {
   const [purse, setPurse] = useState(1284);
   const [moment, setMoment] = useState<Moment | null>(null);
   const play = (key: string) => {
-    const m = fixtureMoments[key];
+    const m = ALL_MOMENTS[key];
     if (m) setMoment({ ...m, key: `${key}:${Date.now()}` });
   };
   // Scroll the page, not the shell: the gallery is an ordinary document.
@@ -500,6 +510,10 @@ function LabIndex() {
           <MomentsSection />
         </Section>
 
+        <Section id="stage4" title="Rewards that matter, and the finale" lede="The dawn with rent and a banked rush, the Market Wars race, the lighthouse fund and yesterday's carts; bell tokens in the chest and the crates; rank-ups that say what they open; the hub in week seven.">
+          <Stage4Section play={play} />
+        </Section>
+
         {import.meta.env.DEV && (
           <React.Suspense fallback={null}>
             <Section id="market" title="Market Square" lede="The board and the lane on a pretend market with a real little matching engine. Each frame is the place's own Lab page (dev server only).">
@@ -522,6 +536,12 @@ function LabIndex() {
             </Section>
             <Section id="parlour" title="Guild Hall, Tavern, Caravan, Ring" lede="Six Guild rooms, Common Threads, the haggle and the trade route, and the Ring on a pretend server where every button works.">
               <GuildLabSection />
+            </Section>
+            <Section id="ring" title="The Auction Ring" lede="Bells, the cart on the clock, rivals, grabs, the reveal and the Crown licences on a pretend server whose clock really runs.">
+              <RingLabSection />
+            </Section>
+            <Section id="caravan" title="The Caravan conversation" lede="Five travellers, every mood and ending, and the reveal with the surplus bar, on an in-memory haggle.">
+              <CaravanLabSection />
             </Section>
           </React.Suspense>
         )}

@@ -474,3 +474,12 @@
   .a2 .a2-btn--sm { height: 44px; }
   .a2 .a2-chip, .a2 .a2-seg__opt { min-height: 44px; }
 }
+
+/* A form's refusal, said under the form where the fix is (sign-up, join code). It shrugs once when it appears. */
+.a2 .a2-formerr {
+  margin: 0; padding: 10px 12px; border-radius: var(--r-md);
+  background: rgba(181, 72, 93, .12); border: 1px solid rgba(181, 72, 93, .28);
+  color: var(--rose-d, #8f2f43); font: 600 14px/1.4 var(--f-ui);
+  animation: a2-wiggle .32s ease-in-out 1;
+}
+@media (prefers-reduced-motion: reduce) { .a2 .a2-formerr { animation: none; } }

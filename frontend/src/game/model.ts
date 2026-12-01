@@ -4,7 +4,7 @@
    truthful fallback from what v1 already gives us. Screens never poke at
    optional fields directly. */
 import { PlaceId, resolvePlace, TOWN_VARIANTS, TownVariant } from "./places";
-import type { DawnReport, DawnSale, Errand, FeedItem, GameState, Headline, RankName, Signals, Standing } from "./types";
+import type { DawnCart, DawnHouse, DawnProject, DawnReport, DawnSale, DawnWars, Errand, FeedItem, GameState, Headline, RankName, Signals, Standing } from "./types";
 
 const num = (v: unknown, d = 0): number => (typeof v === "number" && isFinite(v) ? v : d);
 const optNum = (v: unknown): number | undefined => (typeof v === "number" && isFinite(v) ? v : undefined);
@@ -29,14 +29,34 @@ export function portraitUrl(slot: string | null | undefined): string | undefined
 
 /* ───────── rank ───────── */
 
-export const RANKS: { name: RankName; id: string; at: number; perk: string }[] = [
-  { name: "Peddler", id: "peddler", at: 0, perk: "A shopfront on Shop Row" },
-  { name: "Hawker", id: "hawker", at: 100, perk: "A third dressing spot for your shop" },
-  { name: "Shopkeeper", id: "shopkeeper", at: 300, perk: "A fourth dressing spot, and the Fine Front goes on sale" },
-  { name: "Trader", id: "trader", at: 700, perk: "A fifth dressing spot and a second rush each day" },
-  { name: "Merchant", id: "merchant", at: 1500, perk: "A sixth dressing spot, and the Grand Front goes on sale" },
-  { name: "Magnate", id: "magnate", at: 3000, perk: "Every slot open. The town tips its hat." },
+/** The rank ladder, mirrored from services/renown.RANKS (balance v3: floors for a seven-week term). `perk` is the one
+    line the Guild prints; `opens` is what a rank-up hands over, shown on the rank-up moment. Every rank-up also rings
+    a bell token for an extra rush (rush.grant_bell_token, key rank:<id>). Bells at the Ring: 3, one more at Trader and
+    one more at Magnate (ring.BELL_RANKS). */
+export const RANKS: { name: RankName; id: string; at: number; perk: string; opens: string[] }[] = [
+  { name: "Peddler", id: "peddler", at: 0, perk: "A pack, a patch of cobbles and two spots to dress your shop.",
+    opens: ["A shopfront on Shop Row", "Two spots to dress your shop", "Three bells a day at the Auction Ring"] },
+  { name: "Hawker", id: "hawker", at: 80, perk: "A third dressing spot, and the Fine Front and the showpieces go on sale.",
+    opens: ["A third spot to dress your shop", "The Fine Front and the showpieces go on sale"] },
+  { name: "Shopkeeper", id: "shopkeeper", at: 250, perk: "A fourth dressing spot, and the Grand Front goes on sale.",
+    opens: ["A fourth spot to dress your shop", "The Grand Front goes on sale"] },
+  { name: "Trader", id: "trader", at: 600, perk: "A fifth dressing spot and a second rush each day.",
+    opens: ["A second rush every day", "A fourth bell at the Auction Ring", "A second caravan visitor each day", "A fifth spot to dress your shop"] },
+  { name: "Merchant", id: "merchant", at: 1200, perk: "A sixth dressing spot. The Row measures itself against your window.",
+    opens: ["A sixth spot to dress your shop", "The Row measures itself against your window"] },
+  { name: "Magnate", id: "magnate", at: 2400, perk: "Eight dressing spots. The town sets its clocks by your shutters.",
+    opens: ["Eight spots to dress your shop", "A fifth bell at the Auction Ring", "Prestige stars from here: one every 600 renown"] },
 ];
+
+/** Prestige past the top rank (renown.PRESTIGE_STEP and PRESTIGE_TITLES). */
+export const PRESTIGE_STEP = 600;
+export const PRESTIGE_TITLES = ["Magnate of the Row", "Magnate of the Square", "Magnate of the Harbour", "Magnate of All Agora"];
+
+/** How much bigger a week's rewards are than week one's (template.REWARD_SCALE_PCT). */
+export function rewardScale(week: number | null | undefined): number {
+  const pct: Record<number, number> = { 1: 100, 2: 150, 3: 175, 4: 200, 5: 200, 6: 200, 7: 250 };
+  return (pct[Math.max(1, Math.min(7, Math.round(week || 1)))] ?? 100) / 100;
+}
 
 export interface RankView {
   name: string;
@@ -49,6 +69,8 @@ export interface RankView {
   next: { name: string; at: number } | null;
   /** false when the server has not told us (v1): render quietly */
   known: boolean;
+  /** past the top rank: prestige stars, a title, and how far the next star is */
+  prestige?: { stars: number; title: string | null; progress: number; toNext: number; nextTitle?: string | null } | null;
 }
 
 export function rankFromRenown(renown: number): RankView {
@@ -56,7 +78,13 @@ export function rankFromRenown(renown: number): RankView {
   for (let i = 0; i < RANKS.length; i++) if (renown >= RANKS[i].at) index = i;
   const here = RANKS[index], next = RANKS[index + 1] ?? null;
   const progress = next ? (renown - here.at) / (next.at - here.at) : 1;
-  return { name: here.name, id: here.id, index, renown, progress: Math.max(0, Math.min(1, progress)), next, known: true };
+  let prestige: RankView["prestige"] = null;
+  if (!next) {
+    const over = Math.max(0, renown - here.at), stars = Math.floor(over / PRESTIGE_STEP), into = over % PRESTIGE_STEP;
+    prestige = { stars, title: stars > 0 ? PRESTIGE_TITLES[Math.min(stars, PRESTIGE_TITLES.length) - 1] : null,
+                 progress: into / PRESTIGE_STEP, toNext: PRESTIGE_STEP - into, nextTitle: PRESTIGE_TITLES[Math.min(stars + 1, PRESTIGE_TITLES.length) - 1] };
+  }
+  return { name: here.name, id: here.id, index, renown, progress: Math.max(0, Math.min(1, progress)), next, known: true, prestige };
 }
 
 export function rankOf(state: GameState | null): RankView {
@@ -73,6 +101,11 @@ export function rankOf(state: GameState | null): RankView {
       const nextAt = r.next_at ?? (typeof r.next === "object" && r.next ? r.next.at : undefined);
       if (r.next === null || r.next_at === null) view.next = null;
       else if (typeof nextAt === "number") view.next = { name: nextName ?? view.next?.name ?? "the next rank", at: nextAt };
+      const pr = (r as any).prestige;
+      if (pr && typeof pr === "object" && typeof pr.stars === "number") {
+        view.prestige = { stars: pr.stars, title: typeof pr.title === "string" ? pr.title : null, progress: Math.max(0, Math.min(1, Number(pr.progress) || 0)),
+                          toNext: Number(pr.to_next) || 0, nextTitle: typeof pr.next_title === "string" ? pr.next_title : null };
+      }
     } else if (typeof r === "string" && r) view.name = r;
     return view;
   }
@@ -188,6 +221,7 @@ export function errandFrom(x: any, i = 0): Errand {
     reward: x?.reward ?? (renown ? `+${renown} renown` : null),
     place: x?.go ?? x?.place ?? null,
     collected: !!x?.collected,
+    swapped: !!x?.swapped_from,
   };
 }
 
@@ -246,7 +280,7 @@ export function badgesOf(state: GameState | null, signals: Signals, crierSeenDay
 
   const shopEmpty = b ? !!b.shop_empty : signals.shop ? signals.shop.stocked === 0 : false;
   if (shopEmpty) out.shop = { tone: "terra", hint: "Your shelves are bare" };
-  else if (signals.shop && signals.shop.soldYesterday > 0) out.shop = { count: signals.shop.soldYesterday, tone: "gold", hint: `${signals.shop.soldYesterday} sold overnight` };
+  else if (signals.shop && signals.shop.soldYesterday > 0) out.shop = { count: signals.shop.soldYesterday, tone: "gold", hint: `${signals.shop.soldYesterday} sold yesterday` };   // GET /shop counts the rush too, so not "overnight"
 
   const stalls = b?.open_stalls ?? state.open_orders.filter((o) => o.side === "sell").length;
   if (stalls > 0) out.market = { count: stalls, tone: "forest", hint: `${stalls} stall${stalls === 1 ? "" : "s"} open` };
@@ -259,6 +293,10 @@ export function badgesOf(state: GameState | null, signals: Signals, crierSeenDay
 
   const caravan = b ? !!b.haggle_open : state.world.week === 1 || state.world.state === "onboarding";
   if (caravan) out.caravan = { tone: "gold", hint: b ? "A traveller wants a word" : "A trade route is leaving" };
+
+  // The Auction Ring: a cart of yours on the clock outranks everything; otherwise the bells you still have today.
+  if (b?.ring_cart_open) out.ring = { tone: "terra", hint: "Your cart is on the clock" };
+  else if (typeof b?.ring === "number" && b.ring > 0) out.ring = { count: b.ring, tone: "gold", hint: `${b.ring} bell${b.ring === 1 ? "" : "s"} left to ring today` };
 
   const errands = errandsOf(state, signals, crierSeenDay);
   if (errands.chestReady) out.guild = { tone: "gold", hint: "The Guild's chest is waiting" };
@@ -274,6 +312,12 @@ export function badgesOf(state: GameState | null, signals: Signals, crierSeenDay
 
 export interface OpenThing { id: string; text: string; place: PlaceId; params?: Record<string, string>; icon: string }
 
+/** Where a Market Wars source or objective is earned (the server names a place id). */
+export function warsPlace(where: string | null | undefined): PlaceId {
+  const p = resolvePlace(where ?? "");
+  return p === "town" ? "guild" : p;
+}
+
 /** What the day still has in it, besides the errands: the things a "day well spent" should not skip past. */
 export function stillOpen(state: GameState | null, signals: Signals): OpenThing[] {
   if (!state) return [];
@@ -287,6 +331,19 @@ export function stillOpen(state: GameState | null, signals: Signals): OpenThing[
   }
   if (b?.forecast_open) out.push({ id: "call", text: signals.call?.good ? `Pip's call on ${signals.call.good.toLowerCase()} is not sealed yet` : "Pip's call for today is not sealed yet", place: "roost", params: { view: "call" }, icon: "/assets/ui/feather_2.png" });
   if (state.player.effort >= 5) out.push({ id: "effort", text: `${state.player.effort} effort still to spend`, place: "workshop", icon: "/assets/ui/effort_token.png" });
+  const wars = signals.wars;
+  if (wars?.status === "active" && wars.objective && !wars.objective.met) {
+    const o = wars.objective;
+    const left = o.target != null && o.progress != null ? Math.max(0, o.target - o.progress) : null;
+    out.unshift({ id: "wars", text: left != null ? `Your house needs ${left} more ${o.unit ?? ""} for today's objective`.replace(/\s+for/, " for") : `Today's house objective: ${o.title}`,
+                  place: warsPlace(o.where), icon: "/assets/ui/icon_banner.png" });
+  }
+  const proj = signals.project;
+  if (proj?.exists && proj.state === "open" && proj.me?.can_give && !proj.me.given) {
+    out.push({ id: "project", text: `The ${proj.name.replace(/^The\s+/i, "").toLowerCase()} fund still needs ${proj.remaining.toLocaleString()} coppers`, place: "guild", params: { room: "lighthouse" }, icon: "/assets/ui/icon_subsidy.png" });
+  }
+  if (b?.ring_cart_open) out.push({ id: "ring", text: "Your cart is still on the clock at the Ring", place: "ring", icon: "/assets/ui/bell.png" });
+  else if (typeof b?.ring === "number" && b.ring > 0) out.push({ id: "ring", text: b.ring === 1 ? "One bell left to ring at the Auction Ring" : `${b.ring} bells left to ring at the Auction Ring`, place: "ring", icon: "/assets/ui/icon_mallet.png" });
   if (b?.haggle_open) out.push({ id: "caravan", text: "The caravan visitor is still in camp", place: "caravan", icon: "/assets/ui/icon_camel.png" });
   if (b?.puzzle_open) out.push({ id: "threads", text: "Today's Common Threads board", place: "tavern", icon: "/assets/ui/icon_book.png" });
   if (b?.check_ready) out.push({ id: "letter", text: "A letter from Pip is on the desk", place: "roost", params: { view: "letter" }, icon: "/assets/ui/letter_sealed.png" });
@@ -313,6 +370,16 @@ export function tonightOf(state: GameState | null, signals: Signals, streak: num
   }
   if (signals.call?.called) out.push({ id: "call", text: `Your call${signals.call.good ? ` on ${signals.call.good.toLowerCase()}` : ""} is sealed. The answer comes with the dawn.`, icon: "/assets/ui/letter_sealed.png" });
   else if (state.badges?.forecast_open) out.push({ id: "call", warn: true, text: "Pip's call is still open. Seal one before the bell and it is read at dawn.", place: "roost", params: { view: "call" }, icon: "/assets/ui/feather_2.png" });
+  const wars = signals.wars;
+  if (wars?.status === "active" && wars.day != null && wars.of != null) {
+    out.push({ id: "wars", text: wars.day >= wars.of ? "Tonight the Guild tallies the last day of the Market Wars and names the champions."
+      : `Tonight the Guild tallies day ${wars.day} of ${wars.of} of the Market Wars.`, icon: "/assets/ui/icon_banner.png", place: "guild" });
+  }
+  const proj = signals.project;
+  if (proj?.exists && proj.state === "open" && proj.days_left != null && proj.days_left <= 2) {
+    out.push({ id: "project", warn: !proj.me?.given, text: proj.days_left <= 1 ? `The ${proj.name.replace(/^The\s+/i, "").toLowerCase()} fund closes tonight, ${proj.remaining.toLocaleString()} short. Short at the bell, and every copper goes home.`
+      : `The ${proj.name.replace(/^The\s+/i, "").toLowerCase()} fund closes in ${proj.days_left} nights, ${proj.remaining.toLocaleString()} short.`, icon: "/assets/ui/icon_subsidy.png" });
+  }
   out.push({ id: "fresh", text: "Three new errands and a fresh Tavern board at dawn.", icon: "/assets/ui/sundial.png" });
   out.push({ id: "streak", text: streak >= 1 ? `Come back tomorrow for day ${streak + 1} of your streak. The Guild's purse grows with it.` : "Come back tomorrow and a streak begins.", icon: "/assets/ui/icon_flame.png" });
   return out;
@@ -378,13 +445,25 @@ export function normalizeDawn(raw: any, today = 0): DawnReport | null {
                              price: optNum(x?.price ?? x?.tag), portrait: str(x?.portrait) ?? null, went: str(x?.went ?? x?.went_to) ?? null }))
       : typeof w === "number" && w > 0 ? [{ who: null, good: null, why: null, n: w }] : [];
     const turnedAway = optNum(till.turned_away ?? till.turnedAway);
-    if (sales.length || total > 0 || walkedList.length || turnedAway) {
-      out.till = { total, sales, walked: walkedList, turnedAway };
-      // How the money was made, when the server says: the rush was watched landing, the overnight shelf was not.
-      const tagged = sales.filter((x) => x.via);
-      const rush = optNum(till.rush_total ?? till.rush?.total) ?? (tagged.length === sales.length && sales.length
-        ? sales.filter((x) => x.via === "rush").reduce((n, x) => n + x.qty * x.price, 0) : undefined);
-      if (rush != null) { out.till.rush = Math.min(total, rush); out.till.overnight = Math.max(0, total - rush); }
+    // Stage 4 tells the rush apart on the server: `till.rush` is an object and `till.total` is what sold after dark
+    // only. The rush was banked on the spot and watched landing, so it is never counted into the morning twice.
+    const rushObj = till.rush && typeof till.rush === "object" ? till.rush : null;
+    const rentRaw = till.rent && typeof till.rent === "object" ? till.rent : null;
+    const rent = rentRaw && (num(rentRaw.coins) > 0 || num(rentRaw.due) > 0)
+      ? { coins: num(rentRaw.coins), due: num(rentRaw.due), front: str(rentRaw.front_name) ?? null, short: optNum(rentRaw.short) || undefined } : undefined;
+    const rushTotal = rushObj ? num(rushObj.total) : 0;
+    if (sales.length || total > 0 || walkedList.length || turnedAway || rushTotal > 0 || rent) {
+      if (rushObj) {
+        out.till = { total: total + rushTotal, sales, walked: walkedList, turnedAway, rush: rushTotal, overnight: total,
+                     rushUnits: optNum(rushObj.units), rushTips: optNum(rushObj.tips) || undefined, rent };
+      } else {
+        out.till = { total, sales, walked: walkedList, turnedAway, rent };
+        // How the money was made, when the server says: the rush was watched landing, the overnight shelf was not.
+        const tagged = sales.filter((x) => x.via);
+        const rush = optNum(till.rush_total) ?? (tagged.length === sales.length && sales.length
+          ? sales.filter((x) => x.via === "rush").reduce((n, x) => n + x.qty * x.price, 0) : undefined);
+        if (rush != null) { out.till.rush = Math.min(total, rush); out.till.overnight = Math.max(0, total - rush); }
+      }
     }
   }
 
@@ -502,14 +581,113 @@ export function normalizeDawn(raw: any, today = 0): DawnReport | null {
   const tz = src.teaser;
   if (tz && typeof tz === "object" && tz.title) out.teaser = { title: String(tz.title), detail: str(tz.detail), art: artSlug(str(tz.art)) };
 
-  const hasNews = out.till || out.works || out.stalls || out.movers || out.standing || out.headline || out.forecast;
+  const tw = src.tournament;
+  if (tw && typeof tw === "object") out.wars = warsFrom(tw);
+  const pj = src.project;
+  if (pj && typeof pj === "object" && pj.name) out.project = projectFrom(pj);
+  const rg = src.ring;
+  if (rg && typeof rg === "object") {
+    const carts = arr(rg.carts).map(cartFrom).filter(Boolean) as DawnCart[];
+    if (carts.length) out.ring = { carts };
+  }
+  const bt = src.bell_tokens ?? src.tokens;
+  if (bt && typeof bt === "object") {
+    const granted = arr(bt.granted).map((g: any) => ({ reason: String(g?.reason ?? "gift"), n: num(g?.granted ?? g?.n, 1) })).filter((g) => g.n > 0);
+    if (granted.length) out.tokens = { granted, held: optNum(bt.held ?? bt.tokens), cap: optNum(bt.cap) };
+  }
+
+  const hasNews = out.till || out.works || out.stalls || out.movers || out.standing || out.headline || out.forecast || out.wars || out.project || out.ring;
   return hasNews || out.errands ? out : null;
+}
+
+const houseFrom = (h: any, extra: Partial<DawnHouse> = {}): DawnHouse | null => {
+  const face = h?.house && typeof h.house === "object" ? h.house : h;
+  if (!face || typeof face !== "object" || !face.name) return null;
+  return {
+    name: String(face.name), short: str(face.short), color: str(face.color),
+    pos: optNum(h.pos), score: optNum(h.score), dayScore: optNum(h.day_score), you: !!h.you, behind: optNum(h.behind), of: optNum(h.of), ...extra,
+  };
+};
+
+/** dawn.tournament (services/tournament.dawn_block) -> DawnWars. */
+export function warsFrom(t: any): DawnWars {
+  const obj = t.objective && typeof t.objective === "object" ? t.objective : null;
+  const me = t.me && typeof t.me === "object" ? t.me : null;
+  const nx = t.next && typeof t.next === "object" ? t.next : null;
+  return {
+    opening: !!t.opening, final: !!t.final, index: num(t.index), of: num(t.of, 4),
+    objective: obj ? { title: String(obj.title ?? "Today's objective"), blurb: str(obj.blurb), unit: str(obj.unit), where: str(obj.where),
+                       met: typeof obj.met === "boolean" ? obj.met : undefined, bonus: optNum(obj.bonus) } : null,
+    house: houseFrom(t.house),
+    leader: houseFrom(t.leader),
+    race: arr(t.race).map((r) => houseFrom(r)).filter(Boolean) as DawnHouse[],
+    me: me ? { points: num(me.points), sources: arr(me.sources).map((s: any) => ({ label: String(s?.label ?? s?.key ?? ""), units: num(s?.units), points: num(s?.points) })).filter((s) => s.units > 0) } : null,
+    next: nx ? { title: String(nx.title ?? ""), blurb: str(nx.blurb), where: str(nx.where) } : null,
+    champion: houseFrom(t.champion),
+    champions: arr(t.champions).map((h) => houseFrom(h)).filter(Boolean) as DawnHouse[],
+    won: !!t.won,
+    title: str(t.title),
+    honours: arr(t.honours).map((h: any) => ({
+      label: String(h?.label ?? ""), title: str(h?.title), merchant: str(h?.merchant ?? h?.name), portrait: str(h?.portrait) ?? null,
+      value: optNum(h?.value), unit: str(h?.unit), you: !!h?.you,
+    })).filter((h) => h.label),
+  };
+}
+
+/** dawn.project (services/project.dawn_block) -> DawnProject. */
+export function projectFrom(p: any): DawnProject {
+  const day = p.day && typeof p.day === "object" ? p.day : {};
+  const news = str(p.news);
+  return {
+    name: String(p.name), news: news === "announced" || news === "funded" || news === "failed" || news === "lit" ? news : null,
+    target: num(p.target), raised: num(p.raised), pct: Math.max(0, Math.min(100, num(p.pct))), daysLeft: optNum(p.days_left),
+    day: { coins: num(day.coins), givers: num(day.givers), mine: num(day.mine) },
+    given: num(p.given), refund: num(p.refund), lit: !!p.lit, effortBonus: optNum(p.effort_bonus) || undefined,
+    effects: arr(p.effects).map((e: any) => (typeof e === "string" ? e : str(e?.text))).filter(Boolean) as string[],
+    patron: !!p.patron, founder: !!p.founder,
+  };
+}
+
+/** One cart, from dawn.ring.carts (summary rows) or from GET /ring (`recent` cart views and `around` rows). */
+export function cartFrom(c: any): DawnCart | null {
+  if (!c || typeof c !== "object") return null;
+  const good = str(c.good_id ?? c.good);
+  if (!good) return null;
+  const host = c.host && typeof c.host === "object" ? c.host : typeof c.host === "string" ? { name: c.host } : null;
+  const who = c.who && typeof c.who === "object" ? c.who : null;
+  const rev = c.reveal && typeof c.reveal === "object" ? c.reveal : null;
+  const takers = arr(c.takers).map((t: any) => ({
+    name: String(t?.who?.name ?? t?.name ?? "someone"), qty: num(t?.qty, 1), price: num(t?.price), mine: !!t?.mine,
+    portrait: str(t?.who?.portrait ?? t?.portrait) ?? null,
+  }));
+  const mine = c.mine && typeof c.mine === "object" ? c.mine : null;
+  const rang = typeof c.rang === "boolean" ? c.rang : !who;
+  const took = mine ? num(mine.qty) : optNum(c.mine_qty) ?? optNum(c.took) ?? 0;
+  const coins = mine ? num(mine.coins) : optNum(c.mine_coins);
+  return {
+    id: str(c.id ?? c.cart), kind: String(c.kind ?? "buy"), good, goodName: str(c.good_name),
+    host: host?.name ? { name: String(host.name), portrait: str(host.portrait) ?? null } : null,
+    rang, ringer: who?.name ? { name: String(who.name), portrait: str(who.portrait) ?? null } : null,
+    units: optNum(c.units), took, coins,
+    price: optNum(c.price) ?? (took > 0 && coins ? Math.round(coins / took) : null),
+    stars: num(c.stars ?? rev?.stars), verdict: str(c.verdict ?? rev?.verdict) ?? null, takers,
+  };
+}
+
+/** Yesterday's carts out of GET /ring (my reveals in `recent`, classmates' in `around`), for a dawn whose server does
+    not send its own `ring` block yet. Mine first; no more than four. */
+export function ringCartsFrom(view: any, day: number | undefined): DawnCart[] {
+  if (!view || typeof view !== "object" || day == null) return [];
+  const mine = arr(view.recent).filter((c: any) => c?.day === day && c?.status !== "open").map((c: any) => cartFrom({ ...c, rang: true }));
+  const theirs = arr(view.around).filter((c: any) => c?.day === day).map((c: any) => cartFrom({ ...c, rang: false }));
+  return ([...mine, ...theirs].filter(Boolean) as DawnCart[]).slice(0, 4);
 }
 
 /** How much a card is worth the player's tap, for pruning a crowded report. */
 function cardWeight(r: DawnReport, card: string): number {
   switch (card) {
-    case "till": return r.till && r.till.sales.length ? 9 : 3;
+    // A night with no shelf sales still has the rent (a fixed cost the stage wants seen every morning) and the rush banked.
+    case "till": return r.till && r.till.sales.length ? 9 : r.till && (r.till.rent?.due || r.till.rush) ? 7.5 : 3;
     case "stalls": return r.stalls && r.stalls.sold.length ? 8 : 3;
     case "standing": return 10;
     // Yesterday's call is the day's learning payoff: your own result all but always makes the cut.
@@ -517,6 +695,10 @@ function cardWeight(r: DawnReport, card: string): number {
     case "movers": return r.movers?.items.some((m) => m.holding) ? 6 : 4;
     case "works": return r.works?.items.some((w) => w.idle || !w.made) ? 7 : 4;
     case "headline": return r.headline?.art ? 5 : 3;
+    // The finale is the story of week seven: the race, and above all the final tally, always make the cut.
+    case "wars": return r.wars?.final ? 12 : 9.8;
+    case "project": return r.project?.news || r.project?.day.mine || r.project?.refund ? 8.5 : 5;
+    case "ring": return r.ring?.carts.some((c) => c.rang || c.takers.some((t) => t.mine)) ? 7 : 4;
     default: return 5;
   }
 }
@@ -529,14 +711,17 @@ function cardWeight(r: DawnReport, card: string): number {
 export function dawnCards(r: DawnReport, opts: { short?: boolean } = {}): string[] {
   if (opts.short) {
     const money = r.till && r.till.sales.length ? "till" : r.stalls && r.stalls.sold.length ? "stalls" : r.till ? "till" : r.stalls ? "stalls" : r.movers ? "movers" : null;
-    return ["open", money, r.standing ? "standing" : null, r.forecast ? "forecast" : null, "first"].filter(Boolean) as string[];
+    return ["open", r.wars ? "wars" : null, money, r.standing ? "standing" : null, r.forecast ? "forecast" : null, "first"].filter(Boolean) as string[];
   }
   const middle: string[] = [];
+  if (r.wars) middle.push("wars");
   if (r.till) middle.push("till");
   if (r.works) middle.push("works");
   if (r.stalls) middle.push("stalls");
+  if (r.ring) middle.push("ring");
   if (r.movers) middle.push("movers");
   if (r.standing) middle.push("standing");
+  if (r.project) middle.push("project");
   if (r.headline) middle.push("headline");
   if (r.forecast) middle.push("forecast");
   const room = 5; // seven, less the open and the closing card
@@ -582,6 +767,9 @@ export function firstMove(r: DawnReport, state: GameState | null): FirstMove {
   if (effort + spare > cap - 5 && effort >= cap * 0.7) {
     return { place: "workshop", label: "Spend your effort", why: `You wake with ${effort} effort, and it spills over at the next dawn if you sit on it.` };
   }
+  // The Market Wars: today's house objective is the day's rallying cry.
+  const today = r.wars && !r.wars.final ? (r.wars.opening ? r.wars.objective : r.wars.next) : null;
+  if (today?.title) return { place: warsPlace(today.where), label: today.title, why: today.blurb || "Today's house objective. Reach it together and the house earns a bonus." };
   const e = (r.errands ?? []).find((x) => !x.done && x.place && resolvePlace(String(x.place)) !== "town");
   if (e) {
     const place = resolvePlace(String(e.place));

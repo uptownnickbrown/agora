@@ -19,6 +19,20 @@ export function setToken(token: string | null) {
   else localStorage.removeItem("agora_token");
 }
 
+/** FastAPI's 422 body (a list of {loc, msg}) as one plain sentence, so a form can show it as it is. */
+function validationSentence(detail: unknown): string | null {
+  if (!Array.isArray(detail) || !detail.length) return null;
+  const first = detail[0] ?? {};
+  const field = Array.isArray(first.loc) ? String(first.loc[first.loc.length - 1] ?? "") : "";
+  const msg = String(first.msg ?? "").replace(/^value error,\s*/i, "");
+  const what: Record<string, string> = { email: "That email address", display_name: "That name", password: "That password", join_code: "That join code", coins: "That amount", name: "That name", shop_name: "That shop name" };
+  if (field === "email") return "That email address does not look right. Check it and try again.";
+  if (/at least (\d+)/i.test(msg)) return `${what[field] ?? "That"} is too short.`;
+  if (/at most (\d+)/i.test(msg)) return `${what[field] ?? "That"} is too long.`;
+  if (/field required|missing/i.test(msg)) return `${what[field] ? what[field].replace(/^That /, "The ") : "Something"} is missing.`;
+  return msg ? msg.charAt(0).toUpperCase() + msg.slice(1) + (/[.!?]$/.test(msg) ? "" : ".") : null;
+}
+
 async function request(method: string, path: string, body?: unknown): Promise<any> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const token = getToken();
@@ -34,7 +48,7 @@ async function request(method: string, path: string, body?: unknown): Promise<an
     let detail = res.statusText;
     try {
       const data = await res.json();
-      detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+      detail = typeof data.detail === "string" ? data.detail : validationSentence(data.detail) ?? res.statusText;
     } catch { /* keep statusText */ }
     throw new ApiError(res.status, detail);
   }
@@ -108,7 +122,8 @@ export interface PlayerState {
   nudge: string | null;
   licenses: string[];
   check_available: boolean;
-  daily_bonus: { streak: number; coins: number } | null;
+  /** the streak purse, on the first /state of a world day; stage 4 may add a bell token and the week's reward scale */
+  daily_bonus: { streak: number; coins: number; bell_token?: { granted: number; tokens?: number; cap?: number; capped?: boolean } | null; scale?: number } | null;
   effort_cap: number;
   effort_per_day: number;
 }

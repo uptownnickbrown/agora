@@ -14,6 +14,7 @@ import { usePulse } from "../hud/pulse";
 import { Feed } from "./Feed";
 import { Today } from "./Today";
 import { TownMap } from "./TownMap";
+import { MapLighthouse } from "./Project";
 
 /** Re-evaluates the clock-driven repaint every few minutes. */
 function useNowTick(ms = 5 * 60_000) {
@@ -40,6 +41,7 @@ export function TownView() {
   const openPip = useGame((s) => s.openPip);
   const pushMoment = useGame((s) => s.pushMoment);
   const setProfileOpen = useGame((s) => s.setProfileOpen);
+  const toFund = () => go("guild", { params: { room: "lighthouse" } });
   const offline = useGame((s) => s.offline);
   const desktop = useIsDesktop();
   const zoom = useRef<HTMLDivElement>(null);
@@ -132,14 +134,17 @@ export function TownView() {
            claimed={errands.claimed} live={live} open={stillOpen(state, signals)}
            tonight={tonightOf(state, signals, streakOf(state, streakCache))} rank={rankOf(state)}
            onGoTo={(p, params) => go(p, params ? { params } : undefined)}
-           onDawn={state.dawn?.day != null && !offline ? () => { void useGame.getState().checkDawn(true); } : undefined} />
+           onDawn={state.dawn?.day != null && !offline ? () => { void useGame.getState().checkDawn(true); } : undefined}
+           wars={signals.wars} project={signals.project} onProject={toFund} />
   );
 
   return (
     <div className="a2-town" data-variant={variant} data-leaving={isPresent ? undefined : ""}>
       {desktop && <aside className="a2-town__side a2-parchment">{today(true)}</aside>}
       <div className="a2-town__stage" ref={zoom}>
-        <TownMap variant={variant} badges={badges} pulse={pulse} folk={folk} quiet={["ring"]} onPick={(p) => go(p)} />
+        <TownMap variant={variant} badges={badges} pulse={pulse} folk={folk} quiet={state.badges?.ring != null ? [] : ["ring"]} onPick={(p) => go(p)}>
+          {signals.project && <MapLighthouse p={signals.project} onOpen={toFund} />}
+        </TownMap>
       </div>
       {desktop
         ? (

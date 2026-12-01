@@ -12,7 +12,8 @@ import { Art, Btn, cx, Eyebrow, GoodIcon, Icon, Portrait, Tag } from "../../ui";
 import { dawnCards, firstMove, mergedLines, FirstMove, portraitUrl, standingsOf } from "../model";
 import { placeDef } from "../places";
 import { useGame } from "../store";
-import type { DawnReport, DawnSale, Moment } from "../types";
+import { Lighthouse } from "../town/Lighthouse";
+import type { DawnCart, DawnHouse, DawnProject, DawnReport, DawnSale, DawnWars, Moment } from "../types";
 import { MomentCtx, MomentFrame } from "./MomentStage";
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -118,11 +119,19 @@ function TillCard({ r, also = [], pay, fresh, onShop, max = 5 }: { r: NonNullabl
       {split && (
         <div className="a2-d-rush">
           <img src="/assets/ui/bell.png" alt="" />
-          <span>Yesterday's rush took <b>{r.rush!.toLocaleString()}</b>. You watched that land in your purse.</span>
+          <span>Yesterday's rush took <b>{r.rush!.toLocaleString()}</b>{r.rushTips ? <> ({r.rushTips} in tips)</> : null} at the counter. That was banked on the spot, so it is not counted again here.</span>
         </div>
       )}
       <Total label={split ? "While you slept" : "Your shop took, since yesterday morning"} value={split ? overnight : r.total}
              rows={Math.min(max, r.sales.length)} quiet={fresh <= 0} onLand={(el) => pay("till", el)} />
+      {r.rent && (
+        <div className="a2-d-rent">
+          <img src="/assets/places/shop.png" alt="" />
+          <span>Rent{r.rent.front ? ` for the ${r.rent.front}` : ""}, taken at the close</span>
+          <b>−{r.rent.coins.toLocaleString()}</b>
+          {r.rent.short ? <small>Your purse came up {r.rent.short} short of the {r.rent.due}, and the landlord let the rest go.</small> : null}
+        </div>
+      )}
       {named.map((w, i) => (
         <div key={i} className="a2-d-walker">
           <Portrait name={w.who!} src={portraitUrl(w.portrait)} size={34} />
@@ -359,6 +368,171 @@ function HeadlineCard({ r, compact }: { r: NonNullable<DawnReport["headline"]>; 
   );
 }
 
+/** A house crest in its colour, with the house's first letter. */
+function Crest({ h, size = 30 }: { h: DawnHouse; size?: number }) {
+  return <span className="a2-d-crest a2-d-crest--lettered" style={{ background: h.color, width: size, height: size * 1.13 }}>{(h.short ?? h.name.replace(/^House\s+/, "")).charAt(0)}</span>;
+}
+
+/** The Market Wars, the morning after a tournament day: the race as bars that grow, the house objective, what you
+    scored, and today's objective. The last morning crowns the champion. */
+function WarsCard({ r, compact }: { r: DawnWars; compact?: boolean }) {
+  const won = r.final && r.won;
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      if (r.final) { sfx.play(won ? "fanfare" : "chime"); if (won && !compact) fx.confetti(); }
+      else sfx.play("bell");
+    }, 420);
+    return () => window.clearTimeout(t);
+  }, [r.final, won, compact]);
+  const max = Math.max(1, ...r.race.map((h) => h.score ?? 0));
+  const mine = r.house ?? r.race.find((h) => h.you) ?? null;
+  const title = r.opening ? "The Market Wars begin today"
+    : r.final ? ((r.champions?.length ?? 0) > 1 ? `${r.champions!.map((h) => h.name).join(" and ")} share the crown` : r.champion ? `${r.champion.name} wins the Market Wars` : "The Market Wars are over")
+    : mine?.pos === 1 ? `${mine.name} leads the Wars`
+    : mine ? `${mine.name}: ${ordinal(mine.pos ?? 1)} after day ${r.index}` : `Day ${r.index} of the Market Wars`;
+  const today = r.opening ? r.objective : r.next;
+  return (
+    <>
+      <Eyebrow>{r.opening ? "The Guild posts the rules" : r.final ? "The final bell" : r.of > 0 && r.of <= 7 ? `The Market Wars · day ${r.index} of ${r.of}` : `The Market Wars · day ${r.index}`}</Eyebrow>
+      <h2>{title}</h2>
+      {won && <p className="a2-d-won"><img src="/assets/ui/icon_banner.png" alt="" />Your house takes the Market Wars Banner{r.title ? ` and the title ${r.title}` : ""}.</p>}
+      {r.race.length > 0 && (
+        <div className="a2-d-race2" role="list" aria-label="The race between the houses">
+          {r.race.slice(0, compact ? 6 : 6).map((h, i) => (
+            <div key={h.name} role="listitem" className={cx("a2-d-race2__row", h.you && "is-you", r.final && i === 0 && "is-champ")} style={{ "--i": i } as React.CSSProperties}>
+              <span className="a2-d-race2__pos">{h.pos ?? i + 1}</span>
+              <Crest h={h} size={24} />
+              <span className="a2-d-race2__name" aria-label={h.you ? `${h.short ?? h.name}, your house` : undefined}>{h.short ?? h.name}</span>
+              <span className="a2-d-race2__bar"><i style={{ width: `${Math.max(4, ((h.score ?? 0) / max) * 100)}%`, background: h.color }} /></span>
+              <span className="a2-d-race2__score">{(h.score ?? 0).toLocaleString()}{h.dayScore ? <small>+{h.dayScore}</small> : null}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {!r.opening && !r.final && r.objective && (
+        <div className={cx("a2-d-obj", r.objective.met ? "is-met" : "is-missed")}>
+          <span className="a2-d-obj__stamp">{r.objective.met ? "Objective met" : "Objective missed"}</span>
+          <span><b>{r.objective.title}</b>{r.objective.met && r.objective.bonus ? ` earned your house +${r.objective.bonus}.` : r.objective.met ? "." : ". The bonus went begging."}</span>
+        </div>
+      )}
+      {r.me && r.me.points > 0 && !r.final && (
+        <p className="a2-d-note">You scored <b>{r.me.points} points</b> for your house{r.me.sources.length ? `: ${r.me.sources.map((s) => `${s.units} ${s.label.toLowerCase()}`).join(", ")}` : ""}.</p>
+      )}
+      {r.me && r.me.points === 0 && !r.opening && !r.final && <p className="a2-d-note">Nothing of yours scored yesterday. Renown, rush stars, errands, good calls and fish put back all count.</p>}
+      {r.final && r.honours.length > 0 && (
+        <div className="a2-d-rows">
+          {r.honours.slice(0, 3).map((h, i) => (
+            <Row key={h.label} i={i} className={h.you ? "is-you" : undefined}
+                 icon={<Portrait name={h.merchant ?? h.label} src={portraitUrl(h.portrait)} size={34} />}
+                 main={<>{h.merchant ?? "Nobody"}{h.you ? " (you)" : ""}</>}
+                 sub={`${h.label}${h.title ? `: ${h.title}` : ""}`} val={h.value != null ? `${h.value} ${h.unit ?? ""}`.trim() : undefined} />
+          ))}
+        </div>
+      )}
+      {today && !r.final && (
+        <div className="a2-m-means">
+          <img src="/assets/ui/icon_banner.png" alt="" />
+          <div><b>Today: {today.title}</b><span>{today.blurb ?? "Reach it together and your house earns a bonus."}</span></div>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The lighthouse fund: the drawing fills to where the fund stands, and the morning's news about it. */
+function ProjectCard({ r, onGive }: { r: DawnProject; onGive?: () => void }) {
+  const [shown, setShown] = useState(reducedMotion() ? r.pct : Math.max(0, r.pct - (r.day.coins / Math.max(1, r.target)) * 100));
+  useEffect(() => {
+    if (reducedMotion()) return;
+    const t = window.setTimeout(() => { setShown(r.pct); if (r.day.coins > 0) sfx.play("coins"); if (r.news === "lit") sfx.play("fanfare"); }, 600);
+    return () => window.clearTimeout(t);
+  }, [r.pct, r.day.coins, r.news]);
+  const short = r.name.replace(/^The\s+/i, "").toLowerCase();
+  const title = r.news === "announced" ? `The town wants a ${short}`
+    : r.news === "funded" ? "The fund is full!"
+    : r.news === "lit" ? `The ${short} is lit`
+    : r.news === "failed" ? "The fund fell short"
+    : `The ${short} fund: ${r.pct}%`;
+  const open = !r.lit && r.news !== "failed" && r.news !== "funded" && r.pct < 100;
+  return (
+    <>
+      <Eyebrow>{r.name}</Eyebrow>
+      <div className="a2-d-proj">
+        <Lighthouse pct={shown} lit={r.lit} size={78} />
+        <div className="a2-d-proj__txt">
+          <h2>{title}</h2>
+          <p className="a2-d-proj__sum"><b>{r.raised.toLocaleString()}</b> of {r.target.toLocaleString()} coppers{open && r.daysLeft != null ? `, ${r.daysLeft === 0 ? "closing tonight" : `${r.daysLeft} ${r.daysLeft === 1 ? "day" : "days"} left`}` : ""}</p>
+          <span className="a2-d-proj__meter"><i style={{ width: `${shown}%` }} /></span>
+        </div>
+      </div>
+      <p className="a2-d-note">
+        {r.day.coins > 0 ? <><b>{r.day.givers} {r.day.givers === 1 ? "merchant" : "merchants"} gave {r.day.coins.toLocaleString()}</b> yesterday{r.day.mine ? `, ${r.day.mine.toLocaleString()} of it yours` : ""}. </> : r.news ? null : <>Nobody gave yesterday. </>}
+        {r.refund > 0 && <><b>{r.refund.toLocaleString()} coppers came home</b> to your purse. </>}
+        {r.given > 0 && !r.refund ? <>You have given {r.given.toLocaleString()} in all.{r.founder ? " The largest gift in town." : r.patron ? " A fair share and then some." : ""} </> : null}
+        {r.given === 0 && open && "Anyone may give, nobody has to, and the light shines on every shop alike."}
+      </p>
+      {(r.news === "announced" || r.lit) && r.effects.length > 0 && (
+        <ul className="a2-d-proj__fx">{r.effects.map((e) => <li key={e}><Icon.check />{e}</li>)}</ul>
+      )}
+      {open && onGive && <Btn variant="paper" block onClick={(e: React.MouseEvent) => { e.stopPropagation(); onGive(); }}>Give to the fund</Btn>}
+    </>
+  );
+}
+
+const VERDICT: Record<string, string> = { steel: "Nerves of steel", judged: "Well judged", early: "A touch early", snatched: "Snatched away", nobody: "Nobody bit" };
+
+function Stars({ n }: { n: number }) {
+  return <span className="a2-d-stars" aria-label={`${n} of 3 stars`}>{[0, 1, 2].map((i) => <img key={i} src="/assets/ui/icon_star.png" alt="" className={i < n ? "is-on" : undefined} />)}</span>;
+}
+
+/** Yesterday at the Auction Ring: your carts with their stars, and who won the others. */
+function RingCard({ r }: { r: { carts: DawnCart[] } }) {
+  const mine = r.carts.filter((c) => c.rang);
+  const best = [...mine].sort((a, b) => b.stars - a.stars)[0];
+  const title = best && best.took > 0 ? `You ${best.kind === "sell" ? "sold" : "grabbed"} ${best.took} ${best.goodName?.toLowerCase() ?? best.good}${best.host ? ` ${best.kind === "sell" ? "to" : "off"} ${best.host.name}` : ""}`
+    : mine.length ? "Your carts got away" : "Who won the carts";
+  return (
+    <>
+      <Eyebrow>Yesterday at the Auction Ring</Eyebrow>
+      <h2>{title}</h2>
+      <div className="a2-d-rows">
+        {r.carts.map((c, i) => {
+          const who = c.rang ? "You" : c.ringer?.name ?? "A classmate";
+          const verb = c.kind === "sell" ? "sold" : "took";
+          const others = c.takers.filter((t) => !t.mine).slice(0, 2);
+          // the server says "nobody" when the ringer took nothing, even if a rival dealt: that was holding back
+          const verdict = c.took === 0 && c.verdict === "nobody" && others.length ? "Held back" : VERDICT[c.verdict ?? ""];
+          const main = c.took > 0
+            ? <>{who} {verb} {c.took} {(c.goodName ?? c.good).toLowerCase()}{c.price ? ` at ${c.price}` : ""}</>
+            : <>{who}: {verdict?.toLowerCase() ?? "no deal"} on {(c.goodName ?? c.good).toLowerCase()}</>;
+          const sub = [c.host ? `${c.kind === "sell" ? "Called by" : "Cart of"} ${c.host.name}` : null,
+                       others.length ? `${others.map((t) => `${t.name} at ${t.price}`).join(", ")}` : null].filter(Boolean).join(" · ");
+          return (
+            <Row key={c.id ?? i} i={i} className={c.rang ? "is-you" : undefined}
+                 icon={c.rang ? <GoodIcon good={c.good} size={34} /> : <Portrait name={who} src={portraitUrl(c.ringer?.portrait)} size={34} />}
+                 main={main} sub={sub || undefined}
+                 val={c.took > 0 ? <Stars n={c.stars} /> : <Tag>{verdict ?? "Gone"}</Tag>} />
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+/** Bell tokens handed over yesterday: each one rings an extra rush. */
+function TokenLine({ t }: { t: NonNullable<DawnReport["tokens"]> }) {
+  const n = t.granted.reduce((s, g) => s + g.n, 0);
+  const why: Record<string, string> = { streak: "your streak", rank_up: "a new rank", chest: "the Guild's chest", dev: "the playtest kit" };
+  const from = Array.from(new Set(t.granted.map((g) => why[g.reason] ?? "the town"))).join(" and ");
+  return (
+    <div className="a2-d-also__row a2-d-tokenrow">
+      <img src="/assets/ui/bell.png" alt="" />
+      <div><b>{n === 1 ? "A bell token" : `${n} bell tokens`} from {from}</b>
+        <span>Each rings one extra rush at your shop.{t.held != null ? ` You hold ${t.held}${t.cap ? ` of ${t.cap}` : ""}.` : ""}</span></div>
+    </div>
+  );
+}
+
 /** Tell the Roost this result has been opened, so it does not put a second seal on it. */
 function markCallSeen(day: number | undefined) {
   const pid = useGame.getState().state?.player.id;
@@ -497,15 +671,16 @@ function FirstCard({ r, move }: { r: DawnReport; move: FirstMove }) {
         </div>
       )}
       {items.length > 0 && <p className="a2-d-note">Tick all three and the Guild leaves a chest.</p>}
-      {(r.today?.call || r.today?.harbour) && (
+      {(r.today?.call || r.today?.harbour || r.tokens) && (
         <div className="a2-d-also">
-          {r.today.call && (
+          {r.tokens && <TokenLine t={r.tokens} />}
+          {r.today?.call && (
             <div className="a2-d-also__row">
               <img src="/assets/ui/feather_2.png" alt="" />
               <div><b>{r.today.call.called ? "Your call is sealed" : "Pip's question today"}</b><span>{r.today.call.prompt}</span></div>
             </div>
           )}
-          {r.today.harbour && (
+          {r.today?.harbour && (
             <div className="a2-d-also__row">
               <img src="/assets/goods/fish.png" alt="" />
               <div>
@@ -607,6 +782,7 @@ export function DawnMoment({ m, ctx }: { m: Extract<Moment, { kind: "dawn" }>; c
   useEffect(() => { ctx.bind(next); ctx.skip(() => finish()); });
 
   const toShop = () => finish("shop");
+  const give = () => finish("guild", { room: "lighthouse" });
   const callToday = () => finish("roost", { view: "call" });
   const fresh = left.current;
 
@@ -642,10 +818,13 @@ export function DawnMoment({ m, ctx }: { m: Extract<Moment, { kind: "dawn" }>; c
               {(() => {
                 let i = 0;
                 const tiles: React.ReactNode[] = [];
+                if (r.wars) tiles.push(<Tile key="wars" i={i++} kind="wars"><WarsCard r={r.wars} compact /></Tile>);
                 if (r.till) tiles.push(<Tile key="till" i={i++} kind="till"><TillCard r={r.till} pay={pay} fresh={fresh.till} onShop={toShop} max={3} /></Tile>);
                 if (r.standing) tiles.push(<Tile key="standing" i={i++} kind="standing"><StandingCard r={r.standing} who={ctx.who} /></Tile>);
                 if (r.forecast) tiles.push(<Tile key="call" i={i++} kind="call"><ForecastCard r={r.forecast} opened={sealOpen} onOpen={() => setSealOpen(true)} onCallToday={callToday} /></Tile>);
                 if (r.stalls) tiles.push(<Tile key="stalls" i={i++} kind="stalls"><StallsCard r={r.stalls} pay={pay} fresh={fresh.stalls} max={3} /></Tile>);
+                if (r.project) tiles.push(<Tile key="project" i={i++} kind="project"><ProjectCard r={r.project} onGive={give} /></Tile>);
+                if (r.ring) tiles.push(<Tile key="ring" i={i++} kind="ring"><RingCard r={r.ring} /></Tile>);
                 if (r.movers) tiles.push(<Tile key="movers" i={i++} kind="movers"><MoversCard r={r.movers} max={3} /></Tile>);
                 if (r.works) tiles.push(<Tile key="works" i={i++} kind="works"><WorksCard r={r.works} max={3} /></Tile>);
                 if (r.headline) tiles.push(<Tile key="news" i={i++} kind="news" flush><HeadlineCard r={r.headline} compact /></Tile>);
@@ -668,6 +847,9 @@ export function DawnMoment({ m, ctx }: { m: Extract<Moment, { kind: "dawn" }>; c
                 {card === "movers" && r.movers && <MoversCard r={r.movers} />}
                 {card === "standing" && r.standing && <StandingCard r={r.standing} who={ctx.who} />}
                 {card === "forecast" && r.forecast && <ForecastCard r={r.forecast} opened={sealOpen} onOpen={() => setSealOpen(true)} />}
+                {card === "wars" && r.wars && <WarsCard r={r.wars} />}
+                {card === "project" && r.project && <ProjectCard r={r.project} onGive={give} />}
+                {card === "ring" && r.ring && <RingCard r={r.ring} />}
                 {card === "first" && <FirstCard r={r} move={move} />}
               </div>
             )}

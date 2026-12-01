@@ -15,7 +15,7 @@ import { api, ApiError, worldSocketUrl } from "../api";
 import { haptic, sfx, SfxName } from "../juice";
 import { plainMessage } from "../ui/plain";
 import { dropSheetHistory } from "../ui/Sheet";
-import { artSlug, errandFrom, headlineOf, normalizeDawn, rankOf, variantForEvent, variantOf, RANKS } from "./model";
+import { artSlug, errandFrom, headlineOf, normalizeDawn, PRESTIGE_STEP, rankOf, ringCartsFrom, variantForEvent, variantOf, RANKS } from "./model";
 import { useMomentHold } from "./moments/hold";
 import { PlaceId, resolvePlace, TownVariant } from "./places";
 import type { GameState, Moment, Signals, Toast, ToastTone, WorldEvent } from "./types";
@@ -363,7 +363,10 @@ export const useGame = create<GameStore>((set, get) => {
       set({ streakCache: next.daily_bonus.streak });
       if (ls.get(key) !== stamp) {
         ls.set(key, stamp);
-        queue.push({ kind: "chest", key: `chest:${stamp}`, streak: next.daily_bonus.streak, coins: next.daily_bonus.coins, held: next.daily_bonus.coins > 0 });
+        const tok = next.daily_bonus.bell_token;
+        queue.push({ kind: "chest", key: `chest:${stamp}`, streak: next.daily_bonus.streak, coins: next.daily_bonus.coins, held: next.daily_bonus.coins > 0,
+                     week: next.world.week, token: tok && typeof tok === "object" && Number(tok.granted) > 0 ? tok : null,
+                     askRope: !tok && next.badges?.ring != null && streakRingsBell(next.daily_bonus.streak) });
         // The purse arrives when the chest is opened, not before.
         if (next.daily_bonus.coins > 0) { get().holdPurse(next.daily_bonus.coins); if (awayGain != null) awayGain -= next.daily_bonus.coins; }
       }
@@ -405,8 +408,22 @@ export const useGame = create<GameStore>((set, get) => {
       if (was == null) ls.set(rkKey, String(rank.index));
       else if (rank.index > was) {
         ls.set(rkKey, String(rank.index));
-        queue.push({ kind: "rankup", key: `rank:${rank.index}`, from: RANKS[was]?.name ?? "Peddler", to: rank.name, index: rank.index, perks: RANKS[rank.index] ? [RANKS[rank.index].perk] : undefined });
+        // Every rank climbed in one go is listed (a big errand chest can jump two), and each rings a bell token.
+        const opens = RANKS.slice(was + 1, rank.index + 1).flatMap((r) => r.opens);
+        queue.push({ kind: "rankup", key: `rank:${rank.index}`, from: RANKS[was]?.name ?? "Peddler", to: rank.name, index: rank.index,
+                     perks: opens.length ? opens : undefined, token: next.badges?.ring != null });
       } else if (rank.index < was) ls.set(rkKey, String(rank.index));
+      // Past the top rank, prestige stars: a title, a bell token, and the first one hangs the Trophy Shelf.
+      const stars = rank.prestige?.stars ?? 0;
+      const psKey = `a2_prestige_${pid}`;
+      const seenStars = ls.num(psKey);
+      if (seenStars == null) ls.set(psKey, String(stars));
+      else if (stars > seenStars) {
+        ls.set(psKey, String(stars));
+        queue.push({ kind: "rankup", key: `prestige:${stars}`, from: rank.name, to: rank.prestige?.title ?? rank.name, index: rank.index,
+                     prestige: { stars, title: rank.prestige?.title }, token: true,
+                     perks: [stars === 1 ? "The Trophy Shelf for your shop, earned and never sold" : `Prestige star ${stars}`, `The next star in ${PRESTIGE_STEP} renown`] });
+      }
     }
 
     // A new day since the last look: the dawn report plays first, and the
@@ -597,7 +614,12 @@ export const useGame = create<GameStore>((set, get) => {
       // v2 sends its own hub flags and errands; v1 needs two extra light reads.
       // (Only ask for endpoints this server has: a 404 is noise in the console.)
       const v2 = state.badges != null;
-      const [crier, boards, puzzle, shop, errands, front, forecast] = await Promise.all([
+      // Stage 4 (the Ring's badge is the tell): the finale's reads, from the weeks they can say something.
+      const s4 = v2 && state.badges?.ring != null;
+      const week = state.world.week ?? 1;
+      const wantWars = s4 && (week >= 6 || state.world.state === "tournament");
+      const wantProject = s4 && week >= 5;
+      const [crier, boards, puzzle, shop, errands, front, forecast, wars, project] = await Promise.all([
         api.get(`${base}/crier`).catch(() => null),
         api.get(`${base}/leaderboards`).catch(() => null),
         v2 ? null : api.get(`${base}/puzzle`).catch(() => null),
@@ -605,6 +627,8 @@ export const useGame = create<GameStore>((set, get) => {
         state.errands != null ? api.maybe("GET", `${base}/errands`).catch(() => null) : null,
         v2 ? api.maybe("GET", `${base}/shop/front`).catch(() => null) : null,
         v2 && state.badges?.forecast_open != null ? api.maybe("GET", `${base}/forecast`).catch(() => null) : null,
+        wantWars ? api.maybe("GET", `${base}/tournament`).catch(() => null) : null,
+        wantProject ? api.maybe("GET", `${base}/project`).catch(() => null) : null,
       ]);
       if (get().wid !== wid) return;
       const next: Signals = { loadedAt: Date.now() };
@@ -634,7 +658,9 @@ export const useGame = create<GameStore>((set, get) => {
           soldYesterday: next.shop?.soldYesterday ?? front.shelves.reduce((n: number, x: any) => n + (Number(x.yesterday?.sold) || 0), 0),
           shelves,
           rush: r && typeof r === "object"
-            ? { used: Number(r.used_today) || 0, limit: Number(r.limit) || 1, available: !!r.available, open: !!r.open_session_id } : undefined,
+            ? { used: Number(r.used_today) || 0, limit: Number(r.limit) || 1, available: !!r.available, open: !!r.open_session_id,
+                freeLeft: typeof r.free_left === "number" ? r.free_left : undefined,
+                tokens: typeof r.tokens?.held === "number" ? r.tokens.held : undefined } : undefined,
         };
         noteRush(state.player.id, wid, state.world.day, r?.last);
       }
@@ -649,6 +675,11 @@ export const useGame = create<GameStore>((set, get) => {
           allDone: !!errands.all_done,
           chest: { claimable: !!errands.chest?.claimable, claimed: !!errands.chest?.claimed },
         };
+      }
+      if (wars && typeof wars === "object" && typeof wars.status === "string") next.wars = { ...wars, race: Array.isArray(wars.race) ? wars.race : [] };
+      if (project && typeof project === "object" && project.exists) {
+        next.project = { ...project, givers: Array.isArray(project.givers) ? project.givers : [], effects: Array.isArray(project.effects) ? project.effects : [],
+                         me: project.me ?? { given: 0, can_give: false, min: 0, max: 0 } };
       }
       set({ signals: next });
       detectEvent();
@@ -787,11 +818,22 @@ export const useGame = create<GameStore>((set, get) => {
         if (!s.state.dawn?.pending) return false;
         if (ls.get(key) === stamp) return false;       // already played on this device today
       }
-      let raw: any = null;
-      try { raw = await api.maybe("GET", `/worlds/${wid}/dawn`); }
+      let raw: any = null, ring: any = null;
+      // Yesterday's carts at the Ring: the dawn names them when it can; until then the Ring's own front page has them.
+      const s4 = s.state.badges?.ring != null;
+      try {
+        [raw, ring] = await Promise.all([
+          api.maybe("GET", `/worlds/${wid}/dawn`),
+          s4 ? api.maybe("GET", `/worlds/${wid}/ring`).catch(() => null) : null,
+        ]);
+      }
       catch { return false; }
       if (get().wid !== wid || raw == null) return false;
       const report = normalizeDawn(raw, day);
+      if (report && !report.ring && ring) {
+        const carts = ringCartsFrom(ring, report.closedDay);
+        if (carts.length) report.ring = { carts };
+      }
       // Nothing to show: remember that, so we do not ask again all day. A real report is only
       // marked as seen when it has been watched to the end (see dawnPlayed), so closing the
       // app half way through brings it back.
@@ -887,3 +929,20 @@ if (typeof window !== "undefined") {
 
 /** Dev builds only: `__a2.getState()` in the console, for poking at the store. */
 if (typeof window !== "undefined" && import.meta.env.DEV) (window as any).__a2 = useGame;
+
+/** The merchant's bell rope as the shop sees it (GET /shop/front `rush.tokens`): tokens held, the cap, and which of them
+    are still waiting at the shop door (`"chest"`, `"streak"`): stage 4 hands the chest's and the streak's tokens over
+    lazily, at the next rush. Null on a server without bell tokens, or in the Lab. */
+export async function bellRope(): Promise<{ held: number; cap: number; waiting: string[] } | null> {
+  const { wid, offline, state } = useGame.getState();
+  if (!wid || offline || state?.badges?.ring == null) return null;
+  try {
+    const front = await api.maybe<any>("GET", `/worlds/${wid}/shop/front`);
+    const t = front?.rush?.tokens;
+    if (!t || typeof t !== "object" || typeof t.held !== "number") return null;
+    return { held: t.held, cap: Number(t.cap) || 3, waiting: Array.isArray(t.waiting) ? t.waiting.map(String) : [] };
+  } catch { return null; }
+}
+
+/** A login streak of `n` days rings a bell token on day 3 and every 7th day (rush.streak_milestone). */
+export const streakRingsBell = (n: number) => n === 3 || (n >= 7 && n % 7 === 0);

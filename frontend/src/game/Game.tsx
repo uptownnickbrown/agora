@@ -179,7 +179,17 @@ function LeaveCounter() {
   );
 }
 
-export function Game({ me, wid, onLeave }: { me: Me; wid: string; onLeave: () => void }) {
+/** An instructor opening a world they do not play in goes straight to the console: asking /state first only to be
+    told 403 put an error in the console on every load. */
+export function Game(props: { me: Me; wid: string; onLeave: () => void }) {
+  const { me, wid, onLeave } = props;
+  // /auth/me lists an instructor's owned worlds too, as merchant "Instructor" (no Player row there): those are not played in.
+  const playsHere = me.worlds.some((w) => w.world_id === wid && !(me.is_instructor && w.merchant === "Instructor"));
+  if (me.is_instructor && !playsHere) return <InstructorConsole wid={wid} onLeave={onLeave} />;
+  return <PlayerGame {...props} />;
+}
+
+function PlayerGame({ me, wid, onLeave }: { me: Me; wid: string; onLeave: () => void }) {
   const status = useGame((s) => s.status);
   const state = useGame((s) => s.state);
   const instructorView = useGame((s) => s.instructorView);

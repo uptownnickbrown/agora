@@ -1,15 +1,14 @@
 /* The v1 screens, mounted inside the new Scene so the whole game is playable
    today. Each wrapper is one registry entry; places are replaced one at a
    time (see FRONTEND.md, "Add or replace a place") and their wrapper is
-   deleted. What is left: Docks, the Roost's Study, Your Story, and the Shop
+   deleted. What is left: Your Story, and the Docks and Shop
    fallback for servers without the v2 shop. Nothing here adds
    behaviour: it adapts the store to the old `{state, wid, notify, refresh}`
    props and sits the old markup on parchment (`.a2-legacy`). */
 import React, { useCallback } from "react";
 import { Docks, ShopScreen } from "../../legacy/places";
-import { Study } from "../../legacy/study";
 import { Recap } from "../../legacy/town";
-import { Art, Btn, Empty, Paper } from "../../ui";
+import { Btn, Empty } from "../../ui";
 import { useGame } from "../store";
 import { PlaceScene } from "./PlaceScene";
 import "../../theme.css";
@@ -55,26 +54,6 @@ export function ShopPlace() {
 export function DocksPlace() {
   const p = useLegacy();
   return <PlaceScene place="docks"><Legacy><Docks {...p} /></Legacy></PlaceScene>;
-}
-
-export function RoostPlace() {
-  const p = useLegacy();
-  const openPip = useGame((s) => s.openPip);
-  return (
-    <PlaceScene place="roost">
-      <Paper pad="tight">
-        <div className="a2-row" style={{ gap: 12 }}>
-          <Art src="/assets/pip/pip_idle.png" style={{ width: 56, height: 56, objectFit: "contain", flex: "none" }} />
-          <div className="a2-grow">
-            <h3 className="a2-h">Professor Pip is in</h3>
-            <p className="a2-small">Ask him anything about your markets. He has opinions.</p>
-          </div>
-          <Btn variant="gold" onClick={() => openPip("chat")}>Talk to Pip</Btn>
-        </div>
-      </Paper>
-      <Legacy><Study {...p} /></Legacy>
-    </PlaceScene>
-  );
 }
 
 export function RecapPlace() {
