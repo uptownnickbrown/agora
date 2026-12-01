@@ -1,0 +1,145 @@
+/* The Market Board: every good in town at a glance. What you hold comes
+   first, then the rest by tier, then what has not opened yet. Tap a card to
+   walk down that good's lane. */
+import React, { useEffect, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { RollNumber } from "../../../juice";
+import { Coin, cx, Empty, GoodIcon, Icon, Loading, Tag } from "../../../ui";
+import { game } from "../../store";
+import { PlaceScene } from "../PlaceScene";
+import { ago, fmt, TAGS, TIERS } from "./logic";
+import { Arrow, changeOf, Spark, StallMark } from "./parts";
+import type { Board, BoardGood, CatalogGood, Deal } from "./types";
+
+function Ticker({ deals, names }: { deals: Deal[]; names: Record<string, string> }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const t = window.setInterval(() => tick((n) => n + 1), 15000); return () => window.clearInterval(t); }, []);
+  const shown = deals.slice(0, 8);
+  return (
+    <div className="a2-mkt-ticker" aria-live="polite">
+      <span className="a2-mkt-ticker__lbl"><i />Just now</span>
+      <div className="a2-mkt-ticker__run">
+        {shown.length === 0 && <span className="a2-mkt-ticker__quiet">The square is quiet. The first deal of the day could be yours.</span>}
+        <AnimatePresence initial={false}>
+          {shown.map((d, i) => (
+            <motion.span key={d.id} layout className={cx("a2-mkt-ticker__deal", d.fresh && i === 0 && "is-fresh")}
+                         initial={{ opacity: 0, x: -30, scale: 0.8 }} animate={{ opacity: 1, x: 0, scale: 1 }} exit={{ opacity: 0 }}
+                         transition={{ type: "spring", stiffness: 300, damping: 28 }}>
+              <GoodIcon good={d.good} size={22} />
+              <b>{d.qty}</b> {(names[d.good] ?? d.good).toLowerCase()} at <Coin size={13} /><b>{d.price}</b>
+              <small>{ago((Date.now() - d.at) / 1000)}</small>
+            </motion.span>
+          ))}
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+}
+
+function GoodCard({ g, big, onOpen }: { g: BoardGood; big?: boolean; onOpen: (id: string) => void }) {
+  const ch = changeOf(g.going, g.last_close, g.change_pct);
+  const points = g.spark.concat([g.going]);
+  const tags = g.tags.filter((t) => TAGS[t]);
+  return (
+    <button type="button" className={cx("a2-gcard", big && "a2-gcard--big", `is-${ch.dir}`)} data-arrival={`good-${g.id}`}
+            onClick={() => onOpen(g.id)} aria-label={`${g.name}, going for ${g.going}. Open the lane.`}>
+      <span className="a2-gcard__icon"><GoodIcon good={g.id} size={big ? 52 : 42} /></span>
+      <span className="a2-gcard__id">
+        <b>{g.name}</b>
+        {big
+          ? <small>{g.held > 0 ? <>{g.held} in your pack<i> · worth {fmt(g.held * g.going)}</i></> : "all out on your stall"}</small>
+          : <small>{g.volume_today > 0 ? `${g.volume_today} dealt today` : "quiet today"}</small>}
+        {(tags.length > 0 || g.my_stalls > 0) && (
+          <span className="a2-gcard__tags">
+            {g.my_stalls > 0 && <span className="a2-gcard__stall"><StallMark />{g.my_stalls === 1 ? "your stall" : `${g.my_stalls} stalls`}</span>}
+            {tags.slice(0, 2).map((t) => <Tag key={t} tone={TAGS[t].tone}>{TAGS[t].label}</Tag>)}
+          </span>
+        )}
+      </span>
+      <span className="a2-gcard__spark"><Spark points={points} dir={ch.dir} w={big ? 76 : 64} h={big ? 30 : 24} /></span>
+      <span className="a2-gcard__price">
+        <b><Coin size={big ? 18 : 15} /><RollNumber value={g.going} /></b>
+        <span className={cx("a2-gcard__chg", `is-${ch.dir}`)}><Arrow dir={ch.dir} />{ch.text}</span>
+      </span>
+    </button>
+  );
+}
+
+export function BoardView({ board, error, catalog, deals, onOpen, onRetry }: {
+  board: Board | null; error: string | null; catalog: CatalogGood[] | null; deals: Deal[];
+  onOpen: (good: string) => void; onRetry: () => void;
+}) {
+  if (!board) {
+    return (
+      <PlaceScene place="market">
+        {error
+          ? <Empty title="The market is shut for a moment" action={<button type="button" className="a2-btn a2-btn--paper" onClick={onRetry}>Try the gate again</button>}>{error}</Empty>
+          : <Loading label="Setting out the stalls" />}
+      </PlaceScene>
+    );
+  }
+  const names: Record<string, string> = {};
+  for (const g of board.goods) names[g.id] = g.name;
+  const pack = board.goods.filter((g) => g.held > 0 || g.my_stalls > 0);
+  const rest = board.goods.filter((g) => !(g.held > 0 || g.my_stalls > 0));
+  const locked = (catalog ?? []).filter((c) => !c.unlocked && !names[c.id]).sort((a, b) => a.unlock_week - b.unlock_week);
+  const news = board.news.find((n) => n.kind !== "market_report" && n.day >= board.day - 2);
+  const movers = board.goods.filter((g) => g.last_close != null && g.going !== g.last_close).length;
+  return (
+    <PlaceScene place="market" sub={`${board.goods.length} goods trading · day ${board.day}${movers ? ` · ${movers} on the move` : ""}`}>
+      <div className="a2-board">
+        <Ticker deals={deals} names={names} />
+        {news && (
+          <button type="button" className="a2-board__news" onClick={() => game().go("crier")}>
+            <img src="/assets/places/crier.png" alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} />
+            <span><small>The Crier</small><b>{news.title}</b></span>
+            <Icon.chevron />
+          </button>
+        )}
+
+        <section className="a2-board__sec">
+          <h2 className="a2-board__h">In your pack<small>tap to sell or buy more</small></h2>
+          {pack.length === 0
+            ? <p className="a2-board__empty">Your pack is empty. Gather or craft something at the Workshop, or buy from a stall below.</p>
+            : <div className="a2-board__pack">{pack.map((g) => <GoodCard key={g.id} g={g} big onOpen={onOpen} />)}</div>}
+        </section>
+
+        {TIERS.map((t) => {
+          const list = rest.filter((g) => g.tier === t.id);
+          if (!list.length) return null;
+          return (
+            <section key={t.id} className="a2-board__sec">
+              <h2 className="a2-board__h">{t.title}</h2>
+              <div className="a2-board__grid">{list.map((g) => <GoodCard key={g.id} g={g} onOpen={onOpen} />)}</div>
+            </section>
+          );
+        })}
+        {rest.some((g) => !TIERS.some((t) => t.id === g.tier)) && (
+          <section className="a2-board__sec">
+            <h2 className="a2-board__h">Also trading</h2>
+            <div className="a2-board__grid">{rest.filter((g) => !TIERS.some((t) => t.id === g.tier)).map((g) => <GoodCard key={g.id} g={g} onOpen={onOpen} />)}</div>
+          </section>
+        )}
+
+        {locked.length > 0 && (
+          <section className="a2-board__sec">
+            <h2 className="a2-board__h">Not in town yet</h2>
+            <div className="a2-board__grid">
+              {locked.map((c) => (
+                <div key={c.id} className="a2-gcard a2-gcard--locked">
+                  <span className="a2-gcard__icon"><GoodIcon good={c.id} size={42} /></span>
+                  <span className="a2-gcard__id">
+                    <b>{c.name}</b>
+                    <small>{c.unlock_week - board.week <= 1 ? "Arrives next week" : `Arrives in week ${c.unlock_week}`}{c.license_required ? ", by Crown licence" : ""}</small>
+                  </span>
+                  <span className="a2-gcard__lock"><Icon.lock /></span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+        <p className="a2-board__foot">Prices move as folk deal. The little line on each card is its last two weeks of closing prices.</p>
+      </div>
+    </PlaceScene>
+  );
+}

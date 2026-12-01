@@ -1,0 +1,62 @@
+/* Market Square: the shapes of the economy endpoints (S/design/ECON.md §4). */
+
+export type Side = "sell" | "buy";
+export type FaceKind = "player" | "townsfolk" | "caravan";
+
+export interface Face {
+  id?: string;
+  name: string;
+  kind: FaceKind;
+  /** an asset slot: avatars/a05, folk/monk, npc/caravan_vex */
+  portrait?: string | null;
+  mine?: boolean;
+}
+
+export interface BoardGood {
+  id: string; name: string; tier: string;
+  going: number; last_close: number | null; change_pct: number;
+  spark: number[];
+  best_buy: number | null; best_sell: number | null;
+  held: number; my_stalls: number; tags: string[]; volume_today: number;
+}
+export interface BoardNews { kind: string; title: string; day: number }
+export interface Board { day: number; week: number; goods: BoardGood[]; news: BoardNews[] }
+
+export interface LaneRow { owner: Face; price: number; qty: number }
+export interface MyOrder { id: string; side: Side; price: number; remaining: number; expires_day: number }
+export interface LaneRules { ceiling: number | null; floor: number | null; tax: number; subsidy: number }
+export interface Lane {
+  good_id: string; name: string; tier: string;
+  going: number; last_close: number | null; change_pct: number;
+  best_buy: number | null; best_sell: number | null;
+  stalls: LaneRow[]; buyers: LaneRow[];
+  curve: { asks: [number, number][]; bids: [number, number][] };
+  my_orders: MyOrder[];
+  held: number;
+  today: { volume: number; high: number | null; low: number | null; last: number | null };
+  rules: LaneRules;
+  tags: string[];
+  recent: { price: number; qty: number; secs_ago: number }[];
+  history: { day: number; close: number | null; volume: number }[];
+}
+
+export interface Fill { price: number; qty: number; with: Face }
+export interface OrderResult {
+  order_id: string | null;
+  status: "filled" | "open" | "unfilled" | "suppressed";
+  fills: Fill[];
+  filled_qty: number;
+  coins_delta: number;
+}
+export interface OrderBody { good_id: string; side: Side; qty: number; price: number | null; ttl_days?: number }
+
+export interface CatalogGood {
+  id: string; name: string; tier: string; unlock_week: number; unlocked: boolean;
+  anchor?: number; license_required?: boolean; meal?: boolean;
+}
+
+/** One line of the "just now" tape. */
+export interface Deal { id: string; good: string; price: number; qty: number; at: number; fresh?: boolean }
+
+/** Who the viewer is, as far as the market cares. */
+export interface Me { name: string; portrait?: string | null; coins: number; secsToClose?: number | null; licenses?: string[] }
