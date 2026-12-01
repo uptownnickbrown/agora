@@ -1,0 +1,110 @@
+/* The Ring's words: what one unit of a good is called, what a cart is called,
+   and what the reveal says. Every number in here came from the server. */
+import type { Cart, Reveal, Who } from "./types";
+
+const UNIT: Record<string, [string, string]> = {
+  grain: ["sack", "sacks"], flour: ["bag", "bags"], bread: ["loaf", "loaves"], fish: ["fish", "fish"], wool: ["bale", "bales"],
+  wood: ["bundle", "bundles"], lumber: ["plank", "planks"], cloth: ["bolt", "bolts"], herbs: ["bunch", "bunches"], garments: ["garment", "garments"],
+  tapestries: ["tapestry", "tapestries"], glowdye: ["vial", "vials"], medicine: ["bottle", "bottles"], ore: ["lump", "lumps"], iron: ["bar", "bars"], tools: ["tool", "tools"],
+};
+/** "sack" / "sacks" for grain; "one" / "units" for anything unknown. */
+export const unit = (good: string, n = 1): string => { const u = UNIT[good]; return u ? u[n === 1 ? 0 : 1] : n === 1 ? "one" : "units"; };
+/** "a sack", "a fish", "an …" */
+export const aUnit = (good: string): string => { const u = unit(good, 1); return u === "one" ? "one" : `${/^[aeiou]/.test(u) ? "an" : "a"} ${u}`; };
+export const count = (good: string, n: number): string => `${n} ${unit(good, n)}`;
+export const lower = (s: string) => s.toLowerCase();
+export const poss = (name: string) => (/s$/i.test(name) ? `${name}'` : `${name}'s`);
+export const first = (name: string) => {
+  const n = name.replace(/\s+[A-Z]\.$/, "");
+  if (n.length <= 16) return n;
+  const w = n.split(/\s+/)[0];
+  return w.length <= 14 ? w : `${n.slice(0, 13)}…`;
+};
+
+export function cartTitle(c: Pick<Cart, "kind" | "host" | "goodName" | "good" | "units">): string {
+  return c.kind === "buy" ? `${poss(c.host.name)} ${lower(c.goodName)} cart` : `${c.host.name} wants ${count(c.good, c.units)}`;
+}
+export function cartPitch(c: Pick<Cart, "kind" | "good" | "units">): string {
+  return c.kind === "buy" ? `${cap(count(c.good, c.units))}. The price drops until someone grabs.` : "The offer climbs until someone says yes.";
+}
+/** "Old Tam" -> "Tam", "Grandmother Vex" -> "Vex": what the Ring calls its regulars. */
+export const nick = (name: string) => name.trim().split(/\s+/).pop() || name;
+export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+export interface VerdictWords { head: string; text: string; sum: string; bad: boolean }
+
+/** The reveal in words. `me` is how the ringer's own row is named in takers. */
+export function verdictWords(c: Cart): VerdictWords {
+  const r: Reveal = c.reveal ?? { reason: "left", verdict: "nobody", limit: null, stars: 0, renown: 0, rankUp: null, lastPrice: null, ref: null, margin: null, couldHave: null, nextRival: null, unsold: c.left, saved: null };
+  const buy = c.kind === "buy", H = c.host.name, g = c.good;
+  const n = c.mine.qty, p = r.lastPrice ?? (n ? Math.round(c.mine.coins / n) : null);
+  const refWho: Who | null = r.ref?.who ?? null;
+  const rival = r.ref && r.ref.kind !== "limit" ? first(refWho?.name ?? "a rival") : null;
+  const sum = n === 0 ? (buy ? "empty-handed" : "no sale") : n === 1 ? `${buy ? "paid" : "got"} ${p}` : `${count(g, n)} for ${c.mine.coins.toLocaleString()}`;
+
+  if (n > 0 && p != null) {
+    const head = buy ? ["Jumped early", "Jumped early", "Nicely judged", "Nerves of steel"][r.stars] : ["Sold in a hurry", "Sold in a hurry", "Nicely judged", "Nerves of steel"][r.stars];
+    const lead = buy ? `You paid ${p}.` : `You got ${p}.`;
+    let text: string;
+    if (r.stars >= 3) {
+      text = rival && r.ref ? (buy ? `${lead} ${rival} was reaching for it at ${r.ref.price}.` : `${lead} ${rival} was about to sell at ${r.ref.price}.`)
+        : buy ? `${lead} That is a whisker above ${poss(H)} lowest. Nobody did better.` : `${lead} That is right up at ${poss(H)} limit. Nobody did better.`;
+    } else if (r.stars === 2) {
+      text = rival && r.ref ? (buy ? `${lead} ${rival} would have jumped at ${r.ref.price}.` : `${lead} ${rival} would have sold at ${r.ref.price}.`)
+        : r.limit != null ? (buy ? `${lead} ${H} would have gone down to ${r.limit}.` : `${lead} ${H} would have climbed to ${r.limit}.`) : lead;
+    } else {
+      const could = r.couldHave ?? r.ref?.price ?? r.limit;
+      text = could == null ? lead
+        : rival ? (buy ? `${lead} You could have waited until ${could}, just ahead of ${rival}.` : `${lead} You could have held out for ${could}, just ahead of ${rival}.`)
+        : buy ? `${lead} Nobody else was close, so it would have dropped to ${could}.` : `${lead} Nobody else was close, so the offer would have climbed to ${could}.`;
+    }
+    return { head, text, sum, bad: false };
+  }
+
+  if (r.verdict === "snatched" || (r.reason === "sold_out" && n === 0)) {
+    const last = [...c.takers].reverse().find((t) => !t.mine);
+    const who = last ? first(last.who.name) : "The others";
+    const beat = r.couldHave;
+    const text = last
+      ? `${who} ${buy ? `took the last ${unit(g)}` : `filled the last order`} at ${last.price}.${beat != null ? ` ${buy ? "Grabbing" : "Selling"} at ${beat} would have beaten that.` : ""}`
+      : `Every ${unit(g)} went before you moved.`;
+    return { head: buy ? "Snatched!" : "Undercut!", text, sum, bad: true };
+  }
+
+  // Others dealt but the ringer did not, and the cart still had units left: it was not "nobody".
+  const others = c.takers.filter((t) => !t.mine);
+  if (others.length) {
+    const qty = others.reduce((a, t) => a + t.qty, 0);
+    const names = [...new Set(others.map((t) => first(t.who.name)))];
+    const lo = others.reduce((a, t) => (buy ? Math.min(a, t.price) : Math.max(a, t.price)), others[0].price);
+    const text = `${names.length === 1 ? names[0] : "Others"} ${buy ? "bought" : "sold"} ${count(g, qty)} at ${lo}, and ${H} ${buy ? `rolled on with ${count(g, r.unsold || c.left)} unsold` : "moved on"}.${r.limit != null ? ` ${cap(poss(H))} ${buy ? "lowest" : "highest"} was ${r.limit}.` : ""}`;
+    return { head: "You held back", text, sum, bad: true };
+  }
+
+  const text = buy
+    ? `${H} rolled on with ${count(g, r.unsold || c.left)} unsold.${r.limit != null ? ` ${cap(poss(H))} lowest was ${r.limit}.` : ""}`
+    : `${H} moved on${r.limit != null ? ` after climbing to ${r.limit}` : ""}, still wanting ${count(g, r.unsold || c.left)}.`;
+  return { head: buy ? "Nobody bit" : "Held out too long", text, sum, bad: true };
+}
+
+/** One line for a small card: what happened to this cart. */
+export function outcomeLine(c: Cart): string {
+  const buy = c.kind === "buy", n = c.mine.qty, r = c.reveal;
+  if (n > 0) {
+    const each = r?.lastPrice ?? Math.round(c.mine.coins / n);
+    return `You ${buy ? "took" : "sold"} ${n} at ${each}${r?.limit != null ? `. ${cap(poss(first(c.host.name)))} ${buy ? "lowest" : "limit"} was ${r.limit}` : ""}`;
+  }
+  if (r?.verdict === "snatched") return buy ? "The others took every one" : "Other sellers filled it first";
+  return buy ? `Rolled on with ${c.left} unsold` : `Moved on wanting ${c.left} more`;
+}
+
+/** What the host mutters as the clock runs. */
+export function hostLine(c: Cart): { text: string; warn: boolean } {
+  const buy = c.kind === "buy", H = nick(c.host.name);
+  if (c.phase === "settling") return { text: buy ? `${H} is packing up the cart.` : `${H} is turning to go.`, warn: true };
+  if (c.phase === "last" || c.hostTell === "last_call") return { text: buy ? `That is ${poss(H)} lowest. Last call!` : `That is ${poss(H)} limit. Last call!`, warn: true };
+  if (c.hostTell === "near_limit") return { text: buy ? `${H} is wincing. Not much lower to go.` : `${H} counts the coins twice. Not much higher.`, warn: true };
+  return { text: cartPitch(c), warn: false };
+}
+
+export const WHY: Record<string, string> = { need: "you use it", food: "good eating", pack: "in your pack" };

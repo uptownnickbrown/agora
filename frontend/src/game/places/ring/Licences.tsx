@@ -3,7 +3,7 @@
    honest gate instead; after the close, who bid what (when the server says). */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Btn, Coin, GoodIcon, Paper, Portrait, Stepper, Tag, cx } from "../../../ui";
-import { fx, haptic, sfx } from "../../../juice";
+import { fx, haptic, reducedMotion, sfx } from "../../../juice";
 import { game, useGame } from "../../store";
 import { portraitUrl } from "../../model";
 import { getAuctions, getResults } from "../guild/data";
@@ -33,7 +33,7 @@ export function Licences({ showResults = true }: { showResults?: boolean }) {
         </Paper>
       )}
       {!auctions.data && !auctions.error && <div className="a2-gh-skel" />}
-      {auctions.data && !list.length && (
+      {auctions.data && !list.length && !(showResults && results.data?.length) && (
         <Paper tone="solid">
           <div className="a2-rg-quiet">
             <img src="/assets/events/auction.png" alt="" />
@@ -118,29 +118,97 @@ function AuctionCard({ a, day, onBid }: { a: Auction; day: number; onBid: () => 
   );
 }
 
+const readKey = (id: string) => `a2_rg_read_${id}`;
+
+/** After the bell: the sealed cards are turned over one at a time, lowest
+    first, the cut drops in under the last winner, and then the numbers say
+    what the top bidder left on the table. */
 function ResultCard({ r }: { r: AuctionResult }) {
-  const top = Math.max(1, ...r.bids.map((b) => b.amount));
   const sorted = useMemo(() => [...r.bids].sort((a, b) => b.amount - a.amount), [r]);
-  const cut = sorted.findIndex((b) => !b.won);
+  const n = sorted.length;
+  const top = Math.max(1, ...sorted.map((b) => b.amount));
+  const cut = sorted.findIndex((b) => !b.won);          // index of the first loser; -1 when everyone won
+  const still = reducedMotion();
+  const seenBefore = useMemo(() => { try { return localStorage.getItem(readKey(r.id)) === "1"; } catch { return false; } }, [r.id]);
+  // `shown` counts cards turned over, from the bottom of the ladder up
+  const [shown, setShown] = useState(seenBefore || still || n === 0 ? n : 0);
+  const [reading, setReading] = useState(false);
+  const timer = useRef<number | null>(null);
+  const cutEl = useRef<HTMLLIElement>(null);
+  useEffect(() => () => { if (timer.current) window.clearInterval(timer.current); }, []);
+
+  function read() {
+    if (reading || !n) return;
+    if (timer.current) window.clearInterval(timer.current);
+    setShown(0); setReading(true);
+    sfx.play("bell"); haptic("heavy");
+    let k = 0;
+    timer.current = window.setInterval(() => {
+      k++;
+      const b = sorted[n - k];
+      if (b?.won) { sfx.play(k === n ? "fanfare" : "stamp"); haptic(k === n ? "success" : "press"); }
+      else { sfx.play("tick", { n: k }); haptic("tick"); }
+      if (cut > 0 && k === n - cut) { sfx.play("thud"); fx.ring({ at: cutEl.current, color: "#E08A6A" }); }
+      setShown(k);
+      if (k >= n) {
+        if (timer.current) window.clearInterval(timer.current);
+        timer.current = null; setReading(false);
+        try { localStorage.setItem(readKey(r.id), "1"); } catch { /* private window */ }
+      }
+    }, n > 8 ? 300 : 460);
+  }
+
+  const done = shown >= n;
+  const winners = sorted.filter((b) => b.won);
+  const topBid = winners[0]?.amount ?? null, lastWin = winners[winners.length - 1]?.amount ?? null;
+  const firstLoser = cut >= 0 ? sorted[cut]?.amount ?? null : null;
+  const you = sorted.find((b) => b.you) ?? null;
+  const enough = firstLoser != null ? firstLoser + 1 : null;       // what would have been enough to win
   return (
-    <Paper tone="solid" className="a2-rg-result">
+    <Paper tone="solid" className={cx("a2-rg-result", done && "is-read")}>
       <div className="a2-rg-auction__head">
         <GoodIcon good={r.good} size={44} />
-        <div className="a2-grow"><h3>The bell has rung</h3><p className="a2-small" style={{ margin: "2px 0 0" }}>Who bid what for the {goodName(r.good)} licences</p></div>
+        <div className="a2-grow"><h3>The bell has rung</h3><p className="a2-small" style={{ margin: "2px 0 0" }}>{n} sealed {n === 1 ? "bid" : "bids"} for {r.licences} {goodName(r.good)} {r.licences === 1 ? "licence" : "licences"}</p></div>
+        {done && n > 0 && !still && <Btn size="sm" variant="ghost" onClick={read}>Read again</Btn>}
       </div>
-      <ol className="a2-rg-ladder">
-        {sorted.map((b, i) => (
-          <React.Fragment key={b.merchant + i}>
-            {i === cut && cut > 0 && <li className="a2-rg-cut" aria-hidden="true"><span>The cut: only the top {r.licences} won</span></li>}
-            <li className={cx("a2-rg-rung", b.won && "is-won", b.you && "is-you")} style={{ animationDelay: `${i * 110}ms` }}>
-              <Portrait name={b.merchant} src={portraitUrl(b.portrait)} size={36} />
-              <div className="a2-rg-rung__bar"><i style={{ width: `${Math.max(10, (b.amount / top) * 100)}%` }} /><span>{b.you ? "You" : b.merchant}</span></div>
-              <b><Coin size={16} />{b.amount.toLocaleString()}</b>
-            </li>
-          </React.Fragment>
-        ))}
+      {shown === 0 && !reading && n > 0 && (
+        <div className="a2-rg-unread">
+          <span className="a2-rg-wax" aria-hidden="true"><i /></span>
+          <div className="a2-grow"><b className="a2-display">The cards are still face down</b><p className="a2-small" style={{ margin: "2px 0 0" }}>Madam Gavel turns them over one at a time, lowest first.</p></div>
+        </div>
+      )}
+      <ol className="a2-rg-ladder" aria-live="polite">
+        {sorted.map((b, i) => {
+          const up = n - i <= shown;                     // this card has been turned over
+          return (
+            <React.Fragment key={b.merchant + i}>
+              {i === cut && cut > 0 && <li ref={cutEl} className={cx("a2-rg-cut", shown >= n - cut && "is-in")} aria-hidden="true"><span>The cut: only the top {r.licences} win</span></li>}
+              <li className={cx("a2-rg-rung", up ? "is-up" : "is-sealed", up && b.won && "is-won", up && b.you && "is-you")}>
+                {up ? <Portrait name={b.merchant} src={portraitUrl(b.portrait)} size={36} /> : <span className="a2-rg-rung__seal" aria-hidden="true" />}
+                <div className="a2-rg-rung__bar">{up && <i style={{ width: `${Math.max(10, (b.amount / top) * 100)}%` }} />}<span>{up ? (b.you ? "You" : b.merchant) : "Sealed"}</span></div>
+                <b>{up ? <><Coin size={16} />{b.amount.toLocaleString()}</> : <span className="a2-rg-rung__q">?</span>}</b>
+              </li>
+            </React.Fragment>
+          );
+        })}
       </ol>
-      <p className="a2-small" style={{ margin: "10px 0 0" }}>Winners paid what they bid. Look at the gap between the top bid and the last winner: that gap was money left on the table.</p>
+      {shown === 0 && !reading && n > 0 && <Btn variant="gold" size="lg" block shine onClick={read} sound={false} style={{ marginTop: 12 }}>Read out the bids</Btn>}
+      {done && n > 0 && (
+        <div className="a2-rg-sums">
+          {topBid != null && lastWin != null && winners.length > 1 && (
+            <div className="a2-rg-sum"><small>Top bid paid</small><b><Coin size={16} />{topBid.toLocaleString()}</b></div>
+          )}
+          {lastWin != null && <div className="a2-rg-sum"><small>{winners.length > 1 ? "Last winner paid" : "The winner paid"}</small><b><Coin size={16} />{lastWin.toLocaleString()}</b></div>}
+          {enough != null && <div className="a2-rg-sum is-key"><small>Enough to win</small><b><Coin size={16} />{enough.toLocaleString()}</b></div>}
+          <p className="a2-rg-sums__say">
+            {you && you.won && enough != null && you.amount > enough ? `You won, and paid ${you.amount.toLocaleString()}. ${enough.toLocaleString()} would have done it, so the last ${(you.amount - enough).toLocaleString()} was more than you needed.`
+              : you && you.won ? `You won at ${you.amount.toLocaleString()}, right on the edge. Hardly a copper wasted.`
+              : you && lastWin != null ? `Your ${you.amount.toLocaleString()} fell ${(lastWin - you.amount + 1).toLocaleString()} short. You kept your coppers and lost the licence.`
+              : topBid != null && enough != null && topBid > enough ? `The top bidder paid ${(topBid - enough).toLocaleString()} more than it took to win. Nobody could see that until the cards were turned.`
+              : "Winners paid exactly what they wrote."}
+          </p>
+        </div>
+      )}
     </Paper>
   );
 }

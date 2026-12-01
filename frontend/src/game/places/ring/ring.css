@@ -120,9 +120,30 @@
 .a2-rg-lot__foot { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
 .a2-rg-lot__why { margin: 0; text-align: center; font-size: 13.5px; line-height: 1.35; color: var(--ink3); }
 
+/* ───────── the sealed bids, read out ───────── */
+.a2-rg-unread { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 12px; border-radius: 16px; background: rgba(94, 70, 48, .09); }
+.a2-rg-unread b { font-size: 16.5px; color: var(--ink-strong); }
+.a2-rg-rung.is-sealed { opacity: .7; animation: none; }
+.a2-rg-rung.is-up { opacity: .86; animation: a2-rg-turn .42s var(--spring) both; }
+.a2-rg-rung.is-up.is-won { opacity: 1; }
+@keyframes a2-rg-turn { from { transform: rotateX(80deg) scale(.96); opacity: 0; } }
+.a2-rg-rung__seal { width: 36px; height: 36px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #D9695B, #A03A3A 60%, #7A2626); box-shadow: 0 2px 0 #5E1D1D, inset 0 -3px 5px rgba(0, 0, 0, .25), inset 0 2px 3px rgba(255, 255, 255, .25); }
+.a2-rg-rung.is-sealed .a2-rg-rung__bar span { color: var(--ink3); font-style: italic; }
+.a2-rg-rung__q { color: var(--ink3); }
+.a2-rg-cut { display: none; }
+.a2-rg-cut.is-in { display: flex; animation: a2-rg-slap .45s var(--spring) both; }
+.a2-rg-sums { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; animation: a2-gh-in .4s var(--out) both; }
+.a2-rg-sum { flex: 1 1 96px; padding: 9px 10px; border-radius: 14px; background: rgba(94, 70, 48, .09); text-align: center; }
+.a2-rg-sum small { display: block; font: 700 13px/1.15 var(--f-ui); color: var(--ink3); }
+.a2-rg-sum b { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; font: 800 20px/1 var(--f-display); font-variant-numeric: tabular-nums; color: var(--ink-strong); }
+.a2-rg-sum.is-key { background: linear-gradient(#FFF6D2, #F6E3A1); box-shadow: 0 0 0 1.5px var(--gold-d); }
+.a2-rg-sum.is-key small { color: var(--gold-d); }
+.a2-rg-sums__say { flex: 1 1 100%; margin: 2px 0 0; font-size: 14.5px; line-height: 1.4; color: var(--ink); }
+
+
 @media (min-width: 900px) { .a2-rg-door { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; gap: 16px; } }
 @media (max-width: 899px) { .a2 .a2-rg-place .a2-scene__band { height: clamp(104px, 14vh, 132px); } .a2 .a2-rg-place .a2-scene__title p { display: none; } .a2 .a2-rg-place .a2-scene__title { bottom: 30px; } }
 @media (prefers-reduced-motion: reduce) {
   .a2-rg-spot i, .a2-rg-hint, .a2-rg-stage, .a2-rg-sealed, .a2-rg-wax, .a2-rg-rung, .a2-rg-rung__bar i, .a2-rg-lot__gavel img, .a2-rg-clock, .a2-rg-clock b,
-  .a2-rg-rival i, .a2-rg-lot__shout, .a2-rg-after { animation: none !important; }
+  .a2-rg-rival i, .a2-rg-lot__shout, .a2-rg-after, .a2-rg-cut, .a2-rg-sums { animation: none !important; }
 }

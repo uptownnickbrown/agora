@@ -1,82 +1,139 @@
-/* The Auction Ring. The bell is a toy you can ring any day; under it sits a
-   countdown to the Crown's next licence auction. When a licence is posted
-   (week 5 on) the sealed-bid cards lead; on every other day the practice lot
-   does, and the last auction's winners stay on show once there are any. */
-import React, { useRef, useState } from "react";
-import { Paper } from "../../../ui";
-import { fx, haptic, sfx } from "../../../juice";
-import { useGame } from "../../store";
+/* The Auction Ring.
+
+   Ring a brass bell (three a day) and a cart comes onto the clock: a
+   caravanner whose price drops until somebody grabs, or a caller whose offer
+   climbs until somebody says yes. Classmates' and townsfolk's standing prices
+   in the Market lane snipe units as the clock passes them. Then the reveal:
+   who took what, how far the host would have gone, and stars for nerve.
+
+   Around the bell: your recent carts, what classmates did at theirs, the way
+   to leave a price in the Market, and the Crown's sealed-bid licences (week 5
+   on). On a server with no carts yet the place is the old bell and practice
+   lot (Legacy.tsx). */
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Loading, Paper, cx } from "../../../ui";
+import { game, useGame } from "../../store";
 import { PlaceScene } from "../PlaceScene";
 import "../guild/guild.css";
+import { CartStage } from "./Cart";
+import { getRing } from "./data";
+import { AUCTION_DAYS, HowSealedBidsWork, LegacyRing } from "./Legacy";
 import { Licences, LICENCE_WEEK } from "./Licences";
+import { Lobby } from "./Lobby";
 import { PracticeLot } from "./Practice";
+import { AroundRing, LeavePrice, RecentCarts } from "./Recent";
+import type { Cart, CartKind, RingFront } from "./types";
 import "./ring.css";
+import "./cart.css";
 
-/** template.py: the Crown opens its two Glowdye auctions on these world days (week 5, days 1 and 5). */
-const AUCTION_DAYS = [(LICENCE_WEEK - 1) * 7 + 1, (LICENCE_WEEK - 1) * 7 + 5];
+type Load = { state: "loading" } | { state: "none" } | { state: "ready"; front: RingFront };
 
-const SAYS = [
-  "Dong! Madam Gavel looks up. \"Not yet, dear. But I like the enthusiasm.\"",
-  "Steady on. The auctioneer is still polishing the gavel.",
-  "Ding. That was only a practice one.",
-  "The pigeons have seen this bell. They are unimpressed.",
-  "Half the square just checked their purses.",
-];
+/* The cart this device last had on the clock. If the player steps away and it finishes without them,
+   its reveal is waiting on the stage when they come back (once). */
+const liveKey = (wid: string | null) => `a2_rg_live_${wid ?? "w"}`;
+const watching = {
+  get: (wid: string | null) => { try { return sessionStorage.getItem(liveKey(wid)); } catch { return null; } },
+  set: (wid: string | null, id: string | null) => { try { if (id) sessionStorage.setItem(liveKey(wid), id); else sessionStorage.removeItem(liveKey(wid)); } catch { /* private window */ } },
+};
 
 export function Ring() {
   const week = useGame((s) => s.state?.world.week ?? 1);
   const day = useGame((s) => s.state?.world.day ?? 0);
-  const [ringing, setRinging] = useState(false);
-  const [n, setN] = useState(0);
-  const timer = useRef<number | null>(null);
-  const spot = useRef<HTMLButtonElement>(null);
+  const [load, setLoad] = useState<Load>({ state: "loading" });
+  const [cart, setCart] = useState<Cart | null>(null);
+  const [pick, setPick] = useState<{ kind: CartKind; good: string | null }>({ kind: "buy", good: null });
+  const stage = useRef<HTMLDivElement>(null);
+  const seq = useRef(0);
+  const live = useRef(true);
+  const onStage = useRef<Cart | null>(null);
+  onStage.current = cart;
+
+  const reload = useCallback(async () => {
+    const n = ++seq.current;
+    try {
+      const front = await getRing();
+      if (!live.current || n !== seq.current) return;
+      setLoad(front ? { state: "ready", front } : { state: "none" });
+      // a cart that was on the clock when the page was left (or reloaded) comes straight back
+      const wid = game().wid;
+      if (front?.cart && !onStage.current) { watching.set(wid, front.cart.id); setCart(front.cart); }
+      else if (front && !front.cart && !onStage.current) {
+        const missed = watching.get(wid);
+        const done = missed ? front.recent.find((c) => c.id === missed) : null;
+        if (missed) watching.set(wid, null);
+        if (done) setCart(done);
+      }
+    } catch {
+      if (live.current && n === seq.current) setLoad((l) => (l.state === "loading" ? { state: "none" } : l));
+    }
+  }, []);
+
+  useEffect(() => { live.current = true; reload(); return () => { live.current = false; }; }, [reload, day]);
+
+  const leavePrice = useCallback((good: string, kind: CartKind) => {
+    game().go("market", { params: { good, side: kind === "buy" ? "buy" : "sell" } });
+  }, []);
+
+  const begin = useCallback((c: Cart) => {
+    setCart(c);
+    watching.set(game().wid, c.id);
+    reload();          // the bell is spent: the count beside the reveal should already know
+    // keep the whole dial and the button on screen for the fifteen seconds that matter
+    requestAnimationFrame(() => {
+      const el = stage.current, view = el?.closest(".a2-view") as HTMLElement | null;
+      if (el && view) view.scrollTo({ top: 0 });
+    });
+  }, [reload]);
+
+  const front = load.state === "ready" ? load.front : null;
+  const live_ = !!cart;
   const open = week >= LICENCE_WEEK;
   const next = AUCTION_DAYS.find((d) => d > day) ?? null;
   const days = next == null ? null : next - day;
-
-  function tug() {
-    sfx.play("bell"); haptic("heavy");
-    fx.ring({ at: spot.current }); fx.floatText({ at: spot.current, text: "Dong!", tone: "note" });
-    setRinging(false);
-    requestAnimationFrame(() => setRinging(true));
-    setN((v) => v + 1);
-    if (timer.current) window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setRinging(false), 1300);
-  }
-
-  const cap = days != null
-    ? { b: open ? "The next licence goes under the bell" : "The Crown's first licence goes under the bell", s: days === 1 ? "tomorrow" : `in ${days} days` }
-    : { b: "The Crown has sold its licences", s: "The bell still rings for practice." };
+  const sub = load.state === "none" ? (open ? "Sealed bids for the Crown's licences." : days != null ? `The bell rings ${days === 1 ? "tomorrow" : `in ${days} days`}.` : undefined)
+    : "Ring a bell. Watch the clock. Keep your nerve.";
+  const picked = front && pick.good ? front.offers[pick.kind].find((o) => o.good === pick.good) ?? null : null;
 
   return (
-    <PlaceScene place="ring" className="a2-rg-place" sub={open ? "Sealed bids for the Crown's licences." : days != null ? `The bell rings ${cap.s}.` : undefined}>
-      <div className="a2-rg-door">
-        <div className="a2-rg-door__stage">
-          <div className="a2-rg-stage" style={{ backgroundImage: "url(/assets/scenes/auction_ring.webp)" }}>
-            <button type="button" ref={spot} className={`a2-rg-spot${ringing ? " is-ringing" : ""}`} onClick={tug} aria-label="Ring the bell"><i /><i /><i /></button>
-            {n === 0 && <span className="a2-rg-hint" aria-hidden="true">Tap the bell</span>}
-            <div className="a2-rg-stage__cap">
-              <div className="a2-grow"><b>{cap.b}</b><span>{cap.s === "tomorrow" || days == null ? cap.s : `${cap.s}, on day ${next}`}</span></div>
-              {days != null && <div className="a2-rg-count" role="img" aria-label={`${days} days to go`}><b>{days}</b><small>{days === 1 ? "day" : "days"}</small></div>}
-            </div>
+    <PlaceScene place="ring" className={cx("a2-rg-place", live_ && "is-live")} sub={sub}>
+      {load.state === "loading" && <Loading label="Polishing the bell" />}
+      {load.state === "none" && <LegacyRing />}
+      {front && (
+        <div className={cx("a2-rg-floor", live_ && "is-live")}>
+          <div className="a2-rg-floor__stage" ref={stage}>
+            {cart ? (
+              <CartStage key={cart.id} initial={cart} bellsLeft={front.bells.left}
+                         onOver={() => { watching.set(game().wid, null); reload(); }}
+                         onNext={() => { setCart(null); reload(); }}
+                         onLeavePrice={leavePrice}
+                         onLost={() => { setCart(null); reload(); }} />
+            ) : (
+              <>
+                <Lobby front={front} onCart={begin} onReload={reload} onPick={(kind, good) => setPick({ kind, good })} onLeavePrice={leavePrice} />
+                {(front.bells.left === 0 || !front.open) && <PracticeLot />}
+              </>
+            )}
           </div>
-          <div className="a2-rg-says" aria-live="polite">{n > 0 ? SAYS[(n - 1) % SAYS.length] : " "}</div>
-          {open && <Licences />}
+          <div className="a2-rg-floor__side">
+            {open && <Licences />}
+            <RecentCarts carts={front.recent} day={front.day} />
+            <AroundRing rows={front.around} />
+            <LeavePrice kind={cart?.kind ?? pick.kind} good={cart?.good ?? pick.good} goodName={cart?.goodName ?? picked?.name ?? pick.good} onGo={leavePrice} />
+            {!open && (
+              <>
+                {days != null && (
+                  <Paper tone="solid" className="a2-rg-soon">
+                    <img src="/assets/ui/icon_license.png" alt="" width={44} height={44} />
+                    <div className="a2-grow"><b className="a2-display">The Crown's first licence goes under the bell</b><small>{days === 1 ? "tomorrow" : `in ${days} days, on day ${next}`}</small></div>
+                    <div className="a2-rg-count" role="img" aria-label={`${days} days to go`}><b>{days}</b><small>{days === 1 ? "day" : "days"}</small></div>
+                  </Paper>
+                )}
+                <HowSealedBidsWork />
+              </>
+            )}
+          </div>
         </div>
-        <div className="a2-gh__pane a2-rg-door__side">
-          <PracticeLot />
-          {!open && (
-            <Paper tone="solid">
-              <h3 className="a2-rg-h">When the bell rings for real</h3>
-              <ol className="a2-rg-how">
-                <li><span>1</span><span>The Crier says which scarce good the Crown is licensing, and how many licences there are.</span></li>
-                <li><span>2</span><span>You write one number on a card and seal it. You can change it until the bell.</span></li>
-                <li><span>3</span><span>At the bell every bid is read out, top to bottom. The highest win and pay exactly what they wrote.</span></li>
-              </ol>
-            </Paper>
-          )}
-        </div>
-      </div>
+      )}
     </PlaceScene>
   );
 }
