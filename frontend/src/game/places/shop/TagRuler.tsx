@@ -1,0 +1,178 @@
+/* The price tag control: a chunky stepper around the tag itself, and under it
+   a ruler that puts the number in context: the going price as a notch,
+   classmates' tags as portrait pins, your own past days as dots (greener
+   means more of the people who looked paid), and a row of pips for the
+   nearest price you have actually tried. Drag the knob or hold a button. */
+import React, { useCallback, useEffect, useMemo, useRef } from "react";
+import { haptic, sfx } from "../../../juice";
+import { Coin, cx, Icon, Portrait } from "../../../ui";
+import { portraitUrl } from "../../model";
+import type { HistoryDay, Rival } from "./types";
+import { firstName, goodIcon, snap, stepFor, unit } from "./words";
+
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+/** Press, or hold to repeat faster and faster. */
+export function useHold(fn: () => void) {
+  const live = useRef(fn);
+  live.current = fn;
+  const timers = useRef<{ t?: number; i?: number }>({});
+  const stop = useCallback(() => { clearTimeout(timers.current.t); clearInterval(timers.current.i); }, []);
+  useEffect(() => stop, [stop]);
+  return {
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.button) return;
+      e.preventDefault();
+      stop();
+      live.current();
+      timers.current.t = window.setTimeout(() => { timers.current.i = window.setInterval(() => live.current(), 70); }, 380);
+    },
+    onPointerUp: stop, onPointerLeave: stop, onPointerCancel: stop,
+    onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); live.current(); } },
+  };
+}
+
+export function tagRange(going: number, extra: number[] = []): { lo: number; hi: number; step: number } {
+  const step = stepFor(going || extra[0] || 10);
+  const all = [going, ...extra].filter((n) => n > 0);
+  const lo = snap(Math.min(going * 0.6, ...all.map((n) => n - 2 * step)), step);
+  const hi = snap(Math.max(going * 1.5, ...all.map((n) => n + 2 * step)), step);
+  return { lo: Math.max(step, lo), hi: Math.max(hi, lo + 10 * step), step };
+}
+
+/** The chunky − [tag] + row. */
+export function TagStepper({ good, value, onChange, lo, hi, step, size = "lg", note }: {
+  good: string; value: number; onChange: (v: number) => void; lo: number; hi: number; step: number;
+  size?: "lg" | "md"; note?: React.ReactNode;
+}) {
+  const set = (v: number) => {
+    const next = clamp(snap(v, step), lo, hi);
+    if (next === value) { sfx.play("deny"); return; }
+    sfx.play("tick"); haptic("tick");
+    onChange(next);
+  };
+  const down = useHold(() => set(value - step));
+  const up = useHold(() => set(value + step));
+  return (
+    <div className={cx("a2-tagstep", `a2-tagstep--${size}`)}>
+      <button type="button" className="a2-tagstep__knob" aria-label="Lower the price" disabled={value <= lo} {...down}><Icon.minus /></button>
+      <div className="a2-tagstep__tag" key={value} aria-live="polite">
+        <img className="a2-tagstep__good" src={goodIcon(good)} alt="" draggable={false} />
+        <b className="a2-num">{value.toLocaleString()}</b>
+        <span className="a2-tagstep__unit"><Coin size={size === "lg" ? 18 : 14} />{note ?? `a ${unit(good)}`}</span>
+      </div>
+      <button type="button" className="a2-tagstep__knob" aria-label="Raise the price" disabled={value >= hi} {...up}><Icon.plus /></button>
+    </div>
+  );
+}
+
+export interface TagContext { good: string; going: number; rivals: Rival[]; history: HistoryDay[]; today?: number }
+
+/** The nearest price this shop has actually tried, with how it went. */
+export function nearestTried(history: HistoryDay[], value: number): HistoryDay | null {
+  let best: HistoryDay | null = null;
+  for (const d of history) {
+    if (d.sold + d.walked <= 0) continue;
+    if (!best || Math.abs(d.price - value) < Math.abs(best.price - value) || (Math.abs(d.price - value) === Math.abs(best.price - value) && d.day > best.day)) best = d;
+  }
+  return best;
+}
+
+/** One plain sentence about this tag, from the data on the ruler. */
+export function tagHint({ good, going, rivals, history }: TagContext, value: number): { text: string; tone: "good" | "warn" | "note" } {
+  const cheapest = rivals[0];
+  const u = unit(good);
+  const tried = history.filter((d) => d.sold + d.walked > 0);
+  const higher = tried.filter((d) => d.price > value).sort((a, b) => b.sold * b.price - a.sold * a.price)[0];
+  const here = nearestTried(tried, value);
+  if (here && higher && Math.abs(here.price - value) <= stepFor(going) && higher.sold * higher.price > here.sold * here.price * 1.05) {
+    return { text: `You took more on the day you asked ${higher.price}: ${higher.sold} paid it.`, tone: "note" };
+  }
+  if (cheapest && cheapest.price < value) {
+    return { text: `${cheapest.name} sells a ${u} for ${cheapest.price}. Folks who shop around will know.`, tone: "warn" };
+  }
+  if (going && value >= going * 1.18) return { text: "Well over the going price. Only the keenest will pay it.", tone: "warn" };
+  if (going && value <= going * 0.86) return { text: "Well under the going price. They will love you, and you will feel it in the till.", tone: "warn" };
+  if (cheapest && value < cheapest.price) return { text: "Cheapest on the Row. Shoppers will come to you first.", tone: "good" };
+  if (going && value > going) return { text: "A little over the going price. Fewer will pay, each pays more.", tone: "note" };
+  if (going && value < going) return { text: "A little under the going price. More will pay, each pays less.", tone: "note" };
+  return { text: "Right on the going price. A safe place to start.", tone: "good" };
+}
+
+export function TagRuler({ ctx, value, onChange, lo, hi, step }: {
+  ctx: TagContext; value: number; onChange: (v: number) => void; lo: number; hi: number; step: number;
+}) {
+  const track = useRef<HTMLDivElement>(null);
+  const pct = (p: number) => clamp(((p - lo) / (hi - lo)) * 100, 0, 100);
+  const last = useRef(value);
+  const fromX = (clientX: number) => {
+    const r = track.current!.getBoundingClientRect();
+    const v = clamp(snap(lo + ((clientX - r.left) / r.width) * (hi - lo), step), lo, hi);
+    if (v !== last.current) { last.current = v; sfx.play("tick"); haptic("tick"); onChange(v); }
+  };
+  last.current = value;
+  const drag = {
+    onPointerDown: (e: React.PointerEvent) => { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); fromX(e.clientX); },
+    onPointerMove: (e: React.PointerEvent) => { if (e.buttons || e.pointerType === "touch") { if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) fromX(e.clientX); } },
+  };
+  // pins that would sit on top of each other are lifted into a second row
+  const pins = useMemo(() => {
+    const sorted = [...ctx.rivals].sort((a, b) => a.price - b.price);
+    let prev = -99, row = 0;
+    return sorted.map((r) => {
+      const x = pct(r.price);
+      row = x - prev < 13 ? (row + 1) % 2 : 0;
+      prev = x;
+      return { ...r, x, row };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ctx.rivals, lo, hi]);
+  const dots = ctx.history.filter((d) => d.sold + d.walked > 0);
+  const tried = nearestTried(dots, value);
+  const exact = tried && Math.abs(tried.price - value) < step;
+  const n = tried ? tried.sold + tried.walked : 0;
+  const when = tried && ctx.today != null ? (ctx.today - tried.day <= 1 ? "yesterday" : `${ctx.today - tried.day} days ago`) : "";
+  return (
+    <div className="a2-tagruler">
+      <div className="a2-tagruler__rail" ref={track} {...drag} role="slider" tabIndex={0}
+           aria-label="Price" aria-valuemin={lo} aria-valuemax={hi} aria-valuenow={value}
+           onKeyDown={(e) => {
+             if (e.key === "ArrowLeft" || e.key === "ArrowDown") { e.preventDefault(); onChange(clamp(value - step, lo, hi)); }
+             if (e.key === "ArrowRight" || e.key === "ArrowUp") { e.preventDefault(); onChange(clamp(value + step, lo, hi)); }
+           }}>
+        <div className="a2-tagruler__pins">
+          {pins.map((r) => (
+            <span key={`${r.name}${r.price}`} className={cx("a2-tagruler__pin", r.row ? "a2-tagruler__pin--up" : false, r.price < value && "is-under")} style={{ left: `${r.x}%` }}>
+              <Portrait name={r.name} src={portraitUrl(r.portrait)} size={24} />
+              <i>{r.price}</i>
+            </span>
+          ))}
+        </div>
+        <div className="a2-tagruler__track">
+          <div className="a2-tagruler__fill" style={{ width: `${pct(value)}%` }} />
+          {dots.map((d) => {
+            const share = d.sold / (d.sold + d.walked);
+            return <span key={d.day} className="a2-tagruler__dot" title={`${d.sold} of ${d.sold + d.walked} paid ${d.price}`}
+                         style={{ left: `${pct(d.price)}%`, background: `color-mix(in srgb, var(--sage-d) ${Math.round(share * 100)}%, var(--terra))` }} />;
+          })}
+          {ctx.going > 0 && <span className="a2-tagruler__going" style={{ left: `${pct(ctx.going)}%` }}><i /><em>going price {ctx.going}</em></span>}
+          <span className="a2-tagruler__you" style={{ left: `${pct(value)}%` }}>YOU</span>
+        </div>
+      </div>
+      <div className="a2-tagruler__pips">
+        {tried ? (
+          <>
+            <span className="a2-tagruler__piprow" aria-hidden>
+              {Array.from({ length: Math.min(n, 16) }, (_, i) => <i key={i} className={i < Math.round((tried.sold / n) * Math.min(n, 16)) ? "is-on" : ""} />)}
+            </span>
+            <span className="a2-tagruler__piptext">
+              <b>{tried.sold} of {n}</b> paid {exact ? "this much" : <b>{tried.price}</b>} {when}
+            </span>
+          </>
+        ) : (
+          <span className="a2-tagruler__piptext">No days on record yet. Your first rush will draw the dots.</span>
+        )}
+      </div>
+    </div>
+  );
+}

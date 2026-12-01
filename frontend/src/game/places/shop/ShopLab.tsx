@@ -1,0 +1,104 @@
+/* Your Shop in the Lab: every room at every stage of a merchant's life, on a
+   mock shop server that lives in memory, so the rush can be PLAYED with no
+   backend (ring the bell, haggle, buy the cat).
+
+     /src/game/places/shop/lab.html?preset=late&view=rush      one full-page harness
+     <ShopLabSection />                                        the gallery block (drop into Lab.tsx)
+
+   preset: fresh | mid | late        view: home | stock | rush | reveal | dress | row
+   seed=N (a different crowd)   hold=1 (customers wait, the clock is long: for screenshots)
+   drop=N (the Nth action loses its connection)   shut=1 (today's rush already used)
+   fixture=1 with view=reveal (the canned late-game reveal from fixtures.ts)   wide=1 (gallery at 1280) */
+import React, { useEffect, useState } from "react";
+import type { Me } from "../../../api";
+import { FxLayer } from "../../../juice";
+import { Eyebrow } from "../../../ui";
+import { FIXTURE_WID, fixtureSignals, fixtureState } from "../../fixtures";
+import { GameShell, useA2Ground } from "../../Game";
+import { PLACES } from "../../places";
+import { useGame } from "../../store";
+import { useMockShop } from "./api";
+import { fixtureReveal } from "./fixtures";
+import type { MockPreset } from "./mock";
+import { Reveal } from "./Reveal";
+import { Shop, ShopView } from "./Shop";
+import "../../../styles/base.css";
+import "../../game.css";
+import "./shop.css";
+
+const ME: Me = { user_id: "fixture-user", email: "maya@agora-u.edu", display_name: "Maya Okafor", is_instructor: false, is_admin: false, worlds: [] };
+export const SHOP_LAB_URL = "/src/game/places/shop/lab.html";
+
+const LIFE: Record<MockPreset, { coins: number; renown: number; day: number }> = {
+  fresh: { coins: 120, renown: 0, day: 1 },
+  mid: { coins: 640, renown: 340, day: 23 },
+  late: { coins: 2480, renown: 1541, day: 41 },
+};
+
+/** The shell standing in the shop, on one of the fixture merchants. */
+export function ShopLabPage() {
+  const [views, setViews] = useState<React.ComponentProps<typeof GameShell>["views"] | null>(null);
+  useA2Ground(true);
+  useEffect(() => {
+    const q = new URLSearchParams(location.search);
+    const preset = (["fresh", "mid", "late"].includes(q.get("preset") ?? "") ? q.get("preset") : "mid") as MockPreset;
+    const view = (q.get("view") ?? "home") as ShopView;
+    const hold = q.get("hold") === "1";
+    const life = LIFE[preset];
+    useMockShop({
+      preset, coins: life.coins, seed: Number(q.get("seed")) || undefined, dropAt: Number(q.get("drop")) || undefined,
+      duration: hold ? 3000 : Number(q.get("dur")) || undefined, patienceX: hold ? 400 : 1, shut: q.get("shut") === "1", answerIndex: 2,
+    });
+    const state = fixtureState({ player: { coins: life.coins, renown: life.renown, shop_name: "The Woolly Ledger", portrait: "avatars/a07" }, world: { day: life.day } } as any);
+    (state.player as any).rank = undefined;
+    useGame.setState({
+      wid: FIXTURE_WID, status: "ready", offline: true, state,
+      signals: { ...fixtureSignals, loadedAt: Date.now() }, place: "shop", from: null, crierSeenDay: 22, moments: [],
+      refresh: async () => useGame.getState().state,
+      refreshSignals: async () => {},
+      checkDawn: async () => false,
+    });
+    const Screen = view === "reveal" && q.get("fixture") === "1"
+      ? () => <Reveal data={fixtureReveal()} sessionId="fixture-rush" onHome={() => { location.search = `?preset=${preset}`; }} onDress={() => { location.search = `?preset=${preset}&view=dress`; }} />
+      : () => <Shop initial={view} />;
+    setViews({ ...Object.fromEntries(PLACES.map((p) => [p.id, () => null])), shop: Screen } as any);
+  }, []);
+  if (!views) return null;
+  return <><GameShell me={ME} onLeave={() => { location.href = "/?lab"; }} views={views} /><FxLayer /></>;
+}
+
+const SHOTS: { label: string; q: string }[] = [
+  { label: "Home, a first morning (bare shelves)", q: "preset=fresh" },
+  { label: "Home, mid-course", q: "preset=mid" },
+  { label: "Home, a Merchant's grand front", q: "preset=late" },
+  { label: "Home, shut for today", q: "preset=mid&shut=1" },
+  { label: "Stock and price", q: "preset=mid&view=stock" },
+  { label: "The rush (play it)", q: "preset=mid&view=rush" },
+  { label: "The rush, late game, held still", q: "preset=late&view=rush&hold=1" },
+  { label: "The rush, a dropped line on the 2nd action", q: "preset=mid&view=rush&drop=2" },
+  { label: "The reveal, played by the mock", q: "preset=mid&view=reveal" },
+  { label: "The reveal, late game, two goods", q: "preset=late&view=reveal&fixture=1" },
+  { label: "Dress the shop, nothing owned", q: "preset=fresh&view=dress" },
+  { label: "Dress the shop, mid-course", q: "preset=mid&view=dress" },
+  { label: "Dress the shop, nearly everything", q: "preset=late&view=dress" },
+  { label: "Shop Row", q: "preset=mid&view=row" },
+];
+
+/** A gallery block for Lab.tsx: phone-sized frames of each state. */
+export function ShopLabSection() {
+  return (
+    <div className="a2-lab__frames">
+      {SHOTS.map((s) => (
+        <figure key={s.q} className="a2-lab__frame">
+          <div style={{ width: 390 * 0.8, height: 844 * 0.8 }}>
+            <iframe src={`${SHOP_LAB_URL}?${s.q}`} title={s.label} width={390} height={844} loading="lazy" style={{ transform: "scale(.8)", transformOrigin: "0 0", border: 0 }} />
+          </div>
+          <figcaption><Eyebrow>{s.label}</Eyebrow> <a href={`${SHOP_LAB_URL}?${s.q}`} target="_blank" rel="noreferrer">open</a></figcaption>
+        </figure>
+      ))}
+    </div>
+  );
+}
+
+/** The name my NOTES entry used. */
+export const ShopLab = ShopLabSection;
