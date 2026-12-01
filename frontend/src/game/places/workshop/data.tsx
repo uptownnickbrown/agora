@@ -8,9 +8,9 @@ import { api } from "../../../api";
 import { game, useGame } from "../../store";
 import { openLane } from "../market/data";
 import type { GameState } from "../../types";
-import { fixtureBoard, fixtureCatalog, fixtureMeal } from "./fixtures";
+import { fixtureBoard, fixtureCatalog, fixtureLane } from "./fixtures";
 import { mock } from "./mock";
-import type { Board, Catalog, GatherResult, MealResult, MealStatus } from "./types";
+import type { Board, Catalog, GatherResult, LaneLite, MealResult, MealStatus } from "./types";
 import type { Going } from "./calc";
 
 export interface Ops {
@@ -30,6 +30,10 @@ export interface W {
   board: Board | null;
   meal: MealStatus | null;
   going: Going;
+  /** a good's lane (the visible book) if it has been read; ask with `wantLanes` */
+  lane(good: string): LaneLite | null;
+  /** read these lanes (again, if they are older than half a minute) */
+  wantLanes(goods: string[], force?: boolean): void;
   ops: Ops;
   reloadBoard(): void;
   /** hop to the market on a good's lane, as a buyer or a seller */
@@ -75,6 +79,22 @@ export function WorkshopProvider({ children }: { children: React.ReactNode }) {
   }, [wid, offline]);
   useEffect(() => { reloadMeal(); }, [reloadMeal]);
 
+  // the books: read on demand, so a pile is valued by walking the buyers
+  const [lanes, setLanes] = useState<Record<string, LaneLite>>({});
+  const laneAt = useRef<Record<string, number>>({});
+  const wantLanes = useCallback((goods: string[], force = false) => {
+    const now = Date.now();
+    for (const g of new Set(goods)) {
+      if (!g || (!force && now - (laneAt.current[g] || 0) < 30000)) continue;
+      laneAt.current[g] = now;
+      if (offline) { const l = fixtureLane(g, week); setLanes((m) => ({ ...m, [g]: l })); continue; }
+      api.maybe<LaneLite>("GET", `/worlds/${wid}/markets/${g}/lane`)
+        .then((l) => { if (live.current && l && l.curve) setLanes((m) => ({ ...m, [g]: l })); })
+        .catch(() => { laneAt.current[g] = 0; });
+    }
+  }, [wid, offline, week]);
+  const lane = useCallback((good: string) => lanes[good] ?? null, [lanes]);
+
   const going = useCallback<Going>((good) => {
     const b = board?.goods.find((g) => g.id === good);
     if (b && b.going > 0) return b.going;
@@ -116,7 +136,7 @@ export function WorkshopProvider({ children }: { children: React.ReactNode }) {
     openLane(good, side);
   }, []);
 
-  const value = useMemo<W>(() => ({ state, wid, catalog, board, meal, going, ops, reloadBoard, goMarket }),
-    [state, wid, catalog, board, meal, going, ops, reloadBoard, goMarket]);
+  const value = useMemo<W>(() => ({ state, wid, catalog, board, meal, going, lane, wantLanes, ops, reloadBoard, goMarket }),
+    [state, wid, catalog, board, meal, going, lane, wantLanes, ops, reloadBoard, goMarket]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -2,7 +2,7 @@
    going prices. Tappable: it takes you to the thing. */
 import React, { useMemo } from "react";
 import { Art, cx, GoodIcon, Price } from "../../../ui";
-import { bestUse, Option } from "./calc";
+import { bestUse, dec1, gatherables, Option, yieldOf } from "./calc";
 import { useW } from "./data";
 import type { Tab } from "./types";
 
@@ -12,7 +12,14 @@ export function Tip({ onPick }: { onPick: (tab: Tab, good: string) => void }) {
   if (!catalog || !board || opts.length === 0) return null;
   const top = opts.slice(0, 3);
   const best = top[0];
-  const line = `${best.name} is today's best hour.`;
+  // a dry spell (or a good season) on something you gather is worth a word: the ranking already counts it
+  const hit = gatherables(state).map((g) => ({ g, y: yieldOf(state, catalog, g.id) })).filter((x) => x.y.weather !== 1)
+    .sort((a, b) => Number(b.y.specialty) - Number(a.y.specialty))[0];
+  const line = hit
+    ? hit.y.weather < 1
+      ? `The dry spell cuts ${hit.g.name.toLowerCase()} to about ${dec1(hit.y.per)} an effort. ${best.name} is today's best hour.`
+      : `A good season lifts ${hit.g.name.toLowerCase()} to about ${dec1(hit.y.per)} an effort. ${best.name} is today's best hour.`
+    : `${best.name} is today's best hour.`;
   return (
     <section className="a2-wk-tip" aria-label="Pip's tip">
       <Art src="/assets/pip/pip_pointing.png" className="a2-wk-tip__pip" />

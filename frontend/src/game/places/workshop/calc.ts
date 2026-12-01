@@ -1,7 +1,7 @@
 /* Workshop & Fields: every number the screens show, as pure functions over
    the catalog, the board and /state. No React in here. */
 import type { GameState } from "../../types";
-import type { Catalog, CatFacility, CatRecipe } from "./types";
+import type { Catalog, CatFacility, CatRecipe, LaneLite } from "./types";
 
 export type Going = (good: string) => number;
 
@@ -12,11 +12,46 @@ export const wage = (c: Catalog | null) => bal(c, "worker_wage_per_day", 12);
 
 /* ───────── gathering ───────── */
 
-/** Units one effort brings in at your specialty (3) or without (1). */
-export function yieldPerEffort(state: GameState, c: Catalog | null, good: string): number {
-  const apt = state.goods.find((g) => g.id === good)?.aptitude || state.player.aptitude === good;
-  return apt ? bal(c, "aptitude_multiplier", 3) : bal(c, "gather_yield_per_effort", 1);
+/** Today's weather for one gatherable good, as the server applies it to
+    every swing (world.market_rules.yields[good].mult): 0.45 in a drought,
+    above 1 in a bumper season, 1 on an ordinary day. */
+export function yieldMult(state: GameState, good: string): number {
+  const y = ((state.world as unknown as { market_rules?: { yields?: Record<string, { mult?: number } | null> } }).market_rules?.yields || {})[good];
+  const m = y && typeof y.mult === "number" ? y.mult : 1;
+  return Number.isFinite(m) ? Math.max(0, m) : 1;
 }
+
+export interface Yield {
+  /** units an effort brings in without the weather: 3 at your specialty, else 1 */
+  skill: number;
+  /** today's weather multiplier */
+  weather: number;
+  /** what one effort brings in on average today (skill x weather) */
+  per: number;
+  /** what every effort is sure to bring (the whole part); the rest is the roll */
+  sure: number;
+  specialty: boolean;
+}
+
+/** What an effort brings in today, the way the server rolls it. */
+export function yieldOf(state: GameState, c: Catalog | null, good: string): Yield {
+  const specialty = isSpecialty(state, good);
+  const skill = specialty ? bal(c, "aptitude_multiplier", 3) : bal(c, "gather_yield_per_effort", 1);
+  const weather = yieldMult(state, good);
+  const per = skill * weather;
+  return { skill, weather, per, sure: Math.floor(per + 1e-9), specialty };
+}
+
+/** Units one effort brings in today, on average (weather included). */
+export function yieldPerEffort(state: GameState, c: Catalog | null, good: string): number {
+  return yieldOf(state, c, good).per;
+}
+
+/** "1.4", "3", "0.5": a yield or a marginal add, without a trailing ".0". */
+export const dec1 = (n: number) => {
+  const r = Math.round(n * 10) / 10;
+  return Number.isInteger(r) ? String(r) : r.toFixed(1);
+};
 
 export function isSpecialty(state: GameState, good: string): boolean {
   return !!(state.goods.find((g) => g.id === good)?.aptitude || state.player.aptitude === good);
@@ -75,10 +110,10 @@ export function smogEfficiency(c: Catalog | null, smog: number | null | undefine
   return 1 - over * (1 - bal(c, "smog_efficiency_floor", 0.5));
 }
 
-/** The weather in the fields: a drought thins what fields and digs bring in. */
+/** The weather in the fields: a works with no inputs (a field or a dig)
+    feels the same yield rule as your own gathering. */
 export function weatherMult(state: GameState, fac: CatFacility): number {
-  const dry = (state.world.conditions || []).some((x) => x.kind === "drought");
-  return dry && Object.keys(fac.inputs).length === 0 ? 0.45 : 1;
+  return Object.keys(fac.inputs).length === 0 ? yieldMult(state, fac.output) : 1;
 }
 
 export function outputAt(fac: CatFacility, tier: number, workers: number, mult = 1): number {
@@ -86,6 +121,17 @@ export function outputAt(fac: CatFacility, tier: number, workers: number, mult =
   if (!t) return 0;
   const w = Math.min(Math.max(workers, 0), t.output_by_workers.length - 1);
   return Math.round((t.output_by_workers[w] ?? t.output_per_day) * mult);
+}
+
+/** What the k-th hired hand adds, before rounding to whole goods. The server
+    pays out whole units (base + round(base x 0.25 x hands^0.6)), so the whole
+    numbers wobble (+3, +1, +2); the curve underneath only ever falls, and
+    that is what the grid shows. */
+export function handAdds(fac: CatFacility, tier: number, k: number, mult = 1, c: Catalog | null = null): number {
+  const t = fac.tiers[Math.min(Math.max(tier, 1), fac.tiers.length) - 1];
+  if (!t || k < 1 || k > t.output_by_workers.length - 1) return 0;
+  const e = bal(c, "worker_output_exponent", 0.6);
+  return t.output_per_day * 0.25 * (Math.pow(k, e) - Math.pow(k - 1, e)) * mult;
 }
 
 export type IdleWhy =
@@ -135,6 +181,140 @@ export function payback(cost: number, perNight: number): number | null {
   return Math.max(1, Math.ceil(cost / perNight));
 }
 
+/* ───────── walking the lane: what a pile really fetches ───────── */
+
+export interface Walk {
+  qty: number;
+  /** how many of them somebody would take (or sell you) right now */
+  filled: number;
+  /** coppers for the filled part, net of any tax on a sale */
+  total: number;
+  /** the first and the last price touched */
+  top: number; last: number;
+  /** the staircase: [price, units] in the order you would meet them */
+  steps: [number, number][];
+  /** the first few faces, for "Brioche pays 8, Osk 7" */
+  names: { name: string; price: number }[];
+}
+
+function levels(lane: LaneLite, which: "bids" | "asks"): [number, number][] {
+  const side = which === "bids" ? "buy" : "sell";
+  const mine = new Map<number, number>();
+  for (const o of lane.my_orders || []) if (o.side === side) mine.set(o.price, (mine.get(o.price) ?? 0) + o.remaining);
+  return (lane.curve?.[which] || []).map(([p, q]) => [p, q - (mine.get(p) ?? 0)] as [number, number]).filter(([, q]) => q > 0);
+}
+
+function walk(lane: LaneLite, which: "bids" | "asks", qty: number): Walk {
+  const steps: [number, number][] = [];
+  let rem = Math.max(0, Math.floor(qty)), gross = 0;
+  for (const [p, q] of levels(lane, which)) {
+    if (rem <= 0) break;
+    const take = Math.min(rem, q);
+    steps.push([p, take]); gross += take * p; rem -= take;
+  }
+  const filled = Math.max(0, Math.floor(qty)) - rem;
+  const tax = which === "bids" ? (lane.rules?.tax || 0) : 0;
+  const rows = (which === "bids" ? lane.buyers : lane.stalls) || [];
+  const names = rows.filter((r) => !r.owner.mine && steps.some(([p]) => p === r.price)).slice(0, 2).map((r) => ({ name: nickName(r.owner.name), price: r.price }));
+  return { qty: Math.floor(qty), filled, total: gross - filled * tax, top: steps[0]?.[0] ?? 0, last: steps[steps.length - 1]?.[0] ?? 0, steps, names };
+}
+
+/** Sell `qty` to today's buyers, keenest first: each one pays their own price. */
+export const walkSell = (lane: LaneLite, qty: number) => walk(lane, "bids", qty);
+/** Buy `qty` from today's stalls, cheapest first. */
+export const walkBuy = (lane: LaneLite, qty: number) => walk(lane, "asks", qty);
+
+const TITLE = /^(Old|Big|Little|Mother|Father|Brother|Sister|Master|Mistress|Mrs\.|Mr\.|Granny|Grandmother|Captain|Widow|Uncle|Aunt)$/;
+/** "Brioche" for Mother Brioche, "Osk" for Big Osk. */
+export function nickName(name: string): string {
+  const w = name.split(" ").filter(Boolean);
+  return w.length > 1 && TITLE.test(w[0]) ? w.slice(1).join(" ") : w[0] ?? name;
+}
+
+/* ───────── a works, fed honestly ───────── */
+
+export interface Feed {
+  good: string;
+  /** units a night the works eats at full plan */
+  need: number;
+  /** units a night your own works already bring in */
+  own: number;
+  /** units in the pack now */
+  pack: number;
+  /** nights the pack alone covers */
+  nights: number;
+  /** units a night you would still have to find once the pack is gone */
+  short: number;
+  /** you can bring it in from the fields yourself */
+  gatherable: boolean;
+  /** effort a day in the fields to cover `short`, when gatherable */
+  effort: number;
+}
+
+export interface Honest {
+  planned: number;
+  /** what the night's output fetches if you sell all of it to today's buyers */
+  sells: number;
+  /** what the inputs cost: your own at what they would have sold for, the rest at the stalls */
+  feedCost: number;
+  upkeep: number; wages: number;
+  /** coppers a night it really adds; negative when it loses */
+  net: number;
+  feeds: Feed[];
+  /** every lane it needed was at hand (else `net` leans on going prices) */
+  sure: boolean;
+}
+
+/** What your other works bring in a night of one good (what they would make if fed). */
+export function ownSupply(state: GameState, c: Catalog | null, good: string, skipId?: string): number {
+  let n = 0;
+  for (const f of state.facilities || []) {
+    if (f.output !== good || f.id === skipId) continue;
+    const def = c?.facilities.find((d) => d.id === f.kind);
+    n += def ? outputAt(def, f.tier, f.workers, smogEfficiency(c, state.world.smog) * weatherMult(state, def)) : f.output_per_day;
+  }
+  return n;
+}
+
+/** A night of this works at today's buyers and stalls, not at the going
+    price: selling eight sacks walks down eight buyers, and grain you feed it
+    is grain you did not sell. This is the number a build is judged on. */
+export function honestNight(fac: CatFacility, tier: number, workers: number, state: GameState, c: Catalog | null,
+                            going: Going, lane: (good: string) => LaneLite | null, skipId?: string): Honest {
+  const mult = smogEfficiency(c, state.world.smog) * weatherMult(state, fac);
+  const planned = outputAt(fac, tier, workers, mult);
+  const t = fac.tiers[Math.min(tier, fac.tiers.length) - 1];
+  const upkeep = t?.upkeep ?? 0, wages = workers * wage(c);
+  let sure = true;
+  const out = lane(fac.output);
+  let sells: number;
+  // what your other works already make of it goes to the same buyers first,
+  // so a second farm sells further down the lane than the first did
+  const base = ownSupply(state, c, fac.output, skipId);
+  if (out) sells = walkSell(out, base + planned).total - walkSell(out, base).total;
+  else { sells = planned * going(fac.output); sure = false; }
+  const feeds: Feed[] = [];
+  let feedCost = 0;
+  for (const [g, per] of Object.entries(fac.inputs)) {
+    const need = per * planned;
+    const own = Math.min(need, ownSupply(state, c, g, skipId));
+    const pack = state.inventory[g] || 0;
+    const short = Math.max(0, need - own);
+    const gatherable = gatherables(state).some((x) => x.id === g);
+    const y = gatherable ? yieldPerEffort(state, c, g) : 0;
+    feeds.push({ good: g, need, own, pack, nights: need > 0 ? Math.floor(pack / need) : 0, short, gatherable, effort: y > 0 ? Math.ceil(short / y) : 0 });
+    const l = lane(g);
+    if (l) {
+      // what you bring in yourself (your works, your own hands) costs what it
+      // would have sold for; anything else comes from the stalls at their price
+      const mine = gatherable && y > 0 ? need : own;
+      if (mine > 0) feedCost += walkSell(l, mine).total;
+      if (need > mine) { const b = walkBuy(l, need - mine); feedCost += b.total + (need - mine - b.filled) * (b.last || going(g)); }
+    } else { feedCost += need * going(g); sure = false; }
+  }
+  return { planned, sells, feedCost, upkeep, wages, net: sells - feedCost - upkeep - wages, feeds, sure };
+}
+
 /* ───────── the best use of effort ───────── */
 
 export interface Option {
@@ -156,7 +336,7 @@ export function bestUse(state: GameState, c: Catalog | null, going: Going, licen
   const out: Option[] = [];
   for (const g of gatherables(state)) {
     const y = yieldPerEffort(state, c, g.id);
-    out.push({ kind: "gather", good: g.id, name: g.name, perEffort: y * going(g.id), how: `${y} ${g.name.toLowerCase()} an effort` });
+    out.push({ kind: "gather", good: g.id, name: g.name, perEffort: y * going(g.id), how: `${dec1(y)} ${g.name.toLowerCase()} an effort` });
   }
   for (const r of c?.recipes || []) {
     if (!r.unlocked || (r.license_required && !licences.includes(r.output))) continue;
@@ -172,3 +352,10 @@ export function bestUse(state: GameState, c: Catalog | null, going: Going, licen
 
 export const plural = (n: number, one: string, many?: string) => (n === 1 ? one : many ?? `${one}s`);
 export const cap1 = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+
+/** What one more unit of a works' output fetches, after the buyers its
+    night's run already uses up (the going price if the lane is not at hand). */
+export function marginalPrice(l: LaneLite | null, already: number, going: number): number {
+  if (!l) return going;
+  return walkSell(l, already + 1).total - walkSell(l, already).total;
+}

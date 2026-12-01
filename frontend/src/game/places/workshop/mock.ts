@@ -22,14 +22,17 @@ export const mock = {
   gather(cat: Catalog, good: string, effort: number): GatherResult {
     const s = structuredClone(read());
     if (effort > s.player.effort) fail("You do not have that much effort.");
+    // the same roll the server makes: the whole part is sure, the fraction is a
+    // chance of one more, and one swing in twelve is a bumper (doubled)
     const apt = s.goods.find((g) => g.id === good)?.aptitude;
-    const per = apt ? cat.balance.aptitude_multiplier : cat.balance.gather_yield_per_effort;
-    const dry = (s.world.conditions || []).some((c) => c.kind === "drought");
+    const y = ((s.world as unknown as { market_rules?: { yields?: Record<string, { mult?: number }> } }).market_rules?.yields || {})[good];
+    const per = (apt ? cat.balance.aptitude_multiplier : cat.balance.gather_yield_per_effort) * (y?.mult ?? 1);
+    const whole = Math.floor(per), frac = per - whole;
     const rolls: number[] = []; let bumpers = 0;
     for (let i = 0; i < effort; i++) {
-      const bump = Math.random() < 0.08;
-      if (bump) bumpers += 1;
-      rolls.push(Math.round(per * (bump ? 2 : 1) * (dry ? (Math.random() < 0.5 ? 0 : 1) : 1)));
+      let units = whole + (frac && Math.random() < frac ? 1 : 0);
+      if (Math.random() < (cat.balance.gather_bumper_chance_bp ?? 800) / 10000) { units *= cat.balance.gather_bumper_mult ?? 2; bumpers += 1; }
+      rolls.push(units);
     }
     const total = rolls.reduce((a, b) => a + b, 0);
     s.player.effort -= effort;

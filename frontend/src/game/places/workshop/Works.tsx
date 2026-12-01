@@ -2,11 +2,11 @@
    works makes tonight, what it costs to run, who works there (with the next
    hand's added output, so diminishing returns are visible) and why it would
    sit idle. Building and upgrading always show the honest payback first. */
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { fx, haptic, sfx } from "../../../juice";
 import { Art, Btn, cx, GoodIcon, Icon, Paper, Price, Sheet, Tag } from "../../../ui";
-import { bal, nightFor, outputAt, payback, plural, smogEfficiency, wage, weatherMult } from "./calc";
-import type { Night } from "./calc";
+import { bal, dec1, gatherables, handAdds, honestNight, isSpecialty, marginalPrice, nightFor, outputAt, ownSupply, payback, plural, smogEfficiency, wage, weatherMult, yieldMult } from "./calc";
+import type { Honest, Night } from "./calc";
 import { useW } from "./data";
 import type { CatFacility, Tab } from "./types";
 
@@ -70,7 +70,7 @@ function Confirm({ open, onClose, good, title, sub, rows, verdict, verdictTone =
 type Pending = { kind: "upgrade" | "scrubber"; id: string } | { kind: "build"; def: CatFacility } | null;
 
 export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
-  const { state, catalog, going, ops, goMarket } = useW();
+  const { state, catalog, going, lane, wantLanes, ops, goMarket } = useW();
   const [drafts, setDrafts] = useState<Record<string, number>>({});
   const [ask, setAsk] = useState<Pending>(null);
   const [busyHire, setBusyHire] = useState<string | null>(null);
@@ -88,15 +88,55 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
 
   const smogEff = smogEfficiency(catalog, state.world.smog);
   const slowed = smogEff < 1;
-  const dry = (state.world.conditions || []).some((c) => c.kind === "drought");
+  // the weather as the server applies it tonight, not a remembered number
+  const dryGoods = gatherables(state).map((g) => ({ g, m: yieldMult(state, g.id) })).filter((x) => x.m < 1);
+  const dry = dryGoods.length > 0;
 
   const owned = state.facilities;
-  const buildable = useMemo(() => defs.filter((d) => d.unlocked && (!d.license_required || licences.includes(d.output)))
-    .map((d) => ({ d, n: nightFor(d, 1, 0, state, catalog, going) }))
-    .sort((a, b) => b.n.net / b.d.tiers[0].build_cost - a.n.net / a.d.tiers[0].build_cost), [defs, state, catalog, going, licences]);
+  const open = useMemo(() => defs.filter((d) => d.unlocked && (!d.license_required || licences.includes(d.output))), [defs, licences]);
   const later = defs.filter((d) => !d.unlocked || (d.license_required && !licences.includes(d.output)));
 
+  // the books for everything a works here makes or eats, so a night is priced
+  // by walking today's buyers and stalls and not at the going price
+  const laneKey = useMemo(() => {
+    const need = new Set<string>();
+    for (const d of open) { need.add(d.output); Object.keys(d.inputs).forEach((g) => need.add(g)); }
+    return [...need].sort().join(",");
+  }, [open]);
+  useEffect(() => { if (laneKey) wantLanes(laneKey.split(",")); }, [laneKey, wantLanes, state.world.day]);
+
+  const H = (d: CatFacility, tier: number, workers: number, skipId?: string): Honest => honestNight(d, tier, workers, state, catalog, going, lane, skipId);
   const nameOf = (id: string) => state.goods.find((g) => g.id === id)?.name || catalog?.goods.find((g) => g.id === id)?.name || id;
+  const low = (id: string) => nameOf(id).toLowerCase();
+
+  /** How a new works would be fed: the line on the card, and how well it fits what you already run. */
+  const feedOf = (d: CatFacility, h: Honest): { text: string; tone: "ok" | "warn" | "bad"; fit: number } | null => {
+    const f = h.feeds.find((x) => x.own < x.need) || h.feeds[0];
+    if (!f) return null;
+    const eats = h.feeds.map((x) => `${x.need} ${low(x.good)}`).join(" and ");
+    if (h.feeds.every((x) => x.own >= x.need)) return { text: `Eats ${eats} a night. Your own works cover it.`, tone: "ok", fit: 4 };
+    if (h.feeds.every((x) => x.own >= x.need || (x.gatherable && isSpecialty(state, x.good)))) {
+      return { text: `Eats ${eats} a night: about ${f.effort} effort in your own fields.`, tone: "ok", fit: 3 };
+    }
+    if (f.nights >= 1) return { text: `Eats ${eats} a night. Your pack covers ${f.nights} ${plural(f.nights, "night")}, then you buy or gather.`, tone: "warn", fit: f.nights >= 3 ? 1 : 0 };
+    return { text: `Idle until you find ${f.short} ${low(f.good)} a night.`, tone: "bad", fit: 0 };
+  };
+  /** The works of yours that is short of what this one makes, if any. */
+  const feedsYours = (d: CatFacility) => owned.find((o) => {
+    const od = defOf(o.kind);
+    if (!od || !od.inputs[d.output]) return false;
+    return ownSupply(state, catalog, d.output) < od.inputs[d.output] * outputAt(od, o.tier, o.workers);
+  }) || null;
+
+  const buildable = open.map((d) => {
+    const h = H(d, 1, 0);
+    const cost = d.tiers[0].build_cost;
+    const feed = feedOf(d, h);
+    const hungry = feedsYours(d);
+    return { d, h, cost, pb: payback(cost, h.net), feed, hungry, fit: (feed?.fit ?? 0) + (hungry ? 4 : 0) };
+  });
+  const bestFit = buildable.filter((b) => b.pb != null && b.fit > 0).sort((a, b) => b.fit - a.fit || (a.pb! - b.pb!))[0]?.d.id ?? null;
+  buildable.sort((a, b) => Number(b.d.id === bestFit) - Number(a.d.id === bestFit) || (a.pb ?? 999) - (b.pb ?? 999) || a.cost - b.cost);
 
   const idleLine = (n: Night, def: CatFacility) => {
     if (!n.idle && !n.shortOf) return null;
@@ -104,7 +144,7 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
       return { text: <>Idle tonight. Upkeep and wages come to <Price value={n.idle.need} /> and you hold <Price value={n.idle.have} />.</>, fix: null as null | { good: string } };
     }
     const g = (n.idle?.kind === "no_inputs" ? n.idle.good : n.shortOf) || Object.keys(def.inputs)[0];
-    if (n.idle) return { text: <>Idle tonight, with no {g} in the pack. Each {def.output} needs {def.inputs[g] ?? 1} {g}.</>, fix: { good: g } };
+    if (n.idle) return { text: <>Idle tonight, with no {low(g)} in the pack. It needs {(def.inputs[g] ?? 1) * n.planned} a night to run flat out.</>, fix: { good: g } };
     return { text: <>Will run short tonight: {n.makes} of {n.planned}, for want of {g}.</>, fix: { good: g } };
   };
 
@@ -115,7 +155,7 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
           <Art src="/assets/ui/icon_smog.png" />
           <span>
             {slowed && <>Smog is slowing every works to <b>{Math.round(smogEff * 100)}%</b>. A scrubber cuts what a works adds to it. </>}
-            {dry && <>The dry spell thins the fields and digs to <b>45%</b>.</>}
+            {dry && <>The dry spell thins {dryGoods.map((x) => low(x.g.id)).join(" and ")} to <b>{Math.round(dryGoods[0].m * 100)}%</b>, in your fields and in any works that grows it.</>}
           </span>
         </Paper>
       )}
@@ -139,12 +179,14 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
             const nextTier = f.tier < def.max_tier ? def.tiers[f.tier] : null;
             const nextNight = nextTier ? nightFor(def, f.tier + 1, f.workers, state, catalog, going) : null;
             const hiring = week >= hireWeek;
-            const unit = going(def.output) - Object.entries(def.inputs).reduce((s, [g, n]) => s + n * going(g), 0);
+            const h = H(def, f.tier, f.workers, f.id);
+            // what one more unit is worth once tonight's run has used up the keenest buyers
+            const unit = marginalPrice(lane(def.output), night.planned, going(def.output)) - Object.entries(def.inputs).reduce((s, [g, n]) => s + n * going(g), 0);
             const idle = idleLine(night, def);
             const outAt = (k: number) => outputAt(def, f.tier, k, mult);
-            const draftDelta = outAt(draft) - outAt(f.workers);
-            const draftNet = draftDelta * unit - (draft - f.workers) * w;
+            const addOf = (k: number) => handAdds(def, f.tier, k, mult, catalog);
             const dirty = draft !== f.workers;
+            const draftNet = dirty ? H(def, f.tier, draft, f.id).net - h.net : 0;
             return (
               <Paper key={f.id} className={cx("a2-wk-works-card", night.idle && "is-idle")}>
                 <div className="a2-wk-works-card__head">
@@ -162,12 +204,21 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
                 <div className="a2-wk-works-card__nums">
                   <span>Upkeep <Price value={night.upkeep} /></span>
                   {f.workers > 0 && <span>Wages <Price value={night.wages} /></span>}
-                  <span className={cx("a2-wk-works-card__net", night.net >= 0 ? "a2-up" : "a2-down")}>
-                    {night.net >= 0 ? "Earns" : "Loses"} about <Price value={Math.abs(Math.round(night.net))} /> a night
-                  </span>
+                  {night.idle ? (
+                    <span className="a2-wk-works-card__net a2-down">
+                      Earns nothing tonight{h.net > 0 && <>. Fed and running it would add about <Price value={Math.round(h.net)} /> a night</>}
+                    </span>
+                  ) : (
+                    <span className={cx("a2-wk-works-card__net", h.net >= 0 ? "a2-up" : "a2-down")}>
+                      {h.net >= 0 ? "Adds" : "Loses"} about <Price value={Math.abs(Math.round(h.net))} /> a night, sold to today's buyers
+                    </span>
+                  )}
                 </div>
                 {Object.keys(def.inputs).length > 0 && (
-                  <p className="a2-small">Each {def.output} uses {Object.entries(def.inputs).map(([g, n]) => `${n} ${g}`).join(" and ")}, taken from your pack at the close.</p>
+                  <p className="a2-small">
+                    Every one it makes uses {Object.entries(def.inputs).map(([g, n]) => `${n} ${low(g)}`).join(" and ")}, taken from your pack at the close.
+                    {h.feeds.map((x) => x.own >= x.need ? ` Your own works bring in the ${low(x.good)}.` : x.nights >= 1 ? ` The pack holds ${x.pack} ${low(x.good)}: ${x.nights} ${plural(x.nights, "night")}.` : "").join("")}
+                  </p>
                 )}
 
                 {idle && (
@@ -187,7 +238,7 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
                   <div className="a2-wk-hands">
                     <div className="a2-wk-hands__row" role="group" aria-label="Hired hands">
                       {Array.from({ length: maxWorkers }, (_, i) => {
-                        const add = outAt(i + 1) - outAt(i);
+                        const add = addOf(i + 1);
                         const pays = add * unit >= w;
                         const hired = i < draft;
                         const stateOf = hired ? "hired" : i === draft ? "next" : "later";
@@ -197,7 +248,7 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
                                   onPointerDown={() => { sfx.play("tick", { n: i }); haptic("tick"); }}
                                   onClick={() => setDrafts({ ...drafts, [f.id]: i < draft ? i : i + 1 })}>
                             <Hand state={stateOf} />
-                            <em>{add > 0 ? `+${add}` : "0"}</em>
+                            <em>{add >= 0.05 ? `+${dec1(add)}` : "0"}</em>
                           </button>
                         );
                       })}
@@ -210,9 +261,11 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
                           . <span className={draftNet >= 0 ? "a2-up" : "a2-down"}>{draftNet >= 0 ? "Pays" : "Costs"} about {Math.abs(Math.round(draftNet))} a night.</span>
                         </>
                       ) : f.workers === 0 ? (
-                        <>No hands yet. The next one adds <b>{Math.max(0, outAt(1) - outAt(0))}</b> {nameOf(f.output).toLowerCase()} a night for <Price value={w} />.</>
+                        <>No hands yet. The first adds about <b>{dec1(addOf(1))}</b> {nameOf(f.output).toLowerCase()} a night for <Price value={w} />, and each one after adds a little less.</>
+                      ) : f.workers >= maxWorkers ? (
+                        <>{f.workers} hands at work, and no room for more. The last one added about <b>{dec1(addOf(f.workers))}</b> a night.</>
                       ) : (
-                        <>{f.workers} {plural(f.workers, "hand")} at work. The next adds <b>{Math.max(0, outAt(f.workers + 1) - outAt(f.workers))}</b>{outAt(f.workers + 1) - outAt(f.workers) <= 0 && " (no more room)"}, and each hand adds a little less than the last.</>
+                        <>{f.workers} {plural(f.workers, "hand")} at work. The next adds about <b>{dec1(addOf(f.workers + 1))}</b> a night, a little less than the last. The works pays out in whole {nameOf(f.output).toLowerCase()}.</>
                       )}
                     </p>
                     {dirty && (
@@ -248,49 +301,56 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
 
       <h3 className="a2-h a2-wk-sub">{buildable.length > 0 ? "Build a works" : "Works to come"}</h3>
       <div className="a2-wk-build">
-        {buildable.map(({ d, n }) => {
-          const cost = d.tiers[0].build_cost;
-          const pb = payback(cost, n.net);
+        {buildable.map(({ d, h, cost, pb, feed, hungry }) => {
           const have = owned.filter((o) => o.kind === d.id).length;
+          const buying = feed && feed.tone !== "ok";
           return (
-            <button key={d.id} type="button" className={cx("a2-wk-bcard", coins < cost && "is-poor")} onClick={() => setAsk({ kind: "build", def: d })}>
+            <button key={d.id} type="button" className={cx("a2-wk-bcard", coins < cost && "is-poor", d.id === bestFit && "is-fit")} onClick={() => setAsk({ kind: "build", def: d })}>
               <GoodIcon good={d.output} size={44} />
-              <b>{d.name}</b>
-              <span className="a2-small">{d.tiers[0].output_per_day} {nameOf(d.output).toLowerCase()} a night</span>
-              <span className="a2-wk-bcard__cost"><Price value={cost} /></span>
-              <span className={cx("a2-wk-bcard__pb", pb == null ? "a2-down" : "a2-up")}>
-                {pb == null ? "Loses money today" : `Pays back in about ${pb} ${plural(pb, "night")}`}
+              <span className="a2-wk-bcard__txt">
+                <b>{d.name}{have > 0 && <i className="a2-wk-bcard__own">you own {have}</i>}</b>
+                <span className="a2-small">{h.planned} {low(d.output)} a night</span>
+                {feed && <span className={cx("a2-wk-bcard__feed", `is-${feed.tone}`)}>{feed.text}</span>}
+                <span className={cx("a2-wk-bcard__pb", pb == null ? "a2-down" : "a2-up")}>
+                  {pb == null ? "Loses money at today's prices" : `Pays back in about ${pb} ${plural(pb, "night")}${buying ? `, buying the ${low((h.feeds.find((x) => x.own < x.need) || h.feeds[0]).good)}` : ""}`}
+                </span>
+                {d.id === bestFit && <Tag tone="gold">{hungry ? `Best fit: it feeds your ${hungry.name}` : "Best fit for your chain"}</Tag>}
               </span>
-              {have > 0 && <i className="a2-wk-bcard__own">you own {have}</i>}
+              <span className="a2-wk-bcard__cost"><Price value={cost} /></span>
             </button>
           );
         })}
         {later.map((d) => (
           <div key={d.id} className="a2-wk-bcard is-locked" aria-label={`${d.name}, not open yet`}>
             <GoodIcon good={d.output} size={44} />
-            <b>{d.name}</b>
-            <span className="a2-small">{d.tiers[0].output_per_day} {nameOf(d.output).toLowerCase()} a night</span>
+            <span className="a2-wk-bcard__txt">
+              <b>{d.name}</b>
+              <span className="a2-small">{d.tiers[0].output_per_day} {low(d.output)} a night</span>
+              <span className="a2-wk-bcard__why"><Icon.lock />{d.license_required && d.unlocked ? "Needs a Crown licence" : `Opens in week ${d.unlock_week}`}</span>
+            </span>
             <span className="a2-wk-bcard__cost"><Price value={d.tiers[0].build_cost} /></span>
-            <span className="a2-wk-bcard__why"><Icon.lock />{d.license_required && d.unlocked ? "Needs a Crown licence" : `Opens in week ${d.unlock_week}`}</span>
           </div>
         ))}
       </div>
 
       {/* ───── confirms ───── */}
       {ask?.kind === "build" && (() => {
-        const d = ask.def; const cost = d.tiers[0].build_cost; const n = nightFor(d, 1, 0, state, catalog, going); const pb = payback(cost, n.net);
+        const d = ask.def; const cost = d.tiers[0].build_cost; const h = H(d, 1, 0); const pb = payback(cost, h.net);
+        const feed = feedOf(d, h);
+        const eats = h.feeds.map((x) => `${x.need} ${low(x.good)}`).join(" and ");
         return (
           <Confirm open onClose={() => setAsk(null)} good={d.output} title={`Build a ${d.name}?`}
-                   sub={`It makes ${d.tiers[0].output_per_day} ${nameOf(d.output).toLowerCase()} a night`}
+                   sub={`It makes ${h.planned} ${low(d.output)} a night`}
                    rows={[
                      { k: "Building it costs", v: <Price value={cost} /> },
-                     { k: "Upkeep each night", v: <Price value={d.tiers[0].upkeep} /> },
-                     { k: "Output at going prices", v: <Price value={Math.round(n.outWorth)} /> },
-                     { k: "Left after upkeep and inputs", v: <><Price value={Math.abs(Math.round(n.net))} /> a night</>, tone: n.net >= 0 ? "up" : "down" },
+                     { k: `${h.planned} ${low(d.output)}, sold to today's buyers`, v: <Price value={Math.round(h.sells)} /> },
+                     ...(h.feeds.length ? [{ k: `${eats} to feed it`, v: <Price value={Math.round(h.feedCost)} />, tone: "down" as const }] : []),
+                     { k: "Upkeep each night", v: <Price value={h.upkeep} />, tone: "down" as const },
+                     { k: h.net >= 0 ? "Left each night" : "Lost each night", v: <Price value={Math.abs(Math.round(h.net))} />, tone: h.net >= 0 ? "up" as const : "down" as const },
                    ]}
                    verdict={pb == null
-                     ? <>At today's prices this would lose money every night. Wait for a better price or cheaper inputs.</>
-                     : <>At today's prices it pays itself back in about <b>{pb} {plural(pb, "night")}</b>. {Object.keys(d.inputs).length > 0 && <>It eats {Object.entries(d.inputs).map(([g, q]) => `${q} ${g}`).join(" and ")} for every {d.output}, so keep the pack stocked.</>}</>}
+                     ? <>At today's prices this would lose money every night it runs. Wait for a better price or cheaper {h.feeds.length ? low(h.feeds[0].good) : "upkeep"}.</>
+                     : <>Selling to today's buyers, it pays itself back in about <b>{pb} {plural(pb, "night")}</b>. {feed && feed.tone !== "ok" ? <>{feed.text} A works with nothing to eat sits idle and earns nothing.</> : feed ? feed.text : null}</>}
                    verdictTone={pb == null ? "warn" : "good"} cta={`Build it for ${cost.toLocaleString()}`} cost={cost} coins={coins}
                    onConfirm={async () => { const ok = await ops.build(d.id); if (ok) { sfx.play("fanfare"); haptic("success"); fx.confetti(); } return ok; }} />
         );
@@ -299,7 +359,7 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
         const f = owned.find((x) => x.id === ask.id); const d = f && defOf(f.kind);
         if (!f || !d || f.tier >= d.max_tier) return null;
         const cost = d.tiers[f.tier].build_cost;
-        const now = nightFor(d, f.tier, f.workers, state, catalog, going), nxt = nightFor(d, f.tier + 1, f.workers, state, catalog, going);
+        const now = H(d, f.tier, f.workers, f.id), nxt = H(d, f.tier + 1, f.workers, f.id);
         const extra = nxt.net - now.net; const pb = payback(cost, extra);
         return (
           <Confirm open onClose={() => setAsk(null)} good={d.output} title={`Upgrade the ${d.name}?`} sub={`Tier ${f.tier} to tier ${f.tier + 1}`}
@@ -307,9 +367,10 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
                      { k: "The upgrade costs", v: <Price value={cost} /> },
                      { k: "Makes a night", v: <>{now.planned} to <b>{nxt.planned}</b></> },
                      { k: "Upkeep a night", v: <>{now.upkeep} to <b>{nxt.upkeep}</b></> },
-                     { k: "Adds, after upkeep", v: <><Price value={Math.abs(Math.round(extra))} /> a night</>, tone: extra >= 0 ? "up" : "down" },
+                     ...(nxt.feeds.length ? [{ k: "Eats a night", v: <>{now.feeds.map((x) => x.need).join(" and ")} to <b>{nxt.feeds.map((x) => `${x.need} ${low(x.good)}`).join(" and ")}</b></> }] : []),
+                     { k: extra >= 0 ? "Adds, sold to today's buyers" : "Loses, sold to today's buyers", v: <><Price value={Math.abs(Math.round(extra))} /> a night</>, tone: extra >= 0 ? "up" : "down" },
                    ]}
-                   verdict={pb == null ? <>At today's prices the bigger works earns no more than the small one. Hold off.</> : <>At today's prices the upgrade pays itself back in about <b>{pb} {plural(pb, "night")}</b>.</>}
+                   verdict={pb == null ? <>Today's buyers would not pay enough for the extra to cover the bigger upkeep. Hold off.</> : <>Selling the extra to today's buyers, the upgrade pays itself back in about <b>{pb} {plural(pb, "night")}</b>.</>}
                    verdictTone={pb == null ? "warn" : "good"} cta={`Upgrade for ${cost.toLocaleString()}`} cost={cost} coins={coins}
                    onConfirm={async () => { const ok = await ops.upgrade(f.id); if (ok) { sfx.play("fanfare"); haptic("success"); fx.confetti({ n: 40 }); } return ok; }} />
         );

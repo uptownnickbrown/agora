@@ -32,5 +32,16 @@ export interface MealStatus {
 export interface GatherResult { gathered: number; good_id: string; effort_left: number; rolls: number[]; bumpers: number }
 export interface MealResult { good_id: string; effort_gained: number; effort: number; meals_today: number; meals_left: number }
 
+/** As much of GET /markets/{good}/lane as this place reads: the visible book,
+    so a pile can be valued by walking the buyers and not at the going price. */
+export interface LaneRowLite { owner: { name: string; mine?: boolean }; price: number; qty: number }
+export interface LaneLite {
+  good_id: string; going: number;
+  buyers?: LaneRowLite[]; stalls?: LaneRowLite[];
+  curve: { asks: [number, number][]; bids: [number, number][] };
+  my_orders?: { side: "buy" | "sell"; price: number; remaining: number }[];
+  rules?: { tax?: number };
+}
+
 /** A tab of the place. */
 export type Tab = "fields" | "bench" | "works" | "kitchen";

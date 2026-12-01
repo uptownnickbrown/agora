@@ -5,7 +5,7 @@
 import { fixtureState } from "../../fixtures";
 import type { GameState } from "../../types";
 import { CATALOG_RAW } from "./catalogData";
-import type { Board, BoardGood, Catalog, MealStatus } from "./types";
+import type { Board, BoardGood, Catalog, LaneLite, MealStatus } from "./types";
 
 export function fixtureCatalog(week: number, day = week * 7 - 3): Catalog {
   const c = CATALOG_RAW;
@@ -38,6 +38,29 @@ export function fixtureBoard(week: number, held: Record<string, number> = {}): B
   return { day: week * 7 - 3, week, goods };
 }
 
+/** A pretend book for the Lab, shaped like the town's: buyers step down 6% a
+    rung from just under the going price and get deeper as they get cheaper,
+    stalls step up from just over it. */
+export function fixtureLane(good: string, week: number): LaneLite {
+  const [going] = PRICES[good] || [fixtureCatalog(week).goods.find((g) => g.id === good)?.anchor ?? 10, 0];
+  const cheap = going < 40;
+  const folk = ["Mother Brioche", "Big Osk", "Father Quill", "Marta", "Bess Brine", "Little Pim"];
+  const bids: [number, number][] = [], asks: [number, number][] = [];
+  let p = going, k = 0;
+  while (p >= 1 && bids.length < 14) {
+    bids.push([p, cheap ? [8, 6, 9, 14, 21, 27, 55, 129][Math.min(k, 7)] : 1 + Math.floor(k / 4)]);
+    const next = Math.min(p - 1, Math.round(p * 0.94)); p = next; k += 1;
+  }
+  p = Math.max(going + 1, Math.round(going * 1.06)); k = 0;
+  while (asks.length < 12) { asks.push([p, cheap ? 3 + k : 1 + Math.floor(k / 3)]); p = Math.max(p + 1, Math.round(p * 1.06)); k += 1; }
+  return {
+    good_id: good, going,
+    buyers: bids.map(([price, qty], i) => ({ owner: { name: folk[i % folk.length] }, price, qty })),
+    stalls: asks.map(([price, qty], i) => ({ owner: { name: i % 2 ? "Old Tam" : "Grandmother Vex" }, price, qty })),
+    curve: { asks, bids }, my_orders: [], rules: { tax: 0 },
+  };
+}
+
 export function fixtureMeal(state: GameState, eaten = 0): MealStatus {
   return {
     meals_today: eaten, meals_left: Math.max(0, 2 - eaten), meals_per_day: 2, effort_per_meal: 5,
@@ -59,7 +82,7 @@ function mk(over: Parameters<typeof fixtureState>[0], inventory: Record<string, 
   return s;
 }
 
-export type WorkshopScenario = "fresh" | "mid" | "tycoon" | "spent";
+export type WorkshopScenario = "fresh" | "mid" | "tycoon" | "spent" | "drought";
 
 export const SCENARIOS: Record<WorkshopScenario, { label: string; week: number; state: () => GameState }> = {
   fresh: {
@@ -100,6 +123,23 @@ export const SCENARIOS: Record<WorkshopScenario, { label: string; week: number; 
       ],
       licenses: ["glowdye"],
     }, { wool: 80, cloth: 22, garments: 14, bread: 6, fish: 3, grain: 6, flour: 0, herbs: 12, ore: 9, iron: 3, lumber: 8, wood: 10, medicine: 5, tapestries: 2, tools: 1 }),
+  },
+  drought: {
+    label: "A grain farmer in a drought (week 4)", week: 4,
+    state: () => {
+      const s = mk({
+        world: { week: 4, day: 25, smog: null, conditions: [{ kind: "drought", title: "Drought! The fields crack and the grain withers.", goods: ["grain"], since_day: 24, until_day: 28, art: "events/drought" }] },
+        player: { coins: 2200, effort: 22, aptitude: "grain" },
+        goods: goodsFor(4, "grain"),
+        facilities: [
+          { id: "d1", kind: "farm", tier: 1, workers: 5, scrubber: false, name: "Farm Plot", output: "grain", output_per_day: 12, upkeep: 12 },
+          { id: "d2", kind: "mill", tier: 1, workers: 0, scrubber: false, name: "Mill", output: "flour", output_per_day: 4, upkeep: 60 },
+        ],
+        licenses: [],
+      }, { grain: 9, bread: 1, wood: 12 });
+      (s.world as unknown as { market_rules: unknown }).market_rules = { yields: { grain: { mult: 0.45, until: 28 } } };
+      return s;
+    },
   },
   spent: {
     label: "Spent and skint (week 4)", week: 4,
