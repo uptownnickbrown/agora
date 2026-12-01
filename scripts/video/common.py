@@ -42,6 +42,34 @@ LISTEN_PRICE = {"in": 0.75, "out": 3.75}
 AUDIO_TOKENS_PER_S = 25
 
 
+# How long a line takes to say, fitted to Sulafat's nine measured lines of the first script
+# (rms error 0.85 s a line): a base, plus time per syllable, per sentence break and per comma.
+PACE = {"base": 1.109, "syllable": 0.206, "sentence": 0.723, "comma": 0.456}
+
+
+def syllables(word: str) -> int:
+    import re
+
+    w = re.sub(r"[^a-z]", "", word.lower())
+    if not w:
+        return 0
+    n = len(re.findall(r"[aeiouy]+", w))
+    if w.endswith("e") and not w.endswith(("le", "ee")) and n > 1:
+        n -= 1
+    if w.endswith("ed") and n > 1 and not w.endswith(("ted", "ded")):
+        n -= 1
+    return max(1, n)
+
+
+def estimate_seconds(text: str) -> float:
+    """Seconds a line will take in the film's voice, before it has been rendered."""
+    import re
+
+    text = " ".join(text.split())
+    return (PACE["base"] + PACE["syllable"] * sum(syllables(w) for w in text.split())
+            + PACE["sentence"] * len(re.findall(r"[.!?:](?=\s)", text)) + PACE["comma"] * len(re.findall(r"[,;](?=\s)", text)))
+
+
 def ffmpeg() -> str:
     return shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
 

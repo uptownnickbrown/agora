@@ -1,0 +1,233 @@
+{
+ "script": "v3",
+ "end_card": "Bring the students. We'll bring the town.",
+ "beats": [
+  {
+   "n": "1",
+   "id": "b01_town",
+   "text": "This is Agora. For seven weeks your intro micro students run shops in a small market town, trade with each other, and learn real economics along the way."
+  },
+  {
+   "n": "2",
+   "id": "b02_cost",
+   "text": "What does it cost you? About half an hour a week."
+  },
+  {
+   "n": "3",
+   "id": "b03_brief",
+   "text": "A Monday Brief lands in your inbox with who needs a nudge and discussion questions built from your students' own trades."
+  },
+  {
+   "n": "4",
+   "id": "b04_shop",
+   "text": "We built every mechanic around a syllabus concept. Students set a price and open the shop, and when the bell rings they see the demand curve their own customers drew."
+  },
+  {
+   "n": "5",
+   "id": "b05_thursday",
+   "text": "Teaching price ceilings on Thursday? One click on Wednesday starts a drought and caps the price of bread. By nightfall the shelves are empty, and your students have a shortage to argue about."
+  },
+  {
+   "n": "6",
+   "id": "b06_science",
+   "text": "The learning science underneath is the proven kind: frequent low-stakes practice with feedback on the spot, and mastery learning, where a student keeps trying until they really get it."
+  },
+  {
+   "n": "7",
+   "id": "b07_pip",
+   "text": "Professor Pip coaches the way good tutors do. He asks a question before he gives an answer, and every answer starts from the student's own numbers."
+  },
+  {
+   "n": "8",
+   "id": "b08_wont",
+   "text": "He won't play the game for them."
+  },
+  {
+   "n": "9",
+   "id": "b09_objectives",
+   "text": "Every question ties to one of thirty learning objectives from OpenStax Principles of Microeconomics. You see each student's mastery of each one, and grades sync to your LMS gradebook."
+  },
+  {
+   "n": "10",
+   "id": "b10_grades",
+   "text": "Grades measure understanding, not wealth."
+  },
+  {
+   "n": "11",
+   "id": "b11_back",
+   "text": "Why do students come back? Their shop sold out overnight and they're one good day from the next rank. A classmate just undercut their bread."
+  },
+  {
+   "n": "12",
+   "id": "b12_build",
+   "text": "They come back to build the shop, and they can't build it without doing the economics."
+  },
+  {
+   "n": "13",
+   "id": "b13_close",
+   "text": "Agora. Bring the students. We'll bring the town."
+  }
+ ],
+ "shots": [
+  {
+   "id": "b01_town/morning",
+   "capture": "dawn_wide"
+  },
+  {
+   "id": "b01_town/hub",
+   "capture": "town_day"
+  },
+  {
+   "id": "b01_town/row",
+   "capture": "shop_row_wide"
+  },
+  {
+   "id": "b01_town/trade",
+   "capture": "market_deal"
+  },
+  {
+   "id": "b01_town/curves",
+   "capture": "market_staircase"
+  },
+  {
+   "id": "b02_cost/console",
+   "capture": "inst_dashboard"
+  },
+  {
+   "id": "b03_brief/brief",
+   "capture": "inst_brief"
+  },
+  {
+   "id": "b03_brief/questions",
+   "capture": "inst_brief_questions"
+  },
+  {
+   "id": "b04_shop/shop",
+   "capture": "shop_home"
+  },
+  {
+   "id": "b04_shop/set_price",
+   "capture": "shop_stock"
+  },
+  {
+   "id": "b04_shop/haggle",
+   "capture": "shop_haggle"
+  },
+  {
+   "id": "b04_shop/reveal",
+   "capture": "shop_reveal_wide"
+  },
+  {
+   "id": "b05_thursday/ceiling",
+   "capture": "inst_ceiling"
+  },
+  {
+   "id": "b05_thursday/interventions",
+   "capture": "inst_drought"
+  },
+  {
+   "id": "b05_thursday/repaint",
+   "capture": "town_day"
+  },
+  {
+   "id": "b05_thursday/decree",
+   "capture": "crierp_d20"
+  },
+  {
+   "id": "b05_thursday/shelves",
+   "capture": "lane_shortage"
+  },
+  {
+   "id": "b05_thursday/argue",
+   "capture": "staircase_cap"
+  },
+  {
+   "id": "b06_science/letter",
+   "capture": "letter_question"
+  },
+  {
+   "id": "b06_science/feedback",
+   "capture": "letter_feedback"
+  },
+  {
+   "id": "b06_science/again",
+   "capture": "letter_again"
+  },
+  {
+   "id": "b06_science/retry",
+   "capture": "letter_retry"
+  },
+  {
+   "id": "b06_science/correct",
+   "capture": "letter_sealed"
+  },
+  {
+   "id": "b07_pip/roost",
+   "capture": "roost_desk"
+  },
+  {
+   "id": "b07_pip/asks",
+   "capture": "roost_chat"
+  },
+  {
+   "id": "b07_pip/numbers",
+   "capture": "roost_chat"
+  },
+  {
+   "id": "b08_wont/sealed",
+   "capture": "roost_sealed"
+  },
+  {
+   "id": "b09_objectives/ledger",
+   "capture": "roost_ledger"
+  },
+  {
+   "id": "b09_objectives/objective",
+   "capture": "inst_heatmap"
+  },
+  {
+   "id": "b09_objectives/openstax",
+   "capture": "inst_playbook_open"
+  },
+  {
+   "id": "b09_objectives/heatmap",
+   "capture": "inst_heatmap"
+  },
+  {
+   "id": "b09_objectives/gradebook",
+   "capture": "inst_gradebook"
+  },
+  {
+   "id": "b10_grades/wealth",
+   "capture": "inst_gradebook"
+  },
+  {
+   "id": "b11_back/dawn",
+   "capture": "dawn_till"
+  },
+  {
+   "id": "b11_back/rank",
+   "capture": "guild_standing"
+  },
+  {
+   "id": "b11_back/undercut",
+   "capture": "market_undercut"
+  },
+  {
+   "id": "b12_build/dress",
+   "capture": "shop_dress"
+  },
+  {
+   "id": "b12_build/bench",
+   "capture": "bench"
+  },
+  {
+   "id": "b13_close/festival",
+   "capture": "town_festival"
+  },
+  {
+   "id": "b13_close/end",
+   "capture": "card"
+  }
+ ]
+}

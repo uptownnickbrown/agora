@@ -6,6 +6,14 @@
   backend/.venv/bin/python scripts/video/voice.py --audition --full --voices Sulafat,Gacrux
   backend/.venv/bin/python scripts/video/voice.py --verify              # transcribe and diff against the script
   backend/.venv/bin/python scripts/video/voice.py --estimate            # cost of a full render, no calls made
+  backend/.venv/bin/python scripts/video/voice.py --from-recordings     # the owner's own takes from the review page
+
+With --from-recordings nothing is synthesised. The takes marked "use this one" on the review page are
+decoded to 48 kHz mono, given a 70 Hz high-pass and nothing else, cut into beats at the taps made
+while reading (each cut moved to the nearest pause), trimmed, and brought to the same loudness as
+the synthetic lines by gain alone. A beat with its own take uses that instead of the full run.
+Each take's loudness, peak, room noise and clipping are printed with a plain verdict. The lines land
+in qa/video/voice/own/; set `voice.source: own` in tour.yaml and build.py times the film to them.
 
 Provider: Gemini TTS (TTS_MODEL in common.py) through the Interactions API on v1beta. The
 line goes in verbatim; the yaml's `voice.style` plus the beat's optional `direction` go in
@@ -47,7 +55,7 @@ from pathlib import Path
 
 import numpy as np
 
-from common import (AUDIO_TOKENS_PER_S, AUDITIONS, CACHE, LISTEN_MODEL, LISTEN_PRICE, SR, TTS_MODEL, TTS_PRICE,
+from common import (AUDIO_TOKENS_PER_S, AUDITIONS, CACHE, estimate_seconds, LISTEN_MODEL, LISTEN_PRICE, SR, TTS_MODEL, TTS_PRICE,
                     VOICE_DIR, audio_report, ffmpeg, load_env, load_tour, normalise, read_wav, run, sha, silences,
                     spend_record, spend_total, trim_silence, write_wav)
 
@@ -256,6 +264,8 @@ def render_beats(spec: dict, beats: list[dict], voice: str, style: str, outdir: 
     firsts = [t[0][3] for t in got.values() if t and len(t[0][1]) / SR > 6]    # short lines run slow by nature
     target = float(v.get("wpm") or (np.median(firsts) if firsts else 150))
     rows = []
+    mpath = outdir / "lines.json"                 # what each wav on disk says, so build.py can spot a stale line
+    manifest = json.loads(mpath.read_text()) if mpath.exists() else {}
     for b in beats:
         cands = got.get(b["id"])
         if not cands:
@@ -275,6 +285,7 @@ def render_beats(spec: dict, beats: list[dict], voice: str, style: str, outdir: 
                          if best[0] != take else "no cleaner take, keeping it"), flush=True)
                 take, x, cached, wpm = best
         write_wav(outdir / f"{b['id']}.wav", x)
+        manifest[b["id"]] = say_text(b)
         rep = audio_report(x)
         rep.update(id=b["id"], cached=cached, words=len(say_text(b).split()), wpm=round(wpm), take=take)
         rows.append(rep)
@@ -283,6 +294,7 @@ def render_beats(spec: dict, beats: list[dict], voice: str, style: str, outdir: 
               f"peak {rep['true_peak_db']:5.1f}  longest pause {rep['longest_pause_s']:.2f}s"
               + (f"  take {take} of {len(cands)} (others {others} wpm)" if len(cands) > 1 else "")
               + ("  (cached)" if cached else ""), flush=True)
+    mpath.write_text(json.dumps(manifest, indent=1))
     if takes > 1:
         print(f"  {voice:<12} pace target {target:.0f} wpm")
     return rows
@@ -477,6 +489,133 @@ def audition(spec: dict, voices: list[str], beats: list[dict], style: str, full:
     return status
 
 
+# ================================================================== the owner's own recordings
+def noise_floor_db(x: np.ndarray, sr: int = SR) -> float:
+    """How loud the room is when nobody is speaking: the quietest tenth of 50 ms windows, in dBFS."""
+    win = int(0.05 * sr)
+    n = len(x) // win
+    if n < 4:
+        return float("-inf")
+    rms = np.sqrt((x[:n * win].reshape(n, win) ** 2).mean(axis=1))
+    return 20 * math.log10(max(float(np.percentile(rms, 10)), 1e-7))
+
+
+def clean(x: np.ndarray, sr: int = SR) -> np.ndarray:
+    """The only clean-up a good voice gets: a 70 Hz high-pass for rumble and handling thumps.
+    No noise reduction, no compression, no de-essing."""
+    from scipy.signal import butter, sosfiltfilt
+
+    return sosfiltfilt(butter(2, 70, "highpass", fs=sr, output="sos"), x).astype(np.float32)
+
+
+def level_voice(x: np.ndarray, sr: int = SR) -> tuple[np.ndarray, float]:
+    """Gain only, to the same loudness as the synthetic lines. If the peaks would pass -1.5 dBTP the
+    line is simply left a little quieter; nothing is limited or squashed."""
+    from common import LINE_LUFS, lufs, true_peak_db
+
+    now = lufs(x, sr)
+    if not math.isfinite(now):
+        return x, now
+    g = LINE_LUFS - now
+    over = true_peak_db(x) + g - (-1.5)
+    if over > 0:
+        g -= over
+    return (x * 10 ** (g / 20)).astype(np.float32), now + g
+
+
+def refine_cut(x: np.ndarray, t: float, window: float = 0.8, sr: int = SR) -> float:
+    """Move a tapped beat boundary to the middle of the nearest pause, if there is one close by."""
+    near = [((a + b) / 2, b - a) for a, b in silences(x, sr, floor_db=-34.0, min_s=0.14) if abs((a + b) / 2 - t) <= window or a <= t <= b]
+    return min(near, key=lambda g: abs(g[0] - t))[0] if near else t
+
+
+def take_report(name: str, raw: np.ndarray) -> dict:
+    from common import lufs, true_peak_db
+
+    rep = {"take": name, "seconds": round(len(raw) / SR, 1), "lufs": round(lufs(raw), 1), "true_peak_db": round(true_peak_db(raw), 1),
+           "noise_floor_db": round(noise_floor_db(raw), 1), "clipped_samples": int((np.abs(raw) >= 0.999).sum())}
+    say = []
+    if rep["clipped_samples"] > 20:
+        say.append("it clipped: move back or turn the input down and record it again")
+    if rep["true_peak_db"] < -18:
+        say.append("it is very quiet: move closer or turn the input up")
+    if rep["noise_floor_db"] > -50:
+        say.append("the room is noisy between the words: find a quieter spot or turn off what hums")
+    rep["verdict"] = "; ".join(say) if say else "good to use"
+    return rep
+
+
+def from_recordings(spec: dict, review: Path, outdir: Path) -> int:
+    """Turn the takes marked "use this one" on the review page into one levelled WAV per beat."""
+    dfile = review / "decisions.json"
+    if not dfile.exists():
+        print(f"no {dfile}: nothing has been recorded yet", file=sys.stderr)
+        return 1
+    rec = (json.loads(dfile.read_text()).get("recordings") or {})
+    pref = rec.get("preferred") or {}
+    beats = [b for b in spec["beats"] if str(b.get("say") or "").strip()]
+    by_n = {str(i + 1): b for i, b in enumerate(beats)}
+
+    def pick(rows: list, want: str | None):
+        rows = [r for r in rows or [] if not r.get("discarded") and (review / r["file"]).exists()]
+        return next((r for r in rows if r["id"] == want), rows[-1] if rows else None)
+
+    def side(row) -> dict:
+        p = (review / row["file"]).with_suffix(".json")
+        return json.loads(p.read_text()) if p.exists() else {}
+
+    lines: dict[str, tuple[np.ndarray, str, str]] = {}          # beat number -> (audio, words read, where it came from)
+    reports = []
+    full = pick(rec.get("full"), pref.get("full"))
+    if full:
+        raw = read_wav(review / full["file"])
+        reports.append(take_report(f"full run {full['id']}", raw))
+        x, meta = clean(raw), side(full)
+        marks = sorted(meta.get("markers") or [], key=lambda m: m["t"])
+        said = {str(e["n"]): e["text"] for e in meta.get("script") or []}
+        cuts = [0.0] + [refine_cut(x, float(m["t"])) for m in marks[1:]] + [len(x) / SR]
+        for m, a, b in zip(marks, cuts, cuts[1:]):
+            if b - a > 0.3:
+                lines[str(m["beat"])] = (x[int(a * SR):int(b * SR)], said.get(str(m["beat"]), ""), f"full run, {a:.1f}s to {b:.1f}s")
+        missing = [n for n in by_n if n not in lines]
+        if missing:
+            print(f"  the full run has no marker for beat{'s' if len(missing) > 1 else ''} {', '.join(missing)} (not reached, or cut when it was recorded)")
+    for n, rows in (rec.get("beats") or {}).items():
+        row = pick(rows, (pref.get("beats") or {}).get(n))
+        if row and n in by_n:
+            raw = read_wav(review / row["file"])
+            reports.append(take_report(f"beat {n} {row['id']}", raw))
+            meta = side(row)
+            lines[n] = (clean(raw), ((meta.get("script") or [{}])[0]).get("text", ""), "its own take")
+    if not lines:
+        print("no usable takes: record a full run or a line on the review page first", file=sys.stderr)
+        return 1
+    outdir.mkdir(parents=True, exist_ok=True)
+    manifest = {}
+    print("takes:")
+    for r in reports:
+        print(f"  {r['take']:<34} {r['seconds']:6.1f}s  {r['lufs']:6.1f} LUFS  peak {r['true_peak_db']:5.1f} dB  room {r['noise_floor_db']:6.1f} dB  "
+              f"clipped {r['clipped_samples']}  -> {r['verdict']}")
+    print("lines:")
+    total = 0.0
+    for n in sorted(lines, key=int):
+        seg, text, src = lines[n]
+        b = by_n.get(n)
+        if b is None:
+            continue
+        y, got = level_voice(trim_silence(seg, SR, lead=0.06, tail=0.25))
+        write_wav(outdir / f"{b['id']}.wav", y)
+        manifest[b["id"]] = " ".join((text or say_text(b)).split())
+        total += len(y) / SR
+        differs = "" if not text or " ".join(text.split()) == say_text(b) else "  (the words read differ from tour.yaml)"
+        print(f"  {n:>2} {b['id']:<16} {len(y) / SR:6.2f}s  {got:6.1f} LUFS  from {src}{differs}")
+    (outdir / "lines.json").write_text(json.dumps(manifest, indent=1))
+    (outdir / "report.json").write_text(json.dumps(reports, indent=1))
+    print(f"{len(manifest)} of {len(by_n)} beats, {total:.1f}s of speech, written to {outdir}")
+    print("to build with them, set voice.source: own in tour.yaml (build.py then times every shot to these lines)")
+    return 0
+
+
 # ================================================================== cli
 def main() -> int:
     ap = argparse.ArgumentParser(description="Render the tour's voiceover with Gemini TTS.")
@@ -494,6 +633,9 @@ def main() -> int:
     ap.add_argument("--listen", action="store_true",
                     help="with --audition: a hearing model's director's notes per voice (auditions/listen_notes.json)")
     ap.add_argument("--estimate", action="store_true")
+    ap.add_argument("--from-recordings", action="store_true",
+                    help="use the takes recorded on the review page: cut, clean lightly and level them into qa/video/voice/own/")
+    ap.add_argument("--review-dir", help="where decisions.json and recordings/ live (default qa/video)")
     a = ap.parse_args()
 
     spec = load_tour(Path(a.spec) if a.spec else None)
@@ -502,12 +644,20 @@ def main() -> int:
     before = spend_total()
     takes = a.takes or int(v.get("takes") or 1)
 
+    if a.from_recordings:
+        review = Path(a.review_dir) if a.review_dir else VOICE_DIR.parent
+        return from_recordings(spec, review, (review / "voice" / "own") if a.review_dir else VOICE_DIR / "own")
+
     if a.estimate:
         beats = pick_beats(spec, a.beats)
         words = sum(len(say_text(b).split()) for b in beats)
         usd = sum(estimate_usd(say_text(b)) for b in beats)
-        print(f"{len(beats)} beats, {words} words, about {words / 2.5:.0f}s of speech: ~${usd:.3f} per voice. "
-              f"Spent so far: ${before:.3f}")
+        secs = [estimate_seconds(say_text(b)) for b in beats]
+        gaps = float(v.get("lead", 0.5)) + float(v.get("gap", 0.45)) * (len(beats) - 1) + float(v.get("tail", 1.5))
+        for b, t in zip(beats, secs):
+            print(f"  {b['id']:<16} {len(say_text(b).split()):3d} words  about {t:4.1f}s")
+        print(f"{len(beats)} beats, {words} words, about {sum(secs):.0f}s of speech, {sum(secs) + gaps:.0f}s as a film "
+              f"(measured pace of the first script, give or take 3s): ~${usd:.3f} per take. Spent so far: ${before:.3f}")
         return 0
 
     if a.audition:

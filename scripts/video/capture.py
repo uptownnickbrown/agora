@@ -1,7 +1,7 @@
 """Scripted captures of the real app for the tour video.
 
   backend/.venv/bin/python scripts/video/capture.py --list
-  backend/.venv/bin/python scripts/video/capture.py town_day town_festival market_sale
+  backend/.venv/bin/python scripts/video/capture.py town_day town_festival shop_rush
   backend/.venv/bin/python scripts/video/capture.py --all            # every shot tour.yaml names
   backend/.venv/bin/python scripts/video/capture.py --sheet          # contact sheet of what is on disk
 
@@ -19,9 +19,9 @@ Sizes: `desktop` is a 1280x720 CSS viewport at 3x (3840x2160 pixels, so UI type 
 legible after the film is scaled down for the web and push-ins stay sharp), `wide` is
 1920x1080 at 2x, `phone` is 390x844 at 3x for the phone-in-frame shots.
 
-The app must already be running (frontend :5173, API :8000 in dev mode so the playtest kit
-is mounted). Nothing here restarts a server. When the UI changes, fix the selectors in the
-one shot that broke and re-run just that shot.
+The app must already be running (the Vite dev server on :5174, which also serves the Lab
+harnesses, and the API on :8001). Nothing here restarts a server. When the UI changes, fix
+the selectors in the one shot that broke and re-run just that shot.
 """
 from __future__ import annotations
 
@@ -38,8 +38,8 @@ from pathlib import Path
 
 from common import CAPTURES, OUT, load_tour
 
-BASE = "http://localhost:5173"
-API = "http://localhost:8000"
+BASE = "http://localhost:5174"
+API = "http://localhost:8001"
 PASSWORD = "agora-qa"
 EMAIL_DOMAIN = "agora-u.edu"
 
@@ -102,7 +102,7 @@ class ShotDef:
 SHOTS: dict[str, ShotDef] = {}
 
 
-def shot(size: str = "desktop", mode: str = "still", account: str | None = "qaw4.student03",
+def shot(size: str = "desktop", mode: str = "still", account: str | None = "demo:student",
          cursor: bool = False, dsf: int | None = None, heavy: str = ""):
     def wrap(fn):
         SHOTS[fn.__name__] = ShotDef(fn.__name__, fn, size, mode, account, cursor, (fn.__doc__ or "").strip(), dsf, heavy)
@@ -122,8 +122,19 @@ def _call(method: str, path: str, body=None, token: str | None = None):
     return json.loads(raw) if raw else None
 
 
+_DEMO: dict[str, tuple[str, str]] = {}
+
+
 def login(account: str) -> tuple[str, str]:
-    """(token, world id) for a QA account such as 'qaw4.student03'."""
+    """(token, world id). 'demo:student' and 'demo:instructor' mint one visitor of our own per run in the
+    demo world (exactly what /?demo=student does); anything else is a seeded QA account such as
+    'qaw4.student03', for use only on a world nobody else is playing in."""
+    if account.startswith("demo:"):
+        role = account.split(":", 1)[1]
+        if role not in _DEMO:
+            out = _call("POST", f"/demo/{role}", {})
+            _DEMO[role] = (out["token"], out["world_id"])
+        return _DEMO[role]
     email = account if "@" in account else f"{account}@{EMAIL_DOMAIN}"
     token = _call("POST", "/auth/login", {"email": email, "password": PASSWORD})["token"]
     me = _call("GET", "/auth/me", token=token)
@@ -179,7 +190,8 @@ class Session:
         return self
 
     def dev(self, path: str, body: dict | None = None):
-        """Playtest kit: s.dev('scene', {'variant': 'festival'}), s.dev('preset', {'name': 'tycoon'})."""
+        """Playtest kit: s.dev('scene', {'variant': 'festival'}), s.dev('preset', {'name': 'tycoon'}).
+        Only on a world that is yours: it changes what everyone in that world sees."""
         return _call("POST", f"/dev/worlds/{self.wid}/{path}", body or {}, self.token)
 
     def api(self, method: str, path: str, body: dict | None = None):
@@ -496,162 +508,289 @@ def contact_sheet(out: Path, names: list[str] | None = None, cell_h: int = 300) 
 
 
 # ================================================================== THE SHOTS
-# Keep each one short: get to the state, then record. Selectors live here and nowhere else.
+# Keep each one short: get to the state, then record. Selectors and lab URLs live here and nowhere else.
 #
-# verified against the app on 2026-12-01: town_day, town_festival, town_drought, market_sale.
-# The rest are written against the selectors the stage-2 integration scripts used and will need a
-# pass once the screens being rebuilt settle (run one, look at `--sheet`, adjust).
+# Where a shot comes from:
+#   LAB    the game's own Lab harnesses: the real components on in-memory fixtures, so a staged moment
+#          (a rush, a festival night, a sealed forecast) is one URL, repeatable, and touches no world.
+#   DEMO   a visitor session of our own in the demo world (what /?demo=student and /?demo=instructor mint).
+# Nothing here closes a day, changes a scene or signs in as a seeded student.
 
-def _town(s: Session, variant: str):
-    s.dev("scene", {"variant": variant})
-    try:
-        s.goto("town", wait=2200).dismiss().settle(900)
+SHELL = "/?lab=shell"
+PLACE = "/src/game/places/{}/lab.html?{}"
+
+# (name, size, url, wait ms, what the viewer sees)
+LAB_STILLS = [
+    # the town and its repaints: one layout, so they cross-fade in register
+    ("town_day", "desktop", SHELL, 2600, "Town hub by day: the painted map with live badges, today's errands, the Crier and standings."),
+    ("town_festival", "desktop", SHELL + "&variant=festival", 2600, "The same hub repainted for the Lantern Festival night."),
+    ("town_drought", "desktop", SHELL + "&variant=drought", 2600, "The same hub repainted for the drought."),
+    ("town_dusk", "desktop", SHELL + "&variant=dusk", 2600, "The same hub at dusk."),
+    # the cold open
+    ("arrival_gate", "phone", SHELL + "&arrival=gate", 3200, "Cold open: the town gate."),
+    ("arrival_sign", "phone", SHELL + "&arrival=face", 3200, "Cold open: the sign painter, naming the shop and choosing a face."),
+    ("arrival_wagon", "phone", SHELL + "&arrival=wagon", 3600, "Cold open: the wagon of starting goods is unpacked."),
+    ("arrival_guide", "phone", SHELL + "&arrival=guide", 3600, "Cold open: Pip guides the first sale at the market."),
+    ("arrival_cheer", "phone", SHELL + "&arrival=cheer", 3600, "Cold open: the first sale lands and the town cheers."),
+    # your shop
+    ("shop_home", "phone", PLACE.format("shop", "preset=late&view=home"), 3000, "Your Shop: the dressed shopfront as hero, shelves and the Open button."),
+    ("shop_tycoon", "phone", PLACE.format("shop", "preset=tycoon&view=home"), 3000, "A fully dressed late-game shopfront."),
+    ("shop_stock", "phone", PLACE.format("shop", "preset=late&view=stock"), 3000, "Stocking a shelf: the price tag ruler with the going price and classmates' tags."),
+    ("shop_pre", "phone", PLACE.format("shop", "preset=late&view=rush&pre=1"), 3000, "The look-over before the bell."),
+    ("shop_rush", "phone", PLACE.format("shop", "preset=late&view=rush&hold=1"), 5200, "The rush: a townsperson at the counter, the bell to ring them up."),
+    ("shop_haggle", "phone", PLACE.format("shop", "preset=late&view=rush&hold=1&tagx=2"), 5200,
+     "A tag set too high: the customer balks, and the student can match the going price or hold firm."),
+    ("shop_reveal", "phone", PLACE.format("shop", "preset=late&view=reveal&fixture=1"), 4200, "After the bell: every customer's budget as a dot, the tag charged and the best tag."),
+    ("shop_reveal_wide", "desktop", PLACE.format("shop", "preset=late&view=reveal&fixture=1"), 4200, "The demand-curve reveal at desktop size."),
+    ("shop_row", "phone", PLACE.format("shop", "preset=late&view=row"), 3000, "Shop Row: classmates' named, dressed shopfronts."),
+    # market square
+    ("market_board", "desktop", PLACE.format("market", "scenario=late&alive=0"), 3000, "Market board: every good with its going price, change and sparkline."),
+    ("market_lane", "desktop", PLACE.format("market", "scenario=mid&good=bread&side=sell&alive=0"), 3200, "Bread lane: stalls cheapest first, buyers keenest first, each with a face."),
+    ("lane_shortage", "desktop", PLACE.format("market", "scenario=late&good=bread&side=sell&alive=0"), 3200,
+     "Bread under the Crown's price cap: no stalls open and a queue of buyers at the capped price."),
+    ("market_lane_phone", "phone", PLACE.format("market", "scenario=mid&good=bread&side=sell&alive=0"), 3200, "The bread lane on a phone."),
+    ("market_tap", "phone", PLACE.format("market", "scenario=mid&good=bread&alive=0&click=.a2-who--buyer:nth-child(3) .a2-who__in"), 3600,
+     "Pointing at a buyer: sell to them and everyone keener."),
+    ("market_deal", "phone", PLACE.format("market", "scenario=mid&good=bread&alive=0&click=.a2-who--buyer:nth-child(3) .a2-who__in|.a2-cta"), 3300,
+     "A deal: buyers step up, goods cross, coins arc to the purse."),
+    ("market_staircase", "phone", PLACE.format("market", "scenario=mid&good=bread&alive=0&view=curves"), 3600, "The same lane as the supply and demand staircase."),
+    ("market_staircase_wide", "desktop", PLACE.format("market", "scenario=mid&good=bread&alive=0&view=curves"), 3600, "The staircase at desktop size."),
+    ("staircase_cap", "desktop", PLACE.format("market", "scenario=late&good=bread&alive=0&view=curves"), 3600, "The staircase with the price cap drawn across it."),
+    # the town changes
+    ("crier_front", "desktop", PLACE.format("crier", "day=24"), 3600, "The Crier's front page: lead story, painting, prices."),
+    ("crier_phone", "phone", PLACE.format("crier", "day=24"), 3600, "The Crier on a phone."),
+    ("event_festival", "phone", SHELL + "&moment=event:festival", 3200, "Event card: the Lantern Festival opens, with what it means for you."),
+    ("event_drought", "phone", SHELL + "&moment=event:drought", 3200, "Event card: the wells run low."),
+    ("event_decree", "phone", SHELL + "&moment=event:decree", 3200, "Event card: the Crown caps the price of bread."),
+    # Pip
+    ("roost_desk", "phone", PLACE.format("roost", "view=desk&life=late"), 3200, "Pip's Roost: the desk with today's letter, the forecast and the ledger of seals."),
+    ("roost_chat", "phone", PLACE.format("roost", "view=chat&chat=history&life=late"), 3400, "Asking Pip: answers built from the student's own numbers."),
+    ("roost_call", "phone", PLACE.format("roost", "view=call&life=late"), 3400, "Call It: today's forecast, a confidence stake and a because."),
+    ("roost_right", "phone", PLACE.format("roost", "view=call&life=late&y=right"), 3400, "Yesterday's call opened: right."),
+    ("roost_letter", "phone", PLACE.format("roost", "view=letter&life=late"), 3400, "Today's letter from Pip: one question on the student's own trades."),
+    ("roost_ledger", "phone", PLACE.format("roost", "view=ledger&life=late"), 3400, "The ledger of seals: mastery in plain words."),
+    ("shop_row_wide", "desktop", PLACE.format("shop", "preset=late&view=row"), 3000, "Shop Row at desktop size: the class's dressed shopfronts side by side."),
+    ("shop_dress", "phone", PLACE.format("shop", "preset=late&view=dress"), 3200, "Dressing the shop: the pieces owned, the open spots and what each piece does."),
+    ("bench", "phone", PLACE.format("workshop", "scenario=mid&wk=bench"), 3200, "The workshop bench: what a craft costs in goods and effort and what it is worth."),
+    ("rankup", "phone", SHELL + "&moment=rankup", 3200, "A rank-up moment: Shopkeeper to Trader."),
+    ("guild_standing", "phone", PLACE.format("guild", "place=guild&room=standing"), 3200, "The Guild Hall: rank, renown and how far to the next rank."),
+    ("market_undercut", "phone", PLACE.format("market", "scenario=mid&good=bread&alive=0&beat=undercut&at=1200"), 7000,
+     "The bread lane just after a classmate undercuts the student's stall."),
+    ("dawn_wide", "desktop", SHELL + "&moment=dawn", 3400, "The dawn report opening on a new morning, at desktop size."),
+    # mornings, rewards, other places
+    ("dawn", "phone", SHELL + "&moment=dawn", 3400, "The dawn report opens on a new morning."),
+    ("chest", "phone", SHELL + "&moment=chest", 3200, "The streak chest."),
+    ("docks", "phone", PLACE.format("docks", "preset=mid&view=home"), 3200, "The Docks: casting into the shared harbour."),
+    ("guild", "phone", PLACE.format("guild", "place=guild&room=standings"), 3200, "The Guild Hall: houses and standings."),
+    ("fields", "phone", PLACE.format("workshop", "scenario=mid&wk=fields"), 3200, "Workshop and Fields: hold to work the land."),
+]
+
+
+def _lab_still(name: str, size: str, url: str, wait: int, doc: str):
+    def fn(s: Session):
+        s.open(url, wait=wait).settle(500)
         s.still()
-    finally:
-        s.dev("scene", {"variant": "clear"})
+    fn.__name__, fn.__doc__ = name, doc
+    shot(size=size, account=None)(fn)
 
 
-@shot(size="desktop")
-def town_day(s: Session):
-    """Town hub, day painting, live badges and side panels."""
-    s.dev("scene", {"variant": "clear"})
-    s.goto("town", wait=2200).dismiss().settle(900)
+for _row in LAB_STILLS:
+    _lab_still(*_row)
+
+
+@shot(size="phone", account=None)
+def dawn_till(s: Session):
+    """Dawn report, the till card: what the shop sold overnight and who walked away."""
+    s.open(SHELL + "&moment=dawn", wait=3200).settle(400)
+    s.tap(".a2-moment__foot .a2-btn", wait=1900)
     s.still()
 
 
-@shot(size="desktop")
-def town_festival(s: Session):
-    """Town hub repainted for the festival (staged with the playtest kit, cleared afterwards)."""
-    _town(s, "festival")
-
-
-@shot(size="desktop")
-def town_drought(s: Session):
-    """Town hub repainted for the drought."""
-    _town(s, "drought")
-
-
-@shot(size="phone", mode="frames")
-def market_sale(s: Session):
-    """Phone: Market Square lane for bread, three loaves 'sell now', buyers step forward, coins fly."""
-    s.dev("grant", {"goods": {"bread": 6}})
-    s.goto("market", wait=1800).dismiss()
-    s.tap('[data-arrival="good-bread"]', wait=1800).settle(400)
-    s.start().wait(1000)
-    s.tap(".a2-dk__qb", nth=1, wait=450).tap(".a2-dk__qb", nth=1, wait=800)     # the + on the quantity
-    s.mark("sale").tap(".a2-cta", wait=4500)
-
-
-@shot(size="phone", mode="frames")
-def market_curves(s: Session):
-    """Phone: the lane's stalls and queue morph into the supply and demand staircase."""
-    s.goto("market", wait=1800).dismiss()
-    s.tap('[data-arrival="good-wool"]', wait=1800).settle(400)
-    s.start().wait(1200)
-    s.mark("morph").tap(".a2-lane__curves", wait=3200)
-
-
-@shot(size="desktop")
-def market_board(s: Session):
-    """Market board: every good as a card with going price, change and sparkline."""
-    s.goto("market", wait=2000).dismiss().settle(600)
+@shot(size="phone", account=None)
+def shop_walkout(s: Session):
+    """The rush, a walk-out: the student keeps the tag and the customer leaves. No sale."""
+    s.open(PLACE.format("shop", "preset=late&view=rush&hold=1&tagx=2"), wait=5000)
+    s.tap_text("Keep my tag", wait=750)          # the No sale card is brief: the next customer is already at the door
     s.still()
 
 
-@shot(size="desktop")
-def market_lane(s: Session):
-    """Bazaar lane for bread: sellers as stalls cheapest first, buyers queued keenest first."""
-    s.goto("market", wait=1800).dismiss()
-    s.tap('[data-arrival="good-bread"]', wait=2000).settle(600)
+@shot(size="phone", account=None)
+def roost_sealed(s: Session):
+    """Call It, sealed: today's forecast is in until the close."""
+    s.open(PLACE.format("roost", "view=call&life=late&called=1"), wait=3400).settle(300)
+    s.js("(() => { const el = [...document.querySelectorAll('*')].find(e => /you called/i.test(e.textContent) && e.children.length === 0);"
+         " if (el) el.scrollIntoView({ block: 'center' }); })()")
+    s.wait(500)
     s.still()
 
 
-@shot(size="phone")
-def shop_home(s: Session):
-    """Your Shop: shelves with price tags, dressing, the Open the shop button."""
-    s.goto("shop", wait=2000).dismiss().settle(600)
+@shot(size="phone", mode="frames", account=None)
+def market_deal_seq(s: Session):
+    """The bread lane played: point at the third buyer, sell three, buyers step up and coins arc to the purse."""
+    s.open(PLACE.format("market", "scenario=mid&good=bread&alive=0"), wait=3200).settle(400)
+    s.start().wait(900)
+    s.mark("point").tap(".a2-who--buyer:nth-child(3) .a2-who__in", wait=1100)
+    s.mark("sale").tap(".a2-cta", wait=4200)
+
+
+def _letter(s: Session, upto: str):
+    """Today's letter in the Roost lab, played as far as `upto`: question, feedback, again, retry or sealed."""
+    s.open(PLACE.format("roost", "view=letter&letter=mcq&life=late"), wait=3400).settle(300)
+    s.tap_text("Break the seal", wait=1800)
+    if upto == "question":
+        return
+    s.tap(".a2-check__opt", nth=1, wait=600)            # a tempting wrong answer
+    s.tap(".a2-check__go", wait=2600)
+    if upto == "feedback":
+        return
+    s.js("document.querySelector('.a2-check__opt').closest('.a2-view, [class*=scroll], main, body').scrollBy(0, 9999);"
+         " window.scrollBy(0, 9999); [...document.querySelectorAll('button')].find(b => /One more/.test(b.innerText))?.scrollIntoView({ block: 'end' })")
+    s.wait(500)
+    if upto == "again":
+        return
+    s.tap_text("One more from the pile", wait=2200)
+    if upto == "retry":
+        return
+    bottom = ("window.scrollBy(0, 9999); [...document.querySelectorAll('button')].find(b => /Another question|One more|Back to the desk/.test(b.innerText))"
+              "?.scrollIntoView({ block: 'end' })")
+    if upto in ("q2wrong", "q2note"):
+        s.tap(".a2-check__opt", nth=1, wait=600)        # the second question, answered wrong
+        s.tap(".a2-check__go", wait=2800)
+        if upto == "q2note":
+            s.js(bottom)
+            s.wait(500)
+        return
+    s.tap(".a2-check__opt", nth=0, wait=600)
+    s.tap(".a2-check__go", wait=2800)
+    if upto == "seal":
+        s.js(bottom)
+        s.wait(500)
+
+
+for _state, _doc in (("question", "Today's letter opened: one question written from the student's own trades this week."),
+                     ("feedback", "A wrong answer marked on the spot, the right one shown, and how the rest of the class answered."),
+                     ("again", "The explanation, the seal slipping a little, and one more question from the pile."),
+                     ("retry", "A second question on the same skill."),
+                     ("sealed", "The second answer checked."),
+                     ("seal", "After the right answer: the wax seal for the skill fills a little more."),
+                     ("q2wrong", "The second question answered wrong: marked on the spot."),
+                     ("q2note", "The note Pip writes for that particular wrong answer.")):
+    def _fn(s: Session, _state=_state):
+        _letter(s, _state)
+        s.still()
+    _fn.__name__, _fn.__doc__ = f"letter_{_state}", _doc
+    shot(size="phone", account=None)(_fn)
+
+
+_lab_still("crierp_d19", "phone", PLACE.format("crier", "day=19"), 3400, 'The Crier, day 19: "Drought! The fields crack and the grain withers."')
+_lab_still("crierp_d20", "phone", PLACE.format("crier", "day=20"), 3400,
+           'The Crier, day 20: "The Royal Granary decrees: bread shall not exceed its old price!"')
+
+
+# ---- the instructor console, as a demo instructor of our own
+INSTRUCTOR_TABS = [
+    ("inst_dashboard", "dashboard", "Instructor console: the class at a glance."),
+    ("inst_feed", "feed", "Instructor console: the feed of what students did and asked."),
+    ("inst_interventions", "interventions", "Instructor console: interventions (festival, drought, decree) ready to stage."),
+    ("inst_heatmap", "heatmap", "Instructor console: the mastery heatmap, students by learning objective."),
+    ("inst_gradebook", "gradebook", "Instructor console: the gradebook, built from understanding and participation."),
+    ("inst_playbook", "playbook", "Instructor console: the playbook, what to teach from this week's play."),
+]
+
+
+def _instructor_tab(name: str, tab: str, doc: str):
+    def fn(s: Session):
+        s.goto("town", wait=2600).dismiss().settle(500)
+        s.tap(f'.place-tile:text-matches("^{INSTRUCTOR_LABELS.get(tab, tab)}", "i")', wait=2200, optional=True)
+        s.settle(600)
+        s.still()
+    fn.__name__, fn.__doc__ = name, doc
+    shot(size="desktop", account="demo:instructor")(fn)
+
+
+INSTRUCTOR_LABELS: dict[str, str] = {"heatmap": "Mastery"}
+for _row in INSTRUCTOR_TABS:
+    _instructor_tab(*_row)
+
+
+@shot(size="desktop", account="demo:instructor")
+def inst_brief(s: Session):
+    """Instructor console: the Monday Brief previewed (the demo world previews, it never sends)."""
+    s.goto("town", wait=2600).dismiss().settle(400)
+    s.tap('.place-tile:text-matches("^Playbook", "i")', wait=2000)
+    s.tap_text("Preview this week's brief", wait=600)
+    s.wait_for('iframe[title="Monday Brief preview"]', timeout=45000)
+    s.wait(1500)
+    s.js("document.querySelector('iframe[title=\"Monday Brief preview\"]').scrollIntoView({ block: 'start' })")
+    s.wait(600)
     s.still()
 
 
-@shot(size="phone", mode="frames", heavy="plays a real shop rush for this student")
-def shop_rush(s: Session):
-    """Phone: open the shop, townsfolk walk in, ring up sales, haggle, the bell, the demand-curve reveal."""
-    s.goto("shop", wait=2000).dismiss().settle(400)
-    s.start().wait(700)
-    s.mark("open").tap_text("Open the shop", wait=1500)
-    live = ".a2-rush__ring:not([disabled]), .a2-rush__hag:not([disabled])"
-    for n in range(45):
-        if s.page.locator(".a2-reveal").count():
-            break
-        s.wait_for(live + ", .a2-reveal", timeout=9000)
-        if s.page.locator(live).count() == 0 or s.page.locator(".a2-reveal").count():
-            break
-        hag = s.page.locator(".a2-rush__hag:not([disabled])")
-        s.wait(650)
-        if hag.count():
-            if "haggle" not in s.marks:
-                s.mark("haggle")
-            s.tap(".a2-rush__hag:not([disabled])", nth=n % hag.count(), wait=500)
-        else:
-            s.tap(".a2-rush__ring:not([disabled])", wait=500)
-    s.mark("reveal").wait(4500)
-
-
-@shot(size="phone", mode="frames", account="qaw4.student05", heavy="runs a real nightly close on the world")
-def dawn_report(s: Session):
-    """Phone: the dawn report tap-through after a nightly close (the till, the works, price movers)."""
-    s.dev("close", {"days": 1})
-    s.goto("town", wait=1500)
-    s.wait_for(".a2-moment", timeout=8000).settle(500)
-    s.start().wait(1500)
-    for n in range(6):
-        if s.page.locator(".a2-moment__foot .a2-btn").count() == 0:
-            break
-        s.mark(f"card{n}").tap(".a2-moment__foot .a2-btn", wait=2300)
-
-
-@shot(size="phone")
-def roost(s: Session):
-    """Pip's Roost: chat, the daily forecast, the Study."""
-    s.goto("roost", wait=2200).dismiss().settle(600)
+@shot(size="desktop", account="demo:instructor")
+def inst_playbook_open(s: Session):
+    """Instructor console: this week's lecture playbook, with its OpenStax chapter references."""
+    s.goto("town", wait=2600).dismiss().settle(400)
+    s.tap('.place-tile:text-matches("^Playbook", "i")', wait=2000)
+    s.tap_text("Open the playbook", wait=600)
+    s.wait(9000)
     s.still()
 
 
-@shot(size="desktop")
-def crier(s: Session):
-    """The Crier's front page."""
-    s.goto("crier", wait=2200).dismiss().settle(700)
+@shot(size="desktop", account="demo:instructor")
+def inst_ceiling(s: Session):
+    """Instructor console: a price ceiling on bread chosen and its impact previewed. Preview only."""
+    s.goto("town", wait=2600).dismiss().settle(400)
+    s.tap('.place-tile:text-matches("^Interventions", "i")', wait=2000)
+    s.tap_text("Legal maximum price", wait=900)
+    s.page.locator("select").first.select_option(label="Bread")
+    s.wait(400)
+    s.tap_text("Preview impact", wait=600)
+    s.wait_for(".pip-bubble", timeout=30000)
+    s.wait(800)
     s.still()
 
 
-@shot(size="desktop", account="qaw4.instructor")
-def instructor_heatmap(s: Session):
-    """Instructor console: the mastery heatmap (students by learning objective)."""
-    s.open(f"/#/{s.wid}", wait=2500).settle(600)
-    s.tap_text("Mastery", wait=1500)
+@shot(size="desktop", account="demo:instructor")
+def inst_brief_questions(s: Session):
+    """Instructor console: the Monday Brief preview scrolled to its discussion questions."""
+    s.goto("town", wait=2600).dismiss().settle(400)
+    s.tap('.place-tile:text-matches("^Playbook", "i")', wait=2000)
+    s.tap_text("Preview this week's brief", wait=600)
+    s.wait_for('iframe[title="Monday Brief preview"]', timeout=45000)
+    s.wait(1500)
+    s.js("document.querySelector('iframe[title=\"Monday Brief preview\"]').scrollIntoView({ block: 'start' })")
+    fr = next(f for f in s.page.frames if f != s.page.main_frame)
+    heads = fr.evaluate("""() => { const hs = [...document.querySelectorAll('h1,h2,h3,h4')];
+        const t = hs.find(h => /discussion|question/i.test(h.textContent));
+        if (t) t.scrollIntoView({ block: 'start' }); return hs.map(h => h.textContent.trim().slice(0, 60)); }""")
+    print("    brief headings:", heads)
+    s.wait(700)
     s.still()
 
 
-@shot(size="desktop", account="qaw4.instructor")
-def instructor_brief(s: Session):
-    """Instructor console: Monday Brief preview."""
-    s.open(f"/#/{s.wid}", wait=2500).settle(600)
-    s.tap_text("Brief", wait=1800)
+@shot(size="desktop", account="demo:instructor")
+def inst_drought(s: Session):
+    """Instructor console: a drought chosen and its impact previewed. Preview only; nothing is executed."""
+    s.goto("town", wait=2600).dismiss().settle(400)
+    s.tap('.place-tile:text-matches("^Interventions", "i")', wait=2000)       # opens on Supply shock: the drought
+    s.tap_text("Preview impact", wait=600)
+    s.wait_for(".pip-bubble", timeout=30000)
+    s.wait(800)
     s.still()
 
 
-@shot(size="desktop", mode="video")
-def market_board_video(s: Session):
-    """Reference only: the market board scrolled in real time with Playwright's record_video (soft)."""
-    s.goto("market", wait=2000).dismiss().settle(400)
-    s.start()                                   # in video mode this only sets the `start` mark to cut on
-    s.scroll(520, smooth=True, wait=1600).scroll(0, smooth=True, wait=1400)
+# ---- the live demo world, as a visitor student of our own (read-only looks)
+@shot(size="desktop", account="demo:student")
+def demo_town(s: Session):
+    """The live demo world's hub as a visitor sees it."""
+    s.goto("town", wait=2600).dismiss().settle(700)
+    s.still()
 
 
-@shot(size="desktop", account=None)
-def lab_town_festival(s: Session):
-    """Stable fallback: the fixture-driven Lab shell in the festival repaint (no API needed)."""
-    s.open("/?lab=shell&variant=festival", wait=2500).settle(900)
+@shot(size="phone", account="demo:student")
+def demo_shop(s: Session):
+    """The visitor's own shop in the live demo world."""
+    s.goto("shop", wait=2600).dismiss().settle(700)
     s.still()
 
 

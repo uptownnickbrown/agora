@@ -1,11 +1,13 @@
 # The tour film
 
 A 1-2 minute tour of Agora for the top of the landing page, cut from the real UI with a
-generated voiceover. Four small tools and one spec:
+generated voiceover. Six small tools and one spec:
 
 | File | Job |
 |---|---|
 | `tour.yaml` | The single source of truth: script, voice, timing and the shot list. |
+| `storyboard.py` | The script and shot list as a review page (`qa/video/storyboard.html`, plus `.md` to read) before anything is rendered. |
+| `review_server.py` | Serves that page on localhost and keeps the answers in `qa/video/decisions.json`. |
 | `voice.py` | Each beat's line to a WAV with Gemini TTS; auditions; machine listening checks. |
 | `capture.py` | Playwright captures of the running app: stills and frame sequences, desktop and phone. |
 | `build.py` | Pans, push-ins, phone-in-frame, crossfades, captions, mix, MP4 + WebM + poster. |
@@ -21,6 +23,71 @@ with chromium). Inter and Fraunces are fetched once from Google Fonts' GitHub in
 ```
 PY=backend/.venv/bin/python
 ```
+
+## 0. Review it first: the storyboard
+
+```
+$PY scripts/video/storyboard.py              # writes qa/video/storyboard.html and storyboard.md
+$PY scripts/video/review_server.py           # http://localhost:8790/  (--port to change it)
+```
+
+Free and quick: nothing is rendered and nothing is billed. The page has the script, the
+decisions, a running order and one card per shot. Each thumbnail is the frame `build.py`
+would draw for that shot, from the captures on disk, so the framing on the page is the
+framing in the film. A shot's words live in `tour.yaml` (`sees`, `why`, and `todo` for what
+will be captured instead). The decisions and the alternate wordings offered for a beat are
+there too, under `storyboard:` and each beat's `alternates:`.
+
+`storyboard.html` is the review tool. Every decision, every line of the script and every
+shot can be answered on the page, with a live word count and running time from the same
+pace model `voice.py --estimate` uses. Served by `review_server.py` it loads the saved
+answers, autosaves each change and shows when it last saved; if the server stops it says so,
+keeps the edits in the browser and sends them when the server is back. Opened straight from
+disk it keeps the answers in that browser and offers them as a download. `storyboard.md` is
+the same content to read, with no controls.
+
+`review_server.py` uses only the standard library and listens on 127.0.0.1. It serves files
+under `qa/video/` (no directory listings), answers `GET /answers`, and on `POST /answers`
+writes `qa/video/decisions.json` atomically and appends the same save to
+`qa/video/decisions.log.jsonl`. Those two files are all it writes.
+
+The page can also record the voiceover (Chrome; the microphone works on `localhost`). A full
+run shows the current script as a teleprompter, counts down, and marks the start of each beat
+when space, an arrow or a tap moves to the next line. Any single line can be re-recorded from
+its beat. Each take is uploaded the moment it stops (`POST /recordings`, raw audio, with the
+beat markers, the exact words read and the microphone settings in a sidecar) and lands in
+`qa/video/recordings/full/` or `recordings/beat/` as `<timestamp>[_beatN].webm` plus `.json`.
+If the upload fails the take stays in the tab with a retry button. Then:
+
+```
+$PY scripts/video/voice.py --from-recordings      # qa/video/voice/own/<beat>.wav, with a report per take
+```
+
+cuts the preferred full run at his taps (each cut moved to the nearest pause), swaps in any
+single-line takes, applies a 70 Hz high-pass and nothing else, and levels each line by gain
+alone. Set `voice.source: own` in `tour.yaml` and `build.py` times every shot to his lines.
+
+The answers file, `qa/video/decisions.json`, has this shape: `version` is 2, `script` names
+the script the answers were given against (`v4`) and `beat_count` is its number of beats
+(15); `updated_at` is the time of the last change and `submitted_at` is set when "I'm done
+reviewing" is pressed and goes back to null on the next edit. `global` holds one string per
+decision: `voice` (a voice name), `name` (`AG-uh-ruh` or `uh-GORE-uh`), `captions` (`track`,
+`burned` or `none`), `music` (`none`, `bed` or `both`), `pace` (`as_written`, `faster` or
+`trim`), `lms_line` (`keep`, `export` or `cut`), `half_hour` (`keep`, `soften` or `cut`) and
+`end_card` (the line for the final card, as text). `beats` is keyed by beat number, `"1"` to
+`"15"`, each with `status` (`approve`, `change`, `cut`, or null while undecided), `text` (the
+line as it now reads, which is the wording to use) and `note`. `shots` is keyed by shot id,
+such as `b05_thursday/ceiling`, each with `status` (`keep`, `cut` or `swap`) and `note`.
+`notes` is the free text at the end. `touched` lists the decisions that have been set by
+hand. `voice_source` is `own` or `tts` (it becomes `own` when he first records), and
+`recordings` holds `full` (a list of takes, each with `id`, `file`, `seconds`, `discarded`),
+`beats` (the same, per beat number) and `preferred` (`full`: a take id, `beats`: one id per
+beat number). Choosing an LMS or half-hour option rewrites beat 11 or beat 2, so the beat's
+`text` always agrees with the choice. Answers saved against an earlier script are carried
+across when the page loads, by matching text (`review_legacy.json` holds the earlier
+script), and only the choices that were made by hand are kept. A server started before
+version 2 existed only accepts `version: 1`; the page then saves the same content as
+version 1 until that server is restarted.
 
 ## 1. Audition voices
 
@@ -52,12 +119,23 @@ neighbours. `voice.py --force --beats b7_instructor` re-rolls one line.
 
 ## 2. Capture the app
 
-The app must be up (frontend on :5173, API on :8000 in dev mode so the playtest kit is
-mounted); nothing here starts or restarts a server.
+The app must be up (the Vite dev server on :5174, which also serves the Lab harnesses, and
+the API on :8001); nothing here starts or restarts a server. Pass `--base` and `--api` for
+other ports.
+
+Shots come from two places, and neither one disturbs a world other people are playing in:
+
+- **The Lab.** Most shots open one of the game's own Lab harnesses (`/?lab=shell&...` and
+  `/src/game/places/<place>/lab.html?...`). These are the real components on in-memory
+  fixtures, so a festival night, a haggle or a sealed forecast is one URL and repeats exactly.
+- **A demo visitor.** Instructor console shots sign in the way `/?demo=instructor` does,
+  as a visitor of our own in the demo world, and only ever press Preview.
+
+No shot closes a day, changes a scene or signs in as a seeded student.
 
 ```
 $PY scripts/video/capture.py --list
-$PY scripts/video/capture.py town_day town_festival market_sale
+$PY scripts/video/capture.py town_day town_festival shop_haggle
 $PY scripts/video/capture.py --all            # every capture tour.yaml names (and which are not written yet)
 $PY scripts/video/capture.py --sheet          # qa/video/captures/_sheet.png, one image to check
 ```
@@ -79,15 +157,14 @@ the selectors in that one function and re-run that one shot. Three modes:
   small. Fine for reference; use `frames` for the cut.
 
 Captures hide the playtest drawer and scrollbars, and phone shots draw a soft touch ring
-on each tap. Shots that stage a festival or drought with the playtest kit clear it again
-(the Crier keeps the edition it printed). Shots that close a day or play a real shop rush
-are marked heavy and skipped by `--all` unless `--heavy` is passed.
+on each tap. A shot can be marked `heavy` (it would change a shared world); `--all` skips
+those unless `--heavy` is passed. None of the current shots is.
 
 ## 3. Build
 
 ```
 $PY scripts/video/build.py --plan             # the cut list with times; renders nothing
-$PY scripts/video/build.py --draft            # 960x540 in under a minute; missing captures show as marked placeholders
+$PY scripts/video/build.py --draft --captions --label "Draft"   # 960x540 animatic in about a minute, tagged in the corner
 $PY scripts/video/build.py --range 20:35      # one stretch at full quality
 $PY scripts/video/build.py                    # qa/video/agora_tour.mp4 .webm .jpg .vtt .plan.json
 $PY scripts/video/build.py --target-mb 12     # two-pass encodes sized for the web
@@ -97,9 +174,11 @@ $PY scripts/video/build.py --check qa/video/agora_tour.mp4    # codec facts, lou
 ```
 
 How timing works: a beat lasts as long as its rendered line plus the gap after it, so the
-picture follows the voice. Inside a beat, shots share the time by `dur` weight, or start on
-a spoken phrase with `cue:`. A final build refuses to run with a capture missing; a draft
-shows a marked placeholder so the cut can be judged early.
+picture follows the voice. A line that has not been rendered, or whose words have changed
+since it was, is timed from the estimate instead (and plays silent), so a stale recording
+can never end up under new words. Inside a beat, shots share the time by `dur` weight, or
+start on a spoken phrase with `cue:`. A final build refuses to run with a capture missing;
+a draft shows the shot's `stand_in` capture or a marked placeholder.
 
 The camera is a 16:9 window moving between two views (`full`, `{zoom, x, y}` or
 `{region: [x0, y0, x1, y1]}`) on an eased curve. Every frame is resampled with Lanczos at

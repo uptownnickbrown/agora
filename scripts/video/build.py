@@ -39,8 +39,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from common import (ASSETS, CACHE, CAPTURES, HERE, MASTER_LUFS, MASTER_PEAK_DB, OUT, ROOT, SR, VOICE_DIR, ffmpeg,
-                    ffprobe, limit, load_tour, lufs, read_stereo, read_wav, run, silences, true_peak_db, write_wav)
+from common import (ASSETS, CACHE, CAPTURES, HERE, MASTER_LUFS, MASTER_PEAK_DB, OUT, ROOT, SR, VOICE_DIR, estimate_seconds,
+                    ffmpeg, ffprobe, limit, load_tour, lufs, read_stereo, read_wav, run, silences, true_peak_db, write_wav)
 
 PAPER = (251, 246, 231)
 PARCHMENT = (246, 239, 221)
@@ -300,13 +300,16 @@ def card(spec: dict, w: int, h: int) -> Image.Image:
     d = ImageDraw.Draw(layer)
     tb = d.textbbox((0, 0), title, font=tf)
     gap = 34 * s if line else 0
-    lw = d.textlength(line.upper(), font=lf) + 0.14 * lf.size * max(0, len(line) - 1)
+    caps = bool(spec.get("caps", True))           # letterspaced capitals, or a plain sentence
+    lw = (d.textlength(line.upper(), font=lf) + 0.14 * lf.size * max(0, len(line) - 1)) if caps else d.textlength(line, font=lf)
     total = (tb[3] - tb[1]) + gap + (lf.size if line else 0)
     y = (h - total) / 2 - tb[1]
     d.text(((w - (tb[2] - tb[0])) / 2 - tb[0], y), title, font=tf, fill=PAPER + (255,))
     if line:
         x, yy = (w - lw) / 2, y + tb[3] + gap
-        for ch in line.upper():                       # letterspaced small caps
+        if not caps:
+            d.text((x, yy), line, font=lf, fill=(250, 238, 205, 255))
+        for ch in (line.upper() if caps else ""):     # letterspaced capitals
             d.text((x, yy), ch, font=lf, fill=(246, 226, 170, 255))
             x += d.textlength(ch, font=lf) + 0.14 * lf.size
     shadow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -535,6 +538,10 @@ def resolve_source(spec: dict, sid: str, W: int, H: int, draft: bool, warnings: 
         return Frames(video_frames(vid), spec, sid), False
     if not draft:
         raise BuildError(f"{sid}: capture {name!r} is not on disk (run capture.py {name})")
+    alt = spec.get("stand_in")                    # draft only: the closest screen that does exist
+    if alt and (CAPTURES / f"{alt}.png").exists():
+        warnings.append(f"{sid}: capture {name!r} missing, {alt!r} stands in")
+        return Still(Image.open(CAPTURES / f"{alt}.png")), True
     warnings.append(f"{sid}: capture {name!r} missing, placeholder shown")
     return Still(placeholder(spec, 1920, 1080) if spec.get("size") != "phone" else placeholder(spec, 780, 1688)), True
 
@@ -544,19 +551,25 @@ def plan(spec: dict, draft: bool, warnings: list[str]) -> dict:
     fps = int(film.get("fps", 30))
     W, H = (960, 540) if draft else tuple(film.get("size", [1920, 1080]))
     defaults = spec.get("defaults") or {}
-    vdir = VOICE_DIR / str(v.get("voice", "Sulafat"))
+    own = str(v.get("source", "tts")) == "own"              # the owner's recordings, from voice.py --from-recordings
+    vdir = VOICE_DIR / ("own" if own else str(v.get("voice", "Sulafat")))
     lead, gap, tail = float(v.get("lead", 0.5)), float(v.get("gap", 0.45)), float(v.get("tail", 1.5))
     cut_lead = float(v.get("cut_lead", 0.22))
 
     # ---- voice times
     beats, t = [], lead
+    said = json.loads((vdir / "lines.json").read_text()) if (vdir / "lines.json").exists() else {}
     for i, b in enumerate(spec["beats"]):
         text = " ".join(str(b.get("say") or "").split())
         wav = vdir / f"{b['id']}.wav"
-        x = read_wav(wav) if text and wav.exists() else None
+        fresh = text and wav.exists() and (said.get(b["id"]) == text or own)     # the wav says today's words
+        if fresh and own and said.get(b["id"]) != text:
+            warnings.append(f"{b['id']}: the words recorded differ from tour.yaml; the recording is used as it is")
+        x = read_wav(wav) if fresh else None
         if text and x is None:
-            warnings.append(f"{b['id']}: no voice line at {wav.relative_to(ROOT)}; using its target length")
-        dur = len(x) / SR if x is not None else float(b.get("target", b.get("hold", 4.0)))
+            warnings.append(f"{b['id']}: " + ("the voice line on disk is for an older wording" if wav.exists() else "no voice line yet")
+                            + "; timed from its estimate (run voice.py)")
+        dur = len(x) / SR if x is not None else float(b.get("target") or b.get("hold") or (estimate_seconds(text) if text else 4.0))
         if x is not None and b.get("target") and abs(dur - float(b["target"])) > 0.15 * float(b["target"]):
             warnings.append(f"{b['id']}: line runs {dur:.1f}s against a target of {float(b['target']):.1f}s")
         beats.append({"id": b["id"], "text": text, "x": x, "start": t, "dur": dur, "spec": b,
@@ -674,7 +687,20 @@ def shot_frame(sh: Shot, n: int, W: int, H: int, fps: int) -> np.ndarray:
     return out
 
 
-def render(p: dict, n0: int, n1: int, captions: list, sink, progress: bool = True) -> None:
+def corner_label(text: str, W: int, H: int) -> tuple[np.ndarray, np.ndarray, int, int]:
+    """A small tag in the top right corner, for a draft that must not be mistaken for the film."""
+    s = H / 1080
+    f = font("Inter", 30 * s, 700)
+    w = round(ImageDraw.Draw(Image.new("L", (8, 8))).textlength(text.upper(), font=f) + 44 * s)
+    h = round(58 * s)
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    img.paste(Image.new("RGBA", (w, h), (196, 99, 62, 235)), (0, 0), rr_mask(w, h, h / 2))
+    ImageDraw.Draw(img).text((22 * s, (h - f.size) / 2 - f.size * 0.1), text.upper(), font=f, fill=(255, 250, 238, 255))
+    arr = np.asarray(img).astype(np.float32)
+    return arr[..., :3], arr[..., 3:4] / 255.0, W - w - round(28 * s), round(28 * s)
+
+
+def render(p: dict, n0: int, n1: int, captions: list, sink, progress: bool = True, label=None) -> None:
     W, H, fps, total, shots, film = p["W"], p["H"], p["fps"], p["total"], p["shots"], p["film"]
     paper = np.array(PAPER, np.float32)
     fin, fout = int(round(float(film.get("fade_in", 0.6)) * fps)), int(round(float(film.get("fade_out", 0.0)) * fps))
@@ -717,6 +743,12 @@ def render(p: dict, n0: int, n1: int, captions: list, sink, progress: bool = Tru
                         y = H - y - h
                     reg = f[y:y + h, x:x + w]
                     reg += (rgb - reg) * (alpha * k)
+        if label is not None:
+            rgb, alpha, x, y = label
+            if f is a._still or (nxt is not None and f is nxt._still):
+                f = f.copy()
+            reg = f[y:y + rgb.shape[0], x:x + rgb.shape[1]]
+            reg += (rgb - reg) * alpha
         sink.write(np.clip(f + 0.5, 0, 255).astype(np.uint8).tobytes())
         if progress and time.time() - last > 5:
             last = time.time()
@@ -948,7 +980,7 @@ def build(a) -> int:
              "-i", "-", "-c:v", "libx264rgb", "-preset", "veryfast", "-crf", "12" if a.draft else "4", str(tmp)],
             stdin=subprocess.PIPE)
         try:
-            render(p, n0, n1, cards, enc.stdin)
+            render(p, n0, n1, cards, enc.stdin, label=corner_label(a.label, W, H) if a.label else None)
             enc.stdin.close()
         except BrokenPipeError:
             pass
@@ -993,6 +1025,7 @@ def main() -> int:
                     help="H.264 quality when no target size is given (lower is better; VP9 uses crf + 12)")
     ap.add_argument("--no-webm", action="store_true")
     ap.add_argument("--encode-only", action="store_true", help="skip rendering; re-encode the cached master")
+    ap.add_argument("--label", help='burn a corner tag into every frame, e.g. --label "Draft"')
     ap.add_argument("--plan", action="store_true", help="print the cut list and stop")
     ap.add_argument("--check", metavar="FILE", help="report on a finished film and write a contact sheet")
     ap.add_argument("--frames", type=int, default=12, help="frames on the --check sheet")
