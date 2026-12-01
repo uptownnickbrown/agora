@@ -1,14 +1,15 @@
 /* The v1 screens, mounted inside the new Scene so the whole game is playable
-   today. Each wrapper is one registry entry; stage 2 replaces them one at a
-   time (see FRONTEND.md, "Add or replace a place"). Nothing here adds
+   today. Each wrapper is one registry entry; places are replaced one at a
+   time (see FRONTEND.md, "Add or replace a place") and their wrapper is
+   deleted. What is left: Docks, the Roost's Study, Your Story, and the Shop
+   fallback for servers without the v2 shop. Nothing here adds
    behaviour: it adapts the store to the old `{state, wid, notify, refresh}`
    props and sits the old markup on parchment (`.a2-legacy`). */
-import React, { useCallback, useEffect, useState } from "react";
-import { Docks, MarketSquare, ShopScreen, VisitorCard } from "../../legacy/places";
-import { Puzzle } from "../../legacy/pip";
+import React, { useCallback } from "react";
+import { Docks, ShopScreen } from "../../legacy/places";
 import { Study } from "../../legacy/study";
-import { Crier, GuildHall, Leaderboards, Merchant, Recap } from "../../legacy/town";
-import { Art, Btn, Empty, Paper, Seg } from "../../ui";
+import { Recap } from "../../legacy/town";
+import { Art, Btn, Empty, Paper } from "../../ui";
 import { useGame } from "../store";
 import { PlaceScene } from "./PlaceScene";
 import "../../theme.css";
@@ -46,11 +47,6 @@ function useLegacy() {
   return { state, wid, notify: say, refresh };
 }
 
-export function MarketPlace() {
-  const p = useLegacy();
-  return <PlaceScene place="market"><Legacy><MarketSquare {...p} hideVisitor /></Legacy></PlaceScene>;
-}
-
 export function ShopPlace() {
   const p = useLegacy();
   return <PlaceScene place="shop" title={p.state.player.shop_name || undefined}><Legacy><ShopScreen {...p} /></Legacy></PlaceScene>;
@@ -59,15 +55,6 @@ export function ShopPlace() {
 export function DocksPlace() {
   const p = useLegacy();
   return <PlaceScene place="docks"><Legacy><Docks {...p} /></Legacy></PlaceScene>;
-}
-
-export function TavernPlace() {
-  const p = useLegacy();
-  return (
-    <PlaceScene place="tavern" narrow>
-      <Legacy><Puzzle wid={p.wid} notify={p.notify} refresh={p.refresh} /></Legacy>
-    </PlaceScene>
-  );
 }
 
 export function RoostPlace() {
@@ -90,49 +77,6 @@ export function RoostPlace() {
   );
 }
 
-export function CrierPlace() {
-  const p = useLegacy();
-  const markRead = useGame((s) => s.markCrierRead);
-  const latest = useGame((s) => s.signals.crier?.latestDay ?? 0);
-  // Opening the paper is reading it: clear the badge once the posts are known.
-  useEffect(() => { markRead(); }, [markRead, latest]);
-  return <PlaceScene place="crier" narrow><Legacy><Crier wid={p.wid} /></Legacy></PlaceScene>;
-}
-
-export function GuildPlace() {
-  const p = useLegacy();
-  const epilogue = p.state.world.week >= 7 || p.state.world.state === "epilogue";
-  const [tab, setTab] = useState<"hall" | "boards" | "story">(() => (location.hash.endsWith("/boards") ? "boards" : "hall"));
-  return (
-    <PlaceScene place="guild">
-      <Seg value={tab} onChange={setTab}
-           options={[
-             { id: "hall", label: "Guild Hall", icon: <Art src="/assets/places/guild.png" /> },
-             { id: "boards", label: "Standings", icon: <Art src="/assets/places/boards.png" /> },
-             ...(epilogue ? [{ id: "story" as const, label: "Your story", icon: <Art src="/assets/recap/laurel.png" /> }] : []),
-           ]} />
-      <Legacy>
-        {tab === "hall" && <GuildHall {...p} />}
-        {tab === "boards" && <Leaderboards wid={p.wid} />}
-        {tab === "story" && <Recap wid={p.wid} />}
-      </Legacy>
-    </PlaceScene>
-  );
-}
-
-export function CaravanPlace() {
-  const p = useLegacy();
-  const week1 = p.state.world.week === 1 || p.state.world.state === "onboarding";
-  return (
-    <PlaceScene place="caravan" sub={week1 ? "A trade route is leaving, and a traveller wants a word." : undefined}>
-      <Legacy>
-        <VisitorCard wid={p.wid} notify={p.notify} refresh={p.refresh} />
-        {week1 && <Merchant wid={p.wid} notify={p.notify} refresh={p.refresh} />}
-      </Legacy>
-    </PlaceScene>
-  );
-}
-
 export function RecapPlace() {
   const p = useLegacy();
   const go = useGame((s) => s.go);
@@ -151,15 +95,3 @@ export function RecapPlace() {
   return <PlaceScene place="recap" narrow><Legacy><Recap wid={p.wid} /></Legacy></PlaceScene>;
 }
 
-/** The Auction Ring opens in stage 3. Until then it says so, in character. */
-export function RingPlace() {
-  const go = useGame((s) => s.go);
-  return (
-    <PlaceScene place="ring" narrow>
-      <Empty art="/assets/events/auction.png" title="The bell has not rung yet"
-             action={<Btn variant="gold" onClick={() => go("guild")}>Visit the Guild Hall</Btn>}>
-        Cart auctions open here later in the term. Crown licences are posted at the Guild Hall until then.
-      </Empty>
-    </PlaceScene>
-  );
-}

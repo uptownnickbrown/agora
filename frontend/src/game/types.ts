@@ -63,6 +63,7 @@ export interface ServerBadges {
   crier_unread?: number;
   puzzle_open?: boolean;
   check_ready?: boolean;
+  forecast_open?: boolean;
   haggle_open?: boolean;
   open_stalls?: number;
   open_bids?: number;
@@ -153,9 +154,26 @@ export interface DawnReport {
   /** the Crier's lead story */
   headline?: Headline;
   /** yesterday's forecast, resolved */
-  forecast?: { prompt: string; yours?: string; actual?: string; correct?: boolean; note?: string };
+  forecast?: {
+    prompt: string; yours?: string; actual?: string; correct?: boolean; note?: string;
+    /** feathers staked (1..3) */
+    confidence?: number;
+    /** nothing counted (no clear answer that day) */
+    void?: boolean;
+    /** what it paid */
+    reward?: { coins?: number; renown?: number };
+    /** how the class called it (pct sums to about 100) */
+    split?: { label: string; pct: number; mine?: boolean; right?: boolean }[];
+    splitN?: number;
+    good?: string | null;
+  };
   /** today's three errands */
   errands?: Errand[];
+  /** what else is on today: Pip's forecast question and the state of the harbour */
+  today?: {
+    call?: { prompt: string; called: boolean };
+    harbour?: { band: string; pct: number; direction?: string; closed?: boolean; quota?: number };
+  };
   /** the next public beat the town knows about */
   teaser?: { title: string; detail?: string; art?: string | null };
 }
@@ -169,7 +187,7 @@ export type Moment = { key?: string } & (
   | { kind: "card"; eyebrow?: string; title: string; body?: string; art?: string; cta?: string }
   /** the errands chest: pick one of three crates. `result` (fixtures, the
       Lab) plays the reveal without calling POST /errands/claim. */
-  | { kind: "crates"; result?: CrateResult }
+  | { kind: "crates"; result?: CrateResult; teaser?: { title: string; detail?: string }; at?: "shake" | "open" | "reveal" | "stamp" }
 );
 
 export interface Crate { kind: "coins" | "effort" | "renown" | string; amount: number; label?: string; picked?: boolean; gained?: number }

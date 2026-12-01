@@ -8,23 +8,33 @@
    (module and the name of its exported component). That is the whole swap. */
 import React from "react";
 import type { PlaceId } from "../places";
+import { useGame } from "../store";
 
 function lazyPlace<M extends Record<string, any>>(load: () => Promise<M>, name: keyof M & string): React.ComponentType {
   return React.lazy(() => load().then((m) => ({ default: m[name] as React.ComponentType })));
+}
+
+/** A place that opens on a room named in the address: `#/{wid}/shop?room=row`. */
+function withRoom<P extends { initial?: any }>(Lazy: React.ComponentType<P>, rooms: string[]): React.ComponentType {
+  return function Routed() {
+    const room = useGame((s) => s.params.room);
+    const initial = room && rooms.includes(room) ? room : undefined;
+    return React.createElement(Lazy as any, { initial });
+  };
 }
 const legacy = (name: string) => lazyPlace(() => import("./legacy"), name as any);
 
 export const PLACE_VIEWS: Record<Exclude<PlaceId, "town">, React.ComponentType> = {
   market: lazyPlace(() => import("./market"), "Market"),
-  shop: lazyPlace(() => import("./shop/Shop"), "Shop"),
+  shop: withRoom(lazyPlace(() => import("./shop/Shop"), "Shop"), ["home", "stock", "dress", "row"]),
   workshop: lazyPlace(() => import("./workshop/Workshop"), "Workshop"),
-  docks: legacy("DocksPlace"),
-  ring: legacy("RingPlace"),
-  roost: legacy("RoostPlace"),
-  crier: legacy("CrierPlace"),
-  guild: legacy("GuildPlace"),
-  tavern: legacy("TavernPlace"),
-  caravan: legacy("CaravanPlace"),
+  docks: lazyPlace(() => import("./docks/Docks"), "Docks"),
+  ring: lazyPlace(() => import("./ring"), "Ring"),
+  roost: lazyPlace(() => import("./roost/Roost"), "Roost"),
+  crier: lazyPlace(() => import("./crier"), "Crier"),
+  guild: lazyPlace(() => import("./guild"), "Guild"),
+  tavern: lazyPlace(() => import("./tavern"), "Tavern"),
+  caravan: lazyPlace(() => import("./caravan"), "Caravan"),
   recap: legacy("RecapPlace"),
 };
 

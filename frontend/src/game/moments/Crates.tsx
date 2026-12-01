@@ -1,12 +1,20 @@
-/* The errands chest: all three errands ticked, so the Guild sets out three
-   crates and you pick ONE. Decide, commit, reveal: the server deals the
-   crates (seeded) and settles the reward; this performs it, then shows what
-   the other two were hiding. */
-import React, { useEffect, useRef, useState } from "react";
+/* The errands chest, the day's capstone. All three errands are ticked, so the
+   Guild sets out three crates and you pick ONE.
+
+     choose   the crates thud down; hover or touch and they wobble
+     shake    yours lifts and rattles harder and harder; the others step back
+     open     the lid cracks with light, coins (or effort, or stars) pour out
+     reveal   the other two open in turn and show what they held
+     stamp    a "Day well spent" stamp slams onto the ticket, with tomorrow's teaser
+
+   The server deals the crates (seeded) and settles the reward; this performs
+   it. Tapping anywhere while it plays skips ahead to the stamp. */
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { api } from "../../api";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../juice";
-import { Btn, cx } from "../../ui";
+import { Btn, cx, Icon } from "../../ui";
+import { streakOf } from "../model";
 import { useGame } from "../store";
 import type { Crate, CrateResult, Moment } from "../types";
 import { MomentCtx, MomentFrame } from "./MomentStage";
@@ -17,110 +25,309 @@ const ICON: Record<string, string> = {
   renown: "/assets/ui/icon_star.png",
 };
 const NOUN: Record<string, string> = { coins: "coppers", effort: "effort", renown: "renown" };
+/** Decorative only: the band says nothing about what is inside. */
+const BANDS = ["#D6D9DB", "#E0A25A", "#F2C640"];
 
-function CrateArt({ open, dim }: { open: boolean; dim?: boolean }) {
+type Stage = "choose" | "shake" | "open" | "reveal" | "stamp";
+const ORDER: Stage[] = ["choose", "shake", "open", "reveal", "stamp"];
+const past = (s: Stage, at: Stage) => ORDER.indexOf(s) >= ORDER.indexOf(at);
+
+type Teaser = { title: string; detail?: string } | null;
+
+/** One wooden chest, drawn in code so the lid can really open. */
+function CrateArt({ open, band, n }: { open: boolean; band: string; n: number }) {
+  const id = `a2k${n}`;
   return (
-    <svg viewBox="0 0 100 100" className={cx("a2-crate__svg", dim && "is-dim")}>
+    <svg viewBox="0 0 120 116" className="a2-crate__svg" aria-hidden>
       <defs>
-        <linearGradient id="a2k-w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#C29A6B" /><stop offset="1" stopColor="#8A6A48" /></linearGradient>
+        <linearGradient id={`${id}-w`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#C9A070" /><stop offset="1" stopColor="#8A6A48" /></linearGradient>
+        <linearGradient id={`${id}-l`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#D9B283" /><stop offset="1" stopColor="#A6815A" /></linearGradient>
+        <linearGradient id={`${id}-m`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#FFF3B8" /><stop offset="1" stopColor="#E3A52F" /></linearGradient>
+        <linearGradient id={`${id}-b`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#fff" stopOpacity=".7" /><stop offset=".45" stopColor={band} /><stop offset="1" stopColor={band} /></linearGradient>
       </defs>
-      {open && <ellipse cx="50" cy="36" rx="46" ry="30" fill="#F3D683" opacity=".55" />}
-      <rect x="10" y="34" width="80" height="56" rx="6" fill="url(#a2k-w)" stroke="#3F2E1F" strokeWidth="4" />
-      <path d="M10 52 H90 M10 72 H90" stroke="#3F2E1F" strokeOpacity=".3" strokeWidth="2.5" />
-      <path d="M12 36 L88 88 M88 36 L12 88" stroke="#5E4630" strokeWidth="7" strokeLinecap="round" opacity=".55" />
-      <rect x="10" y="34" width="80" height="56" rx="6" fill="none" stroke="#3F2E1F" strokeWidth="4" />
-      <g className="a2-crate__lid" style={{ transform: open ? "translate(-6px,-22px) rotate(-14deg)" : undefined }}>
-        <rect x="6" y="24" width="88" height="16" rx="5" fill="#A6815A" stroke="#3F2E1F" strokeWidth="4" />
-        <path d="M22 26 V38 M50 26 V38 M78 26 V38" stroke="#3F2E1F" strokeOpacity=".35" strokeWidth="2.5" />
+      {/* the mouth: only seen once the lid is up */}
+      <ellipse className="a2-crate__mouth" cx="60" cy="50" rx="46" ry="9" fill={`url(#${id}-m)`} stroke="#3F2E1F" strokeWidth="3.5" opacity={open ? 1 : 0} />
+      {/* body */}
+      <rect x="12" y="48" width="96" height="58" rx="7" fill={`url(#${id}-w)`} stroke="#3F2E1F" strokeWidth="4" />
+      <path d="M12 66 H108 M12 86 H108" stroke="#3F2E1F" strokeOpacity=".28" strokeWidth="2.5" />
+      <path d="M38 52 V70 M64 56 V66 M84 72 V100 M26 88 V102" stroke="#3F2E1F" strokeOpacity=".14" strokeWidth="1.5" strokeLinecap="round" />
+      {/* iron straps */}
+      <rect x="26" y="48" width="9" height="58" fill="#4A392B" stroke="#2E2218" strokeWidth="2" />
+      <rect x="85" y="48" width="9" height="58" fill="#4A392B" stroke="#2E2218" strokeWidth="2" />
+      <g fill="#C9B07A"><circle cx="30.5" cy="56" r="1.8" /><circle cx="30.5" cy="98" r="1.8" /><circle cx="89.5" cy="56" r="1.8" /><circle cx="89.5" cy="98" r="1.8" /></g>
+      {/* coloured band and lock plate */}
+      <rect x="12" y="68" width="96" height="9" fill={`url(#${id}-b)`} stroke="#3F2E1F" strokeWidth="2.5" />
+      <rect x="51" y="64" width="18" height="20" rx="4" fill="#F2D27A" stroke="#3F2E1F" strokeWidth="3" />
+      <circle cx="60" cy="72" r="2.8" fill="#3F2E1F" /><path d="M60 73 V79" stroke="#3F2E1F" strokeWidth="2.6" strokeLinecap="round" />
+      {/* light leaking through the seam while it is still shut */}
+      {!open && <rect className="a2-crate__seam" x="14" y="46.5" width="92" height="2.6" rx="1.3" fill="#FFF0B0" />}
+      {/* lid: a barrel top that flaps up and back */}
+      <g className="a2-crate__lid">
+        <path d="M8 50 Q8 16 60 16 Q112 16 112 50 Z" fill={`url(#${id}-l)`} stroke="#3F2E1F" strokeWidth="4" strokeLinejoin="round" />
+        <path d="M22 44 Q24 26 60 25" fill="none" stroke="#fff" strokeOpacity=".25" strokeWidth="3" strokeLinecap="round" />
+        <path d="M26 21 V49 M94 21 V49" stroke="#4A392B" strokeWidth="8" />
+        <path d="M26 21 V49 M94 21 V49" stroke="#2E2218" strokeWidth="1.5" strokeOpacity=".6" />
+        <rect x="8" y="46" width="104" height="6" rx="2" fill="#4A392B" stroke="#2E2218" strokeWidth="2" />
       </g>
     </svg>
   );
 }
 
+/** Coins, effort or stars thrown up out of the mouth of the chest. Seeded so a re-render never reshuffles them. */
+function Pour({ kind, n }: { kind: string; n: number }) {
+  const bits = useMemo(() => Array.from({ length: n }, (_, k) => {
+    const r = (m: number) => { const x = Math.sin((k + 1) * m * 12.9898) * 43758.5453; return x - Math.floor(x); };
+    return {
+      dx: Math.round((r(1.3) - 0.5) * 230), peak: -Math.round(120 + r(2.1) * 120), fall: Math.round(10 + r(3.7) * 70),
+      rot: Math.round((r(4.3) - 0.5) * 540), delay: Math.round(r(5.1) * 260), dur: Math.round(1150 + r(6.7) * 500),
+      s: 0.8 + r(7.9) * 0.55,
+    };
+  }), [n]);
+  return (
+    <span className="a2-pour" aria-hidden>
+      {bits.map((b, k) => (
+        <img key={k} src={ICON[kind] ?? ICON.coins} alt="" className={cx("a2-pour__bit", kind !== "coins" && "is-big")}
+             style={{ "--dx": `${b.dx}px`, "--peak": `${b.peak}px`, "--fall": `${b.fall}px`, "--rot": `${b.rot}deg`, "--s": b.s,
+                      animationDelay: `${b.delay}ms`, animationDuration: `${b.dur}ms` } as React.CSSProperties} />
+      ))}
+    </span>
+  );
+}
+
+function Prize({ c, mine }: { c: Crate; mine: boolean }) {
+  return (
+    <span className={cx("a2-crate__prize", mine && "is-mine")}>
+      <img src={ICON[c.kind] ?? ICON.coins} alt="" />{mine ? (c.gained ?? c.amount) : c.amount}
+    </span>
+  );
+}
+
 export function CratesMoment({ m, ctx }: { m: Extract<Moment, { kind: "crates" }>; ctx: MomentCtx }) {
+  const [stage, setStage] = useState<Stage>("choose");
   const [picked, setPicked] = useState<number | null>(null);
   const [result, setResult] = useState<CrateResult | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [teaser, setTeaser] = useState<Teaser>(m.teaser ?? null);
+  const [pressed, setPressed] = useState<number | null>(null);
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const room = useRef<HTMLDivElement>(null);
+  const timers = useRef<number[]>([]);
+  const stageRef = useRef<Stage>("choose");
   const still = reducedMotion();
+  const streak = useGame((s) => streakOf(s.state, s.streakCache));
+  const day = useGame((s) => s.state?.world.day);
 
-  useEffect(() => { sfx.play("thud"); }, []);
-  useEffect(() => { ctx.bind(result || failed ? null : () => { /* a crate must be chosen */ }); });
+  const later = (fn: () => void, ms: number) => {
+    if (still) { fn(); return; }
+    timers.current.push(window.setTimeout(fn, ms));
+  };
+  const goStage = (s: Stage) => { stageRef.current = s; setStage(s); };
+  useEffect(() => () => { timers.current.forEach((t) => window.clearTimeout(t)); }, []);
 
-  const reveal = (i: number, r: CrateResult) => {
+  // Three thuds as the crates land.
+  useEffect(() => {
+    sfx.play("thud");
+    if (still) return;
+    later(() => { sfx.play("thud"); haptic("tap"); }, 160);
+    later(() => { sfx.play("thud"); haptic("tap"); }, 320);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // The Lab can park the chest at any beat (a still frame, no timers): `at` plus a canned result.
+  useEffect(() => {
+    if (!m.at || !m.result) return;
+    const i = 1;
+    setPicked(i);
+    if (m.at === "shake") { goStage("shake"); return; }
+    setResult({ ...m.result, crate: i, crates: reorder(m.result, i) });
+    goStage(m.at);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Tomorrow's teaser comes from the dawn report (a read, never a write).
+  useEffect(() => {
+    if (m.teaser || m.result) return;
+    const { wid, offline } = useGame.getState();
+    if (offline || !wid) return;
+    let live = true;
+    api.maybe<any>("GET", `/worlds/${wid}/dawn`).then((d) => {
+      const t = d?.teaser;
+      if (live && t && typeof t === "object" && t.title) setTeaser({ title: String(t.title), detail: t.detail ? String(t.detail) : undefined });
+    }).catch(() => { /* the line has a default */ });
+    return () => { live = false; };
+  }, [m]);
+
+  // Tap anywhere: a crate must be chosen first; after that, skip to the stamp; at the stamp, finish.
+  useEffect(() => {
+    ctx.bind(() => {
+      if (failed) return ctx.done();
+      const s = stageRef.current;
+      if (s === "stamp") return ctx.done();
+      if (s === "open" || s === "reveal") { timers.current.forEach((t) => window.clearTimeout(t)); timers.current = []; goStage("stamp"); }
+    });
+  });
+
+  const performReveal = (i: number, r: CrateResult) => {
     setResult(r);
+    goStage("open");
     const el = refs.current[i];
     sfx.play("open");
     haptic("heavy");
-    window.setTimeout(() => {
-      fx.burst({ at: el, n: 18, dist: 110 });
-      if (r.reward.kind === "coins") fx.coins({ from: el, amount: r.reward.gained ?? r.reward.amount, to: "purse", quiet: true });
-      else sfx.play("star");
-    }, still ? 0 : 380);
+    fx.burst({ at: el, n: 22, dist: 130, kind: "spark" });
+    fx.ring({ at: el });
+    if (r.reward.kind === "coins") {
+      later(() => sfx.play("coins"), 120);
+      later(() => fx.coins({ from: el, amount: r.reward.gained ?? r.reward.amount, to: "purse", quiet: true }), 650);
+    } else {
+      later(() => sfx.play("star"), 140);
+      later(() => fx.burst({ at: el, n: 10, dist: 90, kind: "confetti" }), 300);
+    }
+    later(() => {
+      goStage("reveal");
+      [0, 1, 2].filter((k) => k !== i).forEach((k, n) => later(() => {
+        sfx.play("pop"); haptic("tick");
+        fx.burst({ at: refs.current[k], n: 8, dist: 60, kind: "dot" });
+      }, 140 + n * 300));
+    }, 1250);
+    later(() => goStage("stamp"), 2650);
   };
 
   const pick = async (i: number) => {
     if (picked != null) return;
     setPicked(i);
+    goStage("shake");
     sfx.play("press");
-    if (m.result) { window.setTimeout(() => reveal(i, { ...m.result!, crate: i, crates: reorder(m.result!, i) }), still ? 0 : 500); return; }
-    const { wid, refresh, refreshSignals, pushMoment } = useGame.getState();
+    haptic("heavy");
+    const rattle = window.setInterval(() => { haptic("tick"); sfx.play("tick"); }, 170);
+    const minShake = new Promise<void>((res) => { still ? res() : void window.setTimeout(res, 950); });
     try {
-      const r: CrateResult = await api.post(`/worlds/${wid}/errands/claim`, { crate: i });
-      reveal(i, r);
-      refresh().then(() => refreshSignals(true));
-      // A rank earned by the chest is staged by the store's refresh above.
+      let r: CrateResult;
+      if (m.result) r = { ...m.result, crate: i, crates: reorder(m.result, i) };
+      else {
+        const { wid } = useGame.getState();
+        r = (await api.post(`/worlds/${wid}/errands/claim`, { crate: i })) as CrateResult;
+      }
+      await minShake;
+      window.clearInterval(rattle);
+      performReveal(i, r);
+      if (!m.result) {
+        const { refresh, refreshSignals } = useGame.getState();
+        refresh().then(() => refreshSignals(true));   // a rank earned by the chest is staged by the store
+      }
     } catch (e: any) {
+      window.clearInterval(rattle);
       setFailed(String(e?.message || "The Guild could not find your crate.").replace(/^./, (c) => c.toUpperCase()));
+      goStage("choose");
       sfx.play("deny");
     }
   };
 
-  const crates: (Crate | null)[] = result ? result.crates : [null, null, null];
   const reward = result?.reward;
+  const crates: (Crate | null)[] = result ? result.crates : [null, null, null];
+  const opened = past(stage, "open");
+  const others = past(stage, "reveal");
+  const done = stage === "stamp";
+  const heroAmount = reward ? reward.gained ?? reward.amount : 0;
+  const summary = result
+    ? `You opened crate ${(picked ?? 0) + 1}: ${reward?.label ?? `${heroAmount} ${NOUN[reward?.kind ?? "coins"]}`}. The others held ${result.crates.filter((c) => !c.picked).map((c) => c.label ?? `${c.amount} ${NOUN[c.kind] ?? c.kind}`).join(" and ")}.`
+    : "";
+
   return (
-    <MomentFrame ctx={ctx} hint={result ? "Tap to continue" : failed ? null : "Pick one crate"}
-                 foot={result || failed ? <Btn variant="gold" size="lg" onClick={ctx.done}>{failed ? "Back to town" : "Day well spent"}</Btn> : undefined}>
-      <div className={`a2-rays ${result ? "" : "a2-rays--soft"}`} />
-      <div className="a2-m-eyebrow">All errands done</div>
-      <h1 className="a2-m-title a2-m-title--sm">{result ? "The crate was yours" : "The Guild sets out three crates"}</h1>
-      <div className="a2-crates" onClick={(e) => e.stopPropagation()}>
-        {crates.map((c, i) => {
-          const mine = picked === i;
-          return (
-            <motion.button key={i} type="button" ref={(el) => { refs.current[i] = el; }}
-                           className={cx("a2-crate", mine && "is-picked", result && !mine && "is-other")}
-                           disabled={picked != null} aria-label={`Crate ${i + 1}`}
-                           initial={still ? false : { y: -120, opacity: 0, rotate: (i - 1) * 8 }}
-                           animate={{ y: 0, opacity: 1, rotate: 0 }}
-                           transition={{ type: "spring", stiffness: 300, damping: 18, delay: 0.12 * i }}
-                           onClick={() => pick(i)}>
-              <CrateArt open={!!result} dim={!!result && !mine} />
-              {c && (
-                <motion.span className="a2-crate__prize" initial={still ? false : { scale: 0, y: 10 }} animate={{ scale: 1, y: 0 }}
-                             transition={{ type: "spring", stiffness: 400, damping: 16, delay: mine ? 0.3 : 0.75 }}>
-                  <img src={ICON[c.kind] ?? ICON.coins} alt="" />{c.amount}
-                </motion.span>
-              )}
-            </motion.button>
-          );
-        })}
+    <MomentFrame ctx={ctx}
+                 hint={failed ? null : done ? null : stage === "choose" ? "Pick one crate" : past(stage, "open") ? "Tap to skip" : null}
+                 foot={done || failed ? <Btn variant="gold" size="lg" shine onClick={ctx.done}>Back to town</Btn> : undefined}>
+      <div className={cx("a2-rays", stage === "choose" && "a2-rays--soft")} />
+      <div ref={room} className={cx("a2-chestroom", `is-${stage}`, failed && "is-failed")}>
+        <div className="a2-chestroom__spot" aria-hidden />
+        <div className="a2-chestroom__head">
+          <div className="a2-m-eyebrow">All three errands done</div>
+          <h1 className="a2-m-title a2-m-title--sm">
+            {opened ? "Yours to keep" : stage === "shake" ? "Here goes..." : failed ? "The Guild lost its keys" : "Pick a crate"}
+          </h1>
+        </div>
+
+        <div className="a2-crates" onClick={(e) => e.stopPropagation()} role="group" aria-label="Three crates">
+          {crates.map((c, i) => {
+            const mine = picked === i;
+            const away = picked != null && !mine;
+            const lidOff = mine ? opened : others;
+            return (
+              <div key={i} className={cx("a2-crate-col", mine && "is-mine", away && "is-away", away && !others && "is-back")}>
+                <motion.div className="a2-crate-drop"
+                            initial={still ? false : { y: -320, rotate: (i - 1) * 14, opacity: 0 }}
+                            animate={still ? { y: 0, rotate: 0, opacity: 1 } : { y: [-320, 0, -16, 0, -4, 0], rotate: [(i - 1) * 14, 0, 0, 0, 0, 0], opacity: 1, scaleY: [1.05, 0.84, 1.04, 0.97, 1.01, 1], scaleX: [0.96, 1.1, 0.98, 1.02, 1, 1] }}
+                            transition={{ duration: 0.85, delay: 0.16 * i, times: [0, 0.5, 0.64, 0.78, 0.9, 1], ease: "easeOut" }}>
+                  <button type="button" ref={(el) => { refs.current[i] = el; }}
+                          className={cx("a2-crate", mine && stage === "shake" && "is-rattle", mine && opened && "is-lifted", pressed === i && "is-pressed")}
+                          disabled={picked != null || !!failed} aria-label={`Crate ${i + 1} of 3`}
+                          onPointerDown={() => setPressed(i)} onPointerUp={() => setPressed(null)} onPointerLeave={() => setPressed(null)} onPointerCancel={() => setPressed(null)}
+                          onClick={() => pick(i)}>
+                    <span className={cx("a2-crate__glow", lidOff && "is-on")} aria-hidden />
+                    <span className="a2-crate__beam" aria-hidden />
+                    <CrateArt open={lidOff} band={BANDS[i % 3]} n={i} />
+                    {mine && opened && reward && <Pour kind={reward.kind} n={reward.kind === "coins" ? 16 : 9} />}
+                  </button>
+                  <span className="a2-crate__shadow" aria-hidden />
+                </motion.div>
+                <div className="a2-crate__cap" aria-hidden>
+                  {c && (mine ? opened : others) && (
+                    <motion.span initial={still ? false : { opacity: 0, y: 12, scale: 0.6 }} animate={{ opacity: 1, y: 0, scale: 1 }}
+                                 transition={{ type: "spring", stiffness: 380, damping: 18 }}>
+                      <Prize c={c} mine={mine} />
+                      <small>{mine ? "Yours" : "It held"}</small>
+                    </motion.span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="a2-chestroom__prize" aria-live="polite">
+          <span className="a2-sr">{summary}</span>
+          {reward && opened ? (
+            <>
+              <motion.div className="a2-m-hero" initial={still ? false : { scale: 0.3, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}
+                          transition={{ type: "spring", stiffness: 380, damping: 16, delay: 0.1 }}>
+                <img src={ICON[reward.kind] ?? ICON.coins} alt="" />
+                <RollNumber value={heroAmount} from={0} duration={900} format={(n) => `+${n}`} />
+              </motion.div>
+              <p className="a2-m-sub">
+                {reward.label ?? `${heroAmount} ${NOUN[reward.kind] ?? reward.kind}`}
+                {reward.kind === "effort" && reward.gained != null && reward.gained < reward.amount ? " (the rest would not fit in your pack)" : ""}
+                {result?.bonus_renown ? `, and +${result.bonus_renown} renown for the full set.` : "."}
+              </p>
+            </>
+          ) : (
+            <p className="a2-m-sub">
+              {failed ?? (stage === "shake" ? "Something is knocking about in there." : "One holds coppers, one holds effort, one holds renown. You only get to open one.")}
+            </p>
+          )}
+        </div>
+
+        <div className="a2-chestroom__slot">
+        {done && (
+          <div className="a2-ticket" onClick={(e) => e.stopPropagation()}>
+            <motion.div className="a2-stampmark"
+                        initial={still ? false : { scale: 2.8, rotate: -24, opacity: 0 }}
+                        animate={{ scale: 1, rotate: -7, opacity: 1 }}
+                        transition={{ type: "spring", stiffness: 520, damping: 22, delay: 0.25 }}
+                        onAnimationStart={() => { if (!still) window.setTimeout(() => { sfx.play("stamp"); haptic("heavy"); fx.shake(room.current ?? undefined); }, 330); else sfx.play("stamp"); }}>
+              <b>Day well spent</b>
+              <small>{day != null ? `Day ${day}` : "Signed and sealed"}</small>
+            </motion.div>
+            <div className="a2-ticket__tomorrow">
+              <span className="a2-ticket__eyebrow">Tomorrow</span>
+              <b>{teaser?.title ?? "A fresh set of errands is waiting"}</b>
+              <span>{teaser ? teaser.detail ?? "Check the Crier at dawn." : "At dawn you will find the overnight tally and a new day to fill."}</span>
+            </div>
+            {streak >= 2 && (
+              <span className="a2-ticket__streak"><img src="/assets/ui/icon_flame.png" alt="" />{streak}-day streak<Icon.check /></span>
+            )}
+          </div>
+        )}
+        </div>
       </div>
-      {reward ? (
-        <>
-          <motion.div className="a2-m-hero" initial={still ? false : { scale: 0.4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}
-                      transition={{ type: "spring", stiffness: 380, damping: 18, delay: 0.5 }}>
-            <img src={ICON[reward.kind] ?? ICON.coins} alt="" />
-            <RollNumber value={reward.gained ?? reward.amount} from={0} duration={800} format={(n) => `+${n}`} />
-          </motion.div>
-          <p className="a2-m-sub">
-            {reward.label ?? `${reward.gained ?? reward.amount} ${NOUN[reward.kind] ?? reward.kind}`}
-            {result?.bonus_renown ? `, and +${result.bonus_renown} renown for the full set.` : "."}
-          </p>
-        </>
-      ) : (
-        <p className="a2-m-sub">{failed ?? "One holds coppers, one holds effort, one holds renown. You only get to open one."}</p>
-      )}
     </MomentFrame>
   );
 }

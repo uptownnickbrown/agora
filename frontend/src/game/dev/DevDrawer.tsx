@@ -121,8 +121,8 @@ export function DevDrawer() {
         </section>
 
         <Section title="Time" hint="the whole world moves">
-          <Btn {...b("d1")} variant="gold" onClick={() => run("d1", "/close", { days: 1 }, () => "A night passes.")}>Next day</Btn>
-          <Btn {...b("d3")} onClick={() => run("d3", "/close", { days: 3 }, () => "Three nights pass.")}>Skip 3 days</Btn>
+          <Btn {...b("d1")} variant="gold" onClick={() => run("d1", "/close", { days: 1 }, () => { setOpen(false); return "A night passes."; })}>Next day</Btn>
+          <Btn {...b("d3")} onClick={() => run("d3", "/close", { days: 3 }, () => { setOpen(false); return "Three nights pass."; })}>Skip 3 days</Btn>
           <Btn {...b("tick")} onClick={() => run("tick", "/tick", undefined, () => "The market ticked.")}>Tick the market</Btn>
           <span className="a2-dev__week">
             <Stepper size="sm" value={toWeek} min={1} max={7} onChange={setToWeek} label="Week" />

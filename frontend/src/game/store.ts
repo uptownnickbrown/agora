@@ -23,6 +23,18 @@ export function sentence(m: string): string {
   return t ? t[0].toUpperCase() + t.slice(1) : t;
 }
 
+/** Network and server noise in plain words. Everything else passes through (the server's own sentences are already readable). */
+export function plainMessage(m: string): string {
+  const t = (m ?? "").trim();
+  if (/failed to fetch|networkerror|load failed|network request failed|network connection was lost|err_internet/i.test(t)) return "Cannot reach the town right now. Check your connection and try again.";
+  if (/timed? ?out|timeout|aborted|the operation was aborted/i.test(t)) return "The town is slow to answer. Give it a moment and try again.";
+  if (/^(internal server error|bad gateway|service unavailable|gateway time-?out|50\d)\b/i.test(t)) return "The Guild clerk dropped something. Try again in a moment.";
+  if (/unexpected token|is not valid json|json\.parse/i.test(t)) return "The town sent back gibberish. Try again in a moment.";
+  return t;
+}
+
+export type PlaceParams = Record<string, string>;
+
 export type NotifyInput = string | { message: string; tone?: ToastTone; sound?: SfxName | false };
 
 type Status = "idle" | "loading" | "ready" | "forbidden" | "error";
@@ -36,6 +48,10 @@ export interface GameStore {
   place: PlaceId;
   /** where they just were (drives the travel transition) */
   from: PlaceId | null;
+  /** the `?k=v` part of the address: which lane, which room. Places read it; the URL keeps it across reloads. */
+  params: PlaceParams;
+  /** bumped when the player taps the tab they are already on: the place remounts at its home */
+  placeKey: number;
   /** the instructor's "god" view, for instructors who are also enrolled */
   instructorView: boolean;
   toasts: Toast[];
@@ -61,7 +77,11 @@ export interface GameStore {
   refresh: () => Promise<GameState | null>;
   /** Re-read the light town reads behind badges and the Today tray. */
   refreshSignals: (force?: boolean) => Promise<void>;
-  go: (place: PlaceId | string, opts?: { replace?: boolean }) => void;
+  go: (place: PlaceId | string, opts?: { replace?: boolean; params?: PlaceParams }) => void;
+  /** Rewrite the address bar's `?k=v` for the place you are in (no navigation, no history entry). */
+  setParams: (params: PlaceParams) => void;
+  /** Send the current place back to its home (what tapping the active nav tab does). */
+  resetPlace: () => void;
   setInstructorView: (on: boolean) => void;
   /** A toast. `notify("...", true)` (the v1 signature) marks an error. */
   notify: (input: NotifyInput, error?: boolean) => void;
@@ -89,6 +109,9 @@ let wsRetry: number | null = null;
 let wsBackoff = 1000;
 let wsWid: string | null = null;
 let toastSeq = 1;
+let primed = false;
+let pollFails = 0;
+let staleToast = false;
 let refreshing: Promise<GameState | null> | null = null;
 const worldListeners = new Set<(e: WorldEvent) => void>();
 
@@ -120,15 +143,25 @@ export function onWorldEvent(fn: (e: WorldEvent) => void): () => void {
 
 /* ───────── routing: #/{worldId}/{place} ───────── */
 
-const HASH_RE = /^#\/([0-9a-f-]{36})(?:\/([a-z]+))?/;
+const HASH_RE = /^#\/([0-9a-f-]{36})(?:\/([a-z]+))?(?:\?(.*))?$/;
 
-export function parseHash(): { wid: string | null; view: string | null } {
-  const m = location.hash.match(HASH_RE);
-  return { wid: m?.[1] || null, view: m?.[2] || null };
+function readQuery(q: string | undefined): PlaceParams {
+  const out: PlaceParams = {};
+  if (!q) return out;
+  new URLSearchParams(q).forEach((v, k) => { if (k && v) out[k] = v; });
+  return out;
 }
 
-export function hashFor(wid: string | null, view?: string | null): string {
-  return wid ? `#/${wid}${view && view !== "town" ? `/${view}` : ""}` : "#";
+export function parseHash(): { wid: string | null; view: string | null; params: PlaceParams } {
+  const m = location.hash.match(HASH_RE);
+  return { wid: m?.[1] || null, view: m?.[2] || null, params: readQuery(m?.[3]) };
+}
+
+export function hashFor(wid: string | null, view?: string | null, params?: PlaceParams | null): string {
+  if (!wid) return "#";
+  const base = `#/${wid}${view && view !== "town" ? `/${view}` : ""}`;
+  const q = params && view && view !== "town" ? new URLSearchParams(params).toString() : "";
+  return q ? `${base}?${q}` : base;
 }
 
 /** History depth we created inside the game: 0 at town, 1 inside a place. */
@@ -140,14 +173,17 @@ function depth(): number {
 
 export const useGame = create<GameStore>((set, get) => {
   function applyUrl() {
-    const { wid, view } = parseHash();
+    const { wid, view, params } = parseHash();
     const s = get();
     if (!s.wid || wid !== s.wid) return;
     const god = view === "god";
     const place = god ? s.place : resolvePlace(view);
     if (place !== s.place || god !== s.instructorView) {
-      set({ from: s.place, place, instructorView: god });
+      set({ from: s.place, place, instructorView: god, params });
       if (place === "town") get().refreshSignals();
+    } else if (!god && JSON.stringify(params) !== JSON.stringify(s.params)) {
+      // Same place, a different room or lane (a pasted link, the back button).
+      set({ params });
     }
   }
 
@@ -158,6 +194,21 @@ export const useGame = create<GameStore>((set, get) => {
     }, POLL_MS);
   }
   function stopPolling() { if (pollTimer != null) { window.clearInterval(pollTimer); pollTimer = null; } }
+
+  let wentOffline = false;
+  function onOffline() {
+    if (get().status !== "ready") return;
+    wentOffline = true;
+    get().notify({ message: "You are offline. What you see is the last the town told us. We will catch up when you are back.", tone: "error", sound: false });
+  }
+  function onOnline() {
+    if (!wentOffline) return;
+    wentOffline = false;
+    get().notify({ message: "Back online. Catching up with the town.", tone: "good", sound: false });
+    get().refresh(); get().refreshSignals(true);
+    const w = get().wid;
+    if (w && !ws) connect(w);
+  }
 
   function onVisible() {
     if (document.visibilityState !== "visible") return;
@@ -325,6 +376,8 @@ export const useGame = create<GameStore>((set, get) => {
     signals: { loadedAt: 0 },
     place: "town",
     from: null,
+    params: {},
+    placeKey: 0,
     instructorView: false,
     toasts: [],
     moments: [],
@@ -338,23 +391,26 @@ export const useGame = create<GameStore>((set, get) => {
     devVariant: null,
 
     enter(wid) {
-      const { view } = parseHash();
+      const { view, params: q } = parseHash();
       const place = view === "god" ? "town" : resolvePlace(view);
+      const params = place === "town" ? {} : q;
       set({
-        wid, status: "loading", state: null, signals: { loadedAt: 0 }, place, from: null,
+        wid, status: "loading", state: null, signals: { loadedAt: 0 }, place, from: null, params, placeKey: 0,
         instructorView: view === "god", moments: [], pip: { open: false, mode: "chat" }, devOpen: false, profileOpen: false,
         crierSeenDay: null, streakCache: null,
       });
       // Seed history so Back from a deep-linked place lands on the town.
       if (place !== "town" && view !== "god" && depth() === 0) {
         history.replaceState({ a2: 0 }, "", hashFor(wid, "town"));
-        history.pushState({ a2: 1 }, "", hashFor(wid, place));
+        history.pushState({ a2: 1 }, "", hashFor(wid, place, params));
       } else if (view && view !== "god" && resolvePlace(view) !== view) {
-        history.replaceState({ a2: depth() }, "", hashFor(wid, place));   // canonicalise v1 ids
+        history.replaceState({ a2: depth() }, "", hashFor(wid, place, params));   // canonicalise v1 ids
       }
       window.addEventListener("popstate", applyUrl);
       window.addEventListener("hashchange", applyUrl);
       document.addEventListener("visibilitychange", onVisible);
+      window.addEventListener("offline", onOffline);
+      window.addEventListener("online", onOnline);
       get().refresh().then((st) => {
         if (get().wid !== wid) return;
         if (st) { startPolling(); connect(wid); get().refreshSignals(true); }
@@ -367,7 +423,9 @@ export const useGame = create<GameStore>((set, get) => {
       window.removeEventListener("popstate", applyUrl);
       window.removeEventListener("hashchange", applyUrl);
       document.removeEventListener("visibilitychange", onVisible);
-      set({ wid: null, status: "idle", state: null, moments: [], toasts: [], place: "town", from: null, instructorView: false, pip: { open: false, mode: "chat" } });
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+      set({ wid: null, status: "idle", state: null, moments: [], toasts: [], place: "town", from: null, params: {}, instructorView: false, pip: { open: false, mode: "chat" } });
     },
 
     refresh() {
@@ -391,10 +449,17 @@ export const useGame = create<GameStore>((set, get) => {
             } catch { /* ignore */ }
           }
           set(patch);
+          if (staleToast) { staleToast = false; get().notify({ message: "The town is answering again.", tone: "good", sound: false }); }
+          pollFails = 0;
           detectMoments(prev, next);
           return next;
         } catch (e) {
           if (get().wid !== wid) return null;
+          // The numbers on screen are getting old: say so once, plainly, instead of failing silently.
+          if (!(e instanceof ApiError) && get().state && ++pollFails === 2 && !staleToast) {
+            staleToast = true;
+            get().notify({ message: "The town has stopped answering. The numbers on screen may be a little old.", tone: "error", sound: false });
+          }
           if (e instanceof ApiError && e.status === 403) set({ status: "forbidden" });
           else if (!get().state) set({ status: "error" });
           return null;
@@ -453,19 +518,52 @@ export const useGame = create<GameStore>((set, get) => {
       const s = get();
       if (!s.wid) return;
       const place = resolvePlace(target);
-      if (place === s.place && !s.instructorView) return;
+      // A link to a lane: tell the Market where to open before it mounts. Its
+      // data module is tiny (api + store), so this does not drag the screen in.
+      if (place === "market" && opts?.params?.good && !primed) {
+        const { good, side } = opts.params;
+        import("./places/market/data").then((m) => {
+          m.primeLane(good, side === "buy" || side === "sell" ? side : undefined);
+          primed = true;
+          try { get().go(place, opts); } finally { primed = false; }
+        });
+        return;
+      }
+      const params = place === "town" ? {} : opts?.params ?? {};
+      if (place === s.place && !s.instructorView) {
+        // Same place, new address (a deep link while you are already there): update in place.
+        if (opts?.params) { get().setParams(params); set({ placeKey: s.placeKey + 1 }); }
+        return;
+      }
       sfx.play(place === "town" ? "page" : "whoosh");
       if (place === "town") {
         // Prefer a real Back so the browser's stack stays one deep.
         if (depth() > 0 && !opts?.replace) { history.back(); return; }
         history.replaceState({ a2: 0 }, "", hashFor(s.wid, "town"));
       } else if (s.place === "town" && !s.instructorView && !opts?.replace) {
-        history.pushState({ a2: 1 }, "", hashFor(s.wid, place));
+        history.pushState({ a2: 1 }, "", hashFor(s.wid, place, params));
       } else {
-        history.replaceState({ a2: depth() }, "", hashFor(s.wid, place));
+        history.replaceState({ a2: depth() }, "", hashFor(s.wid, place, params));
       }
-      set({ from: s.place, place, instructorView: false });
+      set({ from: s.place, place, params, instructorView: false });
       if (place === "town") get().refreshSignals();
+    },
+
+    setParams(params) {
+      const s = get();
+      if (!s.wid || s.place === "town") return;
+      const clean: PlaceParams = {};
+      for (const [k, v] of Object.entries(params)) if (k && v != null && v !== "") clean[k] = String(v);
+      try { history.replaceState(history.state, "", hashFor(s.wid, s.place, clean)); } catch { /* sandboxed frame: the link is a nicety */ }
+      set({ params: clean });
+    },
+
+    resetPlace() {
+      const s = get();
+      if (!s.wid || s.place === "town") return;
+      sfx.play("page");
+      try { history.replaceState(history.state, "", hashFor(s.wid, s.place)); } catch { /* ignore */ }
+      set({ params: {}, placeKey: s.placeKey + 1 });
     },
 
     setInstructorView(on) {
@@ -477,7 +575,7 @@ export const useGame = create<GameStore>((set, get) => {
 
     notify(input, error) {
       const raw = typeof input === "string" ? input : input.message;
-      const message = sentence(raw);
+      const message = sentence(plainMessage(raw));
       const t: Toast = typeof input === "string"
         ? { id: toastSeq++, message, tone: error ? "error" : "info" }
         : { id: toastSeq++, message, tone: input.tone ?? (error ? "error" : "info") };

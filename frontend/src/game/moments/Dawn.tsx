@@ -9,7 +9,7 @@ import { api } from "../../api";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../juice";
 import { Art, Btn, cx, Eyebrow, GoodIcon, Icon, Portrait, Tag } from "../../ui";
 
-import { dawnCards, firstMove, FirstMove, portraitUrl, standingsOf } from "../model";
+import { dawnCards, firstMove, mergedLines, FirstMove, portraitUrl, standingsOf } from "../model";
 import { placeDef } from "../places";
 import { useGame } from "../store";
 import type { DawnReport, DawnSale, Moment } from "../types";
@@ -91,7 +91,7 @@ function OpenCard({ r }: { r: DawnReport }) {
   );
 }
 
-function TillCard({ r }: { r: NonNullable<DawnReport["till"]> }) {
+function TillCard({ r, also = [] }: { r: NonNullable<DawnReport["till"]>; also?: string[] }) {
   const walked = r.walked ?? [];
   const lost = walked.reduce((n, w) => n + (w.n ?? 1), 0);
   const quote = walked.find((w) => w.why)?.why;
@@ -109,6 +109,7 @@ function TillCard({ r }: { r: NonNullable<DawnReport["till"]> }) {
           {r.turnedAway ? <><b>{r.turnedAway} found bare shelves.</b> Stock up before you sleep.</> : null}
         </p>
       )}
+      {also.length > 0 && <p className="a2-d-note">{also.join(" ")}</p>}
     </div>
   );
 }
@@ -309,15 +310,37 @@ function HeadlineCard({ r }: { r: NonNullable<DawnReport["headline"]> }) {
 
 function ForecastCard({ r }: { r: NonNullable<DawnReport["forecast"]> }) {
   useEffect(() => { if (r.correct != null) { const t = window.setTimeout(() => sfx.play(r.correct ? "success" : "sad"), 450); return () => window.clearTimeout(t); } }, [r.correct]);
+  const paid = r.reward && ((r.reward.coins ?? 0) > 0 || (r.reward.renown ?? 0) > 0);
   return (
     <div className="a2-m-card__pad">
       <Eyebrow>You called it yesterday</Eyebrow>
-      <h2 className="is-sm">{r.prompt}</h2>
+      <h2 className={r.prompt.length > 110 ? "is-xs" : "is-sm"}>{r.prompt}</h2>
       <div className="a2-d-rows">
-        {r.yours && <Row i={0} main="Your call" val={r.yours} />}
-        {r.actual && <Row i={1} main="What happened" val={r.actual} tone={r.correct == null ? undefined : r.correct ? "up" : "down"} />}
+        {r.yours && <Row i={0} className="is-words" main="Your call" sub={r.confidence ? `${r.confidence} ${r.confidence === 1 ? "feather" : "feathers"} on it` : undefined} val={r.yours} />}
+        {r.actual && <Row i={1} className="is-words" main="What happened" val={r.actual} tone={r.correct == null ? undefined : r.correct ? "up" : "down"} />}
       </div>
-      {r.correct != null && <Tag tone={r.correct ? "sage" : "terra"} className="a2-d-verdict">{r.correct ? "Called it" : "Not this time"}</Tag>}
+      <div className="a2-d-verdictrow">
+        {r.void
+          ? <Tag className="a2-d-verdict">No clear answer, so nothing counted</Tag>
+          : r.correct != null && <Tag tone={r.correct ? "sage" : "terra"} className="a2-d-verdict">{r.correct ? "Called it" : "Not this time"}</Tag>}
+        {paid && (
+          <span className="a2-d-paid">
+            {(r.reward!.coins ?? 0) > 0 && <b><img src="/assets/ui/coin.png" alt="" />+{r.reward!.coins}</b>}
+            {(r.reward!.renown ?? 0) > 0 && <b><img src="/assets/ui/icon_star.png" alt="" />+{r.reward!.renown}</b>}
+          </span>
+        )}
+      </div>
+      {r.split && r.split.length > 0 && (
+        <div className="a2-d-split" aria-label="How the class called it">
+          {r.split.map((o, i) => (
+            <div key={i} className={cx("a2-d-split__row", o.mine && "is-mine", o.right && "is-right")} style={{ "--i": i } as React.CSSProperties}>
+              <span className="a2-d-split__label">{o.label}{o.mine ? " (you)" : ""}</span>
+              <span className="a2-d-split__bar"><i style={{ width: `${Math.max(3, o.pct)}%` }} /></span>
+              <span className="a2-d-split__pct">{o.pct}%</span>
+            </div>
+          ))}
+        </div>
+      )}
       {r.note && (
         <div className="a2-m-means"><img src="/assets/pip/pip_talking.png" alt="" /><div><b>Pip says</b><span>{r.note}</span></div></div>
       )}
@@ -351,6 +374,26 @@ function FirstCard({ r, move }: { r: DawnReport; move: FirstMove }) {
         </div>
       )}
       {items.length > 0 && <p className="a2-d-note">Tick all three and the Guild leaves a chest.</p>}
+      {(r.today?.call || r.today?.harbour) && (
+        <div className="a2-d-also">
+          {r.today.call && (
+            <div className="a2-d-also__row">
+              <img src="/assets/ui/feather_2.png" alt="" />
+              <div><b>{r.today.call.called ? "Your call is sealed" : "Pip's question today"}</b><span>{r.today.call.prompt}</span></div>
+            </div>
+          )}
+          {r.today.harbour && (
+            <div className="a2-d-also__row">
+              <img src="/assets/goods/fish.png" alt="" />
+              <div>
+                <b>The harbour is {r.today.harbour.band}</b>
+                <span>{r.today.harbour.closed ? "The Crown has closed the water for now."
+                  : `${r.today.harbour.pct}% full${r.today.harbour.direction ? ` and ${r.today.harbour.direction}` : ""}.${r.today.harbour.quota != null ? ` Quota: ${r.today.harbour.quota} fish each.` : ""}`}</span>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
       {teaser && (
         <div className="a2-m-means">
           <img src="/assets/pip/pip_wink.png" alt="" />
@@ -410,7 +453,7 @@ export function DawnMoment({ m, ctx }: { m: Extract<Moment, { kind: "dawn" }>; c
                       animate={{ opacity: 1, x: 0, rotate: 0 }}
                       exit={still ? { opacity: 0 } : { opacity: 0, x: -60, rotate: -2, transition: { duration: 0.16 } }}
                       transition={{ type: "spring", stiffness: 320, damping: 28 }}>
-            {card === "till" && r.till && <TillCard r={r.till} />}
+            {card === "till" && r.till && <TillCard r={r.till} also={mergedLines(r, cards)} />}
             {card === "works" && r.works && <WorksCard r={r.works} />}
             {card === "stalls" && r.stalls && <StallsCard r={r.stalls} />}
             {card === "movers" && r.movers && <MoversCard r={r.movers} />}

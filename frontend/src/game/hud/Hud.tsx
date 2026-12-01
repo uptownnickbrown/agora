@@ -8,6 +8,7 @@ import { Art, Badge, cx, Icon, IconBtn, Portrait } from "../../ui";
 import { badgesOf, portraitUrl, rankOf, streakOf } from "../model";
 import { NAV_SLOTS, PlaceId } from "../places";
 import { useGame } from "../store";
+import { usePulse } from "./pulse";
 
 /** Floating "+12 / −3" under a stat whenever its value moves. Each delta owns
     its own removal timer, so rapid changes never leave stale nodes behind. */
@@ -54,9 +55,11 @@ export function Hud({ onMenu, onGuide }: { onMenu: () => void; onGuide: () => vo
   const streakCache = useGame((s) => s.streakCache);
   const place = useGame((s) => s.place);
   const go = useGame((s) => s.go);
+  const resetPlace = useGame((s) => s.resetPlace);
   const openPip = useGame((s) => s.openPip);
   const pipOpen = useGame((s) => s.pip.open);
   const muted = useMuted();
+  const pulse = usePulse((s) => s.ids);
   const setDevOpen = useGame((s) => s.setDevOpen);
 
   const coins = state?.player.coins;
@@ -100,9 +103,9 @@ export function Hud({ onMenu, onGuide }: { onMenu: () => void; onGuide: () => vo
           return (
             <button key={slot.id} type="button" data-nav={slot.id} className={cx("a2-tabs__tab", on && "is-on")}
                     aria-current={on ? "page" : undefined}
-                    onClick={() => (slot.id === "pip" ? openPip() : go(slot.id))}>
+                    onClick={() => (slot.id === "pip" ? openPip() : on ? resetPlace() : go(slot.id))}>
               <Art src={slot.icon} />{slot.label}
-              {badge && <Badge count={badge.count} tone="gold" />}
+              {badge && <Badge count={badge.count} tone="gold" pulse={pulse[slot.id as PlaceId]} />}
             </button>
           );
         })}
@@ -123,7 +126,7 @@ export function Hud({ onMenu, onGuide }: { onMenu: () => void; onGuide: () => vo
       <button type="button" ref={purse} className="a2-stat" data-fx-target="purse" onClick={onGuide}
               aria-label={`${state.player.coins.toLocaleString()} coppers`}>
         <img src="/assets/ui/coin.png" alt="" />
-        <RollNumber value={state.player.coins} format={compact} />
+        <RollNumber value={state.player.coins} format={compact} hold />
         <Deltas deltas={coinDeltas} />
       </button>
 
@@ -131,7 +134,7 @@ export function Hud({ onMenu, onGuide }: { onMenu: () => void; onGuide: () => vo
               aria-label={`${state.player.effort} of ${cap} effort`}
               title={brimming ? `Anything over ${cap} at dawn is lost. Spend some today.` : undefined}>
         <img src="/assets/ui/effort_token.png" alt="" />
-        <RollNumber value={state.player.effort} duration={350} /><small>/{cap}</small>
+        <RollNumber value={state.player.effort} duration={350} hold /><small>/{cap}</small>
         <Deltas deltas={effortDeltas} />
       </button>
 

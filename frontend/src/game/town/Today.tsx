@@ -62,6 +62,23 @@ function closesIn(secs: number): string {
   return rest >= 10 && h < 6 ? `Closes in ${h}h ${rest}m` : `Closes in ${h}h`;
 }
 
+/** A little sun walks along a track toward the lantern at the close. The lamplighter lights it in the last hours.
+    The day is 24 hours unless the server says it is closing later than that. */
+export function DayArc({ secs }: { secs: number }) {
+  const span = Math.max(86_400, secs);
+  const frac = Math.min(1, Math.max(0, 1 - secs / span));
+  const lit = secs < 2 * 3600;
+  const soon = secs < 15 * 60;
+  return (
+    <div className={cx("a2-dayarc", lit && "is-lit", soon && "is-soon")} role="img" aria-label={closesIn(secs)}>
+      <span className="a2-dayarc__track" />
+      <span className="a2-dayarc__fill" style={{ width: `${frac * 100}%` }} />
+      <span className="a2-dayarc__sun" style={{ left: `${frac * 100}%` }} />
+      <span className="a2-dayarc__lamp"><i /></span>
+    </div>
+  );
+}
+
 export function Today({ week, day, errands, chestReady, secsToClose, headline, effort, effortCap, effortPerDay, pipLine, crierUnread = 0, onGo, onPip, onChest, onCollect, onName, roomy }: TodayProps) {
   const left = errands.filter((e) => !e.done).length;
   const spill = Math.max(0, effort + effortPerDay - effortCap);
@@ -105,6 +122,7 @@ export function Today({ week, day, errands, chestReady, secsToClose, headline, e
           Week {week} · Day {day}{secsToClose != null && secsToClose > 0 ? ` · ${closesIn(secsToClose)}` : ""}
         </span>
       </div>
+      {secsToClose != null && secsToClose > 0 && <DayArc secs={secsToClose} />}
 
       {onName && (
         <Paper pad="tight" tone="gold" onClick={onName}>

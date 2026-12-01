@@ -31,10 +31,10 @@ export function portraitUrl(slot: string | null | undefined): string | undefined
 
 export const RANKS: { name: RankName; id: string; at: number; perk: string }[] = [
   { name: "Peddler", id: "peddler", at: 0, perk: "A shopfront on Shop Row" },
-  { name: "Hawker", id: "hawker", at: 100, perk: "A second dressing slot for your shop" },
-  { name: "Shopkeeper", id: "shopkeeper", at: 300, perk: "A third dressing slot, and regulars who know your name" },
-  { name: "Trader", id: "trader", at: 700, perk: "A fourth dressing slot and a longer rush" },
-  { name: "Merchant", id: "merchant", at: 1500, perk: "A fifth dressing slot and caravans that seek you out" },
+  { name: "Hawker", id: "hawker", at: 100, perk: "A third dressing spot for your shop" },
+  { name: "Shopkeeper", id: "shopkeeper", at: 300, perk: "A fourth dressing spot, and the Fine Front goes on sale" },
+  { name: "Trader", id: "trader", at: 700, perk: "A fifth dressing spot and a second rush each day" },
+  { name: "Merchant", id: "merchant", at: 1500, perk: "A sixth dressing spot, and the Grand Front goes on sale" },
   { name: "Magnate", id: "magnate", at: 3000, perk: "Every slot open. The town tips its hat." },
 ];
 
@@ -239,7 +239,9 @@ export function badgesOf(state: GameState | null, signals: Signals, crierSeenDay
   if (unread > 0) out.crier = { count: unread, tone: "terra", hint: unread === 1 ? "A fresh edition" : `${unread} unread editions` };
 
   const pip = b ? !!b.check_ready || !!state.nudge : !!(state.nudge || state.check_available);
-  if (pip) out.roost = { tone: "gold", hint: "Pip has something for you" };
+  const callOpen = !!b?.forecast_open;
+  if (callOpen) out.roost = { tone: "gold", hint: pip ? "Today's call and a letter are waiting" : "Today's call is open" };
+  else if (pip) out.roost = { tone: "gold", hint: "Pip has something for you" };
 
   const shopEmpty = b ? !!b.shop_empty : signals.shop ? signals.shop.stocked === 0 : false;
   if (shopEmpty) out.shop = { tone: "terra", hint: "Your shelves are bare" };
@@ -387,9 +389,45 @@ export function normalizeDawn(raw: any, today = 0): DawnReport | null {
     out.headline = { title: String(hl.title), body, kind, day: optNum(hl.day), art: artSlug(str(hl.art)) ?? eventArt(String(hl.title)) };
   }
 
+  // The Crier's edition for the day that closed: its lead is the morning's headline.
+  const ed = src.edition;
+  if (ed && typeof ed === "object" && ed.headline) {
+    out.headline = { title: String(ed.headline), body: str(ed.lede), kind: "edition", day: optNum(ed.day),
+                     art: artSlug(str(ed.art)) ?? out.headline?.art ?? null };
+  }
+  const call = src.call, hb = src.harbour;
+  if ((call && call.prompt) || (hb && hb.band)) {
+    out.today = {
+      call: call && call.prompt ? { prompt: String(call.prompt), called: !!call.called } : undefined,
+      harbour: hb && hb.band ? { band: String(hb.band), pct: Math.round(num(hb.share) * 100), direction: str(hb.direction), closed: !!hb.closed, quota: optNum(hb.quota) } : undefined,
+    };
+  }
+
   const fc = src.forecast;
   if (fc && typeof fc === "object" && (fc.prompt || fc.question)) {
-    out.forecast = { prompt: String(fc.prompt ?? fc.question), yours: str(fc.yours ?? fc.answer ?? fc.call), actual: str(fc.actual ?? fc.outcome ?? fc.result), correct: typeof fc.correct === "boolean" ? fc.correct : undefined, note: str(fc.note ?? fc.feedback) };
+    // Two shapes: the flat v1 sketch, and services/forecast.resolved_view (outcome, mine, class_split...).
+    const mine = fc.mine && typeof fc.mine === "object" ? fc.mine : null;
+    const outc = fc.outcome && typeof fc.outcome === "object" ? fc.outcome : null;
+    const unit = str(fc.unit);
+    const actualNum = outc && outc.actual != null && isFinite(Number(outc.actual)) ? Number(outc.actual) : null;
+    const actual = outc
+      ? [str(outc.label), actualNum != null ? `(${actualNum.toLocaleString()}${unit ? ` ${unit}` : ""})` : null].filter(Boolean).join(" ") || undefined
+      : str(fc.actual ?? fc.result ?? (typeof fc.outcome === "string" ? fc.outcome : undefined));
+    const cs = fc.class_split && Array.isArray(fc.class_split.options) ? fc.class_split : null;
+    const rw = fc.reward && typeof fc.reward === "object" ? fc.reward : null;
+    out.forecast = {
+      prompt: String(fc.prompt ?? fc.question),
+      yours: str(mine?.pick_label ?? fc.yours ?? fc.answer ?? fc.call),
+      actual,
+      correct: typeof fc.correct === "boolean" ? fc.correct : undefined,
+      note: str(fc.explanation ?? fc.note ?? fc.feedback),
+      confidence: mine && isFinite(Number(mine.confidence)) ? Number(mine.confidence) : undefined,
+      void: !!(outc && outc.void),
+      reward: rw ? { coins: optNum(rw.coins), renown: optNum(rw.renown) } : undefined,
+      split: cs ? cs.options.map((o: any) => ({ label: String(o.label ?? o.id), pct: Number(o.pct) || 0, mine: !!o.mine, right: outc ? o.id === outc.option : undefined })) : undefined,
+      splitN: cs ? optNum(cs.n) : undefined,
+      good: str(fc.good_name),
+    };
   }
 
   const er = src.errands;
@@ -435,9 +473,35 @@ export function dawnCards(r: DawnReport, opts: { short?: boolean } = {}): string
   if (r.headline) middle.push("headline");
   if (r.forecast) middle.push("forecast");
   const room = 5; // seven, less the open and the closing card
-  const keep = middle.length <= room ? middle
-    : new Set([...middle].sort((x, y) => cardWeight(r, y) - cardWeight(r, x)).slice(0, room));
-  return ["open", ...middle.filter((c) => (Array.isArray(keep) ? keep.includes(c) : keep.has(c))), "first"];
+  // Crowded morning: thin cards ride along on the till card instead of taking a tap of their own.
+  const merged = middle.length > room ? thinCards(r) : [];
+  const rest = middle.filter((c) => !merged.includes(c));
+  const keep = rest.length <= room ? rest
+    : [...rest].sort((x, y) => cardWeight(r, y) - cardWeight(r, x)).slice(0, room);
+  return ["open", ...rest.filter((c) => keep.includes(c)), "first"];
+}
+
+/** Cards with so little in them that a line on the till card says it all. */
+function thinCards(r: DawnReport): string[] {
+  const out: string[] = [];
+  if (r.till && r.works && r.works.items.length <= 2) out.push("works");
+  if (r.till && r.stalls && r.stalls.sold.length <= 1 && !(r.stalls.returned ?? []).length) out.push("stalls");
+  return out;
+}
+
+/** The one-line summaries of the thin cards that were folded into the till card (see `dawnCards`). */
+export function mergedLines(r: DawnReport, cards: string[]): string[] {
+  if (!cards.includes("till")) return [];
+  const lines: string[] = [];
+  if (r.works && !cards.includes("works") && thinCards(r).includes("works")) {
+    const made = r.works.items.reduce((n, w) => n + (w.made ?? 0), 0);
+    const idle = r.works.items.filter((w) => w.idle || !w.made).length;
+    lines.push(made > 0 ? `Your works made ${made}${idle ? `, and ${idle} sat idle` : ""}.` : "Your works stood still.");
+  }
+  if (r.stalls && !cards.includes("stalls") && thinCards(r).includes("stalls")) {
+    lines.push(r.stalls.sold.length ? `Your market stall earned ${r.stalls.earned} coppers.` : "Nothing sold at your market stall.");
+  }
+  return lines;
 }
 
 export interface FirstMove { place: PlaceId; label: string; why: string }

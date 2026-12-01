@@ -23,6 +23,7 @@ import { ProfileSheet } from "./hud/ProfileSheet";
 import { Arrival } from "./arrival/Arrival";
 import { arrivalDue } from "./arrival/flow";
 import { Nav } from "./hud/Nav";
+import { useBadgePulse } from "./hud/pulse";
 import { Toasts } from "./hud/Toasts";
 import { MomentStage } from "./moments/MomentStage";
 import { PipSheet } from "./pip/PipSheet";
@@ -94,7 +95,7 @@ type PlaceViews = typeof PLACE_VIEWS;
 /** What shows for the instant a place's code is on its way. */
 function PlaceLoading() { return <div className="a2-view__loading" aria-hidden />; }
 
-function PlaceView({ place, views }: { place: keyof PlaceViews; views: PlaceViews }) {
+function PlaceView({ place, views, reset }: { place: keyof PlaceViews; views: PlaceViews; reset: number }) {
   const View = views[place];
   const still = reducedMotion();
   return (
@@ -103,7 +104,7 @@ function PlaceView({ place, views }: { place: keyof PlaceViews; views: PlaceView
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0, transition: { duration: still ? 0 : 0.16 } }}
                 transition={{ duration: 0.22, delay: 0.08 }}>
-      <React.Suspense fallback={<PlaceLoading />}><View /></React.Suspense>
+      <React.Suspense fallback={<PlaceLoading />}><View key={reset} /></React.Suspense>
     </motion.div>
   );
 }
@@ -174,9 +175,11 @@ export function GameShell({ me, onLeave, tour, views = PLACE_VIEWS, pip }: {
 }) {
   const state = useGame((s) => s.state);
   const place = useGame((s) => s.place);
+  const placeKey = useGame((s) => s.placeKey);
   const variant = useVariant();
   const [menu, setMenu] = useState(false);
   const [guide, setGuide] = useState(false);
+  useBadgePulse();
   if (!state) return null;
   return (
     <div className="a2 a2-game" data-variant={variant}>
@@ -185,7 +188,7 @@ export function GameShell({ me, onLeave, tour, views = PLACE_VIEWS, pip }: {
         <AnimatePresence initial={false}>
           {place === "town"
             ? <div className="a2-view a2-view--town" key="town"><TownView /></div>
-            : <PlaceView key={place} place={place} views={views} />}
+            : <PlaceView key={place} place={place} views={views} reset={placeKey} />}
         </AnimatePresence>
         <Toasts />
         {tour}

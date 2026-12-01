@@ -172,6 +172,13 @@
 .a2 .a2-badge--gold { background: var(--gold); color: #2F2206; border-color: var(--gold-d); box-shadow: 0 1.5px 0 var(--gold-d); }
 .a2 .a2-badge--forest { background: var(--forest); color: var(--cream); border-color: var(--forest-dd); box-shadow: 0 1.5px 0 var(--forest-dd); }
 .a2 .a2-badge--dot { min-width: 12px; width: 12px; height: 12px; padding: 0; }
+.a2 .a2-badge.is-pulse { animation: a2-badge-pulse .9s var(--spring) 1; }
+@keyframes a2-badge-pulse {
+  0% { transform: scale(.4); box-shadow: 0 0 0 0 rgba(243, 214, 131, .9); }
+  35% { transform: scale(1.5); box-shadow: 0 0 0 7px rgba(243, 214, 131, .45); }
+  70% { transform: scale(.95); box-shadow: 0 0 0 12px rgba(243, 214, 131, 0); }
+  100% { transform: scale(1); box-shadow: 0 1.5px 0 var(--terra-d); }
+}
 
 /* ───────── Seg (segmented control) ───────── */
 .a2 .a2-seg { display: flex; background: rgba(94, 70, 48, .14); border-radius: 14px; padding: 3px; gap: 3px; }
@@ -454,3 +461,15 @@
 .a2 .a2-input:focus { outline: none; border-color: var(--gold-d); box-shadow: inset 0 2px 3px rgba(60, 40, 20, .12), 0 0 0 3px rgba(217, 169, 63, .35); }
 
 .a2 .a2-divider { height: 0; border: 0; border-top: 1px solid rgba(94, 70, 48, .2); margin: 4px 0; width: 100%; }
+
+
+/* ───────── touch targets: nothing you press is smaller than 44px ─────────
+   Small controls keep their look and grow an invisible hit area (a pseudo
+   element); a button that clips its overflow just gets taller on touch. */
+.a2 .a2-ibtn::before, .a2 .a2-stat::before, .a2 .a2-hud__me::before { content: ""; position: absolute; inset: -6px; border-radius: inherit; }
+.a2 .a2-ibtn, .a2 .a2-hud__me { position: relative; }
+.a2 .a2-stat::before { inset: -5px -2px; }
+@media (pointer: coarse) {
+  .a2 .a2-btn--sm { height: 44px; }
+  .a2 .a2-chip, .a2 .a2-seg__opt { min-height: 44px; }
+}

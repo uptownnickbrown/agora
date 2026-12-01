@@ -144,9 +144,10 @@ export function Tag({ tone, className, children }: {
 }
 
 /** A count bubble (or a bare dot when `count` is omitted). */
-export function Badge({ count, tone, className }: { count?: number | string; tone?: "gold" | "forest"; className?: string }) {
+export function Badge({ count, tone, className, pulse }: { count?: number | string; tone?: "gold" | "forest"; className?: string; pulse?: number }) {
+  // `pulse` is a token: when it changes the badge pulses once (a new key restarts the animation).
   return (
-    <span className={cx("a2-badge", tone && `a2-badge--${tone}`, count == null && "a2-badge--dot", className)}>
+    <span key={pulse || 0} className={cx("a2-badge", tone && `a2-badge--${tone}`, count == null && "a2-badge--dot", pulse ? "is-pulse" : null, className)}>
       {capCount(count)}
     </span>
   );

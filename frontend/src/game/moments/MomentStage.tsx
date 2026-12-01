@@ -8,6 +8,7 @@
 
    <MomentStage/> (mounted once by the shell) plays the store's queue.
    <MomentView/> plays a single moment from props: the Lab uses it. */
+import { useMomentHold } from "./hold";
 import React, { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
@@ -234,7 +235,9 @@ export function MomentStage() {
   // The cold open holds every other moment until it is over: a streak purse
   // landing on top of Pip's greeting would spoil both.
   const arriving = useArrival((s) => s.step != null);
-  const current = arriving ? undefined : moments[0];
+  // A place mid-drama (a card still face down, the rush clock) can ask us to wait.
+  const held = useMomentHold((s) => s.keys.length > 0);
+  const current = arriving || held ? undefined : moments[0];
   return (
     <AnimatePresence mode="wait">
       {current && <MomentView key={current.key ?? idOf(current)} moment={current} onDone={next} queued={moments.length - 1} />}

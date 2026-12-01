@@ -27,6 +27,8 @@ async function request(method: string, path: string, body?: unknown): Promise<an
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
+    // A hung server surfaces as a plain "took too long" instead of a spinner forever.
+    signal: typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(60000) : undefined,
   });
   if (!res.ok) {
     let detail = res.statusText;

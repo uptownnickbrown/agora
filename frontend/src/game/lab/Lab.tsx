@@ -34,13 +34,19 @@ import { TownMap } from "../town/TownMap";
 import type { Moment } from "../types";
 import { Frame, shellUrl } from "./frames";
 import { ArrivalSection } from "./ArrivalSection";
+import { MomentsSection } from "./MomentsSection";
 import { arrival, useArrival } from "../arrival/flow";
 import { pipSay } from "../pip/perch";
+import { REPAINT_LINES } from "../town/TownView";
 // The place Labs are their own pages (lab.html, dev server only); the gallery
 // frames them, loaded lazily so the Lab chunk stays small.
 const MarketLabSection = React.lazy(() => import("../places/market/MarketLab").then((m) => ({ default: m.MarketLabSection })));
 const WorkshopLabSection = React.lazy(() => import("../places/workshop/WorkshopLab").then((m) => ({ default: m.WorkshopLabSection })));
 const ShopLabSection = React.lazy(() => import("../places/shop/ShopLab").then((m) => ({ default: m.ShopLabSection })));
+const RoostLabSection = React.lazy(() => import("../places/roost/RoostLab").then((m) => ({ default: m.RoostLabSection })));
+const CrierLabSection = React.lazy(() => import("../places/crier/CrierLab").then((m) => ({ default: m.CrierLabSection })));
+const DocksLabSection = React.lazy(() => import("../places/docks/DocksLab").then((m) => ({ default: m.DocksLabSection })));
+const GuildLabSection = React.lazy(() => import("../places/guild/GuildLab").then((m) => ({ default: m.GuildLabSection })));
 import "../../styles/base.css";
 import "../game.css";
 import "./lab.css";
@@ -122,7 +128,7 @@ function LabShell({ q }: { q: URLSearchParams }) {
     const moment = q.get("moment");
     if (moment) stage(moment);
     const perch = q.get("perch");
-    if (perch) window.setTimeout(() => pipSay(perch as any, { good: "wool", rank: "Trader", n: 31 }, { force: true }), 800);
+    if (perch) window.setTimeout(() => pipSay(perch as any, { good: "wool", rank: "Trader", n: 31, line: REPAINT_LINES[variant ?? ""] }, { force: true }), 800);
     const arr = q.get("arrival");
     if (arr) {
       arrival().start(arr as any, { rehearsal: true });
@@ -430,8 +436,8 @@ function Moments({ play }: { play: (key: string) => void }) {
 }
 
 const NAV: [string, string][] = [
-  ["atoms", "Atoms"], ["juice", "Sound and FX"], ["hub", "Town and shell"], ["arrival", "Cold open"], ["hud", "HUD"], ["moments", "Moments"],
-  ...(import.meta.env.DEV ? [["market", "Market"], ["workshop", "Workshop"], ["shop", "Shop"]] as [string, string][] : []),
+  ["atoms", "Atoms"], ["juice", "Sound and FX"], ["hub", "Town and shell"], ["arrival", "Cold open"], ["hud", "HUD"], ["moments", "Moments"], ["chest", "Chest and perch"],
+  ...(import.meta.env.DEV ? [["market", "Market"], ["workshop", "Workshop"], ["shop", "Shop"], ["roost", "Pip's Roost"], ["crier", "The Crier"], ["docks", "The Docks"], ["parlour", "Guild and parlours"]] as [string, string][] : []),
   ["dev", "Playtest"],
 ];
 
@@ -489,6 +495,9 @@ function LabIndex() {
         <Section id="moments" title="Moments" lede="One stage, one queue, tap to continue. Tap a card to play it here.">
           <Moments play={play} />
         </Section>
+        <Section id="chest" title="The chest, Pip's perch and hub life" lede="The day's capstone at each beat, Pip choosing a corner that covers nothing, and the town repaint explained once. Frames are live shells on fixtures.">
+          <MomentsSection />
+        </Section>
 
         {import.meta.env.DEV && (
           <React.Suspense fallback={null}>
@@ -500,6 +509,18 @@ function LabIndex() {
             </Section>
             <Section id="shop" title="Your Shop" lede="The shopfront, stocking, a playable rush on a mock server, the reveal, dressing and Shop Row.">
               <ShopLabSection />
+            </Section>
+            <Section id="roost" title="Pip's Roost" lede="The desk, Call It from slip to seal to reveal, today's letter, the chat and the Ledger of Seals on an in-memory Pip.">
+              <RoostLabSection />
+            </Section>
+            <Section id="crier" title="The Crier" lede="The front page, stamps, back numbers and the quiet-day and empty editions.">
+              <CrierLabSection />
+            </Section>
+            <Section id="docks" title="The Docks" lede="Cast, strike, reel, the catch card, the harbour gauge and the catch book on a pretend harbour you can fish.">
+              <DocksLabSection />
+            </Section>
+            <Section id="parlour" title="Guild Hall, Tavern, Caravan, Ring" lede="Six Guild rooms, Common Threads, the haggle and the trade route, and the Ring on a pretend server where every button works.">
+              <GuildLabSection />
             </Section>
           </React.Suspense>
         )}

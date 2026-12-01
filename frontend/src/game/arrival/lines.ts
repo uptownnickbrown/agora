@@ -21,7 +21,7 @@ export const WAGON_LINE = (gift: string) =>
 export const GUIDE = {
   market: (good: string) => `Now the fun part, selling. The Market is where the whole town trades, and your ${good} is already wanted.`,
   good: (good: string) => `There is your ${good}. Open it up.`,
-  side: "Choose Selling, so we are on the same side of the counter.",
+  side: "Tap Sell, so we are on the same side of the counter.",
   sell: "Sell now. The button shows what buyers will pay today, and the coins land the moment you tap.",
   find: (good: string) => `Find your ${good} and sell some at the best price on offer. That is the whole trick.`,
 };

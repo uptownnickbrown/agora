@@ -6,9 +6,11 @@ import { animate, usePresence } from "motion/react";
 import { api } from "../../api";
 import { fx, reducedMotion, sfx } from "../../juice";
 import { useIsDesktop } from "../../ui";
+import { pipSay } from "../pip/perch";
 import { badgesOf, crierUnread, errandsOf, feedOf, headlineOf, standingsOf } from "../model";
 import { placeDef, PlaceId } from "../places";
 import { useGame, useVariant } from "../store";
+import { usePulse } from "../hud/pulse";
 import { Feed } from "./Feed";
 import { Today } from "./Today";
 import { TownMap } from "./TownMap";
@@ -18,6 +20,15 @@ function useNowTick(ms = 5 * 60_000) {
   const [, force] = React.useReducer((n: number) => n + 1, 0);
   useEffect(() => { const t = window.setInterval(force, ms); return () => window.clearInterval(t); }, [ms]);
 }
+
+/** Why the town looks different. Pip says it once, the first time the painting changes. */
+export const REPAINT_LINES: Partial<Record<string, string>> = {
+  festival: "Lanterns are up: festival week. Visitors are in town with money to spend, so keep your shelves full.",
+  drought: "The fields have gone dry. Grain is scarce, and anything made from it will cost more to make.",
+  smog: "Smoke over the works today. Dirty workshops cost everyone a little, so it pays to run a clean one.",
+  tournament: "Banners are out: the Houses are at it. Every trade you make this week counts for yours.",
+  rain: "Rain on the cobbles. A quiet day for walking, and a good one for tending your shop.",
+};
 
 export function TownView() {
   const state = useGame((s) => s.state);
@@ -35,6 +46,28 @@ export function TownView() {
   const [isPresent, safeToRemove] = usePresence();
   useNowTick();
   const variant = useVariant();
+  const pulse = usePulse((s) => s.ids);
+  const devVariant = useGame((s) => s.devVariant);
+  const playerId = useGame((s) => s.state?.player.id);
+
+  // When the town repaints for something special, Pip says why, once per repaint per device.
+  useEffect(() => {
+    if (!playerId || devVariant) return;
+    const key = `a2_repaint_${playerId}`;
+    let seen: string | null = null;
+    try { seen = localStorage.getItem(key); } catch { /* private mode */ }
+    const line = REPAINT_LINES[variant];
+    if (!line) {
+      if (seen && !["dusk", "night"].includes(variant)) { try { localStorage.removeItem(key); } catch { /* ignore */ } }
+      return;
+    }
+    if (seen === variant) return;
+    const t = window.setTimeout(() => {
+      pipSay("repaint", { line });
+      try { localStorage.setItem(key, variant); } catch { /* ignore */ }
+    }, 1400);
+    return () => window.clearTimeout(t);
+  }, [variant, playerId, devVariant]);
 
   // Travel: leaving, the camera pushes in on the building you tapped;
   // arriving, it pulls back from the one you left.
@@ -102,7 +135,7 @@ export function TownView() {
     <div className="a2-town" data-variant={variant} data-leaving={isPresent ? undefined : ""}>
       {desktop && <aside className="a2-town__side a2-parchment">{today(true)}</aside>}
       <div className="a2-town__stage" ref={zoom}>
-        <TownMap variant={variant} badges={badges} folk={folk} quiet={["ring"]} onPick={(p) => go(p)} />
+        <TownMap variant={variant} badges={badges} pulse={pulse} folk={folk} quiet={["ring"]} onPick={(p) => go(p)} />
       </div>
       {desktop
         ? (

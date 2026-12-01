@@ -138,6 +138,8 @@ function Milling({ folk }: { folk: Folk[] }) {
 export type TownMapProps = {
   variant: TownVariant;
   badges?: Partial<Record<PlaceId, BadgeView>>;
+  /** per place: a token that changes when its badge changes (the badge pulses once) */
+  pulse?: Partial<Record<PlaceId, number>>;
   onPick?: (place: PlaceId, el: HTMLElement) => void;
   /** places drawn with a quiet plaque (not open yet) */
   quiet?: PlaceId[];
@@ -150,7 +152,7 @@ export type TownMapProps = {
   children?: React.ReactNode;
 };
 
-export function TownMap({ variant, badges = {}, onPick, quiet = [], still, folk = [], className, style, children }: TownMapProps) {
+export function TownMap({ variant, badges = {}, pulse = {}, onPick, quiet = [], still, folk = [], className, style, children }: TownMapProps) {
   const ref = useRef<HTMLDivElement>(null);
 
   // A whisper of parallax for mice; phones get the breathing only.
@@ -197,7 +199,7 @@ export function TownMap({ variant, badges = {}, onPick, quiet = [], still, folk 
               <span className={cx("a2-spot__plaque", quiet.includes(p.id) && "is-quiet")} style={{ left: `${lx}%`, top: `${ly}%` }}>
                 {p.short}
                 {badge && (
-                  <span className={cx("a2-spot__badge", badge.tone !== "terra" && `a2-spot__badge--${badge.tone}`, badge.count == null && "a2-spot__badge--dot")}>
+                  <span key={pulse[p.id] || 0} className={cx("a2-spot__badge", pulse[p.id] ? "is-pulse" : null, badge.tone !== "terra" && `a2-spot__badge--${badge.tone}`, badge.count == null && "a2-spot__badge--dot")}>
                     {capCount(badge.count)}
                   </span>
                 )}
