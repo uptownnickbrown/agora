@@ -42,8 +42,9 @@ async def next_check(db: DB, world: WorldDep, player: CurrentPlayer,
                      lo: str | None = None):
     """Today's letter (no `lo`) or a practice question for one objective. The
     daily letter is the same question all day and goes away once answered;
-    choices arrive shuffled for this student with `choice_ids` giving each
-    option's original index (send that index back as the answer)."""
+    choices arrive shuffled for this student. Send back the POSITION (0-based)
+    of the option tapped; `choice_ids` is always 0..n-1 and carries nothing
+    about the answer key."""
     check = await tutor_svc.next_check(db, world, player, lo_id=lo)
     if check:
         return check

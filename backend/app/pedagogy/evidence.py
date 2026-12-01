@@ -54,7 +54,10 @@ async def update_mastery(db: AsyncSession, world: World, player: Player,
     # Wrong-then-right still counts as growth. `weight` scales the step.
     weight = max(0.05, min(1.0, float(weight)))
     alpha = max(0.4, 0.6 - 0.1 * row.attempts) * weight
-    row.score = round((1 - alpha) * row.score + alpha * score * 10)
+    stepped = round((1 - alpha) * row.score + alpha * score * 10)
+    # An answer at or above the gold line never lowers the estimate: a 92 on a
+    # 95 seal is a good answer, not a step backwards.
+    row.score = max(row.score, stepped) if score >= GOLD_AT else stepped
     row.attempts += 1
 
 
