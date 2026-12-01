@@ -45,7 +45,6 @@ only public facts: never the reservation.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
@@ -59,7 +58,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import template as T
-from ..config import get_settings
 from ..models import HaggleSession, Inventory, Player, World
 from . import caravan_lines as lines
 from .common import GameError, adjust_coins, adjust_goods, emit
@@ -936,7 +934,7 @@ async def legacy_offer(db: AsyncSession, world: World, player: Player, price: in
 
 # -- a model-written line (optional flavour) -----------------------------------------------
 
-FLAVOUR_TIMEOUT_S = 2.5
+FLAVOUR_TIMEOUT_S = 2.5   # the caravan_line route in pedagogy/llm.py uses this bound
 FLAVOUR_MAX_CHARS = 220
 
 FLAVOUR_SYSTEM = """You write one spoken line for a travelling merchant in a cosy \
@@ -1029,27 +1027,18 @@ def clean_flavour(text: str, out: dict) -> str | None:
 
 
 async def _ask_model(client, world: World, out: dict) -> str | None:
-    from ..pedagogy import tutor
+    """One line from the model, or an exception (a refusal, a line cut off at
+    max_tokens, a timeout, an API error), which `flavoured` turns into the
+    canned line. The route carries the hard timeout and no retries."""
+    from ..pedagogy import llm
 
-    scoped = getattr(client, "with_options", None)
-    if callable(scoped):
-        client = scoped(timeout=FLAVOUR_TIMEOUT_S, max_retries=0)
     facts = json.dumps(flavour_facts(out), ensure_ascii=False)
-    response = await asyncio.wait_for(
-        client.messages.create(
-            model=get_settings().model_classify, max_tokens=120,
-            system=[{"type": "text", "text": FLAVOUR_SYSTEM,
-                     "cache_control": {"type": "ephemeral"}}],
-            messages=[{"role": "user", "content": f"<haggle>\n{facts}\n</haggle>"}]),
-        timeout=FLAVOUR_TIMEOUT_S + 0.5)
-    usage = getattr(response, "usage", None)
-    if usage is not None:
-        tutor._record_usage(world, int(getattr(usage, "input_tokens", 0) or 0)
-                            + int(getattr(usage, "output_tokens", 0) or 0))
-    if getattr(response, "stop_reason", "end_turn") not in ("end_turn", "stop_sequence", None):
-        return None
-    text = next((b.text for b in response.content if getattr(b, "type", "") == "text"), "")
-    return clean_flavour(text, out)
+    answer = await llm.ask(
+        client, "caravan_line", world=world,
+        system=[{"type": "text", "text": FLAVOUR_SYSTEM,
+                 "cache_control": {"type": "ephemeral"}}],
+        messages=[{"role": "user", "content": f"<haggle>\n{facts}\n</haggle>"}])
+    return clean_flavour(answer.text, out)
 
 
 async def flavoured(db: AsyncSession, world: World, player: Player, out: dict) -> dict:

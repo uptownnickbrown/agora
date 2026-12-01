@@ -71,7 +71,9 @@ Trigger a demo reseed without SSH/DB access via
 - **Mutating requests lock the acting player row** (`deps.py`, FOR UPDATE on
   non-GET). A GET that writes bypasses that lock — avoid it, or lock explicitly.
 - **Every LLM path degrades gracefully** to canned/keyword output when no API
-  key or the per-world daily token budget is exhausted. Keep that property.
+  key, the per-world daily spend cap (cents, priced per call) is reached, or
+  the model refuses or returns nothing usable. Keep that property: route every
+  call through `pedagogy/llm.ask` (per-route model, effort, thinking, tokens).
 - **No emojis as UI iconography** — use the painted asset pipeline; emojis are
   fine only in prose/Pip dialogue. Instructor-facing copy stays professional.
 - Student-facing copy is whimsical (Professor Pip's voice); avoid em-dash

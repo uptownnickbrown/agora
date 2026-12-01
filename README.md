@@ -27,11 +27,11 @@ Agora Crier's named-movers report.
 
 **Pedagogy layer** — 29 learning objectives adapted from OpenStax Ch. 2–13,
 36 context-triggered tutor checks (MCQ + LLM-graded free response with keyword
-fallback), mastery EMA tracking, Professor Pip chat (Sonnet 4.6, prompt-cached,
+fallback), mastery EMA tracking, Professor Pip chat (Sonnet 5.5, prompt-cached,
 budget-capped, canned degradation), proactive nudges, moment detection (price
 spikes, concentration, shortages, seller withdrawal, cartel parallel pricing,
 commons depletion, disengagement), one-click diegetic interventions (16 kinds,
-previewable, schedulable), lecture playbook generator (Opus 4.8 polish
+previewable, schedulable), lecture playbook generator (Opus 5.5 polish
 optional), gradebook (participation + mastery, CSV), mastery heatmap, and the
 epilogue "Your Economic Story" recap.
 
@@ -111,8 +111,9 @@ disruption) into `qa/shots/`.
 Or by hand: register → "Create a world" (you become its instructor) → open a
 private window, register a student, join with the code → trade against the
 NPC book → in god mode, run "daily close" to advance the world. The tutor runs canned
-until `AGORA_ANTHROPIC_API_KEY` is set (Haiku 4.5 classification, Sonnet 4.6
-tutoring, Opus 4.8 playbooks — DECISIONS.md #7).
+until `AGORA_ANTHROPIC_API_KEY` is set (Haiku 5.5 grading and flavour text, Sonnet 5.5
+tutoring, Opus 5.5 playbooks — DECISIONS.md #7), and again whenever a world's
+daily spend cap (`AGORA_LLM_DAILY_BUDGET_CENTS`) is reached.
 
 ## Layout
 

@@ -142,6 +142,28 @@ Failed sends are recorded in the `email_log` table (`status=failed`) and the
 digest sweep retries on its next cron pass, so a bad sender config never
 silently drops a week.
 
+## Model calls (Pip, grading, Crier, caravan, playbook)
+
+Set on **api and worker** (the worker polishes the Crier after each close and
+builds the playbook for the Monday Brief):
+
+- `AGORA_ANTHROPIC_API_KEY` — without it every model path serves its canned
+  fallback.
+- `AGORA_LLM_DAILY_BUDGET_CENTS` (default `400`) — per-world, per-world-day cap
+  on model spend in US cents. Each call is priced from its model and usage
+  (input, output, cache reads and writes); at the cap every route goes canned
+  until the next world day. One world can override it with
+  `World.config["llm_daily_budget_cents"]`. The counter lives in each
+  process's memory, so the api and the worker each count up to the cap, and a
+  redeploy resets the day's count. Default sizing: a 40-student class on a
+  busy day (8 Pip chats, 3 generated questions, 2 refines or appeals, a
+  graded answer and a few caravan lines each) measured about 8.8 cents a
+  student, so about $3.50, plus a few playbook views at about 2.5 cents.
+- `AGORA_MODEL_CLASSIFY` / `AGORA_MODEL_GRADER` (default `claude-haiku-5-5`),
+  `AGORA_MODEL_TUTOR` (default `claude-sonnet-5-5`), `AGORA_MODEL_PLAYBOOK`
+  (default `claude-opus-5-5`) — leave unset; thinking and effort per route
+  are in `backend/app/pedagogy/llm.py`.
+
 ## Gotchas (learned the hard way)
 
 - **Auto-deploy requires the Railway GitHub App.** Railway can build a

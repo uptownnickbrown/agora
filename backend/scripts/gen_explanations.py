@@ -17,6 +17,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.config import get_settings  # noqa: E402
+from app.pedagogy import llm  # noqa: E402
 from app.pedagogy.bank import LEARNING_OBJECTIVES, QUESTIONS  # noqa: E402
 from app.pedagogy.bank_explanations import EXPLANATIONS  # noqa: E402
 
@@ -31,20 +32,23 @@ SYSTEM = (
 CONCURRENCY = 8
 
 
-async def draft(client, model, q) -> tuple[str, str]:
+async def draft(client, q) -> tuple[str, str]:
     lo_text = "; ".join(LEARNING_OBJECTIVES[lo].text for lo in q.los
                         if lo in LEARNING_OBJECTIVES)
     choices = "\n".join(f"{'*' if i == q.answer else ' '} {c}"
                         for i, c in enumerate(q.choices))
     msg = (f"OBJECTIVE: {lo_text}\nQUESTION: {q.prompt}\n"
            f"CHOICES (* = correct):\n{choices}")
-    r = await client.messages.create(
-        model=model, max_tokens=120,
-        system=[{"type": "text", "text": SYSTEM,
-                 "cache_control": {"type": "ephemeral"}}],
-        messages=[{"role": "user", "content": msg}])
-    text = next((b.text for b in r.content if b.type == "text"), "").strip()
-    return q.id, text.replace("—", ",").replace(" ,", ",")
+    try:
+        # The "explain" route (pedagogy/llm.py): the tutor model, thinking
+        # sized in, the joined text; a refusal or cut-off reply drafts nothing.
+        r = await llm.ask(client, "explain", world=None,
+                          system=[{"type": "text", "text": SYSTEM,
+                                   "cache_control": {"type": "ephemeral"}}],
+                          messages=[{"role": "user", "content": msg}])
+    except llm.ModelUnavailable:
+        return q.id, ""
+    return q.id, r.text.replace("—", ",").replace(" ,", ",")
 
 
 async def main() -> None:
@@ -62,7 +66,7 @@ async def main() -> None:
 
     async def one(q):
         async with sem:
-            qid, text = await draft(client, settings.model_tutor, q)
+            qid, text = await draft(client, q)
             if text:
                 out[qid] = text
                 print(f"  {qid}: {text[:90]}")

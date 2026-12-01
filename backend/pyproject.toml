@@ -15,7 +15,7 @@ dependencies = [
     "arq>=0.26",                 # Redis-backed workers (ticks/jobs)
     "redis>=5.2",
     "argon2-cffi>=23.1",         # password hashing (optional alongside magic links)
-    "anthropic>=0.40",           # tutor / pedagogy layer (Phase 1)
+    "anthropic>=0.109",          # tutor / pedagogy layer: output_config (effort, format), refusal stop reason
     "httpx>=0.27",
 ]
 
