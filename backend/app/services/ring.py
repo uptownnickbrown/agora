@@ -1,0 +1,953 @@
+"""The Auction Ring: carts (stage 4).
+
+A cart is a real-time caravan order walking through the real lane.
+
+  BUY CART   ("Old Tam's grain cart: the price drops until somebody grabs")
+             A caravan has N units. Its asking price opens well above the
+             going price and falls a step at a time. At every step the cart
+             sells to any resting buyer (a classmate's wanted sign or a
+             townsfolk bid) at or above the price; the student who rang the
+             bell can GRAB at the price on the clock at any moment.
+  SELL CALL  ("Mirela wants 4 loaves: her offer climbs until a baker says
+             yes") The mirror image: a visitor's offer climbs, resting stalls
+             at or below it sell to her, and the ringer can sell at the offer
+             on the clock at any moment.
+
+Honest by construction:
+  * The cart trades as the town's own agent (The Caravans when it sells, The
+    Townsfolk when it buys), through `market.Book`: the same matching,
+    escrow, settlement, trades table and named `order_filled` events as any
+    other fill. A step is an immediate-or-cancel sweep; nothing of the cart
+    ever rests in the lane.
+  * The clock is the server's (`now_ms`). Steps are posted lazily: whoever
+    next POSTs to the Ring (the ringer's `tick` or `grab`, any classmate's
+    bell) posts every step that has come due, in order, each at its own
+    price; the daily close settles whatever is left. So a cart whose ringer
+    wanders off still finishes, and a client that polls late sees exactly
+    the fills each step made, in order.
+  * GETs never write. `view` and `ring_view` are pure reads.
+  * Every POST here runs under the world's EXCLUSIVE gate
+    (deps.EXCLUSIVE_ROUTES): a sweep pays classmates.
+  * The ringer's own resting orders are never seated in the cart's book: no
+    dealing with yourself, and no planting your own "next rival".
+  * Prices come from the going price held inside the town's ladder band
+    (shops.going_map), and are bounded again by the band and by any price
+    control. The host's limit and every rival's price are hidden until they
+    fill or the cart is over. A student may not work both directions of one
+    good in a day (buy it off a cart, sell it to a caller).
+  * Everything is dealt from sha256(world secret, player, day, bell number).
+
+Stars are for nerve (how close to the next rival's price the ringer dealt)
+and pay a little renown. Units a cart and bells a day are capped, so carts
+are spice, not the town's supply.
+"""
+from __future__ import annotations
+
+import hashlib
+import logging
+import math
+import random
+import time
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .. import template as T
+from ..models import (
+    DbOrder,
+    Inventory,
+    LicenseBid,
+    Player,
+    RingCart,
+    ScheduledEvent,
+    World,
+)
+from . import locking
+from . import renown as renown_svc
+from .common import GameError, adjust_coins, adjust_goods, emit
+from .faces import counterparty, portrait_of
+from .market import FOREVER_DAYS, Book, lock_owners_then_rows, rules_for
+from .worlds import good_unlocked, seed_root
+
+log = logging.getLogger("agora.ring")
+
+LIVE_STATES = ("onboarding", "active", "tournament")
+
+# -- balance ------------------------------------------------------------------------
+
+BELLS_BASE = 3                       # carts a student may ring in a day
+BELL_RANKS = ("trader", "magnate")   # one more bell from each of these ranks
+UNITS = {"buy": (2, 5), "sell": (2, 4)}   # a dear good (going price 60 and up)
+UNITS_MID = (4, 8)                        # 20 to 59 coppers
+UNITS_CHEAP = (6, 12)                     # a sack of grain: under 20 coppers
+MAX_UNITS = 12
+DIAL_STEPS = 30                      # steps across the whole dial (open to end)
+DIAL_MS = 15_000                     # the whole dial at full length
+STEP_MS_MIN, STEP_MS_MAX = 300, 1800  # a cheap good's short dial still takes 12-15 s
+LAST_CALL_MS = 2000                  # the cart waits this long at the host's limit
+# Where the dial sits around the going price G (fractions of G, with a floor
+# in coppers so a cheap good still has a dial to walk):
+# The lane's touch sits a few percent either side of G, so that is where a
+# cart is worth watching; the dial is kept tight around it so most of the
+# clock is spent where the decision is.
+OPEN_AWAY = (0.10, 0.16)             # the opening price is this far on the dear side
+OPEN_AWAY_MIN = 4
+DIAL_PAST = 0.15                     # the dial runs this far past G on the other side
+DIAL_PAST_MIN = 4
+LIMIT_SHARE = (0.05, 0.60)           # the hidden limit: this share of the way past G
+RIVALS_SHOWN = 4
+RECENT_MINE = 6
+RECENT_TOWN = 6
+# Stars for nerve: how far the ringer's last price was from where the next
+# rival stood (or from the host's limit when no rival was in reach), as a share
+# of the going price, never tighter than the clock's own step.
+STAR_TIGHT, STAR_FAIR = 0.03, 0.08
+RENOWN_FOR_STARS = {1: 2, 2: 4, 3: 7}
+
+CARAVANNERS = ("caravan:tam", "caravan:mirela", "caravan:sable", "caravan:alms",
+               "caravan:vex")
+FOOD = ("bread", "fish")
+
+# What a rival mutters as the price nears theirs. Seeded per rival, so the
+# same face says the same thing on every poll. Never a number.
+SAY_EYE = ("tempting...", "hmm...", "not yet...", "getting there...")
+SAY_HOT = ("almost...", "nearly...", "any second now...", "oh, go on...")
+
+
+def now_ms() -> int:
+    """The Ring's clock: server epoch milliseconds. Tests replace this."""
+    return int(time.time() * 1000)
+
+
+# -- seeds and the schedule ---------------------------------------------------------
+
+def cart_seed(world: World, player: Player, ordinal: int) -> str:
+    """The seed one cart is dealt from: world secret + player + day + bell
+    number. A digest, because it is stored on the row; the secret never is."""
+    raw = f"ring:{seed_root(world)}:{player.id}:{world.world_day}:{ordinal}"
+    return "ring:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:40]
+
+
+def _dir(cart: RingCart) -> int:
+    return -1 if cart.kind == "buy" else 1
+
+
+def price_at(cart: RingCart, k: int) -> int:
+    """The price on the clock at step k (0 = the opening price). It never
+    passes the host's limit."""
+    k = max(0, min(int(k), cart.n_steps))
+    p = cart.open_price + _dir(cart) * cart.step * k
+    return max(p, cart.limit_price) if cart.kind == "buy" else min(p, cart.limit_price)
+
+
+def step_at(cart: RingCart, now: int) -> int:
+    if now <= cart.started_ms:
+        return 0
+    return min(cart.n_steps, (now - cart.started_ms) // max(1, cart.step_ms))
+
+
+def ends_ms(cart: RingCart) -> int:
+    return cart.started_ms + cart.n_steps * cart.step_ms + cart.last_call_ms
+
+
+def units_for(rng: random.Random, kind: str, going: int) -> int:
+    lo, hi = UNITS_CHEAP if going < 20 else UNITS_MID if going < 60 else UNITS[kind]
+    return rng.randint(lo, hi)
+
+
+def stars_for(margin: int, going: int, step: int) -> int:
+    """3: a whisker from the next rival. 2: nicely judged. 1: jumped early."""
+    tight = max(step, round(going * STAR_TIGHT))
+    fair = max(2 * step, round(going * STAR_FAIR))
+    return 3 if margin <= tight else 2 if margin <= fair else 1
+
+
+def _legal(world: World, good_id: str, price: int) -> bool:
+    """May a town agent post at this price today? (A decree binds a cart like
+    anyone else; what is already resting was swept legal when it landed.)"""
+    rules = rules_for(world, good_id)
+    if rules["ceiling"] is not None and price > rules["ceiling"]:
+        return False
+    if rules["floor"] is not None and price < rules["floor"]:
+        return False
+    return True
+
+
+def deal_schedule(rng: random.Random, kind: str, going: int, band: tuple[int, int],
+                  rules: dict) -> dict | None:
+    """The price walk for one cart around `going`: {"open","limit","end",
+    "step","step_ms","n_steps"}, or None when a decree leaves it no room.
+    Integers throughout; every price inside the ladder band and the law."""
+    g = max(1, int(going))
+    lo, hi = int(band[0]), int(band[1])
+    if rules.get("floor") is not None:
+        lo = max(lo, int(rules["floor"]))
+    if rules.get("ceiling") is not None:
+        hi = min(hi, int(rules["ceiling"]))
+    away = max(OPEN_AWAY_MIN, round(g * rng.uniform(*OPEN_AWAY)))
+    past = max(DIAL_PAST_MIN, round(g * DIAL_PAST))
+    share = max(1, round(past * rng.uniform(*LIMIT_SHARE)))   # never G itself
+    if kind == "buy":
+        open_, limit, end = g + away, g - share, g - past
+    else:
+        open_, limit, end = g - away, g + share, g + past
+    open_, limit, end = (max(lo, min(hi, p)) for p in (open_, limit, end))
+    span = abs(open_ - end)
+    if span < 2 or abs(open_ - limit) < 1 or (limit - open_) * (end - open_) < 0:
+        return None
+    step = max(1, round(span / DIAL_STEPS))
+    dial_steps = math.ceil(span / step)
+    step_ms = max(STEP_MS_MIN, min(STEP_MS_MAX, round(DIAL_MS / dial_steps)))
+    return {"open": open_, "limit": limit, "end": end, "step": step,
+            "step_ms": step_ms, "n_steps": math.ceil(abs(open_ - limit) / step)}
+
+
+# -- bells --------------------------------------------------------------------------
+
+def bells_per_day(player: Player) -> int:
+    """Three bells a day; one more from Trader and one more from Magnate."""
+    ids = [r.id for r in renown_svc.RANKS]
+    idx = renown_svc.rank_view(int(player.renown or 0))["index"]
+    return BELLS_BASE + sum(1 for rid in BELL_RANKS if rid in ids and idx >= ids.index(rid))
+
+
+def _next_bell(player: Player) -> dict | None:
+    ids = [r.id for r in renown_svc.RANKS]
+    idx = renown_svc.rank_view(int(player.renown or 0))["index"]
+    for rid in BELL_RANKS:
+        if rid in ids and idx < ids.index(rid):
+            rank = renown_svc.RANKS[ids.index(rid)]
+            return {"rank": rank.name, "at_renown": rank.floor,
+                    "bells": bells_per_day(player) + 1}
+    return None
+
+
+async def _carts_today(db: AsyncSession, world: World, player: Player) -> list[RingCart]:
+    return list((await db.scalars(
+        select(RingCart).where(
+            RingCart.world_id == world.id, RingCart.player_id == player.id,
+            RingCart.world_day == world.world_day)
+        .order_by(RingCart.ordinal))).all())
+
+
+async def badge(db: AsyncSession, world: World, player: Player) -> dict:
+    """For /state: {"ring": bells left today, "ring_cart_open": bool}. A pure
+    read (two small counts)."""
+    if world.state not in LIVE_STATES:
+        return {"ring": 0, "ring_cart_open": False}
+    rows = (await db.execute(
+        select(RingCart.status, func.count()).where(
+            RingCart.world_id == world.id, RingCart.player_id == player.id,
+            RingCart.world_day == world.world_day).group_by(RingCart.status))).all()
+    used = sum(n for _status, n in rows)
+    return {"ring": max(0, bells_per_day(player) - used),
+            "ring_cart_open": any(status == "open" for status, _n in rows)}
+
+
+# -- who and what -------------------------------------------------------------------
+
+def _host_face(cart_or_host) -> dict:
+    host = cart_or_host if isinstance(cart_or_host, str) else cart_or_host.host
+    p = T.FOLK[host]
+    return {"id": p.id, "name": p.name, "kind": p.kind, "portrait": p.portrait}
+
+
+def _trade_face(host: str) -> dict:
+    """The face the cart wears in fills and in the events they write."""
+    p = T.FOLK[host]
+    return {"name": p.name, "kind": p.kind, "portrait": p.portrait, "via": "ring"}
+
+
+def _me_face(player: Player) -> dict:
+    return {"name": player.merchant_name, "kind": "player", "portrait": portrait_of(player)}
+
+
+async def _holdings(db: AsyncSession, world: World, player: Player) -> dict[str, int]:
+    rows = (await db.execute(
+        select(Inventory.good_id, Inventory.qty).where(
+            Inventory.world_id == world.id, Inventory.player_id == player.id))).all()
+    return {g: int(q) for g, q in rows if q}
+
+
+async def _licensed(db: AsyncSession, world: World, player: Player, good_id: str) -> bool:
+    if not T.GOODS[good_id].license_required:
+        return True
+    from .licenses import player_has_license
+
+    return await player_has_license(db, world, player.id, good_id)
+
+
+def _barred(today: list[RingCart], kind: str) -> set[str]:
+    """Goods this student already worked from the other side today."""
+    other = "sell" if kind == "buy" else "buy"
+    return {c.good_id for c in today if c.kind == other}
+
+
+async def offers(db: AsyncSession, world: World, player: Player, kind: str,
+                 going: dict[str, dict], held: dict[str, int],
+                 today: list[RingCart]) -> list[dict]:
+    """What a bell of this kind could bring for this student, best fit first:
+    [{"good_id","name","going","held","why","weight"}]. `why` is "need" (an
+    input you are short of), "food", "pack" (you hold it) or "any"."""
+    barred = _barred(today, kind)
+    out: list[dict] = []
+    if kind == "buy":
+        need: dict[str, int] = {}
+        for r in T.RECIPES.values():
+            if r.unlock_week > world.current_week or not good_unlocked(world, r.output):
+                continue
+            for g, n in r.inputs.items():
+                need[g] = max(need.get(g, 0), 3 if held.get(g, 0) < 2 * n else 1)
+        for g in T.GOODS:
+            if g in barred or g not in going or not good_unlocked(world, g):
+                continue
+            w, why = need.get(g, 0), "need"
+            if g in FOOD:
+                w, why = (w + 2, why if w else "food")
+            if not w:
+                w, why = 0, "any"
+            out.append({"good_id": g, "name": T.GOODS[g].name, "going": going[g]["going"],
+                        "held": held.get(g, 0), "why": why, "weight": w,
+                        "affordable": player.coins >= going[g]["going"]})
+        wanted = any(o["weight"] > 0 and o["affordable"] for o in out)
+        for o in out:
+            if not o["affordable"]:
+                o["weight"] = 0
+            elif not wanted:      # nothing needed is in reach: anything in reach will do
+                o["weight"] = 1
+            # a cart of something dear is the better show: it comes up more often
+            o["weight"] *= 1 if o["going"] < 20 else 2 if o["going"] < 60 else 3
+    else:
+        for g, qty in held.items():
+            if (qty <= 0 or g in barred or g not in going or g not in T.GOODS
+                    or not good_unlocked(world, g)):
+                continue
+            if not await _licensed(db, world, player, g):
+                continue
+            price = going[g]["going"]
+            out.append({"good_id": g, "name": T.GOODS[g].name, "going": price,
+                        "held": qty, "why": "pack", "affordable": True,
+                        "weight": min(qty, 10) * (1 if price < 20 else 2 if price < 60 else 3)})
+    out.sort(key=lambda o: (-o["weight"], o["good_id"]))
+    return out
+
+
+# -- the bell -----------------------------------------------------------------------
+
+async def ring_bell(db: AsyncSession, world: World, player: Player, kind: str,
+                    good_id: str | None = None) -> dict:
+    """Ring for a cart. Costs one of today's bells. Returns the cart's view."""
+    from . import shops
+
+    if kind not in ("buy", "sell"):
+        raise GameError("ring for a cart to buy from, or a caller to sell to")
+    if world.state not in LIVE_STATES:
+        raise GameError("The Ring is quiet: this world is not trading.")
+    now = now_ms()
+    ctx: dict = {}
+    await settle_due(db, world, player, now=now, ctx=ctx)
+    today = await _carts_today(db, world, player)
+    if any(c.status == "open" for c in today):
+        raise GameError("Your last cart is still on the clock. See it out first.")
+    per_day = bells_per_day(player)
+    if len(today) >= per_day:
+        raise GameError(f"You have rung your {per_day} bells for today. "
+                        "The rope comes back out at dawn.")
+    ordinal = max((c.ordinal for c in today), default=0) + 1
+    seed = cart_seed(world, player, ordinal)
+    rng = random.Random(f"{seed}:{kind}")
+
+    going = await shops.going_map(db, world)
+    held = await _holdings(db, world, player)
+    choices = await offers(db, world, player, kind, going, held, today)
+    name = lambda g: T.GOODS[g].name.lower()   # noqa: E731
+    if good_id is not None:
+        if good_id not in T.GOODS or not good_unlocked(world, good_id) or good_id not in going:
+            raise GameError(f"{good_id} is not yet traded in this world")
+        if good_id in _barred(today, kind):
+            raise GameError(
+                f"You already {'sold' if kind == 'buy' else 'bought'} {name(good_id)} at "
+                "the Ring today. One direction a good, each day.")
+        if kind == "sell":
+            if held.get(good_id, 0) <= 0:
+                raise GameError(f"You have no {name(good_id)} to sell. Callers buy "
+                                "what is in your pack.")
+            if not await _licensed(db, world, player, good_id):
+                raise GameError(f"selling {good_id} requires a Crown license")
+    else:
+        pool = [o for o in choices if o["weight"] > 0]
+        if not pool:
+            raise GameError(
+                "Your purse is too light for any cart today. Sell something first."
+                if kind == "buy" else
+                "You have nothing in your pack to sell. Callers buy what you carry.")
+        good_id = rng.choices([o["good_id"] for o in pool],
+                              weights=[o["weight"] for o in pool])[0]
+
+    info = going[good_id]
+    spec = deal_schedule(rng, kind, info["going"], tuple(info["band"]),
+                         rules_for(world, good_id))
+    if spec is None:
+        raise GameError(f"The Crown's price on {name(good_id)} leaves a cart no room "
+                        "today. Ring for something else.")
+    if kind == "buy" and player.coins < spec["end"]:
+        raise GameError(f"A {name(good_id)} cart is out of your purse's reach today.")
+    units = units_for(rng, kind, int(info["going"]))
+    host = rng.choice(T.GOOD_SELLERS.get(good_id) or CARAVANNERS) if kind == "buy" \
+        else rng.choice(CARAVANNERS)
+    cart = RingCart(
+        world_id=world.id, player_id=player.id, world_day=world.world_day,
+        ordinal=ordinal, kind=kind, good_id=good_id, host=host, status="open",
+        seed=seed, units=units, left=units, going=int(info["going"]),
+        open_price=spec["open"], limit_price=spec["limit"], end_price=spec["end"],
+        step=spec["step"], step_ms=spec["step_ms"], n_steps=spec["n_steps"],
+        last_call_ms=LAST_CALL_MS, started_ms=now, step_done=-1, takers=[],
+        mine_qty=0, mine_coins=0, stars=0, renown=0)
+    db.add(cart)
+    await db.flush()
+    player.last_active_day = world.world_day
+    await emit(db, world, "ring_bell",
+               {"cart": str(cart.id), "kind": kind, "good": good_id, "units": units,
+                "host": T.FOLK[host].name, "bell": ordinal}, actor=player.id)
+    await _advance(db, world, cart, player, now, ctx)     # the opening price speaks
+    return await view(db, world, player, cart, now=now)
+
+
+# -- the clock: posting due steps through the lane ----------------------------------
+
+async def _town(db: AsyncSession, world: World, ctx: dict):
+    """(curves by good, The Townsfolk, The Caravans), once per request."""
+    if "town" not in ctx:
+        from . import townsfolk
+
+        ctx["town"] = await townsfolk.ensure_curves(db, world)
+    return ctx["town"]
+
+
+async def _sweep_book(db: AsyncSession, world: World, cart: RingCart, npc: Player) -> Book:
+    """The side of the lane this cart can deal with, WITHOUT the ringer's own
+    orders. Owners first, then the rows, locked and fresh, as a tick does."""
+    contra = "buy" if cart.kind == "buy" else "sell"
+    rows, owners = await lock_owners_then_rows(
+        db, DbOrder.world_id == world.id, DbOrder.good_id == cart.good_id,
+        DbOrder.status == "open", DbOrder.side == contra,
+        DbOrder.player_id != cart.player_id, DbOrder.player_id != npc.id)
+    seq = [(await db.scalar(select(func.max(DbOrder.seq)).where(
+        DbOrder.world_id == world.id)) or 0) + 1]
+    book = Book(db, world, cart.good_id, rows, seq, {**owners, npc.id: npc})
+    book.faces[npc.id] = _trade_face(cart.host)
+    return book
+
+
+def _add_taker(takers: list[dict], row: dict) -> None:
+    last = takers[-1] if takers else None
+    if (last and last["step"] == row["step"] and last["price"] == row["price"]
+            and last["who"] == row["who"] and last["mine"] == row["mine"]):
+        last["qty"] += row["qty"]
+    else:
+        takers.append(row)
+
+
+async def _advance(db: AsyncSession, world: World, cart: RingCart, ringer: Player,
+                   now: int, ctx: dict, *, final: bool = False) -> None:
+    """Post every step that has come due, in order, each at its own price;
+    then, if the clock has run out, close the cart. Idempotent."""
+    if cart.status != "open":
+        return
+    stale = cart.world_day != world.world_day or world.state not in LIVE_STATES
+    k_now = step_at(cart, now)
+    over = now >= ends_ms(cart)
+    if k_now > cart.step_done and not stale:
+        by_good, town, caravans = await _town(db, world, ctx)
+        npc = caravans if cart.kind == "buy" else town
+        side = "sell" if cart.kind == "buy" else "buy"
+        contra = "buy" if side == "sell" else "sell"
+        book = await _sweep_book(db, world, cart, npc)
+        takers = [dict(t) for t in (cart.takers or [])]
+        town_deals: list[tuple[int, int]] = []
+        forever = world.world_day + FOREVER_DAYS
+        left = cart.left
+        for k in range(cart.step_done + 1, k_now + 1):
+            if left <= 0:
+                break
+            price = price_at(cart, k)
+            if not _legal(world, cart.good_id, price):
+                continue
+            reach = sum(r.remaining for r in book.open_rows(side=contra)
+                        if (r.price >= price if side == "sell" else r.price <= price))
+            qty = min(left, reach)
+            if qty <= 0:
+                continue
+            fills, rest, filled = await book.submit(npc, side, qty, price, forever)
+            if rest is not None:           # a cart never rests in the lane
+                await book.withdraw(rest)
+            for f in fills:
+                _add_taker(takers, {
+                    "step": k, "t_ms": k * cart.step_ms, "price": f.price, "qty": f.qty,
+                    "who": {k2: f.with_[k2] for k2 in ("name", "kind", "portrait")},
+                    "mine": False})
+                if f.town:
+                    town_deals.append((f.price, f.qty))
+            left -= filled
+        if town_deals:
+            from . import townsfolk
+
+            townsfolk.print_town_deals(by_good.get(cart.good_id, {}), town_deals, now / 1000)
+        cart.takers = takers
+        cart.left = left
+        cart.step_done = k_now
+    if cart.left <= 0:
+        await _finish(db, world, cart, ringer, "sold_out")
+    elif stale or final:
+        await _finish(db, world, cart, ringer, "closed")
+    elif over:
+        await _finish(db, world, cart, ringer, "left")
+
+
+async def settle_due(db: AsyncSession, world: World, player: Player | None = None, *,
+                     now: int | None = None, final: bool = False,
+                     ctx: dict | None = None) -> int:
+    """Bring every open cart in the world up to the server's clock (and with
+    `final`, close them all: the day is turning). Call under the exclusive
+    gate. `player` is the acting player, if any, so their row is not re-read
+    out from under the request. Returns how many carts finished."""
+    now = now_ms() if now is None else now
+    ctx = {} if ctx is None else ctx
+    carts = list((await db.scalars(
+        select(RingCart).where(RingCart.world_id == world.id, RingCart.status == "open")
+        .order_by(RingCart.started_ms, RingCart.id).with_for_update())).all())
+    done = 0
+    for cart in carts:
+        if not final and now < ends_ms(cart) and step_at(cart, now) <= cart.step_done \
+                and cart.world_day == world.world_day and world.state in LIVE_STATES:
+            continue
+        if player is not None and cart.player_id == player.id:
+            ringer = player
+        else:
+            ringer = await locking.lock_player(db, cart.player_id)
+        await _advance(db, world, cart, ringer, now, ctx, final=final)
+        done += cart.status == "done"
+    return done
+
+
+async def settle_for_close(db: AsyncSession, world: World) -> int:
+    """The daily close's hook: carts still on the clock finish before the
+    day's orders expire. In its own savepoint, so the Ring can never stop a
+    close."""
+    try:
+        async with db.begin_nested():
+            return await settle_due(db, world, final=True)
+    except Exception:  # noqa: BLE001 - the close must go on
+        log.exception("ring: settling carts at the close failed for world %s", world.id)
+        return 0
+
+
+# -- the ringer's move --------------------------------------------------------------
+
+async def _mine(db: AsyncSession, world: World, player: Player, cart_id: str,
+                *, lock: bool) -> RingCart:
+    try:
+        cid = uuid.UUID(str(cart_id))
+    except ValueError:
+        raise GameError("cart not found") from None
+    q = select(RingCart).where(RingCart.id == cid, RingCart.world_id == world.id,
+                               RingCart.player_id == player.id)
+    if lock:
+        q = q.with_for_update()
+    cart = await db.scalar(q)
+    if cart is None:
+        raise GameError("cart not found")
+    return cart
+
+
+async def tick(db: AsyncSession, world: World, player: Player, cart_id: str) -> dict:
+    """Advance to the server's now and return the cart. The poll."""
+    now = now_ms()
+    await settle_due(db, world, player, now=now)
+    cart = await _mine(db, world, player, cart_id, lock=False)
+    return await view(db, world, player, cart, now=now)
+
+
+async def act(db: AsyncSession, world: World, player: Player, cart_id: str,
+              kind: str, qty: int, price: int) -> dict:
+    """GRAB from a buy cart (kind "buy") or SELL to a call (kind "sell") at
+    the price on the server's clock. `price` is the price on the player's
+    screen: the deal goes through at the server's price when that is the same
+    or better for the player, and is refused, with the current price, when it
+    is worse (a stale screen)."""
+    now = now_ms()
+    ctx: dict = {}
+    await settle_due(db, world, player, now=now, ctx=ctx)
+    cart = await _mine(db, world, player, cart_id, lock=True)
+    if cart.kind != kind:
+        raise GameError("That is a cart to buy from: grab from it." if cart.kind == "buy"
+                        else "That is a caller buying: sell to her.")
+    if qty < 1:
+        raise GameError("quantity out of range")
+    if cart.status != "open":
+        return {"ok": False, "reason": "gone" if cart.reason == "sold_out" else "over",
+                "price": None, "cart": await view(db, world, player, cart, now=now)}
+    current = price_at(cart, step_at(cart, now))
+    worse = current > price if kind == "buy" else current < price
+    if worse:
+        return {"ok": False, "reason": "stale_price", "price": current,
+                "cart": await view(db, world, player, cart, now=now)}
+    good = T.GOODS[cart.good_id]
+    if not _legal(world, cart.good_id, current):
+        rules = rules_for(world, cart.good_id)
+        raise GameError(
+            f"The Crown's price on {good.name.lower()} forbids a deal at {current} "
+            f"(ceiling {rules['ceiling']}, floor {rules['floor']}).")
+    qty = min(int(qty), cart.left)
+    if kind == "sell" and not await _licensed(db, world, player, cart.good_id):
+        raise GameError(f"selling {cart.good_id} requires a Crown license")
+    if kind == "buy" and player.coins < current * qty:
+        raise GameError(f"not enough coins (have {player.coins}, need {current * qty})")
+
+    _by_good, town, caravans = await _town(db, world, ctx)
+    npc = caravans if kind == "buy" else town
+    coins_before = player.coins
+    quote = await lane_quote(db, world, cart, qty)      # the Market, this instant
+    # The cart's units, alone in a book of their own: the ringer deals with
+    # the cart and nobody else, through the ordinary settlement.
+    seq = [(await db.scalar(select(func.max(DbOrder.seq)).where(
+        DbOrder.world_id == world.id)) or 0) + 1]
+    book = Book(db, world, cart.good_id, [], seq, {npc.id: npc, player.id: player})
+    book.faces[npc.id] = _trade_face(cart.host)
+    if kind == "buy":
+        adjust_coins(player, -current * qty)                  # escrow, as place_order
+    else:
+        await adjust_goods(db, world.id, player, cart.good_id, -qty)
+    _f, lot, _n = await book.submit(npc, "sell" if kind == "buy" else "buy", qty, current,
+                                    world.world_day + FOREVER_DAYS)
+    fills, rest, filled = await book.submit(player, kind, qty, current, world.world_day)
+    if filled != qty or rest is not None or lot is None or lot.status != "filled":
+        raise GameError("the cart slipped: nothing changed hands, try again")
+    await db.flush()
+    delta = player.coins - coins_before
+    k = step_at(cart, now)
+    takers = [dict(t) for t in (cart.takers or [])]
+    # Against the Market for the same units (None when it could not have
+    # supplied them all): what the ringer saved buying, or gained selling.
+    saved = None
+    if quote["units"] >= qty:
+        saved = (quote["total"] - current * qty if kind == "buy"
+                 else current * qty - quote["total"])
+    takers.append({"step": k, "t_ms": max(0, now - cart.started_ms), "price": current,
+                   "qty": qty, "who": _me_face(player), "mine": True,
+                   "market": quote["total"] if quote["units"] >= qty else None,
+                   "saved": saved})
+    cart.takers = takers
+    cart.left -= qty
+    cart.mine_qty += qty
+    cart.mine_coins += abs(delta)
+    player.last_active_day = world.world_day
+    await emit(db, world, "ring_deal",
+               {"cart": str(cart.id), "kind": kind, "good": cart.good_id, "qty": qty,
+                "price": current, "coins": delta, "host": T.FOLK[cart.host].name},
+               actor=player.id)
+    if cart.left <= 0:
+        await _finish(db, world, cart, player, "sold_out")
+    return {"ok": True, "reason": None, "price": current, "asked": price, "qty": qty,
+            "coins_delta": delta, "saved": saved, "cart": await view(db, world, player, cart, now=now)}
+
+
+# -- the reveal ---------------------------------------------------------------------
+
+async def _next_rival(db: AsyncSession, world: World, cart: RingCart) -> dict | None:
+    """Whoever in the lane would have dealt next before the host's limit, and
+    at what price. Only ever shown once the cart is over."""
+    contra = "buy" if cart.kind == "buy" else "sell"
+    q = (select(DbOrder, Player).join(Player, Player.id == DbOrder.player_id)
+         .where(DbOrder.world_id == world.id, DbOrder.good_id == cart.good_id,
+                DbOrder.status == "open", DbOrder.side == contra, DbOrder.remaining > 0,
+                DbOrder.player_id != cart.player_id))
+    if contra == "buy":
+        q = q.where(DbOrder.price >= cart.limit_price).order_by(DbOrder.price.desc(), DbOrder.seq)
+    else:
+        q = q.where(DbOrder.price <= cart.limit_price).order_by(DbOrder.price.asc(), DbOrder.seq)
+    row = (await db.execute(q.limit(1))).first()
+    if row is None:
+        return None
+    order, owner = row
+    return {"who": counterparty(owner, cart.good_id, contra, order.price),
+            "price": int(order.price)}
+
+
+async def _finish(db: AsyncSession, world: World, cart: RingCart, ringer: Player,
+                  reason: str) -> None:
+    """Close the cart (once): the reveal, stars for nerve, renown, the event."""
+    if cart.status == "done":
+        return
+    await db.flush()
+    buy = cart.kind == "buy"
+    takers = list(cart.takers or [])
+    nxt = None
+    if world.state in LIVE_STATES and cart.world_day == world.world_day:
+        nxt = await _next_rival(db, world, cart)
+    host = _host_face(cart)
+    stars, ref, last_price, margin, could = 0, None, None, None, None
+    mine_at = max((i for i, t in enumerate(takers) if t["mine"]), default=None)
+    if mine_at is not None:
+        last_price = takers[mine_at]["price"]
+        later = [t for t in takers[mine_at + 1:] if not t["mine"]]
+        if later:
+            ref = {"kind": "rival", "price": later[0]["price"], "who": later[0]["who"]}
+        elif nxt is not None:
+            ref = {"kind": "rival", "price": nxt["price"], "who": nxt["who"]}
+        else:
+            ref = {"kind": "limit", "price": cart.limit_price,
+                   "who": {k: host[k] for k in ("name", "kind", "portrait")}}
+        margin = max(0, last_price - ref["price"] if buy else ref["price"] - last_price)
+        stars = stars_for(margin, cart.going, cart.step)
+        verdict = {3: "steel", 2: "judged", 1: "early"}[stars]
+        edge = (1 if buy else -1) if ref["kind"] == "rival" else 0
+        could = ref["price"] + edge
+        if (could > last_price) if buy else (could < last_price):
+            could = last_price
+    elif reason == "sold_out" and takers:
+        verdict = "snatched"
+        could = takers[-1]["price"] + (1 if buy else -1)
+    else:
+        verdict = "nobody"
+    grant = await renown_svc.award(db, world, ringer, RENOWN_FOR_STARS.get(stars, 0), "ring")
+    cart.stars = stars
+    cart.renown = grant["amount"]
+    cart.status = "done"
+    cart.reason = reason
+    cart.finished_at = datetime.now(timezone.utc)
+    cart.reveal = {
+        "reason": reason, "verdict": verdict, "limit": cart.limit_price,
+        "stars": stars, "renown": grant["amount"], "rank_up": grant["rank_up"],
+        "last_price": last_price, "ref": ref, "margin": margin, "could_have": could,
+        "next_rival": nxt, "unsold": cart.left,
+        "saved": (sum(t["saved"] for t in takers if t["mine"] and t.get("saved") is not None)
+                  if any(t["mine"] and t.get("saved") is not None for t in takers) else None),
+    }
+    await emit(db, world, "ring_done",
+               {"cart": str(cart.id), "kind": cart.kind, "good": cart.good_id,
+                "host": host["name"], "units": cart.units, "unsold": cart.left,
+                "reason": reason, "verdict": verdict, "stars": stars,
+                "renown": grant["amount"], "mine_qty": cart.mine_qty,
+                "mine_coins": cart.mine_coins, "limit": cart.limit_price,
+                "takers": [{"name": t["who"]["name"], "kind": t["who"]["kind"],
+                            "price": t["price"], "qty": t["qty"], "mine": t["mine"]}
+                           for t in takers]},
+               actor=ringer.id)
+
+
+# -- reads --------------------------------------------------------------------------
+
+def _tell(cart: RingCart, order_id, line: int, price_now: int) -> tuple[int, str | None]:
+    """How close a rival looks to jumping: 0 idle, 1 eyeing it, 2 about to.
+    The thresholds are seeded per rival and hidden, so a tell says "soon",
+    never a price."""
+    r = random.Random(f"{cart.seed}:tell:{order_id}")
+    hot = r.randint(1, 2)
+    eye = hot + r.randint(2, 4)
+    say_eye, say_hot = r.choice(SAY_EYE), r.choice(SAY_HOT)
+    gap = (price_now - line) if cart.kind == "buy" else (line - price_now)
+    steps = math.ceil(gap / max(1, cart.step)) if gap > 0 else 0
+    if steps <= hot:
+        return 2, say_hot
+    if steps <= eye:
+        return 1, say_eye
+    return 0, None
+
+
+async def lane_quote(db: AsyncSession, world: World, cart: RingCart, qty: int) -> dict:
+    """What the Market itself would do for the ringer right now, for `qty`
+    units: {"best", "units", "total"}. For a buy cart, the cheapest stalls
+    (what buying there would cost); for a sell call, the keenest buyers (what
+    selling there would bring). The ringer's own orders do not count. This is
+    the side of the lane the ringer could deal with themselves, the same
+    numbers the lane screen shows; it says nothing about the rivals, who
+    stand on the other side."""
+    side = "sell" if cart.kind == "buy" else "buy"
+    q = select(DbOrder.price, func.sum(DbOrder.remaining)).where(
+        DbOrder.world_id == world.id, DbOrder.good_id == cart.good_id,
+        DbOrder.status == "open", DbOrder.side == side, DbOrder.remaining > 0,
+        DbOrder.player_id != cart.player_id).group_by(DbOrder.price)
+    q = q.order_by(DbOrder.price.asc() if side == "sell" else DbOrder.price.desc())
+    best, got, total = None, 0, 0
+    for price, depth in (await db.execute(q.limit(MAX_UNITS + 2))).all():
+        if best is None:
+            best = int(price)
+        take = min(int(depth), qty - got)
+        got += take
+        total += take * int(price)
+        if got >= qty:
+            break
+    return {"best": best, "units": got, "total": total}
+
+
+async def _rivals(db: AsyncSession, world: World, cart: RingCart, price_now: int) -> list[dict]:
+    """Who else in the lane is after this cart (or selling to this caller):
+    the nearest standing prices on the dial, as faces and tells. No price, no
+    order id, nothing a price could be worked out from exactly."""
+    contra = "buy" if cart.kind == "buy" else "sell"
+    q = (select(DbOrder, Player).join(Player, Player.id == DbOrder.player_id)
+         .where(DbOrder.world_id == world.id, DbOrder.good_id == cart.good_id,
+                DbOrder.status == "open", DbOrder.side == contra, DbOrder.remaining > 0,
+                DbOrder.player_id != cart.player_id))
+    if contra == "buy":
+        q = q.where(DbOrder.price >= cart.end_price).order_by(DbOrder.price.desc(), DbOrder.seq)
+    else:
+        q = q.where(DbOrder.price <= cart.end_price).order_by(DbOrder.price.asc(), DbOrder.seq)
+    out = []
+    for order, owner in (await db.execute(q.limit(RIVALS_SHOWN))).all():
+        tell, say = _tell(cart, order.id, int(order.price), price_now)
+        key = hashlib.sha256(f"{cart.seed}:{order.id}".encode()).hexdigest()[:10]
+        out.append({"key": key, "who": counterparty(owner, cart.good_id, contra, order.price),
+                    "wants": min(int(order.remaining), cart.units), "tell": tell, "say": say})
+    return out
+
+
+async def view(db: AsyncSession, world: World, player: Player, cart: RingCart, *,
+               now: int | None = None, rivals: bool = True) -> dict:
+    """The cart as its ringer may see it at the server's `now`. A pure read.
+    While the cart is open this carries no hidden number: not the host's
+    limit, not the number of steps to it, not a rival's price."""
+    now = now_ms() if now is None else now
+    done = cart.status == "done"
+    buy = cart.kind == "buy"
+    k = step_at(cart, now)
+    price = price_at(cart, k)
+    end = ends_ms(cart)
+    if done:
+        phase = "done"
+    elif now >= end or cart.world_day != world.world_day:
+        phase = "settling"          # the clock has run out; the next POST settles it
+    elif k >= cart.n_steps:
+        phase = "last"
+    else:
+        phase = "run"
+    good = T.GOODS[cart.good_id]
+    out: dict = {
+        "id": str(cart.id), "kind": cart.kind, "day": cart.world_day, "bell": cart.ordinal,
+        "good_id": cart.good_id, "good_name": good.name, "host": _host_face(cart),
+        "status": cart.status, "phase": phase,
+        "units": cart.units, "left": cart.left, "going": cart.going,
+        "price": None if done else price,
+        "clock": {
+            "now_ms": now, "started_ms": cart.started_ms, "elapsed_ms": max(0, now - cart.started_ms),
+            "dir": _dir(cart), "open": cart.open_price, "end": cart.end_price,
+            "step": cart.step, "step_ms": cart.step_ms,
+            "dial_steps": math.ceil(abs(cart.open_price - cart.end_price) / max(1, cart.step)),
+            "k": None if done else k,
+            "next_step_in_ms": (cart.step_ms - (max(0, now - cart.started_ms) % cart.step_ms)
+                                if phase == "run" else None),
+            "last_call_ms": cart.last_call_ms,
+            "last_call_left_ms": max(0, end - now) if phase == "last" else None,
+            "behind": 0 if done else max(0, k - cart.step_done),
+        },
+        "takers": [dict(t) for t in (cart.takers or [])],
+        "mine": {"qty": cart.mine_qty, "coins": cart.mine_coins},
+        "rivals": [], "host_tell": None, "can": None, "market": None, "reveal": None,
+    }
+    if done:
+        out["reveal"] = dict(cart.reveal or {})
+        return out
+    if phase in ("run", "last"):
+        if rivals:
+            out["rivals"] = await _rivals(db, world, cart, price)
+        r = random.Random(f"{cart.seed}:host")
+        if phase == "last":
+            out["host_tell"] = "last_call"
+        elif cart.n_steps - k <= r.randint(2, 4):
+            out["host_tell"] = "near_limit"
+        if buy:
+            most = min(cart.left, int(player.coins) // max(1, price))
+            why = None if most > 0 else "coins"
+        else:
+            held = int(await db.scalar(
+                select(Inventory.qty).where(
+                    Inventory.world_id == world.id, Inventory.player_id == player.id,
+                    Inventory.good_id == cart.good_id)) or 0)
+            most = min(cart.left, held)
+            why = None if most > 0 else "stock"
+        out["can"] = {"max_qty": max(0, most), "why_not": why}
+        out["market"] = await lane_quote(db, world, cart, cart.left)
+    return out
+
+
+async def cart_view(db: AsyncSession, world: World, player: Player, cart_id: str) -> dict:
+    cart = await _mine(db, world, player, cart_id, lock=False)
+    return await view(db, world, player, cart)
+
+
+async def _licence_auctions(db: AsyncSession, world: World, player: Player) -> list[dict]:
+    events = (await db.scalars(
+        select(ScheduledEvent).where(
+            ScheduledEvent.world_id == world.id,
+            ScheduledEvent.kind == "license_auction_close",
+            ~ScheduledEvent.executed))).all()
+    out = []
+    for e in events:
+        params = e.params or {}
+        my_bid = await db.scalar(
+            select(LicenseBid.amount).where(
+                LicenseBid.world_id == world.id,
+                LicenseBid.auction_id == params.get("auction_id", ""),
+                LicenseBid.player_id == player.id))
+        out.append({"auction_id": params.get("auction_id"), "good": params.get("good"),
+                    "licenses": params.get("licenses"), "closes_day": e.world_day,
+                    "my_bid": my_bid})
+    return out
+
+
+async def ring_view(db: AsyncSession, world: World, player: Player) -> dict:
+    """The Ring's front page: bells left, the cart on the clock (if any), the
+    player's recent carts with their reveals, what the class has been up to,
+    what a bell could bring, and any open Crown licence auction. Pure read."""
+    from . import shops
+
+    now = now_ms()
+    live = world.state in LIVE_STATES
+    today = await _carts_today(db, world, player)
+    per_day = bells_per_day(player)
+    used = len(today)
+    recent = list((await db.scalars(
+        select(RingCart).where(
+            RingCart.world_id == world.id, RingCart.player_id == player.id,
+            RingCart.world_day >= world.world_day - 1)
+        .order_by(RingCart.world_day.desc(), RingCart.ordinal.desc())
+        .limit(RECENT_MINE + 1))).all())
+    open_cart = next((c for c in recent if c.status == "open"), None)
+    town_rows = (await db.execute(
+        select(RingCart, Player).join(Player, Player.id == RingCart.player_id)
+        .where(RingCart.world_id == world.id, RingCart.status == "done",
+               RingCart.player_id != player.id,
+               RingCart.world_day >= world.world_day - 1)
+        .order_by(RingCart.world_day.desc(), RingCart.started_ms.desc())
+        .limit(RECENT_TOWN))).all()
+    going = await shops.going_map(db, world) if live else {}
+    held = await _holdings(db, world, player)
+    offer = {}
+    for kind in ("buy", "sell"):
+        rows = await offers(db, world, player, kind, going, held, today) if live else []
+        offer[kind] = [{k: o[k] for k in ("good_id", "name", "going", "held", "why")}
+                       for o in rows if o["weight"] > 0][:8]
+    return {
+        "day": world.world_day,
+        "open": live,
+        "bells": {"per_day": per_day, "used": used, "left": max(0, per_day - used) if live else 0,
+                  "more": _next_bell(player)},
+        "limits": {"max_units": MAX_UNITS, "one_cart_at_a_time": True,
+                   "one_direction_per_good": True},
+        "cart": await view(db, world, player, open_cart, now=now) if open_cart else None,
+        "recent": [await view(db, world, player, c, now=now)
+                   for c in recent if c.status == "done"][:RECENT_MINE],
+        "around": [{
+            "who": _me_face(owner), "kind": c.kind, "good_id": c.good_id,
+            "good_name": T.GOODS[c.good_id].name, "host": _host_face(c), "day": c.world_day,
+            "units": c.units, "took": c.mine_qty,
+            "price": (c.reveal or {}).get("last_price"), "stars": c.stars,
+            "verdict": (c.reveal or {}).get("verdict"),
+        } for c, owner in town_rows],
+        "offers": offer,
+        "barred": {"buy": sorted(_barred(today, "buy")), "sell": sorted(_barred(today, "sell"))},
+        "licence_auctions": await _licence_auctions(db, world, player),
+    }
