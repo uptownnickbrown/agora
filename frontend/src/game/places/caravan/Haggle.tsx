@@ -48,6 +48,14 @@ export function Haggle() {
   return <Stage v={v} setV={visit.setData} />;
 }
 
+/** The same screen for a visit somebody else already loaded (the Caravan reads
+    GET /haggle once and hands the old three-guess visit here when the server
+    does not speak the conversation yet). */
+export function HaggleClassic({ first }: { first: Visit }) {
+  const [v, setV] = useState(first);
+  return <Stage v={v} setV={setV} />;
+}
+
 /* What each "no" told us, kept on this device so a reload keeps the rope's markings.
    (The server keeps the offers; it does not keep which ones were "close".) */
 const heardKey = (wid: string | null, day: number) => `a2_cv_heard_${wid ?? "w"}_${day}`;
