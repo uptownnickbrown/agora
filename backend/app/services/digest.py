@@ -23,7 +23,8 @@ from ..models import (
 )
 from ..pedagogy.bank import LEARNING_OBJECTIVES
 from ..pedagogy.grades import gradebook, gradebook_csv
-from ..pedagogy.playbook import build_playbook
+from ..pedagogy.playbook import build_playbook, tidy_markdown
+from .profile import plain_name
 from .email import EmailError, EmailMessage, brief_shell, markdown_to_html, send_logged
 
 INACTIVE_DAYS = 5  # roster flag threshold, same as the dashboard
@@ -40,8 +41,19 @@ async def _course_for_world(db: AsyncSession, world: World) -> Course:
     return await db.get(Course, section.course_id)
 
 
-async def _week_mover(db: AsyncSession, world: World, week: int) -> str | None:
-    """The week's biggest price story: '**Bread** climbed 42% to 255.'"""
+# The week's price story, on the v2 price scale. Raw goods trade at 5 to 12
+# coppers and finished goods at 150 to 400, so a percentage alone crowns
+# whichever cheap good wobbled by two coppers. A move has to be worth
+# noticing in coppers as well as in percent, the good has to have actually
+# traded, and among the moves that qualify the story is the one that moved
+# the most money (the size of the move times the units that changed hands).
+MOVER_MIN_COPPERS = 4
+MOVER_MIN_SHARE = 0.08
+
+
+async def week_mover(db: AsyncSession, world: World, week: int) -> dict | None:
+    """{"good", "name", "first", "last", "pct", "volume"} for the week's
+    biggest price story, or None for a quiet week."""
     day_lo = (week - 1) * T.DAYS_PER_WEEK + 1
     day_hi = week * T.DAYS_PER_WEEK
     snaps = (
@@ -54,26 +66,45 @@ async def _week_mover(db: AsyncSession, world: World, week: int) -> str | None:
         )
     ).all()
     series: dict[str, list[int]] = {}
+    volume: dict[str, int] = {}
     for s in snaps:
         series.setdefault(s.good_id, []).append(s.close)
-    best: tuple[float, str, int, int] | None = None
+        volume[s.good_id] = volume.get(s.good_id, 0) + int(s.volume or 0)
+    best: tuple[int, float, str, int, int] | None = None
     for good, closes in series.items():
-        if len(closes) < 2 or closes[0] == 0:
+        if len(closes) < 2 or closes[0] == 0 or not volume.get(good):
             continue
-        pct = (closes[-1] - closes[0]) / closes[0]
-        if best is None or abs(pct) > abs(best[0]):
-            best = (pct, good, closes[0], closes[-1])
-    if best is None or abs(best[0]) < 0.08:
+        move = closes[-1] - closes[0]
+        pct = move / closes[0]
+        if abs(move) < MOVER_MIN_COPPERS or abs(pct) < MOVER_MIN_SHARE:
+            continue
+        rank = (abs(move) * volume[good], abs(pct), good, closes[0], closes[-1])
+        if best is None or rank[:3] > best[:3]:
+            best = rank
+    if best is None:
         return None
-    pct, good, first, last = best
-    verb = "climbed" if pct > 0 else "fell"
-    name = T.GOODS[good].name if good in T.GOODS else good
-    return f"**{name}** {verb} {abs(pct):.0%} this week ({first} → {last})"
+    _, _, good, first, last = best
+    return {"good": good, "name": T.GOODS[good].name if good in T.GOODS else good,
+            "first": first, "last": last, "pct": (last - first) / first,
+            "volume": volume[good]}
 
 
-async def _weakest_objectives(db: AsyncSession, world: World, n: int = 2) -> list[str]:
+async def _week_mover(db: AsyncSession, world: World, week: int) -> str | None:
+    """The week's biggest price story: '**Flour** climbed 67% this week (106 → 177)'."""
+    m = await week_mover(db, world, week)
+    if m is None:
+        return None
+    verb = "climbed" if m["pct"] > 0 else "fell"
+    return f"**{m['name']}** {verb} {abs(m['pct']):.0%} this week ({m['first']} → {m['last']})"
+
+
+async def _weakest_objectives(db: AsyncSession, world: World, n: int = 2,
+                              week: int | None = None) -> list[str]:
     """Class-average mastery per objective, lowest first — lecture fuel.
-    Enrolled students only; demo visitors don't tilt the class picture."""
+    Enrolled students only; demo visitors don't tilt the class picture.
+    Scoped to the objectives taught by the brief's week, the same scope the
+    playbook's misconception list uses, so the two name the same objectives."""
+    through = world.current_week if week is None else week
     rows = (
         await db.scalars(
             select(MasteryEstimate)
@@ -88,7 +119,7 @@ async def _weakest_objectives(db: AsyncSession, world: World, n: int = 2) -> lis
     avgs = sorted(
         ((sum(v) / len(v) / 10, lo) for lo, v in sums.items()
          if lo in LEARNING_OBJECTIVES and len(v) >= 2
-         and LEARNING_OBJECTIVES[lo].week <= world.current_week),
+         and LEARNING_OBJECTIVES[lo].week <= through),
         key=lambda t: t[0])
     return [f"{LEARNING_OBJECTIVES[lo].short} ({pct:.0f}%)"
             for pct, lo in avgs[:n] if pct < 65]
@@ -104,12 +135,20 @@ async def build_digest(db: AsyncSession, world: World, week: int) -> EmailMessag
     instructor = await db.get(User, course.instructor_id)
 
     pb = await build_playbook(db, world, week)
+    if (world.config or {}).get("is_demo"):
+        # The demo's marquee weeks carry the curated playbook (written prose
+        # around this world's own figures); None means serve the live one.
+        from ..pedagogy.demo_artifacts import demo_playbook
+
+        pb = await demo_playbook(db, world, week, live=pb) or pb
     rows = await gradebook(db, world)
     mover = await _week_mover(db, world, week)
-    weak = await _weakest_objectives(db, world)
+    weak = await _weakest_objectives(db, world, week=week)
 
     at_risk: list[str] = []
-    players = {r["merchant"]: r for r in rows}
+    # Keyed by player id, never by display name: two students who share a
+    # name must not be handed each other's email and mastery.
+    by_player = {r["player_id"]: r for r in rows}
     roster = (
         await db.scalars(select(Player).where(Player.world_id == world.id,
                                               ~Player.is_npc,
@@ -119,12 +158,14 @@ async def build_digest(db: AsyncSession, world: World, week: int) -> EmailMessag
         reasons = []
         if world.world_day - p.last_active_day >= INACTIVE_DAYS:
             reasons.append(f"inactive {world.world_day - p.last_active_day} days")
-        row = players.get(p.merchant_name)
+        row = by_player.get(str(p.id))
         if row and world.current_week >= 2 and row["mastery"] < LOW_MASTERY:
             reasons.append(f"mastery {row['mastery']:.0%}")
         if reasons:
             email = row["email"] if row else ""
-            at_risk.append(f"- **{p.merchant_name}**"
+            # plain_name: a name stored before registration validated it
+            # cannot start a heading or a second paragraph in the brief.
+            at_risk.append(f"- **{plain_name(p.merchant_name)}**"
                            + (f" ({email})" if email else "")
                            + ": " + ", ".join(reasons))
 
@@ -139,8 +180,8 @@ async def build_digest(db: AsyncSession, world: World, week: int) -> EmailMessag
         fast.append(f"- {len(rows)} students · participation {avg_part:.0%} · "
                     f"mastery {avg_mastery:.0%}.")
     if weak:
-        fast.append(f"- The tutor's weakest spots: {', '.join(weak)} — "
-                    "discussion questions below are aimed at them.")
+        fast.append(f"- Weakest objective{'s' if len(weak) != 1 else ''}: "
+                    f"{', '.join(weak)}. The misconceptions section below starts there.")
     if at_risk:
         fast.append(f"- {len(at_risk)} student{'s' if len(at_risk) != 1 else ''} "
                     "may need a nudge (names at the bottom).")
@@ -152,7 +193,10 @@ async def build_digest(db: AsyncSession, world: World, week: int) -> EmailMessag
     tail += ["The current gradebook is attached as CSV (imports directly "
              "into most LMS gradebooks).", ""]
 
-    md = "\n".join(fast + [pb["markdown"], ""] + tail)
+    # One renderer-safe document: the playbook may have been polished by a
+    # model, and a wrapped line or an unpaired asterisk shows as a literal
+    # symbol in the email (pedagogy/playbook.tidy_markdown).
+    md = tidy_markdown("\n".join(fast + [pb["markdown"], ""] + tail)) + "\n"
     csv_text = await gradebook_csv(db, world)
     base = settings.app_base_url.rstrip("/")
     subject = f"Monday Brief — {course.title}, Week {week}"
@@ -212,18 +256,26 @@ async def _process_one(factory, wid) -> int:
         else:
             msg = await build_digest(db, world, due)
 
-    # Session 2: send (no DB session held), then stamp + log atomically.
+    # Session 2. The send is a network call, so it runs with NOTHING held:
+    # no transaction, no world row. (A world row locked for the length of a
+    # send stalls the nightly close, and every insert in that world queues on
+    # its foreign key.) Then one short transaction takes the row, re-checks
+    # the stamp, and writes the stamp and the log together.
     async with factory() as db:
-        async with db.begin():
-            world = await db.get(World, wid, with_for_update=True)
+        delivered = True
+        if msg is not None:
+            try:
+                await send_logged(db, msg, kind="digest", world_id=wid,
+                                  ref=f"week:{due}")
+            except EmailError:
+                delivered = False  # logged as failed; retried on the next sweep
+        if delivered:
+            # FOR NO KEY UPDATE: excludes the close and every other writer of
+            # the row, but not the key-share an insert's foreign key needs.
+            world = await db.get(World, wid, populate_existing=True,
+                                 with_for_update={"key_share": True})
             config = world.config or {}
-            if due <= config.get("digest_sent_week", 0):
-                return 0  # raced with a manual send
-            if msg is not None:
-                try:
-                    await send_logged(db, msg, kind="digest", world_id=world.id,
-                                      ref=f"week:{due}")
-                except EmailError:
-                    return 0  # logged as failed; retried on the next sweep
-            world.config = {**config, "digest_sent_week": due}
-    return 1 if msg is not None else 0
+            if due > config.get("digest_sent_week", 0):
+                world.config = {**config, "digest_sent_week": due}
+        await db.commit()
+    return 1 if (msg is not None and delivered) else 0

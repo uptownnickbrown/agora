@@ -1,6 +1,6 @@
 /* The instructor's backstage: dashboard, feed, interventions, pedagogy. */
 import React, { useCallback, useEffect, useState } from "react";
-import { api } from "./api";
+import { api, getToken } from "./api";
 import { Asset, GoodIcon, Sparkline } from "./legacy/ui";
 
 type Notify = (msg: string, error?: boolean) => void;
@@ -11,6 +11,45 @@ const titleize = (k: string) => {
   const s = k.replace(/_/g, " ");
   return s.charAt(0).toUpperCase() + s.slice(1);
 };
+
+const API_BASE = import.meta.env.VITE_API_URL || "";
+
+/** Fetch a file with the session's bearer token and hand it to the browser as
+    a download. A plain link cannot carry the token, so it used to land on a
+    raw "missing bearer token" page. */
+async function downloadFile(path: string, fallbackName: string): Promise<string> {
+  const token = getToken();
+  const res = await fetch(`${API_BASE}/api${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    let detail = res.statusText || `HTTP ${res.status}`;
+    try {
+      const data = await res.json();
+      if (typeof data.detail === "string") detail = data.detail;
+    } catch { /* keep the status text */ }
+    if (res.status === 401) detail = "Your session has expired. Sign in again to export.";
+    throw new Error(detail);
+  }
+  const named = /filename="?([^";]+)"?/.exec(res.headers.get("Content-Disposition") || "");
+  const name = named?.[1] || fallbackName;
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  return name;
+}
+
+function copyText(text: string, notify: Notify, done: string) {
+  const p = navigator.clipboard?.writeText(text);
+  if (p) p.then(() => notify(done)).catch(() => notify("Copying is blocked in this browser.", true));
+  else notify("Copying is not available in this browser.", true);
+}
 
 export function InstructorScreen({ wid, notify, tab: tabProp, setTab: setTabProp }: {
   wid: string; notify: Notify;
@@ -38,18 +77,26 @@ export function InstructorScreen({ wid, notify, tab: tabProp, setTab: setTabProp
         ))}
       </div>
       {tab === "dashboard" && <Dashboard wid={wid} notify={notify} />}
-      {tab === "feed" && <Feed wid={wid} onRespond={respond} />}
+      {tab === "feed" && <Feed wid={wid} onRespond={respond}
+                               onRoster={() => setTab("dashboard")} />}
       {tab === "interventions" &&
         <Interventions wid={wid} notify={notify} prefill={prefill} />}
       {tab === "heatmap" && <Heatmap wid={wid} />}
-      {tab === "gradebook" && <Gradebook wid={wid} />}
-      {tab === "playbook" && <Playbook wid={wid} />}
+      {tab === "gradebook" && <Gradebook wid={wid} notify={notify} />}
+      {tab === "playbook" && <Playbook wid={wid} notify={notify} />}
     </div>
   );
 }
 
-function RulesChips({ rules }: { rules: any }) {
+function RulesChips({ rules, fishing, day }: { rules: any; fishing?: any; day: number }) {
   const chips: { icon: string; glyph: string; label: string; cls: string }[] = [];
+  // A supply shock changes what the class gathers until the close of day `until - 1`.
+  Object.entries(rules?.yields || {}).forEach(([g, y]: [string, any]) => {
+    if (y && typeof y.mult === "number" && y.mult !== 1 && y.until > day)
+      chips.push({ icon: "ui/icon_scale", glyph: "",
+                   label: `${g} gathering at ${Math.round(y.mult * 100)}% through day ${y.until - 1}`,
+                   cls: y.mult < 1 ? "heat-bad" : "heat-good" });
+  });
   Object.entries(rules?.ceilings || {}).forEach(([g, p]) =>
     chips.push({ icon: "ui/icon_scale", glyph: "⚖️",
                  label: `${g} ceiling ${p}`, cls: "heat-bad" }));
@@ -62,11 +109,16 @@ function RulesChips({ rules }: { rules: any }) {
   Object.entries(rules?.subsidies || {}).forEach(([g, s]) =>
     chips.push({ icon: "ui/icon_subsidy", glyph: "🎁",
                  label: `${g} subsidy ${s}/unit`, cls: "" }));
-  if (rules?.smog_tax)
+  if (rules?.smog_tax_per_unit)
     chips.push({ icon: "ui/icon_smog", glyph: "🏭",
-                 label: `smog tax ${rules.smog_tax}/unit`, cls: "" });
+                 label: `soot levy ${rules.smog_tax_per_unit}/unit of smoke`, cls: "" });
+  if (fishing?.closed)
+    chips.push({ icon: "ui/icon_scale", glyph: "", label: "fishery closed", cls: "heat-bad" });
+  if (fishing?.quota)
+    chips.push({ icon: "ui/icon_scale", glyph: "",
+                 label: `fishing quota ${fishing.quota} per merchant per day`, cls: "" });
   if (chips.length === 0)
-    return <span className="muted">No price controls, taxes, or subsidies in force.</span>;
+    return <span className="muted">No shocks, price controls, taxes, subsidies or fishery rules in force.</span>;
   return <>{chips.map((c) => (
     <span key={`${c.icon}${c.label}`} className={`tag ${c.cls}`}>
       <Asset slot={c.icon} glyph={c.glyph} size={14} /> {c.label}</span>))}</>;
@@ -78,11 +130,17 @@ function Dashboard({ wid, notify }: { wid: string; notify: Notify }) {
     () => api.get(`/worlds/${wid}/instructor/dashboard`).then(setData).catch(() => {}),
     [wid]);
   useEffect(() => { load(); }, [load]);
+  const [busy, setBusy] = useState(false);
   if (!data) return <div className="panel">Loading…</div>;
 
   async function act(path: string, body?: any, msg = "Done.") {
-    try { await api.post(path, body); notify(msg); await load(); }
+    if (busy) return;
+    setBusy(true);
+    try { await api.post(path, body); notify(msg); }
     catch (e: any) { notify(e.message, true); }
+    // Reload either way: after a refusal the buttons must show the real day.
+    await load();
+    setBusy(false);
   }
 
   const w = data.world;
@@ -97,8 +155,7 @@ function Dashboard({ wid, notify }: { wid: string; notify: Notify }) {
             <span className="plaque">{w.state.charAt(0).toUpperCase() + w.state.slice(1)}</span>
             <span className="plaque" style={{ cursor: "pointer" }}
                   title="Click to copy"
-                  onClick={() => { navigator.clipboard?.writeText(w.join_code);
-                                   notify("Join code copied."); }}>
+                  onClick={() => copyText(w.join_code, notify, "Join code copied.")}>
               Join code: <b>{w.join_code}</b> ⧉</span>
             {w.smog > 0 && <span className="plaque">
               <Asset slot="ui/icon_smog" glyph="🏭" size={14} /> Smog {w.smog}</span>}
@@ -111,25 +168,29 @@ function Dashboard({ wid, notify }: { wid: string; notify: Notify }) {
           {w.demo ? (
             <div className="muted" style={{ marginTop: 10 }}>
               This shared demo world runs and reseeds itself nightly, so the
-              lifecycle controls are put away. Everything else is fair game —
-              try the Interventions tab and cause a drought.
+              lifecycle controls are disabled here. Interventions and lessons
+              remain available.
             </div>
           ) : (
             <div className="row" style={{ marginTop: 10 }}>
-              <button onClick={() => act(`/worlds/${wid}/instructor/close-day`, undefined,
-                                         "Day closed.")}>
+              {/* expected_day / expected_week: the server refuses a second
+                  click that would close the next day or skip a week. */}
+              <button disabled={busy} onClick={() =>
+                act(`/worlds/${wid}/instructor/close-day`, { expected_day: w.day },
+                    `Day ${w.day} closed.`)}>
                 Run daily close</button>
-              <button className="wood" onClick={() =>
-                act(`/worlds/${wid}/instructor/advance-week`, undefined, "Week advanced.")}>
+              <button className="wood" disabled={busy} onClick={() =>
+                act(`/worlds/${wid}/instructor/advance-week`, { expected_week: w.week },
+                    `Week ${w.week} closed; week ${w.week + 1} is open.`)}>
                 Advance week</button>
-              <button className="quiet"
+              <button className="quiet" disabled={busy}
                 title="Moves the world to its epilogue: trading stops and students see their recaps."
                 onClick={() =>
                   act(`/worlds/${wid}/instructor/state`, { state: "epilogue" },
                       "World moved to epilogue.")}>End world</button>
             </div>
           )}
-          <div style={{ marginTop: 8 }}><RulesChips rules={w.market_rules} /></div>
+          <div style={{ marginTop: 8 }}><RulesChips rules={w.market_rules} fishing={w.fishing_rules} day={w.day} /></div>
         </div>
         <div className="panel grow">
           <h3>Vitals over time</h3>
@@ -156,7 +217,9 @@ function Dashboard({ wid, notify }: { wid: string; notify: Notify }) {
           </div>
         </div>
         <div className="panel" style={{ flex: "0 1 320px" }}>
-          <h3>Roster</h3>
+          <h3>Students</h3>
+          <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>
+            Purse in coppers and the last day each student was active.</div>
           {data.roster.map((p: any) => (
             <div key={p.player_id} style={{ display: "flex", gap: 8 }}>
               <span style={{ flex: 1 }}>{p.merchant}</span>
@@ -169,13 +232,146 @@ function Dashboard({ wid, notify }: { wid: string; notify: Notify }) {
           ))}
         </div>
       </div>
+      {!w.demo && <RosterPanel wid={wid} notify={notify} />}
+    </div>
+  );
+}
+
+/** Who may join: open (the class code is enough), an allow-list of email
+    addresses, or one personal code per student. */
+function RosterPanel({ wid, notify }: { wid: string; notify: Notify }) {
+  const [r, setR] = useState<any>(null);
+  const [emails, setEmails] = useState("");
+  const [seats, setSeats] = useState(30);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.get(`/worlds/${wid}/instructor/roster`).then(setR).catch(() => {});
+  }, [wid]);
+  if (!r) return null;
+
+  async function save(body: any, msg: string) {
+    setBusy(true);
+    try {
+      const out = await api.post(`/worlds/${wid}/instructor/roster`, body);
+      setR(out);
+      if (out.rejected?.length)
+        notify(`Not valid addresses, skipped: ${out.rejected.slice(0, 5).join(", ")}`, true);
+      else notify(msg);
+    } catch (e: any) { notify(e.message, true); }
+    setBusy(false);
+  }
+  const modes: [string, string, string][] = [
+    ["open", "Open", "Anyone with the class join code can join."],
+    ["emails", "Email allow-list", "Only accounts whose address is on the list can join."],
+    ["codes", "Personal codes", "Each student joins with a code of their own, usable once."],
+  ];
+  const freeSeats = r.seats.filter((x: any) => !x.claimed);
+  return (
+    <div className="panel">
+      <h3>Class roster and joining</h3>
+      <div className="muted" style={{ marginBottom: 8 }}>
+        Registration is open by default, which lets a student create a second
+        account and pass its starting purse to the first. A roster limits the
+        class to the people you list. Students already in the class stay in it.
+      </div>
+      <div className="row" style={{ gap: 8 }}>
+        {modes.map(([m, label, hint]) => (
+          <div key={m} role="button" title={hint}
+               className={`place-tile ${r.mode === m ? "active" : ""}`}
+               style={{ flex: "1 1 180px", textAlign: "left", padding: "8px 12px",
+                        opacity: busy ? 0.6 : 1 }}
+               onClick={() => !busy && r.mode !== m && save({ mode: m },
+                 m === "open" ? "The roster is off: the class code is enough to join."
+                   : `Roster on: ${label.toLowerCase()}.`)}>
+            <b>{label}</b>
+            <div style={{ fontSize: 12 }}>{hint}</div>
+          </div>
+        ))}
+      </div>
+
+      {r.mode === "emails" && (
+        <div style={{ marginTop: 12 }}>
+          <div className="row" style={{ alignItems: "flex-start" }}>
+            <textarea rows={4} style={{ flex: "1 1 320px" }} value={emails}
+                      placeholder="Paste addresses, one per line or separated by commas"
+                      onChange={(e) => setEmails(e.target.value)} />
+            <div className="col" style={{ gap: 6 }}>
+              <button disabled={busy || !emails.trim()} onClick={async () => {
+                await save({ add_emails: emails }, "Addresses added to the roster.");
+                setEmails("");
+              }}>Add to roster</button>
+              <button className="quiet" disabled={busy} onClick={() =>
+                save({ list_current: true }, "Everyone already in the class is on the roster.")}>
+                Add everyone already in the class</button>
+            </div>
+          </div>
+          <div className="muted" style={{ fontSize: 12.5, margin: "8px 0 4px" }}>
+            {r.counts.listed_emails} on the roster, {r.counts.emails_joined} joined.</div>
+          <div style={{ maxHeight: 180, overflowY: "auto" }}>
+            {r.emails.map((e: any) => (
+              <div key={e.email} style={{ display: "flex", gap: 8, fontSize: 13.5 }}>
+                <span style={{ flex: 1 }}>{e.email}</span>
+                <span className="muted">{e.joined ? "joined" : "not yet joined"}</span>
+                <a style={{ cursor: "pointer" }} title="Remove from the roster"
+                   onClick={() => save({ remove_emails: [e.email] }, "Removed.")}>remove</a>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {r.mode === "codes" && (
+        <div style={{ marginTop: 12 }}>
+          <div className="row" style={{ alignItems: "center" }}>
+            <label>Generate
+              <input type="number" min={1} max={200} value={seats}
+                     style={{ width: 64, margin: "0 6px" }}
+                     onChange={(e) => setSeats(Math.max(1, +e.target.value || 1))} />
+              personal codes</label>
+            <button disabled={busy} onClick={() =>
+              save({ new_seats: seats }, `${seats} personal codes generated.`)}>Generate</button>
+            {freeSeats.length > 0 && (
+              <button className="quiet" onClick={() => copyText(
+                freeSeats.map((x: any) => x.join_with).join("\n"), notify,
+                `${freeSeats.length} unused codes copied, one per line.`)}>
+                Copy unused codes</button>
+            )}
+          </div>
+          <div className="muted" style={{ fontSize: 12.5, margin: "8px 0 4px" }}>
+            {r.counts.seats} codes, {r.counts.seats_claimed} used. A student types the
+            whole code (for example {r.join_code}-ABC234) into the join box.</div>
+          <div style={{ maxHeight: 180, overflowY: "auto", columns: "3 220px" }}>
+            {r.seats.map((x: any) => (
+              <div key={x.seat} style={{ fontSize: 13, breakInside: "avoid" }}>
+                <code>{x.join_with}</code>{" "}
+                <span className="muted">{x.claimed ? (x.merchant || "used") : "unused"}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {r.mode !== "open" && r.unlisted.length > 0 && (
+        <div style={{ marginTop: 12 }}>
+          <div className="kicker">{r.mode === "codes"
+            ? "joined with the class code, before personal codes"
+            : "in the class but not on the roster"}</div>
+          {r.unlisted.map((m: any) => (
+            <div key={m.player_id} style={{ display: "flex", gap: 8, fontSize: 13.5 }}>
+              <span style={{ flex: "0 1 200px" }}>{m.merchant}</span>
+              <span className="muted" style={{ flex: 1 }}>{m.email}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
 // What the one-click response to each detected-moment kind should be.
 const MOMENT_RESPONSES: Record<string, (good: string) => Prefill> = {
-  shortage: (g) => ({ kind: "subsidy", params: { good: g, per_unit: 10 } }),
+  // No amount here: the form fills one in from the good's own price.
+  shortage: (g) => ({ kind: "subsidy", params: { good: g } }),
   price_spike: (g) => ({ kind: "supply_shock",
     params: { good: g, price_mult: 0.9, qty_mult: 1.6, days: 3 } }),
   price_crash: (g) => ({ kind: "demand_shock",
@@ -195,8 +391,9 @@ function goodOf(m: any): string {
   return m.payload?.good || "";
 }
 
-function Feed({ wid, onRespond }: {
+function Feed({ wid, onRespond, onRoster }: {
   wid: string; onRespond: (kind: string, params: Record<string, any>) => void;
+  onRoster: () => void;
 }) {
   const [feed, setFeed] = useState<any>(null);
   useEffect(() => {
@@ -230,6 +427,34 @@ function Feed({ wid, onRespond }: {
           Market events detected in your world, newest first. Repeated alerts are
           grouped, and each can be answered with a one-click response.
         </div>
+        {(feed.suspected_alts || []).map((a: any) => (
+          <div key={a.player_id} className={`moment-card ${a.severity}`}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span className="kicker" style={{ letterSpacing: "0.1em" }}>
+                possible second account</span>
+              <span className="muted" style={{ fontSize: 11 }}>
+                {a.day_lo === a.day_hi ? `day ${a.day_hi}` : `days ${a.day_lo}–${a.day_hi}`}
+              </span>
+              {feed.roster_mode === "open" && (
+                <button className="quiet" style={{ marginLeft: "auto",
+                                                   padding: "2px 10px", fontSize: 12 }}
+                        onClick={onRoster}>Roster settings</button>
+              )}
+            </div>
+            <div style={{ fontSize: 14, marginTop: 3 }}>
+              <b>{a.merchant}</b>{a.email ? ` (${a.email})` : ""} may be a second account
+              for <b>{a.counterpart.merchant}</b>
+              {a.counterpart.email ? ` (${a.counterpart.email})` : ""}.
+            </div>
+            <ul style={{ margin: "4px 0 0", paddingLeft: 20, fontSize: 13 }}>
+              {a.reasons.map((reason: string, i: number) => <li key={i}>{reason}</li>)}
+            </ul>
+            <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+              This is a pattern in the trade record, not proof. Two friends who
+              trade only with each other look the same.
+            </div>
+          </div>
+        ))}
         {cards.length === 0 && <div className="muted">No notable events yet.
           As students trade, shortages, price spikes, and cartels will appear here.</div>}
         {cards.map((c) => (
@@ -271,13 +496,13 @@ function Feed({ wid, onRespond }: {
         ))}
       </div>
       <div className="panel" style={{ flex: "0 1 340px" }}>
-        <h3>Your interventions</h3>
+        <h3>Events and interventions</h3>
         {feed.interventions.length === 0 &&
-          <div className="muted">None yet. The world runs on its own until you
-            choose to step in.</div>}
+          <div className="muted">None yet. The course script and anything you
+            run from the Interventions tab are listed here as the town heard them.</div>}
         {feed.interventions.map((i: any, idx: number) => (
           <div key={idx} className="crier-post">
-            <div className="crier-kicker">day {i.day} · {i.kind}</div>
+            <div className="crier-kicker">day {i.day} · {titleize(i.kind)}</div>
             <div style={{ fontSize: 13 }}>{i.crier}</div>
           </div>
         ))}
@@ -291,8 +516,9 @@ const PARAM_FIELDS: Record<string, { label: string; type: string; step?: number;
                                      def: any; hint?: string }> = {
   good: { label: "Good", type: "good", def: "grain" },
   goods: { label: "Goods", type: "goods", def: ["garments"] },
-  price: { label: "Price (coppers)", type: "number", def: 60 },
-  per_unit: { label: "Per unit (coppers)", type: "number", def: 8 },
+  // price and per_unit start from the chosen good's last close (scaled()).
+  price: { label: "Price (coppers)", type: "number", def: "" },
+  per_unit: { label: "Per unit (coppers)", type: "number", def: "" },
   days: { label: "Days", type: "number", def: 3 },
   price_mult: { label: "Price multiplier", type: "number", step: 0.1, def: 1.5,
                 hint: "Above 1, NPCs pay and charge more." },
@@ -314,7 +540,8 @@ function Interventions({ wid, notify, prefill }: {
   wid: string; notify: Notify; prefill: Prefill;
 }) {
   const [catalog, setCatalog] = useState<Record<string, any>>({});
-  const [goods, setGoods] = useState<{ id: string; name: string }[]>([]);
+  const [goods, setGoods] = useState<{ id: string; name: string; anchor?: number;
+                                       last_close?: number }[]>([]);
   const [roster, setRoster] = useState<{ player_id: string; merchant: string }[]>([]);
   const [kind, setKind] = useState("supply_shock");
   const [params, setParams] = useState<Record<string, any>>(
@@ -330,14 +557,34 @@ function Interventions({ wid, notify, prefill }: {
     }).catch(() => {});
   }, [wid]);
 
+  /** Amounts that depend on the good, on the game's price scale (grain
+      trades near 8 coppers, tools near 270): a ceiling or floor starts at the
+      good's last close, a tax or subsidy at about 15% of it, and a subsidy
+      never above the good's usual price (the server refuses more). */
+  const scaled = useCallback((k: string, goodId: string): Record<string, any> => {
+    const g = goods.find((x) => x.id === goodId);
+    const fields: string[] = catalog[k]?.params || [];
+    if (!g) return {};
+    const close = g.last_close ?? g.anchor ?? 0;
+    const out: Record<string, any> = {};
+    if (fields.includes("price")) out.price = close;
+    if (fields.includes("per_unit") && fields.includes("good")) {
+      const amount = Math.max(1, Math.round(close * 0.15));
+      out.per_unit = k === "subsidy" ? Math.min(amount, g.anchor ?? amount) : amount;
+    }
+    return out;
+  }, [goods, catalog]);
+
   const pick = useCallback((k: string, preset?: Record<string, any>) => {
     setKind(k); setPreview("");
     const defaults: Record<string, any> = {};
     for (const p of (catalog[k]?.params || [])) {
       defaults[p] = PARAM_FIELDS[p]?.def ?? "";
     }
-    setParams({ ...defaults, ...(preset || {}) });
-  }, [catalog]);
+    if (k === "smog_tax") defaults.per_unit = 3;
+    const good = preset?.good ?? defaults.good;
+    setParams({ ...defaults, ...(good ? scaled(k, good) : {}), ...(preset || {}) });
+  }, [catalog, scaled]);
 
   useEffect(() => {
     if (prefill && catalog[prefill.kind]) pick(prefill.kind, prefill.params);
@@ -365,9 +612,11 @@ function Interventions({ wid, notify, prefill }: {
   }
 
   async function doPreview() {
-    const out = await api.post(`/worlds/${wid}/instructor/interventions/preview`,
-                               { kind, params: effective() });
-    setPreview(out.preview);
+    try {
+      const out = await api.post(`/worlds/${wid}/instructor/interventions/preview`,
+                                 { kind, params: effective() });
+      setPreview(out.preview);
+    } catch (e: any) { notify(e.message, true); }
   }
 
   function field(p: string) {
@@ -380,7 +629,11 @@ function Interventions({ wid, notify, prefill }: {
         <label>{spec.label}</label>
         <div>
           {spec.type === "good" && (
-            <select value={val} onChange={(e) => set(e.target.value)}>
+            <select value={val} onChange={(e) => {
+              // a new good is a new price scale: refill the amounts from it
+              const g = e.target.value;
+              setParams((cur) => ({ ...cur, good: g, ...scaled(kind, g) }));
+            }}>
               {goods.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
             </select>
           )}
@@ -427,12 +680,19 @@ function Interventions({ wid, notify, prefill }: {
           )}
           {spec.hint && <span className="muted" style={{ marginLeft: 8,
             fontSize: 12 }}>{spec.hint}</span>}
+          {(p === "price" || (p === "per_unit" && "good" in params)) && (() => {
+            const g = goods.find((x) => x.id === params.good);
+            return g ? <span className="muted" style={{ marginLeft: 8, fontSize: 12 }}>
+              {g.name} last closed at {g.last_close ?? g.anchor}.</span> : null;
+          })()}
         </div>
       </React.Fragment>
     );
   }
 
   return (
+    <div className="col">
+    <Lessons wid={wid} notify={notify} />
     <div className="row">
       <div className="panel" style={{ flex: "0 1 300px" }}>
         <h3>Catalog</h3>
@@ -481,6 +741,100 @@ function Interventions({ wid, notify, prefill }: {
         {preview && <div className="pip-bubble" style={{ marginTop: 10 }}>{preview}</div>}
       </div>
     </div>
+    </div>
+  );
+}
+
+/** Lessons: a short, dated sequence of related interventions behind one
+    click. Each card is its own preview: the exact steps, days and prices. */
+function Lessons({ wid, notify }: { wid: string; notify: Notify }) {
+  const [data, setData] = useState<any>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(
+    () => api.get(`/worlds/${wid}/instructor/lessons`).then(setData).catch(() => {}),
+    [wid]);
+  useEffect(() => { load(); }, [load]);
+  if (!data) return null;
+
+  async function launch(lesson: any) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const out = await api.post(`/worlds/${wid}/instructor/lessons`,
+                                 { lesson_id: lesson.id });
+      const later = out.scheduled.length
+        ? ` ${out.scheduled.length} more step${out.scheduled.length === 1 ? "" : "s"} scheduled through day ${
+            Math.max(...out.scheduled.map((x: any) => x.day))}.` : "";
+      notify(`Lesson started: ${out.title}.${later}`);
+      await load();
+    } catch (e: any) { notify(e.message, true); }
+    setBusy(false);
+  }
+  const sel = data.lessons.find((l: any) => l.id === open);
+  return (
+    <div className="panel">
+      <h3>Lessons</h3>
+      <div className="muted" style={{ marginBottom: 8 }}>
+        A lesson runs several related interventions in order: the first step
+        now, the rest at the daily close of the days shown. Open one to see
+        exactly what it will do in this world before you start it.
+      </div>
+      <div className="row" style={{ gap: 8 }}>
+        {data.lessons.map((l: any) => (
+          <div key={l.id} role="button"
+               className={`place-tile ${open === l.id ? "active" : ""}`}
+               style={{ flex: "1 1 220px", textAlign: "left", padding: "8px 12px" }}
+               onClick={() => setOpen(open === l.id ? null : l.id)}>
+            <b>{l.title}</b>
+            <div style={{ fontSize: 12 }}>{l.concept}</div>
+          </div>
+        ))}
+      </div>
+      {sel && (
+        <div style={{ marginTop: 12 }}>
+          <div style={{ fontSize: 14 }}>{sel.summary}</div>
+          <table className="book" style={{ marginTop: 8 }}>
+            <thead><tr><th style={{ textAlign: "left" }}>When</th>
+              <th style={{ textAlign: "left" }}>Intervention</th>
+              <th style={{ textAlign: "left" }}>What it does</th></tr></thead>
+            <tbody>
+              {sel.steps.map((st: any, i: number) => (
+                <tr key={i}>
+                  <td style={{ textAlign: "left", whiteSpace: "nowrap" }}>
+                    {st.when === "now" ? `Now (day ${st.day})` : titleize(st.when)}</td>
+                  <td style={{ textAlign: "left", whiteSpace: "nowrap" }}>{titleize(st.kind)}</td>
+                  <td style={{ textAlign: "left" }}>{st.what}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="row" style={{ marginTop: 10, alignItems: "flex-start" }}>
+            <div style={{ flex: "1 1 280px" }}>
+              <div className="kicker">what to watch</div>
+              <ul style={{ margin: "2px 0 0", paddingLeft: 20, fontSize: 13 }}>
+                {sel.watch.map((x: string, i: number) => <li key={i}>{x}</li>)}</ul>
+            </div>
+            <div style={{ flex: "1 1 280px" }}>
+              <div className="kicker">debrief questions</div>
+              <ul style={{ margin: "2px 0 0", paddingLeft: 20, fontSize: 13 }}>
+                {sel.debrief.map((x: string, i: number) => <li key={i}>{x}</li>)}</ul>
+            </div>
+          </div>
+          {sel.conflicts.map((c: string, i: number) => (
+            <div key={i} className="heat-bad" style={{ fontSize: 13, marginTop: 6 }}>{c}</div>
+          ))}
+          <div className="row" style={{ alignItems: "center", marginTop: 10 }}>
+            <button disabled={busy || !sel.available} onClick={() => launch(sel)}>
+              {busy ? "Starting…" : "Start this lesson"}</button>
+            <span className="muted" style={{ fontSize: 13 }}>
+              {sel.available
+                ? `Runs through day ${sel.ends_day}. Students see each step as news from the Town Crier.`
+                : sel.unavailable_reason}</span>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -508,10 +862,11 @@ function HeatLegend() {
     who needs a check-in, and the actual assessment items behind the column. */
 function LoDetail({ lo, students }: { lo: any; students: any[] }) {
   const cells = students
-    .map((s) => ({ merchant: s.merchant, pct: s.scores[lo.id] == null
+    .map((s) => ({ id: s.player_id || s.merchant, merchant: s.merchant,
+                   pct: s.scores[lo.id] == null
       ? null : Math.round(s.scores[lo.id] / 10) }));
   const assessed = cells.filter((c) => c.pct != null) as
-    { merchant: string; pct: number }[];
+    { id: string; merchant: string; pct: number }[];
   const buckets: [string, string, number][] = [
     ["Mastered", "var(--sage)", assessed.filter((c) => c.pct > 70).length],
     ["Developing", "#ecc473", assessed.filter((c) => c.pct > 40 && c.pct <= 70).length],
@@ -545,7 +900,7 @@ function LoDetail({ lo, students }: { lo: any; students: any[] }) {
         <>
           <div className="kicker" style={{ marginTop: 12 }}>worth a check-in</div>
           {checkIn.map((c) => (
-            <div key={c.merchant} style={{ display: "flex", fontSize: 13.5 }}>
+            <div key={c.id} style={{ display: "flex", fontSize: 13.5 }}>
               <span style={{ flex: 1 }}>{c.merchant}</span>
               <b className={c.pct <= 40 ? "heat-bad" : ""}>{c.pct}%</b>
             </div>
@@ -566,10 +921,29 @@ function LoDetail({ lo, students }: { lo: any; students: any[] }) {
           ))}
         </>
       )}
+      <EvidenceLine counts={lo.evidence} label="evidence behind this column" />
       <div className="muted" style={{ fontSize: 12, marginTop: 12 }}>
         Students see this objective with their own score in Pip's Study and can
-        practice it directly — red cells tend to heal between lectures.
+        practice it directly, so low cells often recover between lectures.
       </div>
+    </>
+  );
+}
+
+/** "41 tutor checks and practice items · 12 Shop Rush questions · 30 Call It
+    records": where mastery evidence came from. */
+function EvidenceLine({ counts, label }: { counts: any; label: string }) {
+  const names: [string, string][] = [
+    ["check", "tutor checks and practice items"],
+    ["rush", "Shop Rush questions"],
+    ["forecast", "Call It records"]];
+  const parts = names.filter(([k]) => counts?.[k] > 0)
+    .map(([k, name]) => `${counts[k].toLocaleString()} ${name}`);
+  if (parts.length === 0) return null;
+  return (
+    <>
+      <div className="kicker" style={{ marginTop: 12 }}>{label}</div>
+      <div style={{ fontSize: 13 }}>{parts.join(" · ")}</div>
     </>
   );
 }
@@ -608,9 +982,10 @@ function Heatmap({ wid }: { wid: string }) {
       <div className="panel">
         <h3>Mastery heatmap</h3>
         <div className="pip-bubble" style={{ maxWidth: 560 }}>
-          No tutor checks have been answered yet. Checks appear naturally as
-          students play, so expect the first results within a day or two of
-          class activity.
+          No mastery evidence has been recorded yet. It arrives as students
+          play: tutor checks and practice in Pip's Roost, the question after a
+          Shop Rush, and the daily Call It forecast. Expect the first results
+          within a day or two of class activity.
         </div>
       </div>
     );
@@ -640,10 +1015,13 @@ function Heatmap({ wid }: { wid: string }) {
           )}
         </div>
         <div className="muted" style={{ marginTop: 4, fontSize: 13 }}>
-          Every learning objective for every student, measured by Pip's in-game
-          tutor checks. Click any column for the full objective, the class
-          picture, and the assessment items behind it.
+          Every learning objective for every student, estimated from three
+          kinds of evidence: tutor checks and practice, the question after a
+          Shop Rush, and Call It forecasts (a forecast counts for less, because
+          part of it is luck). Click any column for the full objective, the
+          class picture, and where its evidence came from.
         </div>
+        <EvidenceLine counts={data.evidence} label="evidence so far" />
       </div>
       <div className="row">
         <div className="panel grow" style={{ overflowX: "auto" }}>
@@ -707,7 +1085,7 @@ function Heatmap({ wid }: { wid: string }) {
                   {data.class_avg ?? ""}</td>
               </tr>
               {data.students.map((s: any) => (
-                <tr key={s.merchant}>
+                <tr key={s.player_id || s.merchant}>
                   <td style={{ padding: 4 }}>{s.merchant}</td>
                   {data.los.map((lo: any) => {
                     const score = s.scores[lo.id];
@@ -742,8 +1120,19 @@ function Heatmap({ wid }: { wid: string }) {
   );
 }
 
-function Gradebook({ wid }: { wid: string }) {
+function Gradebook({ wid, notify }: { wid: string; notify: Notify }) {
   const [rows, setRows] = useState<any[]>([]);
+  const [exporting, setExporting] = useState(false);
+  async function exportCsv() {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const name = await downloadFile(`/worlds/${wid}/instructor/gradebook.csv`,
+                                      "agora-gradebook.csv");
+      notify(`Gradebook saved as ${name}.`);
+    } catch (e: any) { notify(e.message, true); }
+    setExporting(false);
+  }
   useEffect(() => {
     api.get(`/worlds/${wid}/instructor/gradebook`).then(setRows).catch(() => {});
   }, [wid]);
@@ -751,26 +1140,37 @@ function Gradebook({ wid }: { wid: string }) {
   return (
     <div className="panel">
       <h3>Gradebook</h3>
-      <div className="muted">Grades combine participation and concept mastery.
-        In-game wealth is never graded.
-        {" "}<a href={`/api/worlds/${wid}/instructor/gradebook.csv`}>Export CSV</a></div>
+      <div className="row" style={{ alignItems: "center" }}>
+        <div className="muted" style={{ flex: 1 }}>Grades combine participation and
+          concept mastery. In-game wealth is never graded. Evidence counts the
+          tutor checks, Shop Rush questions and Call It records behind each
+          student's mastery figure.</div>
+        <button className="quiet" onClick={exportCsv} disabled={exporting || rows.length === 0}>
+          {exporting ? "Preparing…" : "Export CSV"}</button>
+      </div>
       {noMastery && (
         <div className="pip-bubble" style={{ maxWidth: 560, margin: "8px 0" }}>
-          No tutor checks have been answered yet, so mastery is 0% and grades
-          currently reflect participation only.
+          No mastery evidence has been recorded yet, so mastery is 0% and
+          grades currently reflect participation only.
         </div>
       )}
       <table className="book" style={{ marginTop: 8 }}>
         <thead><tr><th style={{ textAlign: "left" }}>Student</th><th>Participation</th>
-          <th>Mastery</th><th>Grade</th><th>Objectives</th></tr></thead>
+          <th>Mastery</th><th>Grade</th><th>Objectives</th>
+          <th title="Tutor checks and practice / Shop Rush questions / Call It records">
+            Evidence</th></tr></thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r.merchant}>
+            <tr key={r.player_id || r.merchant}>
               <td style={{ textAlign: "left" }}>{r.merchant}</td>
               <td>{(r.participation * 100).toFixed(0)}%</td>
               <td>{(r.mastery * 100).toFixed(0)}%</td>
               <td><b>{(r.grade * 100).toFixed(0)}%</b></td>
               <td>{r.los_assessed}/{r.los_total}</td>
+              <td className="muted"
+                  title="Tutor checks and practice / Shop Rush questions / Call It records">
+                {r.evidence
+                  ? `${r.evidence.check} / ${r.evidence.rush} / ${r.evidence.forecast}` : ""}</td>
             </tr>
           ))}
         </tbody>
@@ -779,40 +1179,63 @@ function Gradebook({ wid }: { wid: string }) {
   );
 }
 
-// Tiny renderer for the playbook's markdown (headings, lists, bold/italics).
+/** Join hard-wrapped lines so a paragraph or list item is one line: the
+    renderer below works a line at a time, and a bold span broken across two
+    lines used to print its asterisks. (The server sends tidy markdown; this
+    keeps the console right for any text it is handed.) */
+function unwrap(text: string): string[] {
+  const out: string[] = [];
+  for (const raw of text.replace(/\r\n/g, "\n").split("\n")) {
+    const cur = raw.trim();
+    const prev = out.length ? out[out.length - 1] : "";
+    if (cur && prev && !prev.startsWith("#") && !/^(#{1,6} |[-*] |\d+\. |> )/.test(cur))
+      out[out.length - 1] = `${prev} ${cur}`;
+    else out.push(cur);
+  }
+  return out;
+}
+
+// Small renderer for the playbook's markdown: headings, bullet and numbered
+// lists, bold and italics. An asterisk without a partner is dropped.
 function Markdown({ text }: { text: string }) {
   const inline = (s: string) => {
     const out: React.ReactNode[] = [];
-    const re = /\*\*([^*]+)\*\*|\*([^*]+)\*/g;
+    const re = /\*\*(?=\S)(.+?)\*\*|\*(?=[^\s*])([^*]+?)\*/g;
+    const plain = (t: string) => t.replace(/\*/g, "");
     let last = 0, m: RegExpExecArray | null, k = 0;
     while ((m = re.exec(s))) {
-      if (m.index > last) out.push(s.slice(last, m.index));
-      out.push(m[1] ? <b key={k++}>{m[1]}</b> : <i key={k++}>{m[2]}</i>);
+      if (m.index > last) out.push(plain(s.slice(last, m.index)));
+      out.push(m[1] ? <b key={k++}>{plain(m[1])}</b> : <i key={k++}>{m[2]}</i>);
       last = m.index + m[0].length;
     }
-    if (last < s.length) out.push(s.slice(last));
+    if (last < s.length) out.push(plain(s.slice(last)));
     return out;
   };
   const blocks: React.ReactNode[] = [];
   let list: React.ReactNode[] = [];
+  let ordered = false;
   const flush = (k: string) => {
     if (list.length) {
-      blocks.push(<ul key={k} style={{ margin: "4px 0 10px", paddingLeft: 22 }}>
-        {list}</ul>);
+      const style = { margin: "4px 0 10px", paddingLeft: 22 };
+      blocks.push(ordered ? <ol key={k} style={style}>{list}</ol>
+        : <ul key={k} style={style}>{list}</ul>);
       list = [];
     }
   };
-  text.split("\n").forEach((line, i) => {
-    const t = line.trim();
+  unwrap(text).forEach((t, i) => {
     if (/^#{1,2} /.test(t)) {
       flush(`f${i}`);
       blocks.push(<h3 key={i} style={{ marginTop: 14 }}>{inline(t.replace(/^#+ /, ""))}</h3>);
-    } else if (/^### /.test(t)) {
+    } else if (/^#{3,} /.test(t)) {
       flush(`f${i}`);
-      blocks.push(<h4 key={i} style={{ marginTop: 10 }}>{inline(t.slice(4))}</h4>);
+      blocks.push(<h4 key={i} style={{ marginTop: 10 }}>{inline(t.replace(/^#+ /, ""))}</h4>);
     } else if (/^[-*] /.test(t)) {
+      if (list.length && ordered) flush(`f${i}`);
+      ordered = false;
       list.push(<li key={i}>{inline(t.slice(2))}</li>);
     } else if (/^\d+\. /.test(t)) {
+      if (list.length && !ordered) flush(`f${i}`);
+      ordered = true;
       list.push(<li key={i}>{inline(t.replace(/^\d+\. /, ""))}</li>);
     } else if (t === "") {
       flush(`f${i}`);
@@ -825,7 +1248,7 @@ function Markdown({ text }: { text: string }) {
   return <div style={{ fontSize: 14.5 }}>{blocks}</div>;
 }
 
-function MondayBrief({ wid }: { wid: string }) {
+function MondayBrief({ wid, notify }: { wid: string; notify: Notify }) {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [demo, setDemo] = useState(false);
   const [sending, setSending] = useState(false);
@@ -840,32 +1263,34 @@ function MondayBrief({ wid }: { wid: string }) {
   async function toggle() {
     const next = !enabled;
     setEnabled(next);
-    try { await api.post(`/worlds/${wid}/instructor/digest/settings`,
-                         { enabled: next }); }
-    catch { setEnabled(!next); }
+    try {
+      await api.post(`/worlds/${wid}/instructor/digest/settings`, { enabled: next });
+      notify(next ? "The brief will be emailed each week." : "The weekly email is off.");
+    } catch (e: any) { setEnabled(!next); notify(e.message, true); }
   }
   async function sendNow() {
     setSending(true); setSentTo("");
     try {
       const out = await api.post(`/worlds/${wid}/instructor/digest/send`, {});
       setSentTo(out.sent_to);
-    } catch { /* noop */ }
+      notify(`Week ${out.week} brief sent to ${out.sent_to}.`);
+    } catch (e: any) { notify(e.message, true); }
     setSending(false);
   }
   async function loadPreview() {
     setPreviewing(true);
     try {
       setPreview(await api.get(`/worlds/${wid}/instructor/digest/preview`));
-    } catch { /* noop */ }
+    } catch (e: any) { notify(e.message, true); }
     setPreviewing(false);
   }
   return (
     <div className="panel">
       <h3>Monday Brief</h3>
       <div className="muted" style={{ marginBottom: 8 }}>
-        Each Monday this playbook lands in your inbox with the sixty-second
+        Each Monday this playbook arrives by email with the sixty-second
         version on top: the week's biggest market story, class mastery, the
-        concepts that need lecture time, students who may need a nudge, and
+        objectives that need lecture time, students who may need a nudge, and
         the gradebook attached as CSV. No login required.
       </div>
       <div className="row" style={{ alignItems: "center" }}>
@@ -883,13 +1308,13 @@ function MondayBrief({ wid }: { wid: string }) {
           {sentTo && <span className="muted">Sent to {sentTo}.</span>}
         </>}
         {demo && <span className="muted">
-          In your own course this arrives by email every Monday, gradebook
-          attached — the demo world just previews it.</span>}
+          In your own course this arrives by email every Monday with the
+          gradebook attached. The demo world only previews it.</span>}
       </div>
       {preview && (
         <div style={{ marginTop: 12 }}>
           <div className="muted" style={{ fontSize: 12.5, marginBottom: 6 }}>
-            Subject: <b>{preview.subject}</b>
+            To: <b>{preview.to}</b> · Subject: <b>{preview.subject}</b>
             {preview.attachments?.length > 0 &&
               <> · attachment: {preview.attachments.join(", ")}</>}
           </div>
@@ -904,7 +1329,7 @@ function MondayBrief({ wid }: { wid: string }) {
   );
 }
 
-function Playbook({ wid }: { wid: string }) {
+function Playbook({ wid, notify }: { wid: string; notify: Notify }) {
   const [week, setWeek] = useState<number | "">("");
   const [pb, setPb] = useState<any>(null);
   const [busy, setBusy] = useState(false);
@@ -913,7 +1338,7 @@ function Playbook({ wid }: { wid: string }) {
     try {
       const q = w === "" ? "" : `?week=${w}`;
       setPb(await api.get(`/worlds/${wid}/instructor/playbook${q}`));
-    } catch { /* noop */ }
+    } catch (e: any) { notify(e.message, true); }
     setBusy(false);
   }
   return (
@@ -921,10 +1346,11 @@ function Playbook({ wid }: { wid: string }) {
     <div className="panel">
       <h3>Lecture playbook</h3>
       <div className="muted" style={{ marginBottom: 8 }}>
-        A lecture-prep brief assembled from your class's market data: what
-        happened, which concepts need attention, and discussion questions tied
-        to decisions your students actually made. This same brief lands in
-        your inbox every Monday.
+        A lecture-prep brief assembled from your class's own data: what
+        happened in the market, what the class predicted in Call It, how the
+        Shop Rush went, which objectives need attention, and discussion
+        questions tied to decisions your students made. The same brief is
+        emailed every Monday.
       </div>
       <div className="row" style={{ alignItems: "center" }}>
         <label>
@@ -940,9 +1366,9 @@ function Playbook({ wid }: { wid: string }) {
         <button onClick={() => generate()} disabled={busy}>
           {busy ? "Assembling from your class's data…"
             : pb ? "Rebuild" : "Open the playbook"}</button>
-        {pb && <button className="quiet" onClick={() => {
-          navigator.clipboard?.writeText(pb.markdown);
-        }}>Copy Markdown</button>}
+        {pb && <button className="quiet" onClick={() =>
+          copyText(pb.markdown, notify, "Playbook copied as Markdown.")}>
+          Copy Markdown</button>}
       </div>
       {pb && (
         <div style={{ background: "#fffdf6", padding: "8px 18px 14px",
@@ -952,7 +1378,7 @@ function Playbook({ wid }: { wid: string }) {
         </div>
       )}
     </div>
-    <MondayBrief wid={wid} />
+    <MondayBrief wid={wid} notify={notify} />
     </div>
   );
 }

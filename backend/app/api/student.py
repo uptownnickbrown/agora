@@ -31,6 +31,7 @@ from ..models import (
 from ..pedagogy import recap as recap_svc
 from ..pedagogy import tutor as tutor_svc
 from ..services import forecast as forecast_svc
+from ..services import caravan as caravan_svc
 from ..services import compacts as compacts_svc
 from ..services import dawn as dawn_svc
 from ..services import errands as errands_svc
@@ -39,6 +40,8 @@ from ..services import licenses as lic_svc
 from ..services import production as prod_svc
 from ..services import profile as profile_svc
 from ..services import renown as renown_svc
+from ..services import ring as ring_svc
+from ..services import yields as yields_svc
 from ..services import shops as shops_svc
 from ..services import stats as stats_svc
 from ..services import worlds as worlds_svc
@@ -53,7 +56,11 @@ class JoinIn(BaseModel):
 
 @router.post("/join")
 async def join(body: JoinIn, db: DB, user: CurrentUser):
-    player = await worlds_svc.join_world(db, user, body.join_code)
+    # [instructor] behind the optional class roster (services/roster.py);
+    # with the roster open this is worlds_svc.join_world, unchanged.
+    from ..services import roster as roster_svc
+
+    player = await roster_svc.join_world(db, user, body.join_code)
     return {"world_id": str(player.world_id), "player_id": str(player.id),
             "merchant": player.merchant_name, "aptitude": player.aptitude_good}
 
@@ -85,11 +92,6 @@ async def _badges(db, world, player, *, orders, loan, check, errands, dawn) -> d
             PuzzleAttempt.world_id == world.id, PuzzleAttempt.player_id == player.id,
             PuzzleAttempt.world_day == today)
     )
-    haggle_state = await db.scalar(
-        select(HaggleSession.state).where(
-            HaggleSession.world_id == world.id, HaggleSession.player_id == player.id,
-            HaggleSession.world_day == today)
-    )
     stocked = await db.scalar(
         select(func.count()).select_from(ShopListing).where(
             ShopListing.world_id == world.id, ShopListing.player_id == player.id,
@@ -101,7 +103,8 @@ async def _badges(db, world, player, *, orders, loan, check, errands, dawn) -> d
         # Pip has a question AND you have not answered one today: the badge
         # clears for the day once you do.
         "check_ready": check is not None,   # today's letter is waiting (None once answered)
-        "haggle_open": haggle_state is None or haggle_state == "open",
+        # a visitor is at the stall, due, or (for a Trader) a second one is at the gate
+        "haggle_open": await caravan_svc.badge_open(db, world, player),
         "open_stalls": sum(1 for o in orders if o.side == "sell"),
         "open_bids": sum(1 for o in orders if o.side == "buy"),
         "shop_empty": not stocked,
@@ -112,13 +115,20 @@ async def _badges(db, world, player, *, orders, loan, check, errands, dawn) -> d
         "dawn_pending": dawn["pending"],
         # Call It: there is a question today and this student has not called it.
         "forecast_open": await forecast_svc.is_open_for(db, world, player),
+        # The Auction Ring: "ring" = bells left today, "ring_cart_open" = a
+        # cart of yours is on the clock.
+        **(await ring_svc.badge(db, world, player)),
     }
 
 
 @router.get("/worlds/{world_id}/state")
 async def world_state(db: DB, world: WorldDep, player: CurrentPlayer):
     # The one write this GET is allowed (pinned by tests): the daily streak
-    # chest. Everything added below it is a pure read.
+    # chest. On the first visit of a world day it takes the world's shared
+    # gate and the player row lock, as a POST would, and re-reads the row
+    # before paying (fun.login_streak); every other poll is a pure read. Keep
+    # it first: nothing may be pending on the player when it re-reads.
+    # Everything added below it is a pure read.
     daily_bonus = await fun_svc.login_streak(db, world, player)
     invs = (
         await db.scalars(
@@ -173,7 +183,8 @@ async def world_state(db: DB, world: WorldDep, player: CurrentPlayer):
     goods = [
         {"id": g.id, "name": g.name, "tier": g.tier,
          "gatherable": g.gatherable, "license_required": g.license_required,
-         "aptitude": g.id == player.aptitude_good}
+         "aptitude": g.id == player.aptitude_good,
+         **({"yield": yields_svc.good_yield(world, player, g.id)} if g.gatherable else {})}
         for g in T.GOODS.values() if g.unlock_week <= world.current_week
     ]
     return {
