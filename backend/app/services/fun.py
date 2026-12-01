@@ -643,6 +643,13 @@ async def _award(db: AsyncSession, world: World, player: Player, achievement_id:
         db.add(PlayerCosmetic(world_id=world.id, player_id=player.id,
                               cosmetic_id=cosmetic["id"]))
     await emit(db, world, "achievement", {"id": achievement_id}, actor=player.id)
+    # Game layer: every achievement is also worth renown (rank XP, never a
+    # grade input). Imported here so services/renown stays a leaf module.
+    from . import renown as renown_svc
+
+    await renown_svc.award(db, world, player,
+                           renown_svc.achievement_renown(achievement_id),
+                           f"achievement:{achievement_id}")
 
 
 async def award(db, world, player, achievement_id):

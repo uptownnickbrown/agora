@@ -5,6 +5,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .api import admin, auth, demo, fun, instructor, market, student, tutor, ws
+from .api import dev as dev_api
+from .api import game as game_api
 from .config import get_settings
 from .services.common import GameError
 
@@ -75,6 +77,9 @@ app.include_router(instructor.router)
 app.include_router(ws.router)
 app.include_router(admin.router)
 app.include_router(demo.router)
+app.include_router(game_api.router)
+# Playtest kit: mounted only when settings.env is dev or test.
+dev_api.mount(app)
 
 
 @app.get("/health")

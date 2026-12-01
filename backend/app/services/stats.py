@@ -1,24 +1,38 @@
-"""Analytics projections: net worth, Gini, participation, leaderboards."""
+"""Analytics projections: net worth, Gini, participation, standings, leaderboards.
+
+Net worth is what a merchant could walk away with: coins, plus goods in the
+pack, plus what is tied up in the game (coins escrowed in open bids, goods
+resting in open stalls and on shop shelves), minus any Guild loan. Counting
+the tied-up part matters: without it, opening a stall or stocking a shop
+dropped you down the standings, which punished exactly the play we want.
+
+Everything here is read-only except `record_day_stats`, which the daily close
+calls once per day.
+"""
 from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import template as T
 from ..models import (
+    DbOrder,
+    DbTrade,
     EconEvent,
     FishingCatch,
+    GuildLoan,
     Inventory,
     Player,
     PlayerDayStat,
+    PriceSnapshot,
+    ShopListing,
     Streak,
-    Team,
     World,
     WorldDayStat,
 )
-from .market import last_close
+from . import profile as profile_svc
 
 PARTICIPATION_KINDS = {
     "order_placed", "trade", "gathered", "crafted", "shop_listed", "fishing_cast",
@@ -28,27 +42,136 @@ PARTICIPATION_KINDS = {
 }
 PARTICIPATION_DAILY_CAP = 12  # diminishing returns on raw action spam
 
+BOARD_ROWS = 20
+SHORT_BOARD_ROWS = 10
+
+
+# -- prices ----------------------------------------------------------------------
+
+async def price_table(db: AsyncSession, world: World,
+                      through_day: int | None = None) -> dict[str, int]:
+    """Latest official close per good (falling back to the anchor), optionally
+    as of the close of `through_day`. One query for the whole table."""
+    cond = [PriceSnapshot.world_id == world.id, PriceSnapshot.close.is_not(None)]
+    if through_day is not None:
+        cond.append(PriceSnapshot.world_day <= through_day)
+    latest = (
+        select(PriceSnapshot.good_id.label("g"),
+               func.max(PriceSnapshot.world_day).label("d"))
+        .where(*cond).group_by(PriceSnapshot.good_id).subquery()
+    )
+    rows = (
+        await db.execute(
+            select(PriceSnapshot.good_id, PriceSnapshot.close)
+            .join(latest, and_(PriceSnapshot.good_id == latest.c.g,
+                               PriceSnapshot.world_day == latest.c.d))
+            .where(PriceSnapshot.world_id == world.id)
+        )
+    ).all()
+    prices = {g.id: g.anchor for g in T.GOODS.values()}
+    for good_id, close in rows:
+        if close is not None:
+            prices[good_id] = close
+    return prices
+
+
+def _price(prices: dict[str, int], good_id: str) -> int:
+    if good_id in prices:
+        return prices[good_id]
+    good = T.GOODS.get(good_id)
+    return good.anchor if good else 0
+
+
+# -- net worth -------------------------------------------------------------------
+
+async def world_net_worths(db: AsyncSession, world: World,
+                           prices: dict[str, int] | None = None
+                           ) -> dict[uuid.UUID, int]:
+    """Net worth of every human merchant in the world, in five queries total
+    (not five per player). Keys are player ids."""
+    if prices is None:
+        prices = await price_table(db, world)
+    worth: dict[uuid.UUID, int] = {
+        pid: int(coins or 0)
+        for pid, coins in (
+            await db.execute(select(Player.id, Player.coins).where(
+                Player.world_id == world.id, ~Player.is_npc))
+        ).all()
+    }
+    for pid, good_id, qty in (
+        await db.execute(select(Inventory.player_id, Inventory.good_id, Inventory.qty)
+                         .where(Inventory.world_id == world.id, Inventory.qty > 0))
+    ).all():
+        if pid in worth:
+            worth[pid] += qty * _price(prices, good_id)
+    for pid, side, good_id, remaining, price in (
+        await db.execute(
+            select(DbOrder.player_id, DbOrder.side, DbOrder.good_id,
+                   DbOrder.remaining, DbOrder.price)
+            .join(Player, Player.id == DbOrder.player_id)
+            .where(DbOrder.world_id == world.id, DbOrder.status == "open",
+                   ~Player.is_npc))
+    ).all():
+        if pid not in worth:
+            continue
+        # A bid holds coins at its limit; a stall holds goods.
+        worth[pid] += (remaining * price if side == "buy"
+                       else remaining * _price(prices, good_id))
+    for pid, good_id, qty in (
+        await db.execute(select(ShopListing.player_id, ShopListing.good_id,
+                                ShopListing.qty)
+                         .where(ShopListing.world_id == world.id, ShopListing.qty > 0))
+    ).all():
+        if pid in worth:
+            worth[pid] += qty * _price(prices, good_id)
+    for pid, owed in (
+        await db.execute(select(GuildLoan.player_id, func.sum(GuildLoan.outstanding))
+                         .where(GuildLoan.world_id == world.id,
+                                GuildLoan.outstanding > 0)
+                         .group_by(GuildLoan.player_id))
+    ).all():
+        if pid in worth:
+            worth[pid] -= int(owed or 0)
+    return worth
+
 
 async def net_worth(db: AsyncSession, world: World, player: Player,
                     price_cache: dict[str, int] | None = None) -> int:
-    total = player.coins
-    invs = (
-        await db.scalars(
-            select(Inventory).where(Inventory.world_id == world.id,
-                                    Inventory.player_id == player.id)
-        )
-    ).all()
-    for inv in invs:
-        if inv.qty <= 0:
-            continue
-        if price_cache is not None and inv.good_id in price_cache:
-            price = price_cache[inv.good_id]
-        else:
-            price = await last_close(db, world, inv.good_id) or T.GOODS[inv.good_id].anchor
-            if price_cache is not None:
-                price_cache[inv.good_id] = price
-        total += inv.qty * price
-    return total
+    """One merchant's net worth (same definition as `world_net_worths`).
+    `price_cache` is filled on first use and can be shared across calls."""
+    if price_cache is None:
+        price_cache = {}
+    if not price_cache:
+        price_cache.update(await price_table(db, world))
+    total = int(player.coins or 0)
+    for good_id, qty in (
+        await db.execute(select(Inventory.good_id, Inventory.qty).where(
+            Inventory.world_id == world.id, Inventory.player_id == player.id,
+            Inventory.qty > 0))
+    ).all():
+        total += qty * _price(price_cache, good_id)
+    if player.is_npc:
+        return total
+    for side, good_id, remaining, price in (
+        await db.execute(select(DbOrder.side, DbOrder.good_id, DbOrder.remaining,
+                                DbOrder.price).where(
+            DbOrder.world_id == world.id, DbOrder.player_id == player.id,
+            DbOrder.status == "open"))
+    ).all():
+        total += (remaining * price if side == "buy"
+                  else remaining * _price(price_cache, good_id))
+    for good_id, qty in (
+        await db.execute(select(ShopListing.good_id, ShopListing.qty).where(
+            ShopListing.world_id == world.id, ShopListing.player_id == player.id,
+            ShopListing.qty > 0))
+    ).all():
+        total += qty * _price(price_cache, good_id)
+    owed = await db.scalar(
+        select(func.coalesce(func.sum(GuildLoan.outstanding), 0)).where(
+            GuildLoan.world_id == world.id, GuildLoan.player_id == player.id,
+            GuildLoan.outstanding > 0)
+    )
+    return total - int(owed or 0)
 
 
 def gini_bp(values: list[int]) -> int:
@@ -65,6 +188,8 @@ def gini_bp(values: list[int]) -> int:
     g = (2 * weighted) / (n * s) - (n + 1) / n
     return round(g * 10_000)
 
+
+# -- the daily projection (called by the close) -----------------------------------
 
 async def record_day_stats(db: AsyncSession, world: World) -> dict:
     players = (
@@ -85,50 +210,119 @@ async def record_day_stats(db: AsyncSession, world: World) -> dict:
     for actor_id, kind, count in rows:
         points[actor_id] = points.get(actor_id, 0) + min(3, count)  # diminishing per kind
 
-    price_cache: dict[str, int] = {}
-    worths = []
+    await db.flush()  # the bulk reads below must see this close's writes
+    worth_by_player = await world_net_worths(db, world)
+    class_worths = []   # the enrolled class: what the instructor's Gini describes
     active = 0
     for p in players:
-        worth = await net_worth(db, world, p, price_cache)
-        worths.append(worth)
+        worth = worth_by_player.get(p.id, int(p.coins or 0))
         pts = min(PARTICIPATION_DAILY_CAP, points.get(p.id, 0))
-        if p.last_active_day == world.world_day:
-            active += 1
+        if not p.is_visitor:
+            class_worths.append(worth)
+            if p.last_active_day == world.world_day:
+                active += 1
         db.add(PlayerDayStat(world_id=world.id, player_id=p.id, world_day=world.world_day,
                              coins=p.coins, net_worth=worth, participation=pts))
-    from ..models import DbTrade
 
     volume = await db.scalar(
         select(func.coalesce(func.sum(DbTrade.qty), 0)).where(
             DbTrade.world_id == world.id, DbTrade.world_day == world.world_day)
     )
+    gini = gini_bp(class_worths)
     db.add(WorldDayStat(world_id=world.id, world_day=world.world_day,
-                        gini_bp=gini_bp(worths), total_volume=volume or 0,
+                        gini_bp=gini, total_volume=volume or 0,
                         active_players=active, smog=world.smog,
                         fish_stock=world.fish_stock))
-    return {"gini_bp": gini_bp(worths), "volume": volume, "active": active}
+    return {"gini_bp": gini, "volume": volume, "active": active}
 
 
-async def leaderboards(db: AsyncSession, world: World) -> dict:
+# -- standings and leaderboards ---------------------------------------------------
+
+async def roster(db: AsyncSession, world: World,
+                 viewer: Player | None = None) -> list[Player]:
+    """The merchants a student sees on boards: the enrolled class, plus the
+    viewer themself if they are a demo visitor. Other visitors are hidden so a
+    busy demo world does not bury the class under drop-ins."""
     players = (
-        await db.scalars(select(Player).where(Player.world_id == world.id, ~Player.is_npc))
+        await db.scalars(select(Player).where(Player.world_id == world.id,
+                                              ~Player.is_npc))
     ).all()
-    price_cache: dict[str, int] = {}
-    wealth = []
-    for p in players:
-        wealth.append({"merchant": p.merchant_name,
-                       "net_worth": await net_worth(db, world, p, price_cache)})
-    wealth.sort(key=lambda r: -r["net_worth"])
+    viewer_id = viewer.id if viewer is not None else None
+    return [p for p in players if not p.is_visitor or p.id == viewer_id]
+
+
+def _ranked(players: list[Player], worth: dict[uuid.UUID, int]) -> list[Player]:
+    # Ties break on name then id so positions never flicker between polls.
+    return sorted(players, key=lambda p: (-worth.get(p.id, 0), p.merchant_name,
+                                          str(p.id)))
+
+
+async def standing(db: AsyncSession, world: World, viewer: Player) -> dict:
+    """The viewer's place in the class by net worth: {"pos","of","net_worth"}
+    plus the neighbours either side ("ahead"/"behind": name and gap)."""
+    players = await roster(db, world, viewer)
+    worth = await world_net_worths(db, world)
+    order = _ranked(players, worth)
+    ids = [p.id for p in order]
+    mine = worth.get(viewer.id, int(viewer.coins or 0))
+    if viewer.id not in ids:
+        return {"pos": None, "of": len(order), "net_worth": mine,
+                "ahead": None, "behind": None}
+    i = ids.index(viewer.id)
+
+    def neighbour(j: int) -> dict | None:
+        if j < 0 or j >= len(order):
+            return None
+        other = order[j]
+        return {"merchant": other.merchant_name,
+                "gap": abs(worth.get(other.id, 0) - mine)}
+
+    return {"pos": i + 1, "of": len(order), "net_worth": mine,
+            "ahead": neighbour(i - 1), "behind": neighbour(i + 1)}
+
+
+def _board(rows: list[dict], viewer_id: uuid.UUID | None, limit: int) -> list[dict]:
+    """Number the rows, keep the top `limit`, and make sure the viewer's own
+    row is present (appended with its true position) so "you" is always on the
+    board."""
+    for pos, row in enumerate(rows, start=1):
+        row["pos"] = pos
+    top = rows[:limit]
+    if viewer_id is not None and not any(r["you"] for r in top):
+        top += [r for r in rows[limit:] if r["you"]]
+    for row in top:
+        row.pop("_id", None)
+    return top
+
+
+async def leaderboards(db: AsyncSession, world: World,
+                       viewer: Player | None = None) -> dict:
+    """Class boards. Every merchant row carries identity (portrait, shop name,
+    rank, house) and a "you" flag for the viewer; house rows flag the viewer's
+    house. `viewer=None` (the close's tournament tally) flags nobody."""
+    players = await roster(db, world, viewer)
+    by_id = {p.id: p for p in players}
+    viewer_id = viewer.id if viewer is not None else None
+    teams = await profile_svc.teams_by_id(db, world)
+    worth = await world_net_worths(db, world)
+
+    def row(p: Player, **extra) -> dict:
+        return {**profile_svc.identity_view(p, teams), "you": p.id == viewer_id,
+                "_id": p.id, **extra}
+
+    wealth = [row(p, net_worth=worth.get(p.id, 0)) for p in _ranked(players, worth)]
+
+    renown_rows = [row(p, renown=int(p.renown or 0)) for p in sorted(
+        players, key=lambda p: (-(p.renown or 0), p.merchant_name, str(p.id)))]
 
     streak_rows = (
         await db.scalars(select(Streak).where(Streak.world_id == world.id,
                                               Streak.kind == "puzzle"))
     ).all()
-    streaks = []
-    for s in streak_rows:
-        p = await db.get(Player, s.player_id)
-        streaks.append({"merchant": p.merchant_name, "streak": s.count, "best": s.best})
-    streaks.sort(key=lambda r: -r["streak"])
+    streaks = [row(by_id[s.player_id], streak=s.count, best=s.best,
+                   alive=s.last_day >= world.world_day - 1)
+               for s in streak_rows if s.player_id in by_id]
+    streaks.sort(key=lambda r: (-r["streak"], -r["best"], r["merchant"]))
 
     catch = (
         await db.execute(
@@ -137,21 +331,27 @@ async def leaderboards(db: AsyncSession, world: World) -> dict:
             .group_by(FishingCatch.player_id)
         )
     ).all()
-    anglers = []
-    for pid, weight in catch:
-        p = await db.get(Player, pid)
-        anglers.append({"merchant": p.merchant_name, "weight": weight})
-    anglers.sort(key=lambda r: -r["weight"])
+    anglers = [row(by_id[pid], weight=weight) for pid, weight in catch
+               if pid in by_id and weight]
+    anglers.sort(key=lambda r: (-r["weight"], r["merchant"]))
 
-    teams = (await db.scalars(select(Team).where(Team.world_id == world.id))).all()
     houses = []
-    for t in teams:
-        members = [p for p in players if p.team_id == t.id]
-        total = 0
-        for m in members:
-            total += await net_worth(db, world, m, price_cache)
-        houses.append({"house": t.name, "net_worth": total, "members": len(members)})
-    houses.sort(key=lambda r: -r["net_worth"])
+    for team in teams.values():
+        members = [p for p in players if p.team_id == team.id]
+        view = profile_svc.house_view(team)
+        houses.append({
+            "house": team.name, "net_worth": sum(worth.get(m.id, 0) for m in members),
+            "members": len(members),
+            "renown": sum(int(m.renown or 0) for m in members),
+            "id": view["id"], "key": view["key"], "color": view["color"],
+            "you": viewer is not None and viewer.team_id == team.id,
+        })
+    houses.sort(key=lambda r: (-r["net_worth"], r["house"]))
+    for pos, house in enumerate(houses, start=1):
+        house["pos"] = pos
 
-    return {"wealth": wealth[:20], "puzzle_streaks": streaks[:10],
-            "biggest_catch": anglers[:10], "houses": houses}
+    return {"wealth": _board(wealth, viewer_id, BOARD_ROWS),
+            "renown": _board(renown_rows, viewer_id, BOARD_ROWS),
+            "puzzle_streaks": _board(streaks, viewer_id, SHORT_BOARD_ROWS),
+            "biggest_catch": _board(anglers, viewer_id, SHORT_BOARD_ROWS),
+            "houses": houses}

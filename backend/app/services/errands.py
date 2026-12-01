@@ -1,0 +1,599 @@
+"""Daily errands: three small jobs a day, a chest for doing all three.
+
+How it works
+- The three errands are DEALT deterministically from (world seed, merchant,
+  day, week): one "easy" (a visit somewhere), one "trade" (market or shop) and
+  one "work" (spend effort). No two days in a row repeat an errand.
+- Progress is never stored. It is recomputed from the event log and the trade
+  tape for that world day, so nothing can drift and no service needs to know
+  errands exist.
+- A row in `daily_errands` appears the first time a POST touches the day
+  (collect, claim, dawn seen). From then on the dealt errands are frozen, even
+  if the instructor advances the week at noon.
+- Renown for a finished errand is paid when it is COLLECTED (POST
+  /errands/collect, or implicitly by the chest claim). The client collects at
+  the moment it wants to stage the tick.
+- All three done opens the chest: three crates whose contents were seeded
+  before the choice, so the reveal of the other two is honest.
+"""
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass, field
+
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .. import template as T
+from ..models import DailyErrand, DbTrade, EconEvent, Player, World
+from . import renown as renown_svc
+from .common import GameError, adjust_coins, emit
+
+ERRANDS_PER_DAY = 3
+CRATES = 3
+FULL_SET_RENOWN = 5          # paid with the chest, whatever the crate holds
+CHEST_EFFORT = 5
+CHEST_COINS = (20, 80)       # inclusive, in steps of 5
+CHEST_RENOWN = (15, 20, 25, 30)
+
+# Event kinds a meal might be logged under (the economy slice owns the verb).
+MEAL_KINDS = ("meal", "meal_eaten", "ate", "meal_ate", "eat")
+HAGGLE_KINDS = ("haggle_closed", "haggle_walked", "haggle_declined")
+_LEDGER_KINDS = (
+    "gathered", "crafted", "fishing_cast", "puzzle_solved", "puzzle_failed",
+    "check_answered", "shop_listed", "shop_sale", "crier_read", *HAGGLE_KINDS,
+    *MEAL_KINDS,
+)
+
+
+# -- what the player did today (read from the log) --------------------------------
+
+@dataclass
+class DayLedger:
+    gathered: dict[str, int] = field(default_factory=dict)   # good -> qty
+    gather_effort: int = 0
+    crafted: int = 0
+    craft_effort: int = 0
+    casts: int = 0
+    fish: int = 0
+    puzzle_done: int = 0
+    checks: int = 0
+    shelf: dict[str, int] = field(default_factory=dict)      # good -> most stocked
+    shop_coins: int = 0
+    shop_sold: int = 0
+    haggles: int = 0
+    crier_reads: int = 0
+    meals: int = 0
+    sold_qty: int = 0
+    sold_coins: int = 0
+    bought_qty: int = 0
+    bought_coins: int = 0
+
+    @property
+    def effort_spent(self) -> int:
+        return (self.gather_effort + self.craft_effort
+                + self.casts * T.BALANCE["fishing_effort_cost"])
+
+    @property
+    def shelf_total(self) -> int:
+        return sum(self.shelf.values())
+
+
+def _int(value, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+async def day_ledger(db: AsyncSession, world: World, player: Player,
+                     day: int) -> DayLedger:
+    """Two indexed reads: this player's events for the day, and the day's
+    trades they were on either side of."""
+    led = DayLedger()
+    events = (
+        await db.execute(
+            select(EconEvent.kind, EconEvent.payload).where(
+                EconEvent.world_id == world.id,
+                EconEvent.actor_player_id == player.id,
+                EconEvent.world_day == day,
+                EconEvent.kind.in_(_LEDGER_KINDS))
+        )
+    ).all()
+    for kind, payload in events:
+        p = payload or {}
+        if kind == "gathered":
+            good = p.get("good")
+            qty = _int(p.get("qty"))
+            led.gathered[good] = led.gathered.get(good, 0) + qty
+            led.gather_effort += _int(p.get("effort"))
+        elif kind == "crafted":
+            qty = _int(p.get("qty"))
+            led.crafted += qty
+            if "effort" in p:
+                led.craft_effort += _int(p.get("effort"))
+            else:
+                recipe = T.RECIPES.get(p.get("good"))
+                if recipe:
+                    led.craft_effort += recipe.effort * (qty // max(1, recipe.out_qty))
+        elif kind == "fishing_cast":
+            led.casts += 1
+            led.fish += _int(p.get("qty"))
+        elif kind in ("puzzle_solved", "puzzle_failed"):
+            led.puzzle_done += 1
+        elif kind == "check_answered":
+            led.checks += 1
+        elif kind == "shop_listed":
+            good = p.get("good")
+            led.shelf[good] = max(led.shelf.get(good, 0), _int(p.get("qty")))
+        elif kind == "shop_sale":
+            qty = _int(p.get("qty"))
+            led.shop_sold += qty
+            led.shop_coins += qty * _int(p.get("price"))
+        elif kind in HAGGLE_KINDS:
+            led.haggles += 1
+        elif kind == "crier_read":
+            led.crier_reads += 1
+        elif kind in MEAL_KINDS:
+            led.meals += 1
+    trades = (
+        await db.execute(
+            select(DbTrade.seller_player_id, DbTrade.buyer_player_id,
+                   DbTrade.qty, DbTrade.price).where(
+                DbTrade.world_id == world.id,
+                DbTrade.world_day == day,
+                or_(DbTrade.seller_player_id == player.id,
+                    DbTrade.buyer_player_id == player.id))
+        )
+    ).all()
+    for seller_id, buyer_id, qty, price in trades:
+        if seller_id == player.id:
+            led.sold_qty += qty
+            led.sold_coins += qty * price
+        if buyer_id == player.id:
+            led.bought_qty += qty
+            led.bought_coins += qty * price
+    return led
+
+
+# -- the pool -----------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ErrandDef:
+    kind: str
+    slot: str            # easy | trade | work
+    go: str              # place id on the town map
+    min_week: int = 1
+
+
+POOL: tuple[ErrandDef, ...] = (
+    ErrandDef("puzzle", "easy", "tavern"),
+    ErrandDef("check", "easy", "roost"),
+    ErrandDef("crier", "easy", "crier"),
+    ErrandDef("haggle", "easy", "caravan"),
+    ErrandDef("fish", "easy", "docks"),
+    ErrandDef("meal", "easy", "workshop"),
+    ErrandDef("sell", "trade", "market"),
+    ErrandDef("buy", "trade", "market"),
+    ErrandDef("shop", "trade", "shop"),
+    ErrandDef("trade_both", "trade", "market"),
+    ErrandDef("gather", "work", "workshop"),
+    ErrandDef("craft", "work", "workshop", min_week=2),
+    ErrandDef("effort", "work", "workshop"),
+    ErrandDef("revenue", "work", "market"),
+)
+_DEF = {d.kind: d for d in POOL}
+SLOTS = ("easy", "trade", "work")
+
+
+def meals_exist() -> bool:
+    """True once the economy slice has shipped the meal verb (it adds its
+    balance numbers under keys that start with "meal")."""
+    return any(str(k).startswith("meal") for k in T.BALANCE)
+
+
+def _eligible(d: ErrandDef, world: World, week: int) -> bool:
+    if week < d.min_week:
+        return False
+    if d.kind == "fish":
+        rules = world.fishing_rules or {}
+        # A closed season or a quota can make a cast count impossible to hit.
+        return not rules.get("closed") and rules.get("quota") is None
+    if d.kind == "meal":
+        return meals_exist()
+    if d.kind == "craft":
+        return any(r.unlock_week <= week for r in T.RECIPES.values())
+    return True
+
+
+def _gather_mult(player: Player) -> int:
+    base = T.BALANCE["gather_yield_per_effort"]
+    return base * (T.BALANCE["aptitude_multiplier"] if player.aptitude_good else 1)
+
+
+def _target(d: ErrandDef, rng: random.Random, player: Player, week: int) -> int:
+    k = d.kind
+    if k in ("puzzle", "check", "crier", "haggle", "meal"):
+        return 1
+    if k == "fish":
+        return rng.choice((1, 2))
+    if k == "sell":
+        return rng.choice((4, 6, 8))
+    if k == "buy":
+        return rng.choice((2, 3, 4))
+    if k == "shop":
+        return rng.choice((4, 6, 8))
+    if k == "trade_both":
+        return 2
+    if k == "gather":
+        return rng.choice((4, 5, 6)) * _gather_mult(player)
+    if k == "craft":
+        return rng.choice((2, 3, 4))
+    if k == "effort":
+        return rng.choice((12, 15))
+    if k == "revenue":
+        if week <= 1:
+            return rng.choice((120, 150))
+        if week <= 3:
+            return rng.choice((200, 250))
+        return rng.choice((300, 400))
+    return 1
+
+
+def _seed(world: World, player: Player, day: int, salt: str) -> str:
+    world_seed = (world.config or {}).get("rng_seed", world.id)
+    # Merchant name + aptitude rather than the random player id: a pinned-seed
+    # world (the demo) then deals the same errands on every reseed.
+    return (f"{salt}:{world_seed}:{player.merchant_name}:"
+            f"{player.aptitude_good or ''}:{day}")
+
+
+def _pick_day(world: World, player: Player, day: int, week: int,
+              avoid: set[str]) -> tuple[list[ErrandDef], random.Random]:
+    """One errand per slot for `day`, steering clear of `avoid` (yesterday's
+    kinds) whenever a slot has another option. Returns the picks and the rng,
+    positioned so targets can be drawn from the same stream."""
+    rng = random.Random(_seed(world, player, day, "errands"))
+    picks = []
+    for slot in SLOTS:
+        options = sorted((d for d in POOL if d.slot == slot
+                          and _eligible(d, world, week)), key=lambda d: d.kind)
+        fresh = [d for d in options if d.kind not in avoid]
+        picks.append(rng.choice(fresh or options))
+    return picks, rng
+
+
+def deal(world: World, player: Player, day: int | None = None,
+         week: int | None = None) -> list[dict]:
+    """The three errands for `day` (default today). Pure: same inputs, same
+    errands. Returned items are the stored shape (no progress, not collected).
+
+    Each day avoids the kinds dealt the day before, so the chain is walked
+    from day 0. That is three seeded picks per day of history: microseconds."""
+    day = world.world_day if day is None else day
+    week = world.current_week if week is None else week
+    avoid: set[str] = set()
+    picks: list[ErrandDef] = []
+    rng = random.Random(0)
+    for d in range(max(0, day) + 1):
+        picks, rng = _pick_day(world, player, d, week, avoid)
+        avoid = {p.kind for p in picks}
+    items = []
+    for d in picks:
+        item = {"id": f"d{day}-{d.kind}", "kind": d.kind, "slot": d.slot,
+                "target": _target(d, rng, player, week),
+                "renown": renown_svc.ERRAND_RENOWN[d.slot], "collected": False}
+        if d.kind == "gather" and player.aptitude_good:
+            item["good"] = player.aptitude_good
+        items.append(item)
+    return items
+
+
+# -- copy (Pip's voice: warm, plain, no dashes) ---------------------------------------
+
+def _times(n: int) -> str:
+    return {1: "once", 2: "twice"}.get(n, f"{n} times")
+
+
+def describe(item: dict) -> tuple[str, str]:
+    """(title, detail) for a dealt errand."""
+    k, n = item["kind"], item["target"]
+    if k == "puzzle":
+        return ("Finish today's Common Threads",
+                "Win or lose, give the Tavern's puzzle a proper go.")
+    if k == "check":
+        return ("Answer one of Pip's questions",
+                "One honest answer and I will stop hovering. Probably.")
+    if k == "crier":
+        return ("Read today's Crier",
+                "The news moves prices. Best to know before you sell.")
+    if k == "haggle":
+        return ("Hear out the caravan visitor",
+                "Make an offer or wave them off, but do go and see what they want.")
+    if k == "fish":
+        cost = T.BALANCE["fishing_effort_cost"] * n
+        return (f"Cast your line {_times(n)}",
+                f"The water is patient. Bring {cost} effort and a little luck.")
+    if k == "meal":
+        return ("Eat a proper meal",
+                "A loaf or a fish. Nobody haggles well on an empty stomach.")
+    if k == "sell":
+        return (f"Sell {n} of anything at the Market",
+                "Find a buyer and shake on it. Any goods count.")
+    if k == "buy":
+        return (f"Buy {n} of anything at the Market",
+                "Something you need, or something you can turn into more.")
+    if k == "shop":
+        return (f"Put {n} goods on your shop shelves",
+                "Tags on, door open. Empty shelves sell nothing overnight.")
+    if k == "trade_both":
+        return ("Make one purchase and one sale",
+                "Buy one thing, sell another. That is the whole trade, really.")
+    if k == "gather":
+        good = item.get("good")
+        if good and good in T.GOODS:
+            per = (T.BALANCE["gather_yield_per_effort"]
+                   * T.BALANCE["aptitude_multiplier"])
+            return (f"Bring in {n} {T.GOODS[good].name.lower()}",
+                    f"Your specialty comes in {per} to an effort. "
+                    "The Fields are waiting.")
+        return (f"Gather {n} of anything",
+                "Grain, wool or wood. Whatever the day calls for.")
+    if k == "craft":
+        return (f"Craft {n} goods by hand",
+                "Turn something raw into something worth more at the Workshop.")
+    if k == "effort":
+        return (f"Put in a solid day: spend {n} effort",
+                "Gathering, crafting and fishing all count.")
+    if k == "revenue":
+        return (f"Take in {n} coppers from sales",
+                "Market stalls and your shop till both count.")
+    return (k.replace("_", " ").capitalize(), "")
+
+
+def progress_of(item: dict, led: DayLedger) -> int:
+    k = item["kind"]
+    if k == "puzzle":
+        return led.puzzle_done
+    if k == "check":
+        return led.checks
+    if k == "crier":
+        return led.crier_reads
+    if k == "haggle":
+        return led.haggles
+    if k == "fish":
+        return led.casts
+    if k == "meal":
+        return led.meals
+    if k == "sell":
+        return led.sold_qty
+    if k == "buy":
+        return led.bought_qty
+    if k == "shop":
+        return led.shelf_total
+    if k == "trade_both":
+        return (1 if led.sold_qty else 0) + (1 if led.bought_qty else 0)
+    if k == "gather":
+        good = item.get("good")
+        return led.gathered.get(good, 0) if good else sum(led.gathered.values())
+    if k == "craft":
+        return led.crafted
+    if k == "effort":
+        return led.effort_spent
+    if k == "revenue":
+        return led.sold_coins + led.shop_coins
+    return 0
+
+
+# -- the chest --------------------------------------------------------------------
+
+def _label(kind: str, amount: int) -> str:
+    if kind == "coins":
+        return f"{amount} coppers"
+    if kind == "effort":
+        return f"+{amount} effort"
+    return f"+{amount} renown"
+
+
+def crates(world: World, player: Player, day: int) -> list[dict]:
+    """What today's three crates hold. Seeded, so it is fixed before the
+    player chooses and the same on every read."""
+    rng = random.Random(_seed(world, player, day, "chest"))
+
+    def coins() -> dict:
+        lo, hi = CHEST_COINS
+        return {"kind": "coins", "amount": rng.randrange(lo // 5, hi // 5 + 1) * 5}
+
+    out = [coins(),
+           {"kind": "effort", "amount": CHEST_EFFORT} if rng.random() < 0.7 else coins(),
+           ({"kind": "renown", "amount": rng.choice(CHEST_RENOWN)}
+            if rng.random() < 0.7 else coins())]
+    rng.shuffle(out)
+    for c in out:
+        c["label"] = _label(c["kind"], c["amount"])
+    return out
+
+
+# -- rows and views ---------------------------------------------------------------
+
+async def _row(db: AsyncSession, world: World, player: Player,
+               day: int) -> DailyErrand | None:
+    return await db.scalar(
+        select(DailyErrand).where(DailyErrand.world_id == world.id,
+                                  DailyErrand.player_id == player.id,
+                                  DailyErrand.world_day == day)
+    )
+
+
+async def ensure_row(db: AsyncSession, world: World, player: Player) -> DailyErrand:
+    """Freeze today's errands. Only ever called from a POST (the acting player
+    row is locked there, so two tabs cannot both insert)."""
+    row = await _row(db, world, player, world.world_day)
+    if row is None:
+        row = DailyErrand(world_id=world.id, player_id=player.id,
+                          world_day=world.world_day, items=deal(world, player),
+                          chest_claimed=False)
+        db.add(row)
+        await db.flush()
+    return row
+
+
+def _item_view(item: dict, led: DayLedger) -> dict:
+    title, detail = describe(item)
+    target = max(1, int(item["target"]))
+    progress = min(target, max(0, progress_of(item, led)))
+    d = _DEF.get(item["kind"])
+    return {
+        "id": item["id"], "kind": item["kind"], "slot": item.get("slot"),
+        "title": title, "detail": detail,
+        "target": target, "progress": progress, "done": progress >= target,
+        "go": d.go if d else "market",
+        "renown": int(item.get("renown", 0)),
+        "collected": bool(item.get("collected")),
+    }
+
+
+async def view(db: AsyncSession, world: World, player: Player,
+               row: DailyErrand | None = None) -> dict:
+    """GET /errands. Read-only: with no row yet the errands are dealt on the
+    fly (identical to what a later POST will freeze)."""
+    day = world.world_day
+    if row is None:
+        row = await _row(db, world, player, day)
+    stored = list(row.items) if row is not None else deal(world, player)
+    led = await day_ledger(db, world, player, day)
+    items = [_item_view(i, led) for i in stored]
+    all_done = bool(items) and all(i["done"] for i in items)
+    claimed = bool(row and row.chest_claimed)
+    dealt = crates(world, player, day)
+    return {
+        "day": day,
+        "items": items,
+        "done": sum(1 for i in items if i["done"]),
+        "of": len(items),
+        "all_done": all_done,
+        "collectable": sum(1 for i in items if i["done"] and not i["collected"]),
+        "renown_available": sum(i["renown"] for i in items) + FULL_SET_RENOWN,
+        "chest": {
+            "claimable": all_done and not claimed,
+            "claimed": claimed,
+            "crates": CRATES,
+            "bonus_renown": FULL_SET_RENOWN,
+            "picked": row.chest_crate if claimed else None,
+            "reward": row.chest_reward if claimed else None,
+            # The other crates stay shut until one is opened.
+            "reveal": ([{**c, "picked": i == row.chest_crate}
+                        for i, c in enumerate(dealt)] if claimed else None),
+        },
+    }
+
+
+async def summary(db: AsyncSession, world: World, player: Player) -> dict:
+    """The compact block /state carries for the hub badge."""
+    full = await view(db, world, player)
+    return {"done": full["done"], "of": full["of"],
+            "claimable": full["chest"]["claimable"],
+            "claimed": full["chest"]["claimed"],
+            "collectable": full["collectable"]}
+
+
+async def _collect(db: AsyncSession, world: World, player: Player,
+                   row: DailyErrand) -> tuple[list[dict], dict | None]:
+    """Pay renown for every finished, uncollected errand in `row`. Returns the
+    collected items and the last rank-up (if any)."""
+    led = await day_ledger(db, world, player, row.world_day)
+    stored = [dict(i) for i in row.items]
+    collected: list[dict] = []
+    rank_up = None
+    for item in stored:
+        v = _item_view(item, led)
+        if not v["done"] or item.get("collected"):
+            continue
+        item["collected"] = True
+        grant = await renown_svc.award(db, world, player, v["renown"],
+                                       f"errand:{item['kind']}")
+        rank_up = grant["rank_up"] or rank_up
+        await emit(db, world, "errand_done",
+                   {"id": item["id"], "kind": item["kind"], "renown": v["renown"]},
+                   actor=player.id)
+        collected.append({"id": item["id"], "kind": item["kind"],
+                          "title": v["title"], "renown": v["renown"]})
+    if collected:
+        row.items = stored  # reassigned: JSON columns do not track mutation
+    return collected, rank_up
+
+
+async def collect(db: AsyncSession, world: World, player: Player) -> dict:
+    """POST /errands/collect: tick off whatever is finished. Idempotent: a
+    second call collects nothing."""
+    row = await ensure_row(db, world, player)
+    before = int(player.renown or 0)
+    collected, rank_up = await _collect(db, world, player, row)
+    if collected:
+        player.last_active_day = world.world_day
+    return {
+        "collected": collected,
+        "renown_gained": int(player.renown or 0) - before,
+        "renown": int(player.renown or 0),
+        "rank": renown_svc.rank_view(player.renown or 0),
+        "rank_up": rank_up,
+        "errands": await view(db, world, player, row=row),
+    }
+
+
+async def claim(db: AsyncSession, world: World, player: Player, crate: int) -> dict:
+    """POST /errands/claim: open one of the three crates. Exactly once a day,
+    and only when all three errands are done."""
+    if crate not in range(CRATES):
+        raise GameError("pick crate 0, 1 or 2")
+    row = await ensure_row(db, world, player)
+    if row.chest_claimed:
+        raise GameError("you have already opened today's crate. "
+                        "Three more errands tomorrow")
+    led = await day_ledger(db, world, player, row.world_day)
+    if not all(_item_view(i, led)["done"] for i in row.items):
+        raise GameError("finish all three errands first, then the chest is yours")
+
+    before = int(player.renown or 0)
+    collected, rank_up = await _collect(db, world, player, row)
+    bonus = await renown_svc.award(db, world, player, FULL_SET_RENOWN, "errand_chest")
+    rank_up = bonus["rank_up"] or rank_up
+
+    dealt = crates(world, player, row.world_day)
+    reward = dict(dealt[crate])
+    if reward["kind"] == "coins":
+        adjust_coins(player, reward["amount"])
+        reward["gained"] = reward["amount"]
+    elif reward["kind"] == "effort":
+        cap = T.BALANCE["effort_cap"]
+        gained = max(0, min(reward["amount"], cap - player.effort))
+        player.effort += gained
+        reward["gained"] = gained
+    else:
+        grant = await renown_svc.award(db, world, player, reward["amount"],
+                                       "errand_crate")
+        rank_up = grant["rank_up"] or rank_up
+        reward["gained"] = grant["amount"]
+
+    row.chest_claimed = True
+    row.chest_crate = crate
+    row.chest_reward = reward
+    player.last_active_day = world.world_day
+    await emit(db, world, "errand_chest",
+               {"day": row.world_day, "crate": crate, "kind": reward["kind"],
+                "amount": reward["amount"], "gained": reward["gained"]},
+               actor=player.id)
+    return {
+        "crate": crate,
+        "reward": reward,
+        "crates": [{**c, "picked": i == crate} for i, c in enumerate(dealt)],
+        "bonus_renown": FULL_SET_RENOWN,
+        "collected": collected,
+        "renown_gained": int(player.renown or 0) - before,
+        "renown": int(player.renown or 0),
+        "rank": renown_svc.rank_view(player.renown or 0),
+        "rank_up": rank_up,
+        "coins": player.coins,
+        "effort": player.effort,
+        "errands": await view(db, world, player, row=row),
+    }

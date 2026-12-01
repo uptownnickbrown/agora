@@ -1,0 +1,139 @@
+"""Playtest kit routes (bible section 10). DEV AND TEST ONLY.
+
+Two locks, on purpose:
+1. `mount(app)` only includes this router when settings.env is dev or test, so
+   in production the paths do not exist at all.
+2. Every handler depends on `_dev_only`, which 404s outside dev/test even if
+   the router were ever mounted by mistake.
+
+Grant and preset act on the ACTING player. Close, tick, week and scene act on
+the whole world, so they ask only that the caller belongs to it (a player or
+its instructor).
+"""
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from ..config import get_settings
+from ..deps import DB, CurrentPlayer, CurrentUser, WorldDep
+from ..models import Player
+from ..services import demo_seed
+from ..services import devkit
+from ..services.worlds import instructor_for_world
+
+DEV_ENVS = ("dev", "test")
+
+
+def dev_enabled() -> bool:
+    return get_settings().env in DEV_ENVS
+
+
+def _dev_only() -> None:
+    if not dev_enabled():
+        raise HTTPException(404, "Not Found")
+
+
+router = APIRouter(prefix="/dev", tags=["dev"], dependencies=[Depends(_dev_only)])
+
+
+def mount(app: FastAPI) -> bool:
+    """Include the dev router if (and only if) this is a dev or test server."""
+    if not dev_enabled():
+        return False
+    app.include_router(router)
+    return True
+
+
+async def _member(db: DB, world: WorldDep, user: CurrentUser) -> None:
+    """The caller plays in this world, teaches it, or is a platform admin."""
+    if user.is_platform_admin:
+        return
+    enrolled = await db.scalar(
+        select(Player.id).where(Player.world_id == world.id, Player.user_id == user.id)
+    )
+    if enrolled is None and await instructor_for_world(db, world) != user.id:
+        raise HTTPException(403, "you are not part of this world")
+
+
+Member = Annotated[None, Depends(_member)]
+
+
+@router.get("/presets")
+async def presets():
+    return {"presets": devkit.presets_catalog(), "scenes": list(devkit.SCENES),
+            "cosmetics": devkit.known_cosmetics(),
+            "achievements": devkit.known_achievements()}
+
+
+class GrantIn(BaseModel):
+    coins: int = Field(default=0, ge=-10_000_000, le=10_000_000)
+    effort: int = Field(default=0, ge=-999, le=999)
+    renown: int = Field(default=0, ge=0, le=100_000)
+    goods: dict[str, int] = Field(default_factory=dict)
+    cosmetics: list[str] = Field(default_factory=list, max_length=64)
+    achievements: list[str] = Field(default_factory=list, max_length=64)
+
+
+@router.post("/worlds/{world_id}/grant")
+async def grant(body: GrantIn, db: DB, world: WorldDep, player: CurrentPlayer):
+    return await devkit.grant(db, world, player, coins=body.coins, effort=body.effort,
+                              renown=body.renown, goods=body.goods,
+                              cosmetics=body.cosmetics, achievements=body.achievements)
+
+
+class PresetIn(BaseModel):
+    name: str
+    set_week: bool = True
+
+
+@router.post("/worlds/{world_id}/preset")
+async def preset(body: PresetIn, db: DB, world: WorldDep, player: CurrentPlayer):
+    return await devkit.apply_preset(db, world, player, body.name, body.set_week)
+
+
+class CloseIn(BaseModel):
+    days: int = 1
+
+
+@router.post("/worlds/{world_id}/close")
+async def close(db: DB, world: WorldDep, _: Member, body: CloseIn | None = None):
+    out = await devkit.close_days(db, world, body.days if body else 1)
+    from ..bus import bus
+
+    for report in out["reports"]:
+        bus.publish(str(world.id), {"type": "day_closed", "day": report["closed_day"]})
+    return out
+
+
+@router.post("/worlds/{world_id}/tick")
+async def tick(db: DB, world: WorldDep, _: Member):
+    return await devkit.tick(db, world)
+
+
+class WeekIn(BaseModel):
+    week: int
+
+
+@router.post("/worlds/{world_id}/week")
+async def week(body: WeekIn, db: DB, world: WorldDep, _: Member):
+    return await devkit.set_week_to(db, world, body.week)
+
+
+class SceneIn(BaseModel):
+    variant: str
+
+
+@router.post("/worlds/{world_id}/scene")
+async def scene(body: SceneIn, db: DB, world: WorldDep, _: Member):
+    return await devkit.scene(db, world, body.variant)
+
+
+@router.post("/worlds/{world_id}/dress-class")
+async def dress_class(db: DB, world: WorldDep, _: Member):
+    """Give every seeded classmate a shop name, a portrait and renown that
+    fits their history, so boards and Shop Row look lived in."""
+    return {"dressed": await demo_seed.dress_classmates(db, world)}

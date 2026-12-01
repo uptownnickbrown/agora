@@ -7,32 +7,41 @@ import uuid
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from .. import template as T
 from ..deps import DB, CurrentPlayer, CurrentUser, WorldDep
 from ..models import (
+    CheckAttempt,
     CrierPost,
     DbOrder,
     EconEvent,
     Facility,
     GuildLoan,
+    HaggleSession,
     Inventory,
     License,
     PlayerAchievement,
     PlayerCosmetic,
+    PuzzleAttempt,
     ShopListing,
+    Streak,
+    Team,
 )
 from ..pedagogy import recap as recap_svc
 from ..pedagogy import tutor as tutor_svc
 from ..services import compacts as compacts_svc
+from ..services import dawn as dawn_svc
+from ..services import errands as errands_svc
 from ..services import fun as fun_svc
 from ..services import licenses as lic_svc
 from ..services import production as prod_svc
+from ..services import profile as profile_svc
+from ..services import renown as renown_svc
 from ..services import shops as shops_svc
 from ..services import stats as stats_svc
 from ..services import worlds as worlds_svc
-from ..services.common import GameError, adjust_coins
+from ..services.common import GameError, adjust_coins, emit
 
 router = APIRouter(tags=["student"])
 
@@ -48,8 +57,69 @@ async def join(body: JoinIn, db: DB, user: CurrentUser):
             "merchant": player.merchant_name, "aptitude": player.aptitude_good}
 
 
+# Effort this close to the cap is about to be wasted at the next dawn.
+EFFORT_BRIMMING_MARGIN = 5
+
+
+async def _streaks(db, world, player) -> dict:
+    """Live streak counts for the HUD. A streak that skipped a day reads 0."""
+    rows = (
+        await db.scalars(select(Streak).where(Streak.player_id == player.id))
+    ).all()
+    out = {"login": 0, "puzzle": 0, "login_best": 0, "puzzle_best": 0}
+    for s in rows:
+        if s.kind not in ("login", "puzzle"):
+            continue
+        alive = s.last_day >= world.world_day - 1
+        out[s.kind] = s.count if alive else 0
+        out[f"{s.kind}_best"] = s.best
+    return out
+
+
+async def _badges(db, world, player, *, orders, loan, check, errands, dawn) -> dict:
+    """What the town hub should light up. Everything here is a cheap read."""
+    today = world.world_day
+    puzzle_finished = await db.scalar(
+        select(PuzzleAttempt.finished).where(
+            PuzzleAttempt.world_id == world.id, PuzzleAttempt.player_id == player.id,
+            PuzzleAttempt.world_day == today)
+    )
+    answered_today = await db.scalar(
+        select(func.count()).select_from(CheckAttempt).where(
+            CheckAttempt.player_id == player.id, CheckAttempt.world_day == today)
+    )
+    haggle_state = await db.scalar(
+        select(HaggleSession.state).where(
+            HaggleSession.world_id == world.id, HaggleSession.player_id == player.id,
+            HaggleSession.world_day == today)
+    )
+    stocked = await db.scalar(
+        select(func.count()).select_from(ShopListing).where(
+            ShopListing.world_id == world.id, ShopListing.player_id == player.id,
+            ShopListing.qty > 0)
+    )
+    return {
+        "crier_unread": await dawn_svc.crier_unread(db, world, player),
+        "puzzle_open": not puzzle_finished,
+        # Pip has a question AND you have not answered one today: the badge
+        # clears for the day once you do.
+        "check_ready": check is not None and not answered_today,
+        "haggle_open": haggle_state is None or haggle_state == "open",
+        "open_stalls": sum(1 for o in orders if o.side == "sell"),
+        "open_bids": sum(1 for o in orders if o.side == "buy"),
+        "shop_empty": not stocked,
+        "effort_brimming": player.effort >= T.BALANCE["effort_cap"] - EFFORT_BRIMMING_MARGIN,
+        "loan": loan is not None,
+        "errands_collectable": errands["collectable"],
+        "chest_ready": errands["claimable"],
+        "dawn_pending": dawn["pending"],
+    }
+
+
 @router.get("/worlds/{world_id}/state")
 async def world_state(db: DB, world: WorldDep, player: CurrentPlayer):
+    # The one write this GET is allowed (pinned by tests): the daily streak
+    # chest. Everything added below it is a pure read.
     daily_bonus = await fun_svc.login_streak(db, world, player)
     invs = (
         await db.scalars(
@@ -94,6 +164,13 @@ async def world_state(db: DB, world: WorldDep, player: CurrentPlayer):
         )
     ).all()
     check = await tutor_svc.next_check(db, world, player)
+    # -- game layer: identity, rank, standing, the day's errands, hub badges --
+    team = await db.get(Team, player.team_id) if player.team_id else None
+    standing = await stats_svc.standing(db, world, player)
+    errands = await errands_svc.summary(db, world, player)
+    dawn = await dawn_svc.dawn_pending(db, world, player)
+    badges = await _badges(db, world, player, orders=orders, loan=loan, check=check,
+                           errands=errands, dawn=dawn)
     goods = [
         {"id": g.id, "name": g.name, "tier": g.tier,
          "gatherable": g.gatherable, "license_required": g.license_required,
@@ -106,10 +183,22 @@ async def world_state(db: DB, world: WorldDep, player: CurrentPlayer):
                   "market_rules": world.market_rules,
                   "fishing_rules": world.fishing_rules,
                   "smog": world.smog if world.current_week >= 6 else None,
-                  "demo": bool((world.config or {}).get("is_demo"))},
+                  "demo": bool((world.config or {}).get("is_demo")),
+                  **await dawn_svc.world_extras(db, world)},
         "player": {"id": str(player.id), "merchant": player.merchant_name,
                    "coins": player.coins, "effort": player.effort,
-                   "aptitude": player.aptitude_good},
+                   "aptitude": player.aptitude_good,
+                   "renown": int(player.renown or 0),
+                   "rank": renown_svc.rank_view(player.renown or 0),
+                   "house": profile_svc.house_view(team),
+                   "shop_name": profile_svc.shop_name_of(player),
+                   "portrait": profile_svc.portrait_of(player),
+                   "profile_set": {"shop_name": player.shop_name is not None,
+                                   "portrait": player.portrait is not None},
+                   "net_worth": standing["net_worth"],
+                   "standing": {"pos": standing["pos"], "of": standing["of"],
+                                "ahead": standing["ahead"],
+                                "behind": standing["behind"]}},
         "goods": goods,
         "inventory": {i.good_id: i.qty for i in invs},
         "facilities": [{"id": str(f.id), "kind": f.kind, "tier": f.tier,
@@ -126,9 +215,11 @@ async def world_state(db: DB, world: WorldDep, player: CurrentPlayer):
                          "expires_day": o.expires_day} for o in orders],
         "achievements": [{"id": a.achievement_id,
                           "name": fun_svc.achievement_name(a.achievement_id),
-                          "trophy": a.achievement_id.startswith("trophy:")}
+                          "trophy": a.achievement_id.startswith("trophy:"),
+                          "day": a.world_day}
                          for a in achievements],
         "cosmetics": [c.cosmetic_id for c in cosmetics],
+        "cosmetics_equipped": [c.cosmetic_id for c in cosmetics if c.equipped],
         "loan": {"outstanding": loan.outstanding} if loan else None,
         "nudge": nudge,
         "licenses": sorted({l.good_id for l in licenses}),
@@ -136,6 +227,10 @@ async def world_state(db: DB, world: WorldDep, player: CurrentPlayer):
         "daily_bonus": daily_bonus,
         "effort_cap": T.BALANCE["effort_cap"],
         "effort_per_day": T.BALANCE["effort_per_day"],
+        "streaks": await _streaks(db, world, player),
+        "errands": errands,
+        "badges": badges,
+        "dawn": dawn,
     }
 
 
@@ -144,12 +239,14 @@ async def world_state(db: DB, world: WorldDep, player: CurrentPlayer):
 class GatherIn(BaseModel):
     good_id: str
     effort: int = Field(gt=0, le=40)
+    roll: bool = False
 
 
 @router.post("/worlds/{world_id}/gather")
 async def gather(body: GatherIn, db: DB, world: WorldDep, player: CurrentPlayer):
-    qty = await prod_svc.gather(db, world, player, body.good_id, body.effort)
-    return {"gathered": qty, "good_id": body.good_id, "effort_left": player.effort}
+    qty = await prod_svc.gather(db, world, player, body.good_id, body.effort, roll=body.roll)
+    return {"gathered": int(qty), "good_id": body.good_id, "effort_left": player.effort,
+            "rolls": qty.rolls, "bumpers": qty.bumpers}
 
 
 class CraftIn(BaseModel):
@@ -256,6 +353,7 @@ async def fresh_start(db: DB, world: WorldDep, player: CurrentPlayer):
                      outstanding=amount, rate_bp_per_day=T.BALANCE["fresh_start_rate_bp"]))
     adjust_coins(player, amount)
     player.bankrupt_resets += 1
+    await emit(db, world, "loan_taken", {"amount": amount}, actor=player.id)
     return {"granted": amount, "message": "The Guild believes in second acts. "
                                           "Interest is gentle but real — mind it."}
 
@@ -277,7 +375,7 @@ async def crier(db: DB, world: WorldDep, player: CurrentPlayer, limit: int = 20)
 
 @router.get("/worlds/{world_id}/leaderboards")
 async def leaderboards(db: DB, world: WorldDep, player: CurrentPlayer):
-    return await stats_svc.leaderboards(db, world)
+    return await stats_svc.leaderboards(db, world, viewer=player)
 
 
 @router.get("/worlds/{world_id}/compacts")
