@@ -3,1408 +3,705 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Agora: intro microeconomics, taught in a market town</title>
+<meta name="description" content="For seven weeks, your intro microeconomics students run shops in a small market town, trade with each other and learn real economics. Aligned with OpenStax.">
+<meta name="theme-color" content="#2D4A3A">
+<link rel="canonical" href="https://agora.uptownnickbrown.com/landing/">
+<link rel="icon" href="/assets/ui/icon_scale.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Agora">
+<meta property="og:url" content="https://agora.uptownnickbrown.com/landing/">
+<meta property="og:title" content="Agora: intro microeconomics, taught in a market town">
+<meta property="og:description" content="For seven weeks, your intro microeconomics students run shops in a small market town, trade with each other and learn real economics. Aligned with OpenStax.">
+<meta property="og:image" content="https://agora.uptownnickbrown.com/landing/shots/social-card.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The town of Agora from above, with a student's errands for the day beside it.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Agora: intro microeconomics, taught in a market town">
+<meta name="twitter:description" content="For seven weeks, your intro microeconomics students run shops in a small market town, trade with each other and learn real economics.">
+<meta name="twitter:image" content="https://agora.uptownnickbrown.com/landing/shots/social-card.jpg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<title>Agora — Your students live inside a working economy</title>
-<meta name="description" content="Agora is a multiplayer economic simulation that replaces the textbook-and-problem-set experience in introductory microeconomics. Pairs with the free OpenStax Principles of Microeconomics 3e.">
-<link rel="icon" href="/assets/ui/icon_scale.png">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600..900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-  /* ============ Agora landing — parchment on felt, storybook linework ============ */
+  /* Agora landing page. The game's own look: parchment ground, forest felt
+     rails, wood and brass, Fraunces over Inter (frontend/src/styles/tokens.css).
+     Pictures are re-shot with scripts/landing_shots.py. */
   :root {
-    --felt: #2d4a3a;
-    --felt-dark: #243d30;
-    --felt-deeper: #1d3327;
-    --parchment: #f6efdd;
-    --parchment-dark: #efe5cc;
-    --parchment-edge: #d9cba8;
-    --ink: #3b3023;
-    --ink-soft: #6b5d49;
-    --wood: #8a6a48;
-    --wood-dark: #6e5238;
-    --terracotta: #c4633e;
-    --terracotta-dark: #a84f2f;
-    --sage: #7a9460;
-    --sage-dark: #5f7a4a;
-    --gold: #d9a93f;
-    --rose: #b5485d;
-    --sky: #aecbd8;
-    --shadow: rgba(36, 28, 16, 0.35);
-    --radius: 12px;
-    --font-display: "Fraunces", Georgia, 'Iowan Old Style', 'Palatino Linotype', serif;
-    --font-body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --parch: #F6EFDD; --parch2: #EDE2C6; --parch3: #E0D1AC; --paper: #FBF6E7; --cream: #FFFBF0; --line: #DCCBA4;
+    --ink: #3B3023; --ink-strong: #2A2118; --ink2: #5B4B3A;
+    --forest: #2D4A3A; --forest-d: #1F3529; --forest-dd: #13241B;
+    --wood: #8A6A48; --wood-d: #5E4630; --wood-dd: #3F2E1F;
+    --terra-d: #8E4226; --sage-d: #4C6339;
+    --gold: #D9A93F; --gold-l: #F3D683; --gold-d: #8F6A16;
+    --felt-text: #E9E1CB;
+    --f-display: "Fraunces", Georgia, "Iowan Old Style", serif;
+    --f-ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .38  0 0 0 0 .27  0 0 0 0 .12  0 0 0 .10 0'/></filter><rect width='180' height='180' filter='url(%23n)'/></svg>");
+    --gutter: 20px;
   }
-
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html { scroll-behavior: smooth; }
-  @media (prefers-reduced-motion: reduce) {
-    html { scroll-behavior: auto; }
-    .reveal { opacity: 1 !important; transform: none !important; transition: none !important; }
-  }
-
+  *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
   body {
-    background: var(--felt);
-    background-image: radial-gradient(rgba(255,255,255,0.025) 1px, transparent 1px);
-    background-size: 9px 9px;
-    color: var(--ink);
-    font-family: var(--font-body);
-    font-size: 16.5px;
-    line-height: 1.55;
+    margin: 0; background: var(--parch) var(--grain); color: var(--ink);
+    font: 400 17px/1.6 var(--f-ui); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
   }
+  img, video { display: block; max-width: 100%; height: auto; }
+  h1, h2, h3 { font-family: var(--f-display); font-optical-sizing: auto; color: var(--ink-strong); margin: 0; line-height: 1.12; letter-spacing: -.012em; text-wrap: balance; }
+  h1 { font-weight: 900; font-size: clamp(2.05rem, 1.25rem + 3.7vw, 3.5rem); }
+  h2 { font-weight: 800; font-size: clamp(1.7rem, 1.2rem + 2vw, 2.55rem); }
+  h3 { font-weight: 700; font-size: 1.3rem; line-height: 1.2; letter-spacing: -.005em; }
+  p { margin: 0 0 1em; }
+  p:last-child { margin-bottom: 0; }
+  ul { margin: 0; padding: 0; list-style: none; }
+  a { color: inherit; }
+  :focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; border-radius: 6px; }
+  .wrap { max-width: 1160px; margin: 0 auto; padding: 0 var(--gutter); }
+  .sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-  h1, h2, h3, h4 { font-family: var(--font-display); letter-spacing: 0.02em; line-height: 1.18; }
-  img { display: block; max-width: 100%; height: auto; }
-  a { color: var(--sage-dark); }
-
-  .shell { max-width: 1100px; margin: 0 auto; padding: 0 22px; }
-
-  .kicker {
-    font-size: 12px; letter-spacing: 0.22em; text-transform: uppercase;
-    color: var(--gold); font-family: var(--font-display);
-  }
-  .panel-kicker { color: var(--terracotta-dark); }
-
-  /* ---- buttons ---- */
+  /* ── buttons: the game's pressed "lip" ── */
   .btn {
-    display: inline-block;
-    font-family: var(--font-display);
-    font-size: 16px;
-    text-decoration: none;
-    border-radius: 9px;
-    border: 1px solid rgba(0,0,0,0.3);
-    padding: 13px 26px;
-    cursor: pointer;
-    box-shadow: 0 3px 0 rgba(0,0,0,0.28), 0 6px 14px rgba(0,0,0,0.25);
-    transition: transform 0.06s ease, box-shadow 0.06s ease, filter 0.12s;
-    color: var(--parchment);
-    background: linear-gradient(180deg, var(--terracotta), var(--terracotta-dark));
-    text-align: center;
+    display: inline-flex; align-items: center; justify-content: center; min-height: 52px; padding: 0 24px;
+    font: 800 1.06rem/1.1 var(--f-display); text-decoration: none; text-align: center; color: var(--ink-strong);
+    background: linear-gradient(180deg, var(--cream), var(--parch2)); border: 1.5px solid var(--wood);
+    border-radius: 14px; box-shadow: 0 4px 0 var(--wood-d); transition: transform .07s ease, box-shadow .07s ease, filter .15s ease;
   }
-  .btn:hover { filter: brightness(1.07); }
-  .btn:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(0,0,0,0.28); }
-  .btn.quiet {
-    background: linear-gradient(180deg, var(--parchment), var(--parchment-dark));
-    color: var(--ink);
-    border-color: var(--parchment-edge);
-  }
-  .btn.sage { background: linear-gradient(180deg, var(--sage), var(--sage-dark)); }
+  .btn:hover { filter: brightness(1.04); }
+  .btn:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--wood-d); }
+  .btn--gold { background: linear-gradient(180deg, var(--gold-l), var(--gold)); border-color: var(--gold-d); box-shadow: 0 4px 0 #7C5C12; }
+  .btn--gold:active { box-shadow: 0 1px 0 #7C5C12; }
+  .btn--sm { min-height: 44px; padding: 0 16px; font-size: .98rem; border-radius: 12px; box-shadow: 0 3px 0 #7C5C12; }
+  .cta { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
 
-  /* ---- parchment panel ---- */
-  .panel {
-    background: var(--parchment);
-    border: 1px solid var(--parchment-edge);
-    border-radius: var(--radius);
-    box-shadow: 0 3px 0 var(--parchment-edge), 0 10px 24px var(--shadow);
-    padding: 26px;
-    position: relative;
-  }
-  .panel::before {
-    content: "";
-    position: absolute; inset: 5px;
-    border: 1px solid rgba(138, 106, 72, 0.18);
-    border-radius: calc(var(--radius) - 5px);
-    pointer-events: none;
-  }
+  /* ── the rail across the top ── */
+  .nav { position: sticky; top: 0; z-index: 30; background: var(--forest); border-bottom: 3px solid var(--forest-dd); }
+  .nav__in { display: flex; align-items: center; gap: 8px; min-height: 60px; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; text-decoration: none; color: var(--parch); font: 800 1.4rem/1 var(--f-display); letter-spacing: .01em; }
+  .brand img { width: 38px; height: 38px; }
+  .nav__links { display: none; margin-left: auto; }
+  .nav__links a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; text-decoration: none; color: var(--felt-text); font: 600 .95rem/1 var(--f-ui); border-radius: 10px; }
+  .nav__links a:hover { color: var(--gold-l); }
+  .nav .btn { margin-left: auto; }
+  @media (min-width: 900px) { .nav__links { display: flex; } .nav .btn { margin-left: 10px; } }
 
-  /* ---- hanging banner heading ---- */
-  .banner {
-    display: inline-block;
-    background: var(--parchment);
-    border: 1px solid var(--parchment-edge);
-    border-radius: 5px;
-    box-shadow: 0 4px 8px var(--shadow);
-    padding: 8px 34px;
-    font-family: var(--font-display);
-    font-variant: small-caps;
-    letter-spacing: 0.16em;
-    font-size: 17px;
-    color: var(--wood-dark);
-    position: relative;
-  }
-  .banner::before, .banner::after {
-    content: ""; position: absolute; top: -8px; width: 10px; height: 10px;
-    background: var(--wood-dark); border-radius: 50%;
-    box-shadow: inset 0 -2px 2px rgba(0,0,0,0.4);
-  }
-  .banner::before { left: 12px; } .banner::after { right: 12px; }
+  /* ── top of the page ── */
+  .hero { padding: clamp(26px, 3.2vw, 40px) 0 clamp(40px, 6vw, 72px); text-align: center; }
+  .hero h1 { max-width: 17em; margin: 0 auto; }
+  .lede { max-width: 45em; margin: clamp(14px, 2vw, 20px) auto 0; font-size: clamp(1.06rem, .98rem + .45vw, 1.28rem); line-height: 1.5; color: var(--ink2); text-wrap: balance; }
+  /* The frame is the video's seat. It holds a still of the town until
+     /landing/tour.mp4 exists (see the script at the foot of the page).
+     On a laptop its width follows the window's height, so the headline,
+     the whole frame and the buttons share the first screen. */
+  .stage { margin: clamp(20px, 3vw, 26px) auto clamp(22px, 3vw, 26px); width: 100%; max-width: 940px; }
+  @media (min-width: 900px) { .stage { width: min(100%, max(560px, calc((100vh - 440px) * 16 / 9))); } }
+  .stage__frame { position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: var(--forest-d); border: 6px solid var(--wood-d); border-radius: 20px; box-shadow: 0 0 0 1.5px var(--wood-dd), 0 5px 0 var(--wood-dd), 0 26px 44px -22px rgba(42, 33, 24, .6); }
+  .stage__frame img, .stage__frame video { width: 100%; height: 100%; object-fit: cover; border-radius: 13px; }
+  .fine { margin: 16px 0 0; font-size: .92rem; color: var(--ink2); }
+  .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 12px; margin-top: clamp(30px, 5vw, 52px); padding-top: clamp(22px, 3vw, 30px); border-top: 1px solid var(--line); }
+  .facts b { display: block; font: 900 clamp(2rem, 1.5rem + 2vw, 2.9rem)/1 var(--f-display); font-variant-numeric: tabular-nums; color: var(--ink-strong); letter-spacing: -.02em; }
+  .facts span { display: block; margin-top: 6px; font-size: .94rem; line-height: 1.35; color: var(--ink2); }
+  @media (min-width: 760px) { .facts { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 
-  /* ---- top nav ---- */
-  .topnav {
-    position: sticky; top: 0; z-index: 60;
-    background: rgba(29, 51, 39, 0.93);
-    backdrop-filter: blur(6px);
-    border-bottom: 1px solid rgba(217, 169, 63, 0.25);
-  }
-  .topnav .shell {
-    display: flex; align-items: center; gap: 18px;
-    padding-top: 10px; padding-bottom: 10px;
-  }
-  .navbrand {
-    display: flex; align-items: center; gap: 10px;
-    text-decoration: none; color: var(--parchment);
-    font-family: var(--font-display); font-variant: small-caps;
-    letter-spacing: 0.14em; font-size: 21px;
-  }
-  .navbrand img { width: 38px; height: 38px; }
-  .navlinks { margin-left: auto; display: flex; gap: 22px; align-items: center; }
-  .navlinks a {
-    color: var(--parchment); text-decoration: none; font-size: 14.5px;
-    font-family: var(--font-display); opacity: 0.85;
-  }
-  .navlinks a:hover { opacity: 1; color: var(--gold); }
-  .navlinks .btn { padding: 8px 16px; font-size: 14px; }
-  @media (max-width: 820px) { .navlinks a:not(.btn) { display: none; } }
-
-  /* ---- hero ---- */
-  .hero { padding: 64px 0 0; text-align: center; color: var(--parchment); }
-  .hero .crest { width: 150px; height: 150px; margin: 0 auto 20px; filter: drop-shadow(0 10px 18px rgba(0,0,0,0.45)); }
-  .hero h1 {
-    font-size: clamp(30px, 5.4vw, 52px);
-    max-width: 850px; margin: 0 auto 18px;
-    text-shadow: 0 2px 8px rgba(0,0,0,0.4);
-  }
-  .hero h1 em { font-style: italic; color: var(--gold); }
-  .hero .sub {
-    font-size: clamp(17px, 2.4vw, 21px);
-    max-width: 740px; margin: 0 auto 30px;
-    color: #e7e0cd; opacity: 0.95;
-  }
-  .cta-row { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; margin-bottom: 16px; }
-  .reassure { font-size: 14.5px; color: var(--sky); opacity: 0.9; font-style: italic; }
-  .hero-art { margin: 44px auto -90px; max-width: 1000px; position: relative; z-index: 2; padding: 0 22px; }
-  .hero-art img {
-    width: 100%; border-radius: 14px;
-    border: 3px solid var(--wood-dark);
-    box-shadow: 0 6px 0 var(--wood-dark), 0 24px 50px rgba(0,0,0,0.5);
+  /* ── bands ── */
+  section { padding: clamp(52px, 7vw, 92px) 0; scroll-margin-top: 62px; }
+  .band--paper { background: var(--paper) var(--grain); border-block: 1px solid var(--line); }
+  .band--felt { background: var(--forest) radial-gradient(rgba(255, 255, 255, .04) 1px, transparent 1.4px) 0 0 / 9px 9px; border-block: 3px solid var(--forest-dd); color: var(--felt-text); }
+  .band--felt h2, .band--felt h3 { color: var(--parch); }
+  .head { max-width: 44em; }
+  .head p, .prose p { color: var(--ink2); text-wrap: pretty; }
+  .band--felt .head p, .band--felt .prose p { color: var(--felt-text); }
+  .head h2 + p, .prose h2 + p { margin-top: 18px; }
+  .prose h3 + p { margin-top: 10px; }
+  .answer { font: 700 clamp(1.2rem, 1.05rem + .6vw, 1.5rem)/1.3 var(--f-display); color: var(--ink-strong) !important; }
+  .band--felt .answer { color: var(--parch) !important; }
+  .split { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(28px, 5vw, 64px); align-items: center; }
+  .split + .split { margin-top: clamp(40px, 6vw, 80px); }
+  @media (min-width: 900px) {
+    .split { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); }
+    .split--flip { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); }
+    .split--flip > .prose { order: 2; }
   }
 
-  /* ---- sections ---- */
-  section { padding: 90px 0 40px; }
-  .section-head { text-align: center; margin-bottom: 44px; }
-  .section-head h2 {
-    font-size: clamp(26px, 4vw, 38px);
-    color: var(--parchment);
-    margin: 14px 0 12px;
-    text-shadow: 0 2px 6px rgba(0,0,0,0.35);
-  }
-  .section-head p { color: #d8d2bf; max-width: 700px; margin: 0 auto; font-size: 17.5px; }
-  .on-parchment .section-head h2 { color: var(--ink); text-shadow: none; }
-  .on-parchment .section-head p { color: var(--ink-soft); }
+  /* ── pictures ── */
+  figure { margin: 0; }
+  .zoom { display: block; cursor: zoom-in; text-decoration: none; }
+  figcaption { margin-top: 14px; font-size: .94rem; line-height: 1.5; color: var(--ink2); text-wrap: pretty; }
+  figcaption b, .prose b { color: var(--ink-strong); font-weight: 700; }
+  .band--felt figcaption { color: var(--felt-text); }
+  .chip { display: block; margin-top: 12px; padding-left: 11px; border-left: 3px solid #7A9460; color: var(--sage-d); font: 600 .9rem/1.4 var(--f-ui); }
+  /* a phone screen, in a plain dark bezel */
+  .phone .zoom { border-radius: 30px; padding: 7px; background: var(--ink-strong); box-shadow: 0 3px 0 #120D08, 0 24px 40px -20px rgba(42, 33, 24, .6); }
+  .phone img { width: 100%; border-radius: 23px; }
+  /* a cut-out card from a student screen */
+  .cut .zoom { border-radius: 18px; overflow: hidden; border: 1.5px solid var(--parch3); box-shadow: 0 3px 0 var(--parch3), 0 24px 40px -22px rgba(42, 33, 24, .5); background: var(--paper); }
+  .cut img { width: 100%; }
+  /* the Monday Brief: a sheet of paper */
+  .sheet .zoom { border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: #FFFDF6; box-shadow: 0 3px 0 var(--parch3), 0 26px 44px -24px rgba(42, 33, 24, .5); }
+  .sheet--top .zoom { border-radius: 14px 14px 3px 3px; }
+  .sheet--mid .zoom { border-radius: 3px; }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px clamp(22px, 3vw, 36px); align-items: start; margin-top: clamp(28px, 4vw, 44px); }
+  .pair figure { width: 100%; max-width: 620px; justify-self: center; }
+  @media (min-width: 860px) { .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  /* the instructor console, on felt */
+  .screen .zoom { border-radius: 16px; overflow: hidden; border: 1px solid rgba(246, 239, 221, .25); box-shadow: 0 26px 60px -24px rgba(0, 0, 0, .7); background: var(--forest-d); }
+  .screen img { width: 100%; }
+  .screens { display: grid; gap: clamp(20px, 3vw, 32px); margin-top: clamp(30px, 4vw, 48px); }
 
-  /* ---- pillars ---- */
-  .pillars {
-    display: grid; gap: 20px;
-    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
-  }
-  .pillar { padding: 24px 24px 22px; }
-  .pillar .art {
-    width: 84px; height: 84px; object-fit: contain;
-    margin-bottom: 12px;
-    filter: drop-shadow(0 4px 6px rgba(59,48,35,0.25));
-  }
-  .pillar h3 { font-size: 20px; margin-bottom: 4px; }
-  .pillar .maps-to {
-    font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase;
-    color: var(--terracotta-dark); font-family: var(--font-display);
-    display: block; margin-bottom: 10px;
-  }
-  .pillar p { font-size: 15px; color: var(--ink-soft); }
-
-  /* ---- timeline ---- */
-  .timeline { position: relative; max-width: 860px; margin: 0 auto; }
-  .timeline::before {
-    content: ""; position: absolute; left: 26px; top: 8px; bottom: 8px;
-    width: 4px; border-radius: 2px;
-    background: linear-gradient(180deg, var(--gold), var(--wood) 30%, var(--wood-dark));
-    box-shadow: 0 0 0 2px rgba(0,0,0,0.18);
-  }
-  .tl-item { position: relative; padding: 0 0 36px 76px; }
-  .tl-item:last-child { padding-bottom: 0; }
-  .tl-dot {
-    position: absolute; left: 13px; top: 4px;
-    width: 30px; height: 30px; border-radius: 50%;
-    background: radial-gradient(circle at 35% 30%, #f3cf6d, var(--gold) 60%, #a87f22);
-    border: 2px solid var(--wood-dark);
-    box-shadow: inset 0 -3px 3px rgba(0,0,0,0.25), 0 3px 6px rgba(0,0,0,0.35);
-    display: flex; align-items: center; justify-content: center;
-    font-family: var(--font-display); font-size: 13px; font-weight: bold; color: #5d4516;
-  }
-  .tl-card { padding: 20px 22px; }
-  .tl-card .wk {
-    font-size: 11.5px; letter-spacing: 0.2em; text-transform: uppercase;
-    color: var(--terracotta-dark); font-family: var(--font-display);
-  }
-  .tl-card h3 { font-size: 21px; margin: 3px 0 8px; }
-  .tl-card p { font-size: 15px; color: var(--ink-soft); }
-  .tl-card .concepts { margin-top: 10px; }
-  .tag {
-    display: inline-block; background: var(--parchment-dark); border: 1px solid var(--parchment-edge);
-    border-radius: 999px; padding: 2px 12px; font-size: 12.5px; margin: 0 5px 5px 0;
-    color: var(--ink-soft);
-  }
-  .tl-art {
-    width: 100%; max-width: 380px; border-radius: 8px;
-    border: 2px solid var(--wood);
-    box-shadow: 0 5px 12px var(--shadow);
-    margin-bottom: 14px;
-  }
-  .tl-flex { display: flex; gap: 22px; align-items: flex-start; }
-  .tl-flex .tl-art { flex: 0 0 320px; max-width: 320px; margin-bottom: 0; }
-  .tl-flex .tl-copy { flex: 1; min-width: 0; }
-  @media (max-width: 700px) {
-    .tl-flex { flex-direction: column; }
-    .tl-flex .tl-art { flex: none; max-width: 100%; }
+  /* phone groups: a swipeable rail on phones, a grid from 760px */
+  .rail { display: flex; gap: 16px; margin: 0 calc(-1 * var(--gutter)); padding: 6px var(--gutter) 22px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-left: var(--gutter); -webkit-overflow-scrolling: touch; }
+  .rail > * { flex: 0 0 min(66vw, 250px); scroll-snap-align: start; }
+  @media (min-width: 760px) {
+    .rail { display: grid; gap: clamp(18px, 3vw, 36px); margin: 0; padding: 0; overflow: visible; }
+    .rail--2 { grid-template-columns: repeat(2, minmax(0, 250px)); justify-content: center; }
+    .rail--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .rail--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .rail--3 > *, .rail--4 > * { max-width: 250px; justify-self: center; }
   }
 
-  /* ---- openstax table ---- */
-  .ostable-wrap { overflow-x: auto; }
-  table.ostable { width: 100%; border-collapse: collapse; font-size: 15px; min-width: 520px; }
-  table.ostable th {
-    font-family: var(--font-display); font-variant: small-caps; letter-spacing: 0.06em;
-    text-align: left; border-bottom: 2.5px solid var(--wood);
-    padding: 9px 14px; font-size: 16px; color: var(--wood-dark);
-  }
-  table.ostable td { padding: 8px 14px; border-bottom: 1px dashed var(--parchment-edge); vertical-align: top; }
-  table.ostable tr:last-child td { border-bottom: 0; }
-  table.ostable tr.core { background: rgba(122, 148, 96, 0.13); }
-  table.ostable .wkpill {
-    display: inline-block; background: var(--sage-dark); color: #fff;
-    font-family: var(--font-display); font-size: 12.5px;
-    border-radius: 999px; padding: 1px 11px; margin-right: 7px; white-space: nowrap;
-  }
-  table.ostable .wkpill.soft { background: var(--wood); }
-  table.ostable .wkpill.none { background: var(--parchment-edge); color: var(--ink-soft); }
+  .wrap > .after, .rail.after { margin-top: clamp(30px, 4.5vw, 52px); }
 
-  /* ---- professor split ---- */
-  .split { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 34px; align-items: start; }
-  @media (max-width: 860px) { .split { grid-template-columns: 1fr; } }
-  .feature-list { list-style: none; }
-  .feature-list li { display: flex; gap: 14px; margin-bottom: 20px; }
-  .feature-list .fico {
-    flex: 0 0 52px; width: 52px; height: 52px; object-fit: contain;
-    filter: drop-shadow(0 3px 4px rgba(59,48,35,0.22));
-  }
-  .feature-list h4 { font-size: 17.5px; margin-bottom: 3px; }
-  .feature-list p { font-size: 14.5px; color: var(--ink-soft); }
-  .plaque {
-    background: linear-gradient(180deg, var(--wood), var(--wood-dark));
-    color: var(--parchment);
-    border-radius: 9px;
-    border: 1px solid var(--wood-dark);
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.18), 0 4px 8px var(--shadow);
-    padding: 14px 20px;
-    font-family: var(--font-display);
-    font-size: 17px;
-    text-align: center;
-  }
-  .plaque strong { color: var(--gold); }
-  .mock-interventions { margin-top: 18px; }
-  .mock-interventions .mi-label {
-    font-size: 11.5px; letter-spacing: 0.18em; text-transform: uppercase;
-    color: var(--ink-soft); font-family: var(--font-display); margin-bottom: 8px;
-  }
-  .mi-btn {
-    display: inline-block; font-family: var(--font-display); font-size: 13.5px;
-    color: var(--parchment); border-radius: 7px; border: 1px solid rgba(0,0,0,0.25);
-    padding: 7px 13px; margin: 0 7px 8px 0;
-    box-shadow: 0 2px 0 rgba(0,0,0,0.25);
-    background: linear-gradient(180deg, var(--sage), var(--sage-dark));
-    cursor: default; user-select: none;
-  }
-  .mi-btn.t { background: linear-gradient(180deg, var(--terracotta), var(--terracotta-dark)); }
-  .mi-btn.w { background: linear-gradient(180deg, var(--wood), var(--wood-dark)); }
-
-  /* ---- students / fun ---- */
-  .pip-hero {
-    display: grid; grid-template-columns: 360px 1fr; gap: 30px; align-items: center;
-    margin-bottom: 26px;
-  }
-  @media (max-width: 820px) { .pip-hero { grid-template-columns: 1fr; } }
-  .pip-hero img { border-radius: 10px; border: 2px solid var(--wood); box-shadow: 0 6px 14px var(--shadow); }
-  .pip-bubble {
-    background: #fffdf6;
-    border: 1.5px solid var(--ink-soft);
-    border-radius: 14px;
-    padding: 14px 18px;
-    font-size: 15px;
-    position: relative;
-    box-shadow: 0 4px 10px var(--shadow);
-    margin-top: 14px;
-    font-style: italic;
-    color: var(--ink);
-  }
-  .pip-bubble::after {
-    content: ""; position: absolute; top: 18px; left: -10px;
-    border-width: 8px 10px 8px 0; border-style: solid;
-    border-color: transparent var(--ink-soft) transparent transparent;
-  }
-  /* Explicit 3-col (not auto-fit): the crier card spans 1 / -1, and auto-fit
-     + a full-span child reflows unpredictably across widths. Cards stretch to
-     equal height within their row. */
-  .fun-grid { display: grid; gap: 18px; grid-template-columns: repeat(3, 1fr); align-items: stretch; }
-  @media (max-width: 820px) { .fun-grid { grid-template-columns: 1fr; } }
-  .fun-card { padding: 20px; }
-  .fun-card .art { width: 72px; height: 72px; object-fit: contain; margin-bottom: 10px; filter: drop-shadow(0 4px 5px rgba(59,48,35,0.22)); }
-  .fun-card h3 { font-size: 17.5px; margin-bottom: 5px; }
-  .fun-card p { font-size: 14px; color: var(--ink-soft); }
-  .trophy-row { display: flex; gap: 6px; margin-bottom: 10px; }
-  .trophy-row img { width: 58px; height: 58px; object-fit: contain; filter: drop-shadow(0 3px 4px rgba(59,48,35,0.22)); }
-  .crier-card { grid-column: 1 / -1; display: flex; gap: 24px; align-items: center; flex-wrap: wrap; }
-  .crier-card img { width: 300px; max-width: 100%; border-radius: 6px; border: 1.5px solid var(--parchment-edge); box-shadow: 0 4px 8px var(--shadow); }
-  .crier-card .copy { flex: 1; min-width: 240px; }
-
-  /* ---- assessment ---- */
-  .assess-grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
-  .assess-card { padding: 22px; }
-  .assess-card .num {
-    display: inline-flex; align-items: center; justify-content: center;
-    width: 38px; height: 38px; border-radius: 50%;
-    background: radial-gradient(circle at 35% 30%, #f3cf6d, var(--gold) 60%, #a87f22);
-    border: 1.5px solid #8a6a1d;
-    box-shadow: inset 0 -2px 2px rgba(0,0,0,0.2);
-    font-family: var(--font-display); font-weight: bold; color: #5d4516;
-    margin-bottom: 12px; font-size: 17px;
-  }
-  .assess-card h3 { font-size: 17.5px; margin-bottom: 6px; }
-  .assess-card p { font-size: 14.5px; color: var(--ink-soft); }
-  .lo-strip { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
-  .lo-sample { background: rgba(248,242,226,0.97); border: 1px solid rgba(217,203,168,0.55);
-               border-radius: 16px; padding: 16px 18px; box-shadow: var(--shadow-soft); }
-  .lo-sample p { font-family: var(--font-display); font-size: 16.5px; color: var(--ink); margin: 8px 0 0; }
-  .lo-note p { color: #d8d2bf; font-size: 14px; padding: 8px 4px; }
-  .bloom-pill { display: inline-block; padding: 1px 10px; background: rgba(217,169,63,0.2);
-                border: 1px solid var(--gold); border-radius: 999px; font-size: 11px;
-                font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink); }
-  .item-grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
-  .item-card { padding: 18px; }
-  .item-tags { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
-  .lo-tag { font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; color: var(--ink-soft);
-            text-transform: uppercase; }
-  .item-card .stem { font-weight: 600; font-size: 14.5px; margin: 0 0 10px; }
-  .item-choice { border: 1.5px solid rgba(217,203,168,0.9); border-radius: 10px;
-                 padding: 7px 12px; font-size: 13px; margin-bottom: 6px; color: var(--ink-soft); }
-  .item-choice.right { border-color: var(--sage-dark); color: var(--ink); font-weight: 600;
-                       background: rgba(122,148,96,0.12); }
-  .item-choice.right::after { content: " ✓"; color: var(--sage-dark); font-weight: 800; }
-  .rubric-box { background: rgba(59,48,35,0.05); border-left: 3px solid var(--gold);
-                border-radius: 6px 10px 10px 6px; padding: 10px 14px; font-size: 13px;
-                color: var(--ink-soft); }
-  .item-note { font-size: 12.5px; color: var(--ink-soft); font-style: italic; margin: 10px 0 0; }
-  .depth-note { color: #d8d2bf; font-size: 14.5px; max-width: 860px; margin: 22px auto 0;
-                text-align: center; }
-
-  /* ---- trust strip ---- */
-  .trust {
-    display: grid; gap: 14px;
-    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-    margin-top: 8px;
-  }
-  .trust-item {
-    background: var(--felt-dark);
-    border: 1px solid rgba(217, 169, 63, 0.28);
-    border-radius: 10px;
-    padding: 16px 16px 14px;
-    color: var(--parchment);
-    text-align: center;
-  }
-  .trust-item .ti-glyph { display: block; margin-bottom: 6px; width: 28px; height: 28px; object-fit: contain; }
-  .trust-item h4 { font-size: 14.5px; margin-bottom: 4px; color: var(--gold); }
-  .trust-item p { font-size: 12.5px; opacity: 0.82; line-height: 1.45; }
-
-  /* ---- final cta ---- */
-  .final-cta { text-align: center; padding: 80px 0 70px; color: var(--parchment); }
-  .final-cta img.pip { width: 130px; height: 130px; margin: 0 auto 14px; filter: drop-shadow(0 8px 14px rgba(0,0,0,0.4)); }
-  .final-cta h2 { font-size: clamp(26px, 4.4vw, 40px); max-width: 760px; margin: 0 auto 14px; text-shadow: 0 2px 8px rgba(0,0,0,0.4); }
-  .final-cta p { max-width: 620px; margin: 0 auto 28px; color: #e7e0cd; font-size: 17.5px; }
-
-  /* ---- footer ---- */
-  footer {
-    border-top: 1px solid rgba(217, 169, 63, 0.2);
-    padding: 28px 0 36px;
-    color: #b9c4b3; font-size: 13px;
-    background: var(--felt-deeper);
-  }
-  footer .shell { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
-  footer .fine { max-width: 640px; line-height: 1.5; opacity: 0.85; }
-  footer img { width: 34px; height: 34px; opacity: 0.9; }
-  footer .spacer { flex: 1; }
-  footer a { color: var(--sky); }
-
-  /* ---- reveal animation (hidden state is opt-in via JS, so content is
-         always visible without it — screenshots, readers, no-JS) ---- */
-  .js-anim .reveal { opacity: 0; transform: translateY(18px); transition: opacity 0.6s ease, transform 0.6s ease; }
-  .js-anim .reveal.shown { opacity: 1; transform: none; }
-
-  @media (max-width: 700px) {
-    section { padding: 64px 0 28px; }
-    .hero { padding-top: 44px; }
-    .hero-art { margin-bottom: -50px; }
-    .panel { padding: 20px; }
-    .timeline::before { left: 18px; }
-    .tl-item { padding-left: 56px; }
-    .tl-dot { left: 5px; width: 27px; height: 27px; font-size: 12px; }
-  }
-  /* ---- v2 PDP additions ---- */
-  .numbers { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center;
-             margin-top: -8px; }
-  .num-card { text-align: center; padding: 18px 26px; min-width: 150px;
-              background: rgba(246,239,221,0.07);
-              border: 1px solid rgba(246,239,221,0.14); border-radius: 16px; }
-  .num-card .n { font-family: var(--font-display); font-weight: 700;
-                 font-size: 34px; color: var(--gold); line-height: 1.1; }
-  .num-card .l { color: #d8d2bf; font-size: 13px; margin-top: 4px; }
-
-  .os-flex { display: flex; gap: 36px; align-items: flex-start; }
-  .book3d { flex: 0 0 230px; perspective: 1100px; margin: 10px auto 0; }
-  .book3d .cover {
-    width: 230px; height: 322px; border-radius: 4px 10px 10px 4px;
-    background: linear-gradient(135deg, #1f6f8b 0%, #17576d 55%, #134a5d 100%);
-    color: #f3efe2; padding: 22px 18px;
-    transform: rotateY(-14deg); transform-style: preserve-3d;
-    box-shadow: -16px 18px 36px rgba(10,16,12,0.55), inset 4px 0 8px rgba(0,0,0,0.3);
-    border-left: 7px solid #0e3949; position: relative;
-  }
-  .book3d .imprint { font-size: 11px; letter-spacing: 0.22em; text-transform: uppercase;
-                     opacity: 0.85; }
-  .book3d .btitle { font-family: var(--font-display); font-weight: 700;
-                    font-size: 25px; line-height: 1.18; margin-top: 12px; }
-  .book3d .bsub { font-size: 13px; opacity: 0.85; margin-top: 8px; }
-  .book3d .bfoot { position: absolute; bottom: 18px; left: 18px; right: 18px;
-                   font-size: 11px; opacity: 0.8; border-top: 1px solid
-                   rgba(243,239,226,0.35); padding-top: 8px; }
-  .book3d .pairs { text-align: center; margin-top: 14px; color: #d8d2bf;
-                   font-size: 12.5px; }
-  .ostable .mech { display: block; color: var(--ink-soft); font-size: 12.5px;
-                   margin-top: 2px; font-style: italic; }
-
-  .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr));
-           gap: 22px; align-items: start; }
-  .browser-frame { border-radius: 12px; overflow: hidden;
-                   border: 1px solid rgba(246,239,221,0.18);
-                   box-shadow: 0 24px 60px -18px rgba(10,16,12,0.7);
-                   background: #1c2f26; }
-  .browser-frame .bar { display: flex; gap: 6px; padding: 9px 12px;
-                        background: rgba(246,239,221,0.08); }
-  .browser-frame .bar i { width: 10px; height: 10px; border-radius: 50%;
-                          background: rgba(246,239,221,0.25); }
-  .browser-frame img { width: 100%; display: block; }
-  .shots .browser-frame { cursor: zoom-in; transition: box-shadow 0.15s ease, transform 0.15s ease; }
-  .shots .browser-frame:hover { transform: translateY(-2px);
-                                box-shadow: 0 30px 66px -16px rgba(10,16,12,0.78); }
-  .shot-cap { color: #d8d2bf; font-size: 13.5px; margin-top: 10px;
-              text-align: center; }
-
-  /* ---- lightbox (click a "See it live" screenshot to open it large) ---- */
-  .lightbox {
-    position: fixed; inset: 0; z-index: 200; display: none;
-    flex-direction: column; align-items: center; justify-content: center;
-    padding: 44px 24px; background: rgba(20, 30, 24, 0.9);
-    backdrop-filter: blur(5px); cursor: zoom-out;
-  }
-  .lightbox.open { display: flex; }
-  .lightbox .lb-fig {
-    margin: 0; max-width: 1120px; width: 100%; cursor: default;
-    display: flex; flex-direction: column; align-items: center;
-  }
-  .lightbox img {
-    max-width: 100%; max-height: 82vh; width: auto; border-radius: 12px;
-    border: 3px solid var(--wood-dark);
-    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
-  }
-  .lightbox .lb-cap {
-    color: var(--parchment); font-size: 14.5px; margin-top: 16px;
-    text-align: center; max-width: 720px; line-height: 1.5;
-  }
-  .lightbox .lb-close {
-    position: absolute; top: 18px; right: 22px;
-    width: 44px; height: 44px; border-radius: 50%;
-    border: 1px solid rgba(246, 239, 221, 0.3);
-    background: rgba(246, 239, 221, 0.1); color: var(--parchment);
-    font-size: 26px; line-height: 40px; text-align: center; cursor: pointer;
-  }
-  .lightbox .lb-close:hover { background: rgba(246, 239, 221, 0.22); }
-
-  table.compare { width: 100%; border-collapse: collapse; font-size: 14.5px; }
-  table.compare th { font-family: var(--font-display); font-size: 16px;
-                     padding: 10px 14px; text-align: left;
-                     border-bottom: 2px solid rgba(138,106,72,0.5); }
-  table.compare td { padding: 11px 14px; vertical-align: top;
-                     border-bottom: 1px dashed rgba(217,203,168,0.7); }
-  table.compare td:first-child { color: var(--ink-soft); font-weight: 600;
-                                 width: 22%; }
-  table.compare .agora { background: rgba(122,148,96,0.1); }
-
-  .faq details { border-bottom: 1px solid rgba(217,203,168,0.7);
-                 padding: 14px 4px; }
-  .faq summary { cursor: pointer; font-family: var(--font-display);
-                 font-weight: 600; font-size: 16.5px; list-style: none;
-                 display: flex; align-items: center; gap: 10px; }
-  .faq summary::before { content: "+"; color: var(--terracotta);
-                         font-size: 22px; font-family: var(--font-body);
-                         font-weight: 400; }
-  .faq details[open] summary::before { content: "–"; }
-  .faq details p { margin: 10px 0 2px 32px; color: var(--ink-soft);
-                   font-size: 14.5px; }
-
-  /* ---- Monday Brief email mockup ---- */
-  .email-mock {
-    max-width: 780px; margin: 0 auto;
-    background: #fffdf6;
-    border: 1px solid var(--parchment-edge);
-    border-radius: var(--radius);
-    box-shadow: 0 3px 0 var(--parchment-edge), 0 10px 24px var(--shadow);
-    overflow: hidden;
-    text-align: left;
-  }
-  .email-mock .em-head {
-    background: var(--parchment-dark);
-    border-bottom: 1px solid var(--parchment-edge);
-    padding: 14px 24px;
-    font-size: 13px; color: var(--ink-soft);
-  }
-  .email-mock .em-head .subj {
-    font-family: var(--font-display); font-weight: 600;
-    font-size: 18px; color: var(--ink); margin-top: 3px;
-  }
-  .email-mock .em-body { padding: 22px 24px 24px; font-size: 14.5px; }
-  .email-mock .em-sec {
-    font-size: 11.5px; letter-spacing: 0.18em; text-transform: uppercase;
-    color: var(--terracotta-dark); font-family: var(--font-display);
-    margin: 18px 0 6px;
-  }
-  .email-mock .em-sec:first-child { margin-top: 0; }
-  .email-mock ul { margin: 0 0 0 18px; }
-  .email-mock li { margin-bottom: 6px; color: var(--ink-soft); }
-  .email-mock li strong { color: var(--ink); }
-  .email-mock .em-attach {
-    display: inline-flex; align-items: center; gap: 9px;
-    border: 1px dashed var(--wood); border-radius: 8px;
-    background: var(--parchment);
-    padding: 8px 14px; margin-top: 16px;
-    font-size: 13px; color: var(--ink);
-  }
-  .email-mock .em-csv {
-    font-family: var(--font-display);
-    background: var(--sage-dark); color: #fff;
-    border-radius: 4px; padding: 1px 8px;
-    font-size: 11px; letter-spacing: 0.06em;
-  }
-  .email-mock .em-foot {
-    border-top: 1px dashed var(--parchment-edge);
-    margin-top: 18px; padding-top: 12px;
-    font-size: 12.5px; color: var(--ink-soft); font-style: italic;
+  /* three things side by side: words above, picture below */
+  .trio { display: grid; gap: 44px; margin-top: clamp(32px, 5vw, 56px); }
+  .trio > div { display: grid; gap: 22px; align-content: start; }
+  .trio figure { max-width: 340px; width: 100%; justify-self: center; }
+  .trio .phone { max-width: 250px; }
+  @media (min-width: 900px) {
+    .trio { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto 1fr; gap: 22px clamp(22px, 3vw, 44px); }
+    .trio > div { grid-row: span 2; grid-template-rows: subgrid; }
   }
 
-  /* ---- OpenStax table expander ---- */
-  .ostoggle {
-    display: block; margin: 12px auto 0;
-    background: none; border: none; cursor: pointer;
-    font-family: var(--font-display); font-size: 14px;
-    color: var(--terracotta-dark);
-    text-decoration: underline; text-underline-offset: 3px;
+  /* the seven weeks */
+  .weeks { width: 100%; margin-top: clamp(26px, 4vw, 40px); border-collapse: collapse; font-size: .97rem; line-height: 1.5; }
+  .weeks th, .weeks td { text-align: left; vertical-align: top; padding: 15px 16px; border-bottom: 1px solid var(--line); }
+  .weeks thead th { font: 700 .875rem/1.2 var(--f-ui); letter-spacing: .07em; text-transform: uppercase; color: var(--wood-d); border-bottom: 2px solid var(--wood); padding-bottom: 10px; }
+  .weeks tbody th { font: 800 1.12rem/1.3 var(--f-display); color: var(--ink-strong); white-space: nowrap; }
+  .weeks td { color: var(--ink2); }
+  .weeks td b { color: var(--ink-strong); font-weight: 700; }
+  .weeks .ch { white-space: nowrap; font-weight: 600; color: var(--sage-d); }
+  @media (max-width: 759px) {
+    .weeks, .weeks tbody, .weeks tr, .weeks th, .weeks td { display: block; }
+    .weeks thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    .weeks tr { margin-bottom: 14px; padding: 16px 18px; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 2px 0 var(--parch3); }
+    .weeks th, .weeks td { padding: 0; border: 0; }
+    .weeks td { margin-top: 8px; }
+    .weeks td::before { content: attr(data-l); display: block; font: 700 .875rem/1.3 var(--f-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--wood-d); }
+    .weeks td:first-of-type::before { content: none; }
   }
-  .ostoggle:hover { color: var(--terracotta); }
-  table.ostable.collapsed tr.aux { display: none; }
+  .note { margin-top: 22px; font-size: .97rem; color: var(--ink2); max-width: 46em; }
 
-  @media (max-width: 860px) {
-    .os-flex { flex-direction: column; align-items: center; }
-  }
+  /* questions */
+  .faq { max-width: 820px; margin-top: clamp(22px, 3vw, 34px); border-top: 1px solid var(--line); }
+  .faq details { border-bottom: 1px solid var(--line); }
+  .faq summary { display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 12px 2px; cursor: pointer; list-style: none; font: 700 1.14rem/1.3 var(--f-display); color: var(--ink-strong); }
+  .faq summary::-webkit-details-marker { display: none; }
+  .faq summary::after { content: ""; flex: none; width: 14px; height: 14px; margin-left: auto; border-right: 2.5px solid var(--wood); border-bottom: 2.5px solid var(--wood); transform: translateY(-4px) rotate(45deg); transition: transform .16s ease; }
+  .faq details[open] summary::after { transform: translateY(3px) rotate(-135deg); }
+  .faq details p { margin: 0 0 18px; max-width: 44em; color: var(--ink2); text-wrap: pretty; }
+
+  /* the close */
+  .close { text-align: center; background: var(--forest-d) radial-gradient(rgba(255, 255, 255, .035) 1px, transparent 1.4px) 0 0 / 9px 9px; border-top: 3px solid var(--forest-dd); color: var(--felt-text); }
+  .close img { width: 132px; height: 132px; margin: 0 auto 10px; }
+  .close h2 { color: var(--parch); max-width: 14em; margin: 0 auto clamp(24px, 3vw, 34px); }
+  .close .btn { border-color: var(--wood-dd); box-shadow: 0 4px 0 var(--forest-dd); }
+  .close .btn--gold { border-color: var(--gold-d); box-shadow: 0 4px 0 #7C5C12; }
+  footer { background: var(--forest-dd); color: #C6CFBF; font-size: .875rem; line-height: 1.55; padding: 30px 0 38px; }
+  .foot { display: grid; gap: 18px; align-items: start; }
+  .foot img { width: 36px; height: 36px; }
+  .foot p { margin: 0; max-width: 54em; }
+  .foot a { display: inline-block; padding: 12px 0; color: var(--gold-l); }
+  @media (min-width: 760px) { .foot { grid-template-columns: auto 1fr auto; gap: 22px; } .foot__end { text-align: right; white-space: nowrap; } }
+
+  /* a picture, opened large */
+  .lb { position: fixed; inset: 0; z-index: 60; display: none; background: rgba(19, 36, 27, .93); cursor: zoom-out; }
+  .lb.is-open { display: block; }
+  .lb__pan { position: absolute; inset: 0; overflow: auto; padding: 64px 16px 24px; text-align: center; }
+  .lb__pan img { display: inline-block; max-width: min(100%, 1180px); max-height: calc(100vh - 96px); width: auto; border-radius: 12px; box-shadow: 0 26px 70px rgba(0, 0, 0, .6); cursor: default; }
+  .lb.is-wide .lb__pan img { max-height: none; }
+  @media (max-width: 760px) { .lb.is-wide .lb__pan img { max-width: none; width: 720px; } .lb.is-wide .lb__pan { text-align: left; } }
+  .lb__x { position: fixed; top: 10px; right: 12px; width: 48px; height: 48px; border-radius: 50%; border: 1.5px solid rgba(246, 239, 221, .4); background: var(--forest); color: var(--parch); font: 400 28px/1 var(--f-ui); cursor: pointer; }
+
+  @media (max-width: 480px) { :root { --gutter: 16px; } .cta .btn { flex: 1 1 100%; } }
 </style>
 </head>
 <body>
 
-<!-- ================= NAV ================= -->
-<nav class="topnav">
-  <div class="shell">
-    <a class="navbrand" href="#top">
-      <img src="/assets/brand/agora_crest.png" alt="Agora crest" width="38" height="38">
-      Agora
-    </a>
-    <div class="navlinks">
+<nav class="nav" aria-label="Main">
+  <div class="wrap nav__in">
+    <a class="brand" href="#top"><img src="/landing/art/crest-112.webp" width="38" height="38" alt=""><span>Agora</span></a>
+    <div class="nav__links">
       <a href="#pillars">How it teaches</a>
-      <a href="#arc">The seven weeks</a>
-      <a href="#openstax">OpenStax map</a>
       <a href="#assessment">Assessment</a>
-      <a href="#professor">For instructors</a>
-      <a class="btn" href="mailto:pilots@agoraecon.org?subject=Pilot%20section%20request">Request a pilot</a>
+      <a href="#arc">The seven weeks</a>
+      <a href="#faq">Questions</a>
     </div>
+    <a class="btn btn--gold btn--sm" href="mailto:pilots@agoraecon.org?subject=Pilot%20section%20request">Request a pilot</a>
   </div>
 </nav>
 
-<!-- ================= HERO ================= -->
+<main>
+
+<!-- ───────── top ───────── -->
 <header class="hero" id="top">
-  <div class="shell">
-    <img class="crest" src="/assets/brand/agora_crest.png" alt="The Agora crest — a market scale over crossed quills" width="150" height="150">
-    <h1>Your students <em>learn</em> by living inside a working economy.</h1>
-    <p class="sub">The multiplayer market that replaces problem sets in intro micro. Shortages, monopolies, and collapsing commons emerge from your students' own trades — then you formalize them in lecture.</p>
-    <div class="cta-row">
-      <a class="btn" href="mailto:pilots@agoraecon.org?subject=Pilot%20section%20request">Request a pilot section</a>
-      <a class="btn quiet" href="/?demo=student">Try the student demo</a>
-      <a class="btn quiet" href="/?demo=instructor">Tour the instructor side</a>
+  <div class="wrap">
+    <h1>Your intro micro students run shops in a small market town.</h1>
+    <p class="lede">For seven weeks they set prices, trade with each other and learn real economics along the way. Teaching with Agora is designed to cost you about half an hour a week.</p>
+
+    <div class="stage">
+      <div class="stage__frame" id="tour">
+        <picture>
+          <source media="(max-width: 640px)" srcset="/landing/shots/hero-map-800.webp" width="800" height="450">
+          <img src="/landing/shots/hero-town-1600.webp" width="1600" height="900" fetchpriority="high" decoding="async"
+               alt="The town of Agora from above: the Guild Hall, the Workshop, the Crier, Pip's Roost, the Auction Ring, a row of shops, the Market, the Caravan, the Tavern and the Docks. Beside the map are a student's three errands for the day and the town's news.">
+        </picture>
+      </div>
     </div>
-    <p class="reassure">Demos open instantly — no account. Pairs with the free OpenStax text. $0 for students in the pilot.</p>
-  </div>
-  <div class="hero-art">
-    <img src="/assets/brand/agora_hero.png" alt="The Agora: a bustling illustrated market town at golden hour" width="1600" height="600">
+
+    <div class="cta">
+      <a class="btn btn--gold" href="mailto:pilots@agoraecon.org?subject=Pilot%20section%20request">Request a pilot section</a>
+      <a class="btn" href="/?demo=student">Try the student demo</a>
+      <a class="btn" href="/?demo=instructor">Tour the instructor side</a>
+    </div>
+    <p class="fine">Both demos open in one click, with no account.</p>
+
+    <ul class="facts">
+      <li><b>7</b><span>weeks</span></li>
+      <li><b>30</b><span>learning objectives</span></li>
+      <li><b>172</b><span>questions in the bank</span></li>
+      <li><b>10</b><span>chapters of OpenStax Principles of Microeconomics</span></li>
+    </ul>
   </div>
 </header>
 
-<!-- ================= SEE IT LIVE ================= -->
-<section id="live">
-  <div class="shell">
-    <div class="section-head reveal">
-      <span class="kicker">See it live</span>
-      <h2>This is what class looks like</h2>
-      <p>Real screens from a running section — students and instructor reading the same world.</p>
+<!-- ───────── what it costs the instructor, and the Monday Brief ───────── -->
+<section id="professor" class="band--paper">
+  <div class="wrap">
+    <div class="head">
+      <h2>What does it cost you to teach with Agora?</h2>
+      <p class="answer">About half an hour a week. That is the design goal.</p>
+      <p>The seven weeks run on their own calendar. Each week, the Monday Brief lands in your inbox with who needs a nudge, what topics they&rsquo;re struggling with, and discussion questions built from your students&rsquo; own trades. The gradebook comes attached.</p>
     </div>
-    <div class="shots reveal">
-      <div>
-        <div class="browser-frame"><div class="bar"><i></i><i></i><i></i></div>
-          <img src="/assets/marketing/shot_market.png" alt="The Market Square: live order book, a price chart with the Festival spike, and today's caravan visitor" width="1440" height="940"></div>
-        <div class="shot-cap">A student's Market Square: the drought spike on the bread chart, and a caravan trader waiting to haggle.</div>
-      </div>
-      <div>
-        <div class="browser-frame"><div class="bar"><i></i><i></i><i></i></div>
-          <img src="/assets/marketing/shot_puzzle.png" alt="Common Threads, the daily puzzle, solved: four colored groups, a share card, and Professor Pip celebrating" width="1440" height="940"></div>
-        <div class="shot-cap">Common Threads, solved flawlessly — the same sixteen tiles for the whole class, every day.</div>
-      </div>
-      <div>
-        <div class="browser-frame"><div class="bar"><i></i><i></i><i></i></div>
-          <img src="/assets/marketing/shot_study.png" alt="Pip's Study: per-objective mastery meters beside a supply-shift diagram question" width="1440" height="940"></div>
-        <div class="shot-cap">Pip's Study: full Bloom-aligned objectives, a mastery meter for each, and today's check.</div>
-      </div>
-      <div>
-        <div class="browser-frame"><div class="bar"><i></i><i></i><i></i></div>
-          <img src="/assets/marketing/shot_heatmap.png" alt="The mastery heatmap: every objective for every student, with a full-objective drill-down panel" width="1440" height="940"></div>
-        <div class="shot-cap">Your mastery heatmap — every objective, every student, and the items behind each column.</div>
-      </div>
+    <div class="pair">
+      <figure class="sheet sheet--top">
+        <a class="zoom" href="/landing/shots/brief-top.webp">
+          <img src="/landing/shots/brief-top.webp" width="1240" height="921" loading="lazy" decoding="async"
+               alt="The top of a Monday Brief email for Econ 101, week 3. The sixty-second version gives the week's biggest price move, participation and mastery for the class, and the weakest objective. Under it, the week in one paragraph: a drought, the price of bread climbing, the Crown's cap on bread, the shortage that followed and the repeal.">
+        </a>
+        <figcaption>The brief opens with a sixty-second version: the biggest price move, participation, mastery and the weakest objective.</figcaption>
+      </figure>
+      <figure class="sheet sheet--mid">
+        <a class="zoom" href="/landing/shots/brief-questions.webp">
+          <img src="/landing/shots/brief-questions.webp" width="1240" height="1063" loading="lazy" decoding="async"
+               alt="Further down the same email: five discussion questions that quote the class's own figures, such as how many loaves sold under the price ceiling and how much demand went unfilled, then the four objectives with the lowest class mastery and the misconception behind each.">
+        </a>
+        <figcaption>The discussion questions use the week&rsquo;s real figures, such as how many loaves sold under the ceiling and how much demand went unfilled. Under them are the objectives with the lowest class mastery and the misconception behind each.</figcaption>
+      </figure>
     </div>
-    <p class="shot-cap reveal" style="margin-top:24px;">Or drive it yourself: <a href="/?demo=student" style="color:var(--gold);">open the student demo</a> — two minutes, no account.</p>
   </div>
 </section>
 
-<!-- ================= PILLARS ================= -->
+<!-- ───────── mechanics ───────── -->
 <section id="pillars">
-  <div class="shell">
-    <div class="section-head reveal">
-      <span class="kicker">No filler game</span>
-      <h2>Every mechanic is a syllabus concept</h2>
-      <p>No grinding, no busywork. Each mechanic exists because a chapter of intro micro needs it.</p>
-    </div>
-    <div class="pillars">
-      <div class="panel pillar reveal">
-        <img class="art" src="/assets/places/market.png" alt="The Market Square" width="84" height="84" loading="lazy">
-        <h3>Live order-book markets</h3>
-        <span class="maps-to">→ Supply &amp; demand, equilibrium</span>
-        <p>Every good trades on a continuous double auction against real classmates. When the Festival spikes demand, students watch the shortage, the spike, and the glut play out in their own data.</p>
-      </div>
-      <div class="panel pillar reveal">
-        <img class="art" src="/assets/goods/bread.png" alt="A loaf of bread" width="84" height="84" loading="lazy">
-        <h3>Price decrees</h3>
-        <span class="maps-to">→ Price controls &amp; deadweight loss</span>
-        <p>Drought sends bread soaring; the Crown caps the price; the shelves empty by nightfall. Students feel who bears the cost of a ceiling before they ever see the welfare triangle.</p>
-      </div>
-      <div class="panel pillar reveal">
-        <img class="art" src="/assets/goods/glowdye.png" alt="A vial of glowdye" width="84" height="84" loading="lazy">
-        <h3>Crown license auctions</h3>
-        <span class="maps-to">→ Monopoly, entry, antitrust</span>
-        <p>Glowdye requires a Crown license, auctioned to a handful of students. They price like monopolists — until the Second Charter mints more licenses and entry does what entry does.</p>
-      </div>
-      <div class="panel pillar reveal">
-        <img class="art" src="/assets/goods/fish.png" alt="A fresh fish" width="84" height="84" loading="lazy">
-        <h3>The fishery commons</h3>
-        <span class="maps-to">→ Externalities &amp; common resources</span>
-        <p>An open-access fishery <em>will</em> collapse, because intro students do exactly what theory predicts. The recovery — quotas or tradable permits — is the rest of the lesson.</p>
-      </div>
-      <div class="panel pillar reveal">
-        <img class="art" src="/assets/places/workshop.png" alt="An artisan workshop" width="84" height="84" loading="lazy">
-        <h3>Production facilities</h3>
-        <span class="maps-to">→ Cost curves &amp; the firm</span>
-        <p>Mills and looms have fixed build costs, variable upkeep, and workers with genuinely diminishing returns. Students pick factory or artisan shop, then live with their break-even math.</p>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- ================= NUMBERS BAND ================= -->
-<section id="numbers" style="padding-top:0;">
-  <div class="shell">
-    <div class="numbers reveal">
-      <div class="num-card"><div class="n">7</div><div class="l">weeks, one arc</div></div>
-      <div class="num-card"><div class="n">30</div><div class="l">learning objectives<br>(OpenStax-aligned)</div></div>
-      <div class="num-card"><div class="n">171</div><div class="l">hand-written assessment items<br>(Pip generates more on demand)</div></div>
-      <div class="num-card"><div class="n">16</div><div class="l">one-click interventions</div></div>
-      <div class="num-card"><div class="n">&lt;30</div><div class="l">min/week of your time</div></div>
-      <div class="num-card"><div class="n">$0</div><div class="l">for students<br>(pairs with free OpenStax)</div></div>
-    </div>
-  </div>
-</section>
-
-<!-- ================= SEVEN-WEEK ARC ================= -->
-<section id="arc">
-  <div class="shell">
-    <div class="section-head reveal">
-      <span class="kicker">Experience first, formalize second</span>
-      <h2>The seven-week arc</h2>
-      <p>One persistent economy, seven scripted weeks — each engineered so a textbook phenomenon emerges from your students' own decisions. Weeks unlock on your pacing.</p>
-    </div>
-
-    <div class="timeline">
-
-      <div class="tl-item reveal">
-        <div class="tl-dot">1</div>
-        <div class="panel tl-card">
-          <div class="tl-flex">
-            <img class="tl-art" src="/assets/events/merchant.png" alt="The Traveling Merchant arrives" width="600" height="340" loading="lazy">
-            <div class="tl-copy">
-              <span class="wk">Week 1 · Ch. 1–2</span>
-              <h3>The Traveling Merchant</h3>
-              <p>Trading only, with endowments deliberately unbalanced so trade is obviously valuable. A comparative-advantage routing puzzle funds each student's first shop.</p>
-              <div class="concepts"><span class="tag">opportunity cost</span><span class="tag">specialization</span><span class="tag">gains from trade</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="tl-item reveal">
-        <div class="tl-dot">2</div>
-        <div class="panel tl-card">
-          <div class="tl-flex">
-            <img class="tl-art" src="/assets/events/festival.png" alt="The Lantern Festival fills the square with light" width="600" height="340" loading="lazy">
-            <div class="tl-copy">
-              <span class="wk">Week 2 · Ch. 3</span>
-              <h3>The Festival Rush</h3>
-              <p>The Lantern Festival is announced four days out. Demand spikes hard, then vanishes — students live the whole sequence: shortage, spike, supply response, glut.</p>
-              <div class="concepts"><span class="tag">demand vs. quantity demanded</span><span class="tag">shift vs. movement along</span><span class="tag">surplus &amp; shortage</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="tl-item reveal">
-        <div class="tl-dot">3</div>
-        <div class="panel tl-card">
-          <div class="tl-flex">
-            <img class="tl-art" src="/assets/events/drought.png" alt="Cracked fields under a dry sky" width="600" height="340" loading="lazy">
-            <div class="tl-copy">
-              <span class="wk">Week 3 · Ch. 5</span>
-              <h3>The Drought</h3>
-              <p>Drought hits the harvest and bread spikes. Inelastic medicine stays expensive but available; elastic luxuries crater. Elasticity becomes a thing that happened to your flour.</p>
-              <div class="concepts"><span class="tag">elasticity determinants</span><span class="tag">total revenue test</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="tl-item reveal">
-        <div class="tl-dot">3</div>
-        <div class="panel tl-card">
-          <div class="tl-flex">
-            <img class="tl-art" src="/assets/events/decree.png" alt="A royal herald unfurls the Bread Decree" width="600" height="340" loading="lazy">
-            <div class="tl-copy">
-              <span class="wk">Week 3 · Ch. 5</span>
-              <h3>The Bread Decree</h3>
-              <p>The Crown caps bread at the pre-drought price and the shelves empty within a day. The repeal is one instructor click — and the argument your lecture opens with.</p>
-              <div class="concepts"><span class="tag">price ceilings</span><span class="tag">who bears the cost</span><span class="tag">deadweight loss</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="tl-item reveal">
-        <div class="tl-dot">4</div>
-        <div class="panel tl-card">
-          <div class="tl-flex">
-            <img class="tl-art" src="/assets/events/charter.png" alt="The Charter Choice" width="600" height="340" loading="lazy">
-            <div class="tl-copy">
-              <span class="wk">Week 4 · Ch. 7, with Ch. 4 threads</span>
-              <h3>The Charter Choice</h3>
-              <p>Charter factory (high fixed, low marginal) or artisan shop (low fixed, high marginal)? You swing demand both ways, and students predict-then-observe against their own break-even point.</p>
-              <div class="concepts"><span class="tag">fixed vs. marginal cost</span><span class="tag">shut-down vs. exit</span><span class="tag">break-even</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="tl-item reveal">
-        <div class="tl-dot">5</div>
-        <div class="panel tl-card">
-          <div class="tl-flex">
-            <img class="tl-art" src="/assets/events/auction.png" alt="The sealed-bid glowdye license auction" width="600" height="340" loading="lazy">
-            <div class="tl-copy">
-              <span class="wk">Week 5 · Ch. 8–9</span>
-              <h3>The Glowdye Licenses</h3>
-              <p>The Crown auctions a handful of exclusive licenses by sealed bid. Holders price like little monopolists — until the Second Charter announces more, and entry compresses the margins.</p>
-              <div class="concepts"><span class="tag">price taker vs. maker</span><span class="tag">barriers to entry</span><span class="tag">MR &lt; P</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="tl-item reveal">
-        <div class="tl-dot">6</div>
-        <div class="panel tl-card">
-          <div class="tl-flex">
-            <img class="tl-art" src="/assets/events/gray_skies.png" alt="Smog dims the colors of the town" width="600" height="340" loading="lazy">
-            <div class="tl-copy">
-              <span class="wk">Week 6 · Ch. 12</span>
-              <h3>Gray Skies</h3>
-              <p>Heavy production emits smog and the art literally desaturates as it builds. The fix is a Pigouvian soot levy — scrubbers are for sale, and suddenly someone buys one.</p>
-              <div class="concepts"><span class="tag">private vs. social cost</span><span class="tag">corrective taxes</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="tl-item reveal">
-        <div class="tl-dot">6</div>
-        <div class="panel tl-card">
-          <div class="tl-flex">
-            <img class="tl-art" src="/assets/events/fishery_collapse.png" alt="Empty nets over a depleted fishery" width="600" height="340" loading="lazy">
-            <div class="tl-copy">
-              <span class="wk">Week 6 · Ch. 13</span>
-              <h3>The Fishery Collapse</h3>
-              <p>Open access meets a regenerating stock, and the stock loses. Students who fished for fun since Week 2 watch their yields wither, then debate quotas and permits with skin in the game.</p>
-              <div class="concepts"><span class="tag">tragedy of the commons</span><span class="tag">quotas vs. permits</span><span class="tag">public goods</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="tl-item reveal">
-        <div class="tl-dot">7</div>
-        <div class="panel tl-card">
-          <div class="tl-flex">
-            <img class="tl-art" src="/assets/events/market_wars.png" alt="Banners fly over the Market Wars tournament" width="600" height="340" loading="lazy">
-            <div class="tl-copy">
-              <span class="wk">Week 7 · Ch. 10–11</span>
-              <h3>The Market Wars</h3>
-              <p>A four-day team capstone built on Compacts: agreements with visible terms and <em>zero enforcement</em>. Cartels form, defection tempts, the Crier reports it all — and your antitrust lever is one click away.</p>
-              <div class="concepts"><span class="tag">oligopoly</span><span class="tag">collusion &amp; defection</span><span class="tag">prisoner's dilemma</span><span class="tag">antitrust</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-    </div>
-  </div>
-</section>
-
-<!-- ================= OPENSTAX MAP ================= -->
-<section id="openstax">
-  <div class="shell">
-    <div class="section-head reveal">
-      <span class="kicker">Drop-in coverage</span>
-      <h2>Mapped chapter-by-chapter to OpenStax 3e</h2>
-      <p>Agora pairs with the free OpenStax text (CC BY) and replaces the problem sets for covered weeks. Chapters 14–20 you teach conventionally, and Agora stays out of the way.</p>
-    </div>
-    <div class="os-flex reveal">
-      <div class="book3d">
-        <div class="cover">
-          <div class="imprint">OpenStax</div>
-          <div class="btitle">Principles of Micro&shy;economics</div>
-          <div class="bsub">3rd edition</div>
-          <div class="bfoot">Free &amp; open · CC BY 4.0</div>
-        </div>
-        <div class="pairs">The free text your students already use.<br>
-          Agora replaces the <em>problem sets</em>, not the book.</div>
-      </div>
-      <div class="panel on-parchment" style="flex:1; min-width:0;">
-        <div class="ostable-wrap">
-          <table class="ostable">
-            <thead>
-              <tr><th style="width:52%">OpenStax chapter</th><th>Lived in the game as…</th></tr>
-            </thead>
-            <tbody>
-              <tr class="aux"><td>1. Welcome to Economics</td><td><span class="wkpill soft">Onboarding</span><span class="mech">arriving in the Agora with a wagonload and a specialty</span></td></tr>
-              <tr class="core"><td>2. Choice in a World of Scarcity</td><td><span class="wkpill">Week 1</span><span class="mech">a daily effort budget and the Traveling Merchant's cargo hold</span></td></tr>
-              <tr class="core"><td>3. Demand and Supply</td><td><span class="wkpill">Week 2</span><span class="mech">the Festival Rush: demand spikes, prices answer, supply chases</span></td></tr>
-              <tr class="aux"><td>4. Labor and Financial Markets</td><td><span class="wkpill soft">Week 4</span><span class="mech">hiring workers at a wage (partial coverage)</span></td></tr>
-              <tr class="core"><td>5. Elasticity</td><td><span class="wkpill">Week 3</span><span class="mech">medicine stays expensive but available; tapestries crater</span></td></tr>
-              <tr class="aux"><td>6. Consumer Choices</td><td><span class="wkpill soft">Weeks 1–3</span><span class="mech">woven through every budget decision</span></td></tr>
-              <tr class="core"><td>7. Production, Costs &amp; Industry Structure</td><td><span class="wkpill">Week 4</span><span class="mech">the Charter Choice: factory fixed costs vs. artisan margins</span></td></tr>
-              <tr class="core"><td>8. Perfect Competition</td><td><span class="wkpill">Week 5</span><span class="mech">thick order-book markets where no one sets the price</span></td></tr>
-              <tr class="core"><td>9. Monopoly</td><td><span class="wkpill">Week 5</span><span class="mech">glowdye licenses: a Crown auction mints real monopolists</span></td></tr>
-              <tr class="core"><td>10. Monopolistic Competition &amp; Oligopoly</td><td><span class="wkpill">Week 7</span><span class="mech">Market Wars: cartels form, hold their breath, and crack</span></td></tr>
-              <tr class="aux"><td>11. Monopoly &amp; Antitrust Policy</td><td><span class="wkpill soft">Week 7</span><span class="mech">your one-click antitrust suit, reported by the Crier</span></td></tr>
-              <tr class="core"><td>12. Environmental Protection &amp; Externalities</td><td><span class="wkpill">Week 6</span><span class="mech">smog literally desaturates the town's art until taxed</span></td></tr>
-              <tr class="aux"><td>13. Positive Externalities &amp; Public Goods</td><td><span class="wkpill soft">Week 6</span><span class="mech">the fishery commons collapses, then quotas bring it back</span></td></tr>
-              <tr><td>14–20</td><td><span class="wkpill none">Yours</span><span class="mech">taught conventionally; Agora stays out of the way</span></td></tr>
-            </tbody>
-          </table>
-        </div>
-        <button id="ostoggle" type="button" class="ostoggle" hidden
-                data-show="Show the partial-coverage chapters (1, 4, 6, 11, 13)"
-                data-hide="Hide the partial-coverage chapters">Show the partial-coverage chapters (1, 4, 6, 11, 13)</button>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- ================= ASSESSMENT & LEARNING SCIENCE ================= -->
-<section id="assessment">
-  <div class="shell">
-    <div class="section-head reveal">
-      <span class="kicker">Defensible by design</span>
-      <h2>Assessment you can put in a syllabus</h2>
-      <p>Every objective is written to a Bloom level, every item maps to an objective, and every mastery number traces back to answers you can read.</p>
-    </div>
-
-    <div class="lo-strip reveal">
-      <div class="lo-sample">
-        <span class="bloom-pill">Evaluate</span>
-        <p>"Decide whether to take one more unit of an action by comparing its marginal benefit to its marginal cost, setting sunk costs aside."</p>
-      </div>
-      <div class="lo-sample">
-        <span class="bloom-pill">Analyze</span>
-        <p>"Explain why open access leads each user to overuse a shared resource even while the group is worse off, and evaluate fixes such as quotas, permits, and ownership."</p>
-      </div>
-      <div class="lo-note">
-        <p>30 objectives adapted from OpenStax Ch.&nbsp;2&ndash;13, each rewritten as an observable, Bloom-aligned behavior &mdash; not a topic label &mdash; from Understand-level on-ramps to Evaluate-level judgment calls. Students see these full statements (and their own mastery meter for each) in Pip's Study; your heatmap shows the same objectives as columns you can click into.</p>
-      </div>
-    </div>
-
-    <div class="section-head reveal" style="margin-top:36px; margin-bottom:18px;">
-      <h3 style="font-size:22px;color:var(--parchment,#f6efdd);">The actual items, not a promise of items</h3>
-      <p>Four from the bank of 171 &mdash; definitional on-ramps, misconception-anchored multiple choice, diagram reads, and rubric-graded free response with a follow-up loop.</p>
-    </div>
-    <div class="item-grid reveal">
-      <div class="panel item-card">
-        <div class="item-tags"><span class="bloom-pill">Understand</span><span class="lo-tag">Opportunity cost &middot; week 1</span></div>
-        <p class="stem">The opportunity cost of a choice is:</p>
-        <div class="item-choice right">The value of the single next-best alternative you gave up</div>
-        <div class="item-choice">The value of ALL the alternatives you gave up, added together</div>
-        <div class="item-choice">The coins you spent on it</div>
-        <div class="item-choice">The effort it took</div>
-        <p class="item-note">Every objective has a definitional on-ramp like this, and every item carries a written explanation students read after answering &mdash; why the right answer is right, and why the tempting one tempts.</p>
-      </div>
-      <div class="panel item-card">
-        <div class="item-tags"><span class="bloom-pill">Apply</span><span class="lo-tag">Marginal thinking &middot; week 1</span></div>
-        <p class="stem">A caravan pays 60c each for up to 5 tools. Your first three cost 40c of inputs apiece; rushing two more would cost 70c apiece. How many do you sell?</p>
-        <div class="item-choice right">3 &mdash; sell while the marginal 60c beats the marginal cost, stop when it doesn't</div>
-        <div class="item-choice">5 &mdash; a sale is a sale</div>
-        <div class="item-choice">0 &mdash; rush work is never worth it</div>
-        <div class="item-choice">4 &mdash; split the difference</div>
-        <p class="item-note">Each distractor is a named misconception: revenue-chasing, loss aversion, anchoring.</p>
-      </div>
-      <div class="panel item-card">
-        <div class="item-tags"><span class="bloom-pill">Analyze</span><span class="lo-tag">Price controls &middot; week 3</span></div>
-        <p class="stem">The Crown pins the price at the ceiling line. Reading the chart at that price:</p>
-        <svg viewBox="0 0 360 250" role="img" aria-label="Supply and demand with a price ceiling below equilibrium" style="width:100%;height:auto;background:#fffdf6;border:1px solid #d9cba8;border-radius:12px;">
-          <line x1="36" y1="218" x2="36" y2="12" stroke="#6b5d49" stroke-width="1.5"/>
-          <line x1="36" y1="218" x2="330" y2="218" stroke="#6b5d49" stroke-width="1.5"/>
-          <text x="34" y="12" font-size="11" font-weight="600" fill="#6b5d49">Price</text>
-          <text x="326" y="244" font-size="11" font-weight="600" fill="#6b5d49" text-anchor="end">Quantity</text>
-          <line x1="123" y1="218" x2="123" y2="157" stroke="#8a6a48" stroke-width="1" stroke-dasharray="2 4"/>
-          <line x1="239" y1="218" x2="239" y2="157" stroke="#8a6a48" stroke-width="1" stroke-dasharray="2 4"/>
-          <text x="123" y="230" font-size="10" fill="#6b5d49" text-anchor="middle">30</text>
-          <text x="239" y="230" font-size="10" fill="#6b5d49" text-anchor="middle">70</text>
-          <line x1="36" y1="157" x2="326" y2="157" stroke="#b5485d" stroke-width="2" stroke-dasharray="7 5"/>
-          <text x="330" y="161" font-size="10.5" font-weight="700" fill="#b5485d">ceiling</text>
-          <polyline points="36,218 326,14" fill="none" stroke="#5f7a4a" stroke-width="2.4" stroke-linecap="round"/>
-          <text x="331" y="18" font-size="12" font-weight="700" fill="#5f7a4a">S</text>
-          <polyline points="36,14 326,218" fill="none" stroke="#a84f2f" stroke-width="2.4" stroke-linecap="round"/>
-          <text x="331" y="222" font-size="12" font-weight="700" fill="#a84f2f">D</text>
-          <circle cx="181" cy="116" r="4" fill="#d9a93f" stroke="#3b3023" stroke-width="1.2"/>
-          <text x="188" y="110" font-size="12" font-weight="700" fill="#3b3023">E</text>
-        </svg>
-        <div class="item-choice right" style="margin-top:10px;">A shortage: buyers want 70 units but sellers bring only 30</div>
-        <p class="item-note">Students read the same painted diagrams in the game; 15 items are chart reads like this one.</p>
-      </div>
-      <div class="panel item-card">
-        <div class="item-tags"><span class="bloom-pill">Understand</span><span class="lo-tag">Deadweight loss &middot; week 3</span></div>
-        <p class="stem">The Bread Decree capped prices "to help buyers." In a sentence or two, explain how buyers themselves can end up worse off.</p>
-        <div class="rubric-box">
-          <b>Grading rubric</b> (LLM-graded, keyword fallback): credit shortage at any legal price, queueing and rationing costs, gray markets, blocked trades destroying value buyers would have enjoyed.
-        </div>
-        <p class="item-note">Free responses arrive right after the student lived it &mdash; and grading isn't the end: students can refine their answer or ask why, and get re-graded on the exchange. Growth counts.</p>
-      </div>
-    </div>
-    <p class="depth-note reveal">Every objective carries at least five hand-written items. When a student practices past the bank, Pip writes a fresh one on the spot &mdash; grounded in the objective, that chapter's OpenStax text, and the questions already asked &mdash; and every generated item is stored verbatim for your review.</p>
-
-    <div class="assess-grid" style="margin-top:36px;">
-      <div class="panel assess-card reveal">
-        <span class="num">1</span>
-        <h3>Embedded tutor checks</h3>
-        <p>Pip brings one check to every student every day, picked from what's happening in their own market &mdash; and opens it for them, so the shy ones aren't skipped. Two to four minutes: MCQs, diagram reads, and one-sentence free responses graded by rubric.</p>
-      </div>
-      <div class="panel assess-card reveal">
-        <span class="num">2</span>
-        <h3>Mastery, not memory</h3>
-        <p>Each objective carries a rolling, recency-weighted mastery estimate, and wrong-then-right counts as growth: students can refine a graded answer in a follow-up exchange and be re-graded. You see the whole class as a heatmap; students see their own meters in Pip's Study &mdash; so red cells tend to heal between lectures.</p>
-      </div>
-      <div class="panel assess-card reveal">
-        <span class="num">3</span>
-        <h3>Participation &ne; wealth</h3>
-        <p>Grades reward session regularity, market activity, event participation, and demonstrated understanding, never coin balance. The student who got rich cornering wool and the student who went bankrupt learning why are graded on the same evidence: what they understood.</p>
-      </div>
-      <div class="panel assess-card reveal">
-        <span class="num">4</span>
-        <h3>Integrity by design</h3>
-        <p>Dozens of low-stakes checks make the return on cheating terrible, because there's no single exam worth outsourcing. The anomaly engine also watches for multi-accounting, collusion, and suspicious wealth transfers, using the same machinery that detects cartels.</p>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- ================= FOR THE PROFESSOR ================= -->
-<section id="professor">
-  <div class="shell">
-    <div class="section-head reveal">
-      <span class="kicker">Low-touch god mode</span>
-      <h2>You don't play the game. You run the world.</h2>
-      <p>Everything important is push-based, every lever is one click, and it asks <strong style="color:var(--gold)">under 30 minutes a week</strong> — most of it reading a report we wrote for you.</p>
-    </div>
+  <div class="wrap">
     <div class="split">
-      <div class="panel reveal">
-        <ul class="feature-list">
-          <li>
-            <img class="fico" src="/assets/places/boards.png" alt="" width="52" height="52" loading="lazy">
-            <div>
-              <h4>The five-minute dashboard</h4>
-              <p>The world's vitals at a glance, plus a feed of detected moments: price spikes, hoarding, cartel signatures, gray markets, disengaged students.</p>
-            </div>
-          </li>
-          <li>
-            <img class="fico" src="/assets/places/crier.png" alt="" width="52" height="52" loading="lazy">
-            <div>
-              <h4>One-click diegetic interventions</h4>
-              <p>Sixteen kinds, from droughts and ceilings to Pigouvian taxes and antitrust suits — previewable and schedulable. Students never see a settings change; they see the Crier announce that the Royal Granary has spoken.</p>
-            </div>
-          </li>
-          <li>
-            <img class="fico" src="/assets/crier/masthead.png" alt="" width="52" height="52" loading="lazy" style="object-fit:cover;border-radius:6px;">
-            <div>
-              <h4>The Monday Brief, delivered by email</h4>
-              <p>Lands in your inbox weekly, no login required: what happened in <em>your</em> class's economy, discussion questions keyed to real student decisions, detected misconceptions, students who need a nudge, and the gradebook as CSV.</p>
-            </div>
-          </li>
-          <li>
-            <img class="fico" src="/assets/ui/coin.png" alt="" width="52" height="52" loading="lazy">
-            <div>
-              <h4>Mastery heatmap &amp; gradebook</h4>
-              <p>Every objective × every student, with click-through to the full Bloom-aligned statement, the class distribution, and the assessment items behind each column. Grades export as CSV that imports into Canvas, Moodle, or Blackboard today.</p>
-            </div>
-          </li>
-        </ul>
+      <div class="prose">
+        <h2>Every mechanic is built around a syllabus concept</h2>
+        <p>Students set prices and open their shops, and when the bell rings, they see the demand curve their own customers drew.</p>
+        <p><b>The Shop Rush.</b> For about a minute, townsfolk walk in one at a time, each with a budget the student can&rsquo;t see. With each one the student chooses: take the offer, meet halfway or hold firm.</p>
+        <p><b>The reveal.</b> The card plots what each customer would have paid, keenest first, and marks the price the student charged against the price that would have earned the most. Then Pip asks one question about it, and the answer counts toward mastery.</p>
+        <span class="chip">Demand, elasticity and the total revenue test &middot; OpenStax Ch.&nbsp;3&nbsp;and&nbsp;5</span>
       </div>
-      <div class="reveal">
-        <div class="panel" style="margin-bottom:18px;">
-          <div class="mock-interventions">
-            <div class="mi-label">From the intervention catalog</div>
-            <span class="mi-btn t">Trigger a drought</span>
-            <span class="mi-btn w">Impose bread ceiling</span>
-            <span class="mi-btn">Grant 5 dye licenses</span>
-            <span class="mi-btn t">Levy a soot tax</span>
-            <span class="mi-btn w">Announce a festival</span>
-            <span class="mi-btn">File antitrust suit</span>
-            <span class="mi-btn w">Set fishery quota</span>
-            <span class="mi-btn">Repeal the decree</span>
-            <p style="font-size:13.5px;color:var(--ink-soft);margin-top:8px;">Every intervention shows you a preview of expected market impact before you commit, and can be scheduled for a class-friendly hour.</p>
-          </div>
-        </div>
-        <div class="plaque">"Your students just lived through a supply shock — <strong>here's the data, here's what to teach Monday.</strong>"</div>
-        <div class="panel" style="margin-top:18px;">
-          <p style="font-size:14.5px;color:var(--ink-soft);"><strong style="color:var(--ink);">Asynchronous by design.</strong> Students play 20–60 minutes a few times a week, on their own schedule. No mechanic requires being online at a specific time, and nobody is ruined by an offline weekend, because bankruptcy is a soft state with a Guild "fresh start" loan. The nightly market close gives the world a heartbeat without demanding synchronous play.</p>
-        </div>
+      <div class="rail rail--2">
+        <figure class="phone">
+          <a class="zoom" href="/landing/shots/rush-2x.webp">
+            <img src="/landing/shots/rush.webp" width="600" height="1298"
+                 srcset="/landing/shots/rush.webp 600w, /landing/shots/rush-2x.webp 780w" sizes="(min-width: 760px) 250px, 66vw" loading="lazy" decoding="async"
+                 alt="A Shop Rush with under a minute on the clock. A customer called Nan Sorrel stands at the counter and offers 130 coppers for a loaf tagged at 160. Three buttons: Take it at 130, Meet halfway at 145, Hold firm at 160.">
+          </a>
+        </figure>
+        <figure class="phone">
+          <a class="zoom" href="/landing/shots/reveal-2x.webp">
+            <img src="/landing/shots/reveal.webp" width="600" height="1298"
+                 srcset="/landing/shots/reveal.webp 600w, /landing/shots/reveal-2x.webp 780w" sizes="(min-width: 760px) 250px, 66vw" loading="lazy" decoding="async"
+                 alt="The card after the rush, headed What each of them would have paid. Nine customers wanted bread. A chart plots each one's budget from keenest to least keen, with the student's tag of 160 and the best single tag of 210 drawn across it. The student took 2,245 coppers and a steady 210 would have taken 2,520. Under the chart, Pip has one question: what would a tag of 210 have taken?">
+          </a>
+        </figure>
       </div>
     </div>
 
-    <div class="section-head reveal" style="margin-top:70px; margin-bottom:28px;">
-      <span class="kicker">Show, don't tell</span>
-      <h2>Monday morning, this is in your inbox</h2>
-      <p>What a Week 3 Brief looks like — assembled automatically from your section's world, discussion questions ready to paste into your slides.</p>
+    <div class="rail rail--3 after">
+      <figure class="phone">
+        <a class="zoom" href="/landing/shots/lane-2x.webp">
+          <img src="/landing/shots/lane.webp" width="600" height="1298"
+                 srcset="/landing/shots/lane.webp 600w, /landing/shots/lane-2x.webp 780w" sizes="(min-width: 760px) 250px, 66vw" loading="lazy" decoding="async"
+               alt="The Market lane for bread during a drought. Sellers stand at stalls with their prices, cheapest first, and buyers queue below holding what they will pay. A button reads Sell 2 now for 368 coppers, and another opens the supply and demand curves.">
+        </a>
+        <figcaption><b>The Market.</b> A live double auction drawn as people. Sellers stand at stalls, cheapest first, and buyers queue with what they will pay. One tap redraws the same crowd as supply and demand curves.<span class="chip">Supply, demand and equilibrium &middot; Ch.&nbsp;3</span></figcaption>
+      </figure>
+      <figure class="phone">
+        <a class="zoom" href="/landing/shots/ring-2x.webp">
+          <img src="/landing/shots/ring.webp" width="600" height="1298"
+                 srcset="/landing/shots/ring.webp 600w, /landing/shots/ring-2x.webp 780w" sizes="(min-width: 760px) 250px, 66vw" loading="lazy" decoding="async"
+               alt="The Auction Ring. A dial shows the price of a fish cart falling to 48 coppers, one under the cheapest stall at the Market. A classmate has just grabbed a fish at 49 and others are close to jumping. A button reads Grab a fish, 48.">
+        </a>
+        <figcaption><b>The Auction Ring.</b> A cart&rsquo;s price drops until somebody grabs it. In week five the Crown auctions glowdye licences here by sealed bid, and only the winners may sell it.<span class="chip">Barriers to entry and monopoly &middot; Ch.&nbsp;9</span></figcaption>
+      </figure>
+      <figure class="phone">
+        <a class="zoom" href="/landing/shots/lighthouse-2x.webp">
+          <img src="/landing/shots/lighthouse.webp" width="600" height="1298"
+                 srcset="/landing/shots/lighthouse.webp 600w, /landing/shots/lighthouse-2x.webp 780w" sizes="(min-width: 760px) 250px, 66vw" loading="lazy" decoding="async"
+               alt="The lighthouse fund in the Guild Hall: 2,210 of 2,400 coppers raised with seven days left. If it is funded, every shop gets a fuller harbour, more effort each dawn and more walk-in customers. A note says six merchants have not put in a copper, and the light would shine on their shops just the same.">
+        </a>
+        <figcaption><b>The lighthouse fund.</b> In week five the town proposes a lighthouse. Anyone can chip in, every gift is public, and if it gets built every shop benefits whether or not its owner paid.<span class="chip">Public goods and free riding &middot; Ch.&nbsp;13</span></figcaption>
+      </figure>
     </div>
-    <div class="email-mock reveal">
-      <div class="em-head">
-        From: <strong>Agora</strong> &lt;brief@agoraecon.org&gt; &nbsp;·&nbsp; Mon 7:02 AM
-        <div class="subj">Monday Brief — Econ 101, Week 3: Flour up 32%</div>
-      </div>
-      <div class="em-body">
-        <div class="em-sec">The sixty-second version</div>
-        <ul>
-          <li><strong>Flour climbed 32%</strong> (103 → 136) and still ran ~34 units short every day — a drought, a bread ceiling, and a market that couldn't clear.</li>
-          <li><strong>12 students</strong> · participation 71% · mastery 72%.</li>
-          <li>The tutor's weakest spots: <strong>elasticity drivers (59%)</strong> and <strong>scarcity vs. shortage (63%)</strong> — the discussion questions below are aimed at them.</li>
-        </ul>
-        <div class="em-sec">What happened in your economy</div>
-        <ul>
-          <li><strong>Day 15:</strong> bread spiked to 456 (average 270) <em>before</em> any drought was announced. Somebody smelled the dry wind coming.</li>
-          <li><strong>Day 18:</strong> the Bread Decree capped prices, and the shelves emptied within a day. Repealed Day 21, "to the Crown's bafflement."</li>
-        </ul>
-        <div class="em-sec">Discussion questions for Monday — copy-paste ready</div>
-        <ul>
-          <li>"Bread hit 456 the day <em>before</em> the drought was announced. What did buyers know, and is speculation a demand shift or something else?"</li>
-          <li>"Flour ran ~34 units short every day for a week while its price climbed freely. What was missing for the market to clear: information, time, or Mills?"</li>
-        </ul>
-        <span class="em-attach"><span class="em-csv">CSV</span> agora-gradebook-week3.csv — imports into Canvas, Moodle, or Blackboard</span>
-        <div class="em-foot">Assembled automatically from your section's data. Reply to this email and a human answers.</div>
-      </div>
-    </div>
-    <p class="shot-cap reveal" style="margin-top:18px;">Not a mockup: this is the demo world's actual Week 3. <a href="/?demo=instructor" style="color:var(--gold);">Open the instructor demo</a> and press "Preview this week's brief" to read the whole thing.</p>
   </div>
 </section>
 
-<!-- ================= FOR THE STUDENTS ================= -->
-<section id="students">
-  <div class="shell">
-    <div class="section-head reveal">
-      <span class="kicker">Why they log in without being told to</span>
-      <h2>Learning that doesn't feel like homework</h2>
-      <p>Students log in for the fun, stay for the economy, and learn because the pedagogy is woven into both.</p>
+<!-- ───────── one-click lessons ───────── -->
+<section id="lessons" class="band--felt">
+  <div class="wrap">
+    <div class="head">
+      <h2>Want to teach price ceilings on Thursday?</h2>
+      <p>Start the lesson the weekend before. One click starts a drought. Two days later a ceiling holds bread at its old price, sellers pull back, and by Thursday your students have a shortage to argue about. You have a teaching moment.</p>
+      <p>There are four lessons like this one and sixteen single interventions. Each shows what it will do in your class&rsquo;s market before you start it, and students see every step as news from the Town Crier.</p>
     </div>
-
-    <div class="panel reveal" style="margin-bottom:20px;">
-      <div class="pip-hero">
-        <img src="/assets/pip/pip_branch.png" alt="Professor Pip, a bespectacled pigeon, perched on a branch" width="800" height="400" loading="lazy">
-        <div>
-          <span class="kicker panel-kicker">The tutor</span>
-          <h3 style="font-size:24px;margin:6px 0 8px;">Professor Pip, market pigeon</h3>
-          <p style="color:var(--ink-soft);font-size:15.5px;">A know-it-all pigeon backed by a frontier LLM. Pip answers questions Socratically, with the student's own holdings and market data in view, and brings one question to every student every day &mdash; multiple choice, charts to read, or a sentence to write. In his Study, students watch their mastery meters fill and drill any objective that wobbles. He <em>never</em> plays the game for them.</p>
-          <div class="pip-bubble">"Coo! Your bread sold out the moment the Decree hit. Curious, isn't it? The price said one thing and the empty shelf said another. Which one was telling the truth?"</div>
-        </div>
-      </div>
+    <div class="screens">
+      <figure class="screen">
+        <a class="zoom" href="/landing/shots/lesson-2x.webp">
+          <picture>
+            <source media="(max-width: 640px)" srcset="/landing/shots/lesson-800.webp" width="800" height="635">
+            <img src="/landing/shots/lesson-1600.webp" width="1600" height="653"
+                 srcset="/landing/shots/lesson-1600.webp 1600w, /landing/shots/lesson-2x.webp 2240w" sizes="(min-width: 1240px) 1120px, calc(100vw - 40px)" loading="lazy" decoding="async"
+                 alt="The Lessons panel of the instructor console with four lessons: a price ceiling that binds, a price floor that binds, a per-unit tax and who bears it, and the commons. The ceiling lesson is open and lists its three steps with their days: a drought now, a ceiling on bread at the close two days later, and the repeal three days after that. It also lists what to watch and three debrief questions, above a Start this lesson button.">
+          </picture>
+        </a>
+      </figure>
     </div>
+    <p class="after"><a class="btn" href="/?demo=instructor">Tour the instructor side</a></p>
+  </div>
+</section>
 
-    <div class="fun-grid">
-      <div class="panel fun-card reveal">
-        <img class="art" src="/assets/places/puzzle.png" alt="The daily puzzle board" width="72" height="72" loading="lazy">
-        <h3>Common Threads</h3>
-        <p>A Connections-style daily puzzle: sixteen tiles, four hidden groups, one board for the whole class. The categories are the course. Two minutes of vocabulary review students genuinely fight over.</p>
-      </div>
-      <div class="panel fun-card reveal">
-        <div class="trophy-row">
-          <img src="/assets/trophies/smug_trout.png" alt="The Smug Trout trophy" width="58" height="58" loading="lazy">
-          <img src="/assets/trophies/old_whiskerjaw.png" alt="The Old Whiskerjaw trophy" width="58" height="58" loading="lazy">
-          <img src="/assets/trophies/gilded_leviathan.png" alt="The Gilded Leviathan trophy" width="58" height="58" loading="lazy">
+<!-- ───────── learning ───────── -->
+<section id="learning">
+  <div class="wrap">
+    <div class="head">
+      <h2>Built on proven learning science</h2>
+      <p>That means frequent, low-stakes practice with feedback on the spot, tailored to each student&rsquo;s specific misunderstandings.</p>
+    </div>
+    <div class="trio">
+      <div>
+        <div class="prose">
+          <h3>Students always know where they stand</h3>
+          <p>Mastery learning keeps students on track, focused on the learning objectives that matter and always knowing where they stand. Each objective is a wax seal in Pip&rsquo;s ledger that goes from bronze to silver to gold.</p>
         </div>
-        <h3>Fishing at the Docks</h3>
-        <p>Cast, wait through the nibbles, strike when the bobber dives. Named species, personal bests, mounted trophies &mdash; and the on-ramp to Week 6, because whoever loves the Docks most feels the commons collapse hardest.</p>
+        <figure class="phone">
+          <a class="zoom" href="/landing/shots/ledger-2x.webp">
+            <img src="/landing/shots/ledger.webp" width="600" height="1298"
+                 srcset="/landing/shots/ledger.webp 600w, /landing/shots/ledger-2x.webp 780w" sizes="(min-width: 760px) 250px, 66vw" loading="lazy" decoding="async"
+                 alt="The Ledger of Seals. A count of seals pressed so far in gold, silver and bronze, tabs for each week, and week 3's five objectives as wax seals: price elasticity, elasticity drivers, revenue test, price controls and deadweight loss. A line at the foot reads: Your grade grows from these seals, never from your purse.">
+          </a>
+        </figure>
       </div>
-      <div class="panel fun-card reveal">
-        <img class="art" src="/assets/npc/caravan_vex.png" alt="Grandmother Vex, a caravan trader" width="72" height="72" loading="lazy">
-        <h3>The haggling caravan</h3>
-        <p>Once a day, a traveler with a hidden reservation price and three chances to strike a deal. Consumer and producer surplus, taught by someone who has never lost a negotiation.</p>
-      </div>
-      <div class="panel fun-card crier-card reveal">
-        <img src="/assets/crier/masthead.png" alt="Masthead of The Agora Crier newspaper" width="300" height="80" loading="lazy">
-        <div class="copy">
-          <h3>The Agora Crier</h3>
-          <p>The town newspaper covers overnight price moves, named movers, and — during Market Wars — investigative reporting that makes cartel strategy uncomfortably public. Students check it the way they check a group chat.</p>
+      <div>
+        <div class="prose">
+          <h3>Professor Pip answers on the spot</h3>
+          <p>A built-in AI tutor named Professor Pip coaches students the way good tutors do. He answers their questions on the spot, about their own market and their own numbers.</p>
         </div>
+        <figure class="cut">
+          <a class="zoom" href="/landing/shots/chat-2x.webp">
+            <img src="/landing/shots/chat.webp" width="600" height="1054"
+                 srcset="/landing/shots/chat.webp 600w, /landing/shots/chat-2x.webp 748w" sizes="340px" loading="lazy" decoding="async"
+                 alt="A student asks Pip: How do I know if my shop prices are too high? Pip answers with what to watch for during a rush, then compares the price tags on that student's own shelves with the day's Market prices.">
+          </a>
+        </figure>
+      </div>
+      <div>
+        <div class="prose">
+          <h3>A wrong answer gets its own note</h3>
+          <p>He also comes prepared, with questions written for each of thirty learning objectives aligned with OpenStax Principles of Microeconomics. Students can practice any objective for as long as they like. When they get one wrong, they get personal, error-specific feedback that moves them toward mastery.</p>
+        </div>
+        <figure class="cut">
+          <a class="zoom" href="/landing/shots/question-2x.webp">
+            <img src="/landing/shots/question.webp" width="600" height="1452"
+                 srcset="/landing/shots/question.webp 600w, /landing/shots/question-2x.webp 756w" sizes="340px" loading="lazy" decoding="async"
+                 alt="A practice question on deadweight loss. Under the Bread Decree, Rina values a loaf at 80 and a baker can make one for 45, but the legal price is 30 and the shelves are bare. The student has picked Nothing, since the coins stay in town. Pip's note on that option reads: Coins are easy to see, and none left town. The loss here was never coins: Rina would have gained from the loaf and the baker from the sale, and now neither does. Below it, a button: Have another go.">
+          </a>
+          <figcaption>Every wrong option in the bank has a note like this one, 444 in all.</figcaption>
+        </figure>
       </div>
     </div>
   </div>
 </section>
 
-<!-- ================= VS PROBLEM SETS ================= -->
-<section id="compare">
-  <div class="shell">
-    <div class="section-head reveal">
-      <span class="kicker">The honest comparison</span>
-      <h2>Problem sets ask about markets.<br>Agora puts students inside one.</h2>
+<!-- ───────── assessment ───────── -->
+<section id="assessment" class="band--felt">
+  <div class="wrap">
+    <div class="head">
+      <h2>Assessment you can put in a syllabus</h2>
+      <p>You and your students can both watch that mastery build, objective by objective. Your view is a heatmap of every student against every objective taught so far, with the ones that need lecture time named at the top.</p>
+      <p>Grades measure real understanding, not wealth in the game. By default a grade is half participation and half mastery, and coins never enter it.</p>
+      <p>Today grades reach your LMS gradebook as a CSV export, and direct sync is where this is headed.</p>
     </div>
-    <div class="panel on-parchment reveal">
-      <table class="compare">
-        <thead><tr><th></th><th>Traditional problem sets</th><th class="agora">Agora</th></tr></thead>
-        <tbody>
-          <tr><td>Where prices come from</td><td>Given in the problem</td><td class="agora">Emerge from your students' own order flow</td></tr>
-          <tr><td>What a supply shock is</td><td>A dashed line labeled S′</td><td class="agora">The week bread got scarce and someone cornered flour</td></tr>
-          <tr><td>Monday's lecture opens with</td><td>The answer key</td><td class="agora">A playbook of what happened in <em>your</em> class, with discussion questions keyed to real decisions</td></tr>
-          <tr><td>Assessment</td><td>Ten problems, due Friday, one grade</td><td class="agora">2–4 minute checks woven into play, mastery tracked per learning objective</td></tr>
-          <tr><td>What students remember</td><td>The formula, until the final</td><td class="agora">The semester they ran a cartel and it cracked</td></tr>
-        </tbody>
-      </table>
+    <div class="screens">
+      <figure class="screen">
+        <a class="zoom" href="/landing/shots/heatmap-2x.webp">
+          <picture>
+            <source media="(max-width: 640px)" srcset="/landing/shots/heatmap-grid-900.webp" width="900" height="622">
+            <img src="/landing/shots/heatmap-1600.webp" width="1600" height="1000"
+                 srcset="/landing/shots/heatmap-1600.webp 1600w, /landing/shots/heatmap-2x.webp 2240w" sizes="(min-width: 1240px) 1120px, calc(100vw - 40px)" loading="lazy" decoding="async"
+                 alt="The mastery heatmap in the instructor console: twelve students down the side, eighteen objectives across the top grouped by week, each cell a percentage coloured green, amber or red. The panel names the objectives that need lecture time and counts the evidence so far by source. A side panel opens one objective in full, with the students worth a check-in and two questions from the bank.">
+          </picture>
+        </a>
+      </figure>
+      <figure class="screen">
+        <a class="zoom" href="/landing/shots/gradebook-2x.webp">
+          <picture>
+            <source media="(max-width: 640px)" srcset="/landing/shots/gradebook-800.webp" width="800" height="479">
+            <img src="/landing/shots/gradebook-1600.webp" width="1600" height="653"
+                 srcset="/landing/shots/gradebook-1600.webp 1600w, /landing/shots/gradebook-2x.webp 2240w" sizes="(min-width: 1240px) 1120px, calc(100vw - 40px)" loading="lazy" decoding="async"
+                 alt="The gradebook: one row per student with participation, mastery, grade, objectives assessed and the count of evidence behind the mastery figure. The panel says in-game wealth is never graded. An Export CSV button sits at the top right.">
+          </picture>
+        </a>
+        <figcaption>Mastery is estimated from three kinds of evidence: Pip&rsquo;s questions and practice, the question after each Shop Rush, and a daily forecast of the next day&rsquo;s market.</figcaption>
+      </figure>
     </div>
   </div>
 </section>
 
-<!-- ================= FAQ ================= -->
+<!-- ───────── the seven weeks ───────── -->
+<section id="arc">
+  <div class="wrap">
+    <div class="head">
+      <h2>What happens in each of the seven weeks?</h2>
+      <p>The term runs on a set calendar. Each week brings an event built for that week&rsquo;s chapters.</p>
+    </div>
+    <table class="weeks">
+      <thead>
+        <tr><th scope="col">Week</th><th scope="col">In the town</th><th scope="col">Students learn</th><th scope="col">OpenStax</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Week 1</th>
+          <td data-l="In the town"><b>Arrival.</b> Students open a shop, gather or craft on a daily budget of effort, and make a first sale.</td>
+          <td data-l="Students learn">Scarcity, opportunity cost, budget constraints, comparative advantage, marginal thinking</td>
+          <td data-l="OpenStax" class="ch">Ch. 2</td>
+        </tr>
+        <tr>
+          <th scope="row">Week 2</th>
+          <td data-l="In the town"><b>The Lantern Festival.</b> It is announced days ahead. Demand for bread and garments jumps for three days, then falls away.</td>
+          <td data-l="Students learn">Demand vs. quantity demanded, shifts vs. movements along a curve, equilibrium, shortage and surplus</td>
+          <td data-l="OpenStax" class="ch">Ch. 3</td>
+        </tr>
+        <tr>
+          <th scope="row">Week 3</th>
+          <td data-l="In the town"><b>The drought and the Bread Decree.</b> Grain fails and bread climbs. The Crown caps the price of bread, then repeals the cap three days later.</td>
+          <td data-l="Students learn">Price elasticity and what drives it, the total revenue test, price controls, deadweight loss</td>
+          <td data-l="OpenStax" class="ch">Ch. 5, Ch. 3</td>
+        </tr>
+        <tr>
+          <th scope="row">Week 4</th>
+          <td data-l="In the town"><b>The Guild&rsquo;s charters.</b> Students decide whether to build works with fixed and running costs. Then demand for tools and garments slumps for two days and rebounds.</td>
+          <td data-l="Students learn">Fixed, variable and marginal cost, diminishing returns, marginal vs. average cost, the shutdown decision</td>
+          <td data-l="OpenStax" class="ch">Ch. 7</td>
+        </tr>
+        <tr>
+          <th scope="row">Week 5</th>
+          <td data-l="In the town"><b>The glowdye licences.</b> The Crown auctions four by sealed bid, then three more. The lighthouse fund opens.</td>
+          <td data-l="Students learn">Price takers, barriers to entry, why a monopolist&rsquo;s marginal revenue sits below price, entry and profits</td>
+          <td data-l="OpenStax" class="ch">Ch. 8, Ch. 9</td>
+        </tr>
+        <tr>
+          <th scope="row">Week 6</th>
+          <td data-l="In the town"><b>Gray skies and the fishery.</b> Smoke from the works builds up until the Crown puts a levy on it. The fishery gets a quota of two fish a day, and the lighthouse fund closes.</td>
+          <td data-l="Students learn">Private vs. social cost, corrective taxes, the commons, public goods</td>
+          <td data-l="OpenStax" class="ch">Ch. 12, Ch. 13</td>
+        </tr>
+        <tr>
+          <th scope="row">Week 7</th>
+          <td data-l="In the town"><b>The Market Wars.</b> Houses compete for four days, and sellers can sign compacts that nothing enforces.</td>
+          <td data-l="Students learn">Oligopoly strategy, cartels and cheating, product differentiation, antitrust</td>
+          <td data-l="OpenStax" class="ch">Ch. 10, Ch. 11</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="note" id="openstax">The thirty objectives are adapted from ten chapters of OpenStax <cite>Principles of Microeconomics&nbsp;3e</cite>: chapters 2, 3, 5 and 7 through 13.</p>
+  </div>
+</section>
+
+<!-- ───────── why students come back ───────── -->
+<section id="students" class="band--paper">
+  <div class="wrap">
+    <div class="head">
+      <h2>Why do students come back to Agora?</h2>
+      <p class="answer">It&rsquo;s fun.</p>
+      <p>Their shop sold out overnight, and they&rsquo;re one good day from the next level. A classmate just undercut their bread. They want a better shop.</p>
+      <p>They come back to build, but they can&rsquo;t build without learning economics.</p>
+    </div>
+    <div class="rail rail--4 after">
+      <figure class="phone">
+        <a class="zoom" href="/landing/shots/morning-2x.webp">
+          <img src="/landing/shots/morning.webp" width="600" height="1298"
+                 srcset="/landing/shots/morning.webp 600w, /landing/shots/morning-2x.webp 780w" sizes="(min-width: 760px) 250px, 66vw" loading="lazy" decoding="async"
+               alt="The morning report, headed The till was ringing. The shop sold garments, cloth and bread overnight and took 1,080 coppers. Three customers looked and walked on.">
+        </a>
+        <figcaption>Each morning opens with what the shop took overnight.</figcaption>
+      </figure>
+      <figure class="phone">
+        <a class="zoom" href="/landing/shots/rank-2x.webp">
+          <img src="/landing/shots/rank.webp" width="600" height="1298"
+                 srcset="/landing/shots/rank.webp 600w, /landing/shots/rank-2x.webp 780w" sizes="(min-width: 760px) 250px, 66vw" loading="lazy" decoding="async"
+               alt="The Guild Hall. The student is a Trader with 1,140 renown, 60 short of the next rank, Merchant, which opens a sixth spot to dress the shop.">
+        </a>
+        <figcaption>Renown climbs six ranks, from Peddler to Magnate. It never counts toward a grade.</figcaption>
+      </figure>
+      <figure class="phone">
+        <a class="zoom" href="/landing/shots/undercut-2x.webp">
+          <img src="/landing/shots/undercut.webp" width="600" height="1298"
+                 srcset="/landing/shots/undercut.webp 600w, /landing/shots/undercut-2x.webp 780w" sizes="(min-width: 760px) 250px, 66vw" loading="lazy" decoding="async"
+               alt="The bread lane at the Market. A notice reads: Lena undercut your stall, 210 against your 214, with a button to drop the price to 209.">
+        </a>
+        <figcaption>Classmates sell in the same market, by name.</figcaption>
+      </figure>
+      <figure class="phone">
+        <a class="zoom" href="/landing/shots/dress-2x.webp">
+          <img src="/landing/shots/dress.webp" width="600" height="1298"
+                 srcset="/landing/shots/dress.webp 600w, /landing/shots/dress-2x.webp 780w" sizes="(min-width: 760px) 250px, 66vw" loading="lazy" decoding="async"
+               alt="Dressing the shop. The Woolly Ledger's shopfront has a striped awning and a cat on the step. Below it are the next pieces to save for, each with its price and what it does for trade.">
+        </a>
+        <figcaption>Coppers buy a better shopfront, and each piece changes how the shop trades.</figcaption>
+      </figure>
+    </div>
+    <p class="after"><a class="btn" href="/?demo=student">Try the student demo</a></p>
+  </div>
+</section>
+
+<!-- ───────── questions ───────── -->
 <section id="faq">
-  <div class="shell" style="max-width:860px;">
-    <div class="section-head reveal">
-      <span class="kicker">Fair questions</span>
-      <h2>What colleagues ask first</h2>
-    </div>
-    <div class="panel on-parchment faq reveal">
+  <div class="wrap">
+    <h2>What colleagues ask first</h2>
+    <div class="faq">
       <details>
         <summary>How much of my time does this really take?</summary>
-        <p>We target under 30 minutes a week, and you never have to log in. The Monday Brief lands in your inbox with the week's playbook, class mastery, students who need a nudge, and the gradebook as CSV. The seven-week arc runs on autopilot, and the dashboard is there when you want to reach for a lever.</p>
-      </details>
-      <details>
-        <summary>Can students cheat?</summary>
-        <p>The economics is multiplayer, so there is no answer key to copy. Checks are frequent and low-stakes, so the ROI on cheating any single one is terrible by design. Grades reward engagement and demonstrated understanding, never wealth, and the anomaly system watches for multi-accounting and suspicious transfers.</p>
-      </details>
-      <details>
-        <summary>What if some students just won't play?</summary>
-        <p>Agora is asynchronous-first: students play 20–60 minutes a few times a week, nothing is scheduled, and 48 hours offline can't ruin anyone (soft bankruptcy is a fresh-start loan). Disengagement shows up on your dashboard before it becomes a grade problem, and the daily puzzle, streak chests, the haggling caravan, and fishing exist precisely to make logging in the path of least resistance.</p>
+        <p>About half an hour a week is the design goal. It is a target, not a measured average. The weekly events run on a calendar, the Monday Brief arrives by email, and the console is there when you want to start a lesson or look at one student.</p>
       </details>
       <details>
         <summary>How do grades get to my LMS?</summary>
-        <p>Grades combine participation and mastery with weights you control, and they export as CSV today. The grade model is already LTI-1.3-shaped, and LTI delivery is the first fast-follow.</p>
+        <p>You export the gradebook from the console as a CSV (one row per student, with email, participation, mastery and grade), and the same file is attached to every Monday Brief. Direct sync to the LMS gradebook is where this is headed. It is not built yet.</p>
       </details>
       <details>
-        <summary>What does it cost students?</summary>
-        <p>Nothing in the pilot. It pairs with the free OpenStax text (CC BY), runs in any browser including phones, and there is no real money anywhere in the game; coins are coins.</p>
+        <summary>Can students cheat?</summary>
+        <p>The answer options are shuffled for each student, the questions are frequent and low-stakes, and coins never count toward a grade, so there is nothing to gain by passing wealth to a friend. You can limit a class to a roster of email addresses or personal join codes, and the console flags an account that looks like a second account feeding a first.</p>
       </details>
       <details>
-        <summary>Does it work for a small section?</summary>
-        <p>NPC liquidity auto-scales with roster size. Below ~12 students some phenomena (cartel formation, the fishery collapse) get an NPC assist so the story beats still land, and you'll see a gentle "thin world" note rather than a broken week.</p>
+        <summary>What if the AI is unavailable, or a student disagrees with a mark?</summary>
+        <p>The 172 questions in the bank, their explanations and the notes on every wrong option are written in advance and do not need a live model. The model runs Pip&rsquo;s chat, grades the short written answers against a rubric, and writes extra practice questions when a student outruns the bank. If it is unavailable, Pip answers from prepared notes, written answers are checked by keyword, and practice repeats questions from the bank. A student who thinks an answer was marked unfairly can make their case to Pip.</p>
+      </details>
+      <details>
+        <summary>What if a student falls behind or goes broke?</summary>
+        <p>The Monday Brief names anyone who has been inactive for five days or whose mastery is under 40%. A student who runs out of coppers can take a fresh-start loan from the Guild and keep playing. Coins never count toward a grade, so going broke does not lower one.</p>
+      </details>
+      <details>
+        <summary>Which textbook does it go with?</summary>
+        <p>OpenStax <cite>Principles of Microeconomics</cite>, third edition, which is free and openly licensed (CC BY 4.0). The objectives are adapted from chapters 2, 3, 5 and 7 through 13.</p>
+      </details>
+      <details>
+        <summary>What do students need?</summary>
+        <p>A browser. Agora is built for phones first and also runs on a laptop. There is nothing to install.</p>
       </details>
     </div>
   </div>
 </section>
 
-<!-- ================= TRUST STRIP ================= -->
-<section id="trust" style="padding-bottom:10px;">
-  <div class="shell">
-    <div class="trust reveal">
-      <div class="trust-item">
-        <img class="ti-glyph" src="/assets/ui/icon_book.png" alt="" width="28" height="28" loading="lazy">
-        <h4>Pairs with OpenStax</h4>
-        <p><em>Principles of Microeconomics 3e</em> (CC BY). The textbook stays free; Agora replaces the reading homework for covered weeks.</p>
-      </div>
-      <div class="trust-item">
-        <img class="ti-glyph" src="/assets/ui/icon_shield.png" alt="" width="28" height="28" loading="lazy">
-        <h4>FERPA-minded</h4>
-        <p>Student data handled for instruction only. Students never see each other's grades or mastery; instructors never see another section's world.</p>
-      </div>
-      <div class="trust-item">
-        <img class="ti-glyph" src="/assets/ui/coin.png" alt="" width="28" height="28" loading="lazy">
-        <h4>No real money, ever</h4>
-        <p>One in-game currency, coppers, plus a daily effort budget &mdash; equal endowments for everyone. No purchases, no microtransactions, nothing to monetize students.</p>
-      </div>
-      <div class="trust-item">
-        <img class="ti-glyph" src="/assets/ui/icon_globe.png" alt="" width="28" height="28" loading="lazy">
-        <h4>Runs anywhere</h4>
-        <p>Any modern browser, phone-friendly, no app store, no installs. Built for the distracted freshman on a phone in the back row.</p>
-      </div>
-      <div class="trust-item">
-        <img class="ti-glyph" src="/assets/recap/laurel.png" alt="" width="28" height="28" loading="lazy">
-        <h4>Gradebook-ready</h4>
-        <p>Configurable weights, with the gradebook emailed weekly and exportable as CSV that imports straight into Canvas, Moodle, or Blackboard.</p>
-      </div>
+<!-- ───────── the close ───────── -->
+<section class="close">
+  <div class="wrap">
+    <img src="/landing/art/pip-celebrating-300.webp" width="132" height="132" loading="lazy" decoding="async" alt="Professor Pip, a pigeon in a waistcoat, with his wings up.">
+    <h2>You bring the students. We&rsquo;ll bring the market.</h2>
+    <div class="cta">
+      <a class="btn btn--gold" href="mailto:pilots@agoraecon.org?subject=Pilot%20section%20request">Request a pilot section</a>
+      <a class="btn" href="/?demo=student">Try the student demo</a>
+      <a class="btn" href="/?demo=instructor">Tour the instructor side</a>
     </div>
   </div>
 </section>
 
-<!-- ================= FINAL CTA ================= -->
-<section class="final-cta">
-  <div class="shell reveal">
-    <img class="pip" src="/assets/pip/pip_celebrating.png" alt="Professor Pip celebrating" width="130" height="130" loading="lazy">
-    <h2>Run your spring section inside a working economy.</h2>
-    <p>Pilot sections are free and come with everything you just read. Bring 20–80 students; we'll bring the town.</p>
-    <div class="cta-row">
-      <a class="btn" href="mailto:pilots@agoraecon.org?subject=Pilot%20section%20request">Request a pilot section</a>
-      <a class="btn quiet" href="/?demo=student">Try the student demo</a>
-      <a class="btn quiet" href="/?demo=instructor">Tour the instructor side</a>
-    </div>
-    <p class="reassure">Demos are instant, no account needed · no cost to students in the pilot · pairs with the free OpenStax text · under 30 minutes a week of your time</p>
-  </div>
-</section>
+</main>
 
-<!-- ================= FOOTER ================= -->
 <footer>
-  <div class="shell">
-    <img src="/assets/brand/agora_crest.png" alt="Agora crest" width="34" height="34" loading="lazy">
-    <p class="fine">
-      Agora · a multiplayer economic simulation for introductory microeconomics.<br>
-      OpenStax <em>Principles of Microeconomics 3e</em> is published by OpenStax, Rice University, under a CC BY 4.0 license. Agora's learning objectives are adapted from it with attribution. Agora is independently developed and is not affiliated with or endorsed by OpenStax or Rice University.
-    </p>
-    <span class="spacer"></span>
-    <p>© <span id="yr">2026</span> Agora · <a href="mailto:pilots@agoraecon.org">pilots@agoraecon.org</a></p>
+  <div class="wrap foot">
+    <img src="/landing/art/crest-112.webp" width="36" height="36" loading="lazy" alt="">
+    <p>Agora is courseware for introductory microeconomics. OpenStax <cite>Principles of Microeconomics 3e</cite> is published by OpenStax, Rice University, under a CC BY 4.0 license. Agora&rsquo;s learning objectives are adapted from it with attribution. Agora is independently developed and is not affiliated with or endorsed by OpenStax or Rice University.</p>
+    <p class="foot__end">&copy; <span id="yr">2026</span> Agora &middot; <a href="mailto:pilots@agoraecon.org">pilots@agoraecon.org</a></p>
   </div>
 </footer>
 
-<!-- ================= LIGHTBOX ================= -->
-<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Screenshot viewer">
-  <button class="lb-close" type="button" aria-label="Close">&times;</button>
-  <figure class="lb-fig">
-    <img id="lb-img" src="" alt="">
-    <figcaption class="lb-cap" id="lb-cap"></figcaption>
-  </figure>
+<div class="lb" id="lb" role="dialog" aria-modal="true" aria-label="Picture, enlarged" hidden>
+  <div class="lb__pan"><img id="lb-img" src="data:," alt=""></div>
+  <button class="lb__x" type="button" aria-label="Close">&times;</button>
 </div>
 
 <script>
-  // Small, tasteful touches only — no frameworks.
-  (function () {
-    // Current year in the footer.
-    document.getElementById('yr').textContent = new Date().getFullYear();
+(function () {
+  document.getElementById('yr').textContent = new Date().getFullYear();
 
-    // OpenStax map: tuck the partial-coverage rows behind a toggle. Without
-    // JS the button stays hidden and the full table shows.
-    var osTable = document.querySelector('table.ostable');
-    var osBtn = document.getElementById('ostoggle');
-    if (osTable && osBtn) {
-      osTable.classList.add('collapsed');
-      osBtn.hidden = false;
-      osBtn.addEventListener('click', function () {
-        var collapsed = osTable.classList.toggle('collapsed');
-        osBtn.textContent = collapsed ? osBtn.dataset.show : osBtn.dataset.hide;
-      });
-    }
-
-    // Lightbox: click (or Enter/Space) any "See it live" screenshot to open
-    // it large. Runs before the reduced-motion return below so it always wires.
-    var lb = document.getElementById('lightbox');
-    if (lb) {
-      var lbImg = document.getElementById('lb-img');
-      var lbCap = document.getElementById('lb-cap');
-      var lbClose = lb.querySelector('.lb-close');
-      var lastFocus = null;
-      var openLb = function (img) {
-        lastFocus = img;
-        lbImg.src = img.currentSrc || img.src;
-        lbImg.alt = img.alt || '';
-        var frame = img.closest('.browser-frame');
-        var cap = frame && frame.parentNode.querySelector('.shot-cap');
-        lbCap.textContent = cap ? cap.textContent : (img.alt || '');
-        lb.classList.add('open');
-        lb.setAttribute('aria-hidden', 'false');
-        document.body.style.overflow = 'hidden';
-        lbClose.focus();
-      };
-      var closeLb = function () {
-        lb.classList.remove('open');
-        lb.setAttribute('aria-hidden', 'true');
-        document.body.style.overflow = '';
-        if (lastFocus) lastFocus.focus();
-      };
-      var shots = document.querySelectorAll('.shots .browser-frame img');
-      Array.prototype.forEach.call(shots, function (img) {
-        img.setAttribute('tabindex', '0');
-        img.setAttribute('role', 'button');
-        img.addEventListener('click', function () { openLb(img); });
-        img.addEventListener('keydown', function (e) {
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLb(img); }
-        });
-      });
-      lb.querySelector('.lb-fig').addEventListener('click', function (e) { e.stopPropagation(); });
-      lb.addEventListener('click', closeLb);        // backdrop click
-      lbClose.addEventListener('click', closeLb);
-      document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape' && lb.classList.contains('open')) closeLb();
-      });
-    }
-
-    // Gentle reveal-on-scroll, skipped if the user prefers reduced motion
-    // or the browser lacks IntersectionObserver.
-    var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    var els = document.querySelectorAll('.reveal');
-    if (reduced || !('IntersectionObserver' in window)) {
-      return; // no .js-anim class added — everything stays visible
-    }
-    document.documentElement.classList.add('js-anim');
-    var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
-        if (entry.isIntersecting) {
-          entry.target.classList.add('shown');
-          io.unobserve(entry.target);
+  /* The video slot. The frame under the headline holds a still of the town.
+     When /landing/tour.mp4 has been published, swap in a player: native
+     controls, no autoplay, nothing fetched until someone presses play.
+     Also used when present: tour.webm, tour.vtt (captions), tour-poster.jpg.
+     A missing file comes back from this host as the app's HTML page, so a
+     file counts as present only when it is served as something else. */
+  var frame = document.getElementById('tour');
+  function present(url) {
+    return fetch(url, { method: 'HEAD' }).then(function (r) {
+      return r.ok && (r.headers.get('content-type') || '').indexOf('text/html') !== 0;
+    }).catch(function () { return false; });
+  }
+  if (frame && window.fetch && window.Promise) {
+    var base = '/landing/tour';
+    present(base + '.mp4').then(function (mp4) {
+      if (!mp4) return;
+      Promise.all([present(base + '.webm'), present(base + '.vtt'), present(base + '-poster.jpg')]).then(function (has) {
+        var still = frame.querySelector('img');
+        var v = document.createElement('video');
+        v.controls = true; v.preload = 'none'; v.playsInline = true;
+        v.setAttribute('playsinline', ''); v.setAttribute('aria-label', 'A video tour of Agora');
+        v.width = 1600; v.height = 900;
+        v.poster = has[2] ? base + '-poster.jpg' : (still.currentSrc || still.src);
+        function source(src, type) { var s = document.createElement('source'); s.src = src; s.type = type; v.appendChild(s); }
+        if (has[0]) source(base + '.webm', 'video/webm');
+        source(base + '.mp4', 'video/mp4');
+        if (has[1]) {
+          var t = document.createElement('track');
+          t.kind = 'captions'; t.srclang = 'en'; t.label = 'English'; t.src = base + '.vtt';
+          v.appendChild(t);
         }
+        frame.textContent = '';
+        frame.appendChild(v);
       });
-    }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
-    Array.prototype.forEach.call(els, function (el) { io.observe(el); });
-  })();
+    });
+  }
+
+  /* Pictures open large. Each one is a plain link to its file, so this is a nicety. */
+  var lb = document.getElementById('lb'), big = document.getElementById('lb-img'), shut = lb.querySelector('.lb__x'), from = null;
+  function close() {
+    lb.classList.remove('is-open'); lb.hidden = true; big.src = 'data:,'; document.body.style.overflow = '';
+    if (from) from.focus();
+  }
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target.closest('a.zoom') : null;
+    if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+    e.preventDefault();
+    var img = a.querySelector('img');
+    from = a; big.alt = img ? img.alt : '';
+    lb.classList.toggle('is-wide', !!img && img.naturalWidth > img.naturalHeight);
+    big.src = a.href; lb.hidden = false; lb.classList.add('is-open'); document.body.style.overflow = 'hidden';
+    shut.focus();
+  });
+  lb.addEventListener('click', function (e) { if (e.target !== big) close(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && lb.classList.contains('is-open')) close(); });
+})();
 </script>
 
 </body>
