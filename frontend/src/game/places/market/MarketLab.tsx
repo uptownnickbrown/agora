@@ -7,7 +7,8 @@
      <MarketLabSection />                                                    the gallery block (drop into Lab.tsx)
 
    scenario: fresh | mid | late | thin     good: any good id (omit for the board)     side: sell | buy
-   view=curves opens on the staircase      alive=0 freezes the town (steady screenshots) */
+   view=curves opens on the staircase      alive=0 freezes the town (steady screenshots)
+   beat=mysale | undercut | outbid | sellout | jump (&at=ms) stages that moment      click=<sel>|<sel> taps in turn */
 import React, { useEffect, useState } from "react";
 import type { Me } from "../../../api";
 import { FxLayer } from "../../../juice";
@@ -17,7 +18,7 @@ import { GameShell, useA2Ground } from "../../Game";
 import { PLACES } from "../../places";
 import { useGame } from "../../store";
 import { primeLane, setMarketSource } from "./data";
-import { makeMockMarket, MARKET_SCENARIOS, MarketScenario } from "./fixtures";
+import { makeMockMarket, MARKET_BEATS, MARKET_SCENARIOS, MarketBeat, MarketScenario, MOCK_GOODS } from "./fixtures";
 import { Market } from "./index";
 import "../../../styles/base.css";
 import "../../game.css";
@@ -38,9 +39,9 @@ export function MarketLabPage() {
     const base = fixtureState();
     const mock = makeMockMarket(sc, {
       alive: q.get("alive") !== "0",
-      onPurse: (coins, inventory) => {
+      onPurse: (coins, inventory, open_orders) => {
         const s = useGame.getState().state;
-        if (s) useGame.setState({ state: { ...s, player: { ...s.player, coins }, inventory } });
+        if (s) useGame.setState({ state: { ...s, player: { ...s.player, coins }, inventory, open_orders } });
       },
     });
     setMarketSource(mock);
@@ -51,31 +52,47 @@ export function MarketLabPage() {
         ...base,
         world: { ...base.world, week: mock.setup.week, day: mock.setup.day, conditions: [], headline: null },
         player: { ...base.player, coins: mock.coins() },
-        inventory: mock.held(), open_orders: [],
+        inventory: mock.held(), open_orders: mock.orders(),
+        goods: MOCK_GOODS.map((g) => ({ id: g.id, name: g.name, tier: g.tier, gatherable: g.tier === "raw", license_required: !!g.licence, aptitude: false })),
+        licenses: mock.setup.licensed ? MOCK_GOODS.filter((g) => g.licence).map((g) => g.id) : [],
       } as typeof base,
       signals: { ...fixtureSignals, loadedAt: Date.now() }, place: "market", from: null, crierSeenDay: mock.setup.day, moments: [],
       refresh: async () => useGame.getState().state,
       refreshSignals: async () => {},
       checkDawn: async () => false,
     });
+    // ?beat=undercut (also mysale, outbid, sellout, jump) stages that moment a few seconds in; __mk lets a test fire more
+    (window as unknown as { __mk?: unknown }).__mk = mock;
+    // ?click=<selector>|<selector> taps those in turn once the screen is up (the gallery's posed states)
+    const clicks = (q.get("click") ?? "").split("|").filter(Boolean);
+    const tc = clicks.map((sel, i) => window.setTimeout(() => { document.querySelector<HTMLElement>(sel)?.click(); }, 1400 + i * 450));
+    const beat = q.get("beat") as MarketBeat | null;
+    const t = beat && MARKET_BEATS.includes(beat) ? window.setTimeout(() => { mock.nudge(beat, q.get("good") ?? undefined); }, Number(q.get("at") ?? 2500)) : 0;
     setReady(true);
-    return () => { mock.stop(); setMarketSource(null); };
+    return () => { window.clearTimeout(t); tc.forEach((x) => window.clearTimeout(x)); mock.stop(); setMarketSource(null); };
   }, []);
   if (!ready) return null;
   return <><GameShell me={ME} onLeave={() => { location.href = "/?lab"; }} views={VIEWS} pip={null} /><FxLayer /></>;
 }
 
 const SHOTS: { label: string; q: string }[] = [
+  { label: "Board: hot today, your stalls and signs", q: "scenario=mid" },
   { label: "Board, a first morning", q: "scenario=fresh" },
-  { label: "First sale: 30 fleeces of wool", q: "scenario=fresh&good=wool" },
-  { label: "Board, mid-course drought", q: "scenario=mid" },
-  { label: "Bread lane with a stall of your own", q: "scenario=mid&good=bread" },
-  { label: "See the curves", q: "scenario=mid&good=bread&view=curves" },
-  { label: "Buying garments", q: "scenario=mid&good=garments&side=buy" },
   { label: "Board, late game", q: "scenario=late" },
+  { label: "First sale: one tap sells", q: "scenario=fresh&good=wool" },
+  { label: "Point at a buyer: sell to them and everyone keener", q: "scenario=mid&good=bread&click=.a2-who--buyer:nth-child(3) .a2-who__in" },
+  { label: "Point at a stall: buy from here", q: "scenario=mid&good=garments&side=buy&click=.a2-who--stall:nth-child(2) .a2-who__in" },
+  { label: "The ruler, and where your stall would stand", q: "scenario=mid&good=flour&side=sell&click=.a2-mdk__price|.a2-mdk__nb:last-child|.a2-mdk__nb:last-child|.a2-mdk__nb:last-child|.a2-mdk__nb:last-child" },
+  { label: "A deal: step up, goods cross, coins arc", q: "scenario=mid&good=bread&alive=0&click=.a2-who--buyer:nth-child(3) .a2-who__in|.a2-cta" },
+  { label: "Your stall sells while you watch", q: "scenario=mid&good=bread&alive=0&beat=mysale" },
+  { label: "You were undercut", q: "scenario=mid&good=bread&alive=0&beat=undercut&at=500" },
+  { label: "Your sign was outbid", q: "scenario=mid&good=wool&side=buy&alive=0&beat=outbid&at=500" },
+  { label: "The front stall sells out", q: "scenario=mid&good=bread&alive=0&beat=sellout" },
+  { label: "Your own stall: tap it, or drag its tag", q: "scenario=late&good=tools&click=.a2-who.is-mine .a2-who__in" },
+  { label: "See the curves", q: "scenario=mid&good=bread&view=curves" },
   { label: "A price cap on bread", q: "scenario=late&good=bread" },
   { label: "Taxed tools, two stalls open", q: "scenario=late&good=tools" },
-  { label: "Licensed glowdye", q: "scenario=late&good=glowdye&side=sell" },
+  { label: "Glowdye needs a Crown licence", q: "scenario=late&good=glowdye&side=sell" },
   { label: "A price floor on grain", q: "scenario=late&good=grain&side=buy" },
   { label: "No stalls at all", q: "scenario=thin&good=bread" },
   { label: "Nobody buying", q: "scenario=thin&good=garments" },

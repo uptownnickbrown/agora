@@ -1,0 +1,173 @@
+/* The lane's quieter pieces: Crown decrees as signage, the compact price
+   chart, and the sheet for a stall or sign of your own. */
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Btn, cx, GoodIcon, Icon, IconBtn, Paper, PriceTag, Sheet } from "../../../ui";
+import { chanceWord, clamp, count, counterparts, fmt, makePlan, ord, queueSpot, rowKey, rulerSpan, unit } from "./logic";
+import { Ruler, RulerMark } from "./parts";
+import type { Lane, MyOrder, Side } from "./types";
+
+/* ───────── Crown decrees, as signage ───────── */
+
+export function Decrees({ lane }: { lane: Lane }) {
+  const { ceiling, floor, tax, subsidy } = lane.rules;
+  const name = lane.name.toLowerCase();
+  const u = unit(lane.good_id, 1);
+  const signs: { icon: string; text: React.ReactNode }[] = [];
+  if (ceiling != null) signs.push({ icon: "icon_license", text: <>Crown price cap: no {name} may sell above <b>{ceiling}</b>.</> });
+  if (floor != null) signs.push({ icon: "icon_license", text: <>Crown price floor: no {name} may sell below <b>{floor}</b>.</> });
+  if (tax > 0) signs.push({ icon: "icon_tax", text: <>Crown tax: sellers give up <b>{tax}</b> on every {u}.</> });
+  if (subsidy > 0) signs.push({ icon: "icon_subsidy", text: <>Crown bonus: sellers get <b>{subsidy}</b> extra on every {u}.</> });
+  if (!signs.length) return null;
+  return (
+    <div className="a2-lane__signs">
+      {signs.map((s, i) => (
+        <div key={i} className="a2-lane__sign"><img src={`/assets/ui/${s.icon}.png`} alt="" /><span>{s.text}</span></div>
+      ))}
+    </div>
+  );
+}
+
+/* ───────── the compact price chart ───────── */
+
+function useWidth(ref: React.RefObject<HTMLElement>, fallback = 320) {
+  const [w, setW] = useState(fallback);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const m = () => setW(el.clientWidth || fallback);
+    m();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(m);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref, fallback]);
+  return w;
+}
+
+export function PriceChart({ lane }: { lane: Lane }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const W = useWidth(ref), H = 132;
+  const closes = lane.history.filter((h) => h.close != null).slice(-13) as { day: number; close: number }[];
+  const { high, low } = lane.today;
+  const hiT = Math.max(high ?? lane.going, lane.going), loT = Math.min(low ?? lane.going, lane.going);
+  const all = closes.map((c) => c.close).concat([hiT, loT]);
+  let lo = Math.min(...all), hi = Math.max(...all);
+  const pad = Math.max(1, (hi - lo) * 0.18);
+  lo = Math.max(0, lo - pad); hi += pad;
+  const X0 = 34, X1 = W - 46, Y0 = 12, Y1 = H - 24;
+  const n = closes.length;
+  const x = (i: number) => X0 + (n ? (i / n) * (X1 - X0) : 0);
+  const y = (p: number) => Y1 - ((p - lo) / Math.max(1, hi - lo)) * (Y1 - Y0);
+  const line = closes.map((c, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(c.close).toFixed(1)}`).join("");
+  const xt = X1;
+  const up = lane.last_close != null && lane.going > lane.last_close, down = lane.last_close != null && lane.going < lane.last_close;
+  return (
+    <Paper className="a2-lane__chart">
+      <div className="a2-lane__charthead">
+        <b>{lane.name} these past days</b>
+        <span>
+          {lane.last_close != null && <>Yesterday closed at <b>{lane.last_close}</b>. </>}
+          {high != null && low != null ? (high === low ? <>Today every deal was at <b>{high}</b>.</> : <>Today from <b>{low}</b> to <b>{high}</b>.</>) : "No deals yet today."}
+        </span>
+      </div>
+      <div ref={ref}>
+        <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${lane.name} closing prices and today's range`}>
+          {[lo + pad, hi - pad].map((p, i) => (
+            <g key={i}>
+              <line x1={X0} x2={X1 + 8} y1={y(p)} y2={y(p)} className="a2-pc__grid" />
+              <text x={X0 - 6} y={y(p) + 4} textAnchor="end" className="a2-pc__tick">{Math.round(p)}</text>
+            </g>
+          ))}
+          {lane.last_close != null && (
+            <>
+              <line x1={X0} x2={X1 + 8} y1={y(lane.last_close)} y2={y(lane.last_close)} className="a2-pc__close" />
+            </>
+          )}
+          {n > 1 && <path d={`${line}L${x(n - 1).toFixed(1)} ${Y1}L${X0} ${Y1}Z`} className="a2-pc__fill" />}
+          {n > 1 && <path d={line} className="a2-pc__line" />}
+          {closes.map((c, i) => <circle key={c.day} cx={x(i)} cy={y(c.close)} r={i === n - 1 ? 3.2 : 2} className="a2-pc__pt" />)}
+          {n > 0 && <line x1={x(n - 1)} x2={xt} y1={y(closes[n - 1].close)} y2={y(lane.going)} className="a2-pc__lead" />}
+          <line x1={xt} x2={xt} y1={y(hiT)} y2={y(loT)} className="a2-pc__range" />
+          <line x1={xt - 5} x2={xt + 5} y1={y(hiT)} y2={y(hiT)} className="a2-pc__range" />
+          <line x1={xt - 5} x2={xt + 5} y1={y(loT)} y2={y(loT)} className="a2-pc__range" />
+          <circle cx={xt} cy={y(lane.going)} r="5" className={cx("a2-pc__now", up && "is-up", down && "is-down")} />
+          <text x={xt + 10} y={y(lane.going) + 4} className="a2-pc__nowtext">{lane.going}</text>
+          {n > 0 && <text x={X0} y={H - 6} className="a2-pc__tick">day {closes[0].day}</text>}
+          <text x={xt} y={H - 6} textAnchor="middle" className="a2-pc__tick is-strong">today</text>
+        </svg>
+      </div>
+    </Paper>
+  );
+}
+
+/* ───────── my stalls and signs: reprice or pack up ───────── */
+
+export function withoutOrder(lane: Lane, o: MyOrder): Lane {
+  const which = o.side === "sell" ? "asks" : "bids";
+  return {
+    ...lane,
+    my_orders: lane.my_orders.filter((x) => x.id !== o.id),
+    held: lane.held + (o.side === "sell" ? o.remaining : 0),
+    curve: { ...lane.curve, [which]: lane.curve[which].map(([p, q]) => [p, p === o.price ? Math.max(0, q - o.remaining) : q] as [number, number]) },
+  };
+}
+
+export function OrderSheet({ order, price0, lane, coins, secs, busy, onClose, onMove, onPack }: {
+  order: MyOrder | null;
+  /** open on this price (the tag was dragged here) */
+  price0?: number | null; lane: Lane; coins: number; secs?: number | null; busy: boolean;
+  onClose: () => void; onMove: (o: MyOrder, price: number) => void; onPack: (o: MyOrder) => void;
+}) {
+  const [price, setPrice] = useState(order?.price ?? 1);
+  const kept = useRef<MyOrder | null>(order);
+  if (order) kept.current = order;
+  useEffect(() => { if (order) setPrice(price0 ?? order.price); }, [order?.id, price0]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const o = kept.current;
+  if (!o) return null;
+  const sell = o.side === "sell";
+  const span = rulerSpan(lane);
+  const bare = withoutOrder(lane, o);
+  const plan = makePlan(bare, o.side, o.remaining, price, coins + (sell ? 0 : o.price * o.remaining), secs);
+  const here = queueSpot(bare, o.side, o.price);
+  const u = count(lane.good_id, o.remaining);
+  const word = plan.rest ? chanceWord(plan.rest.chance) : null;
+  const moved = price !== o.price;
+  const best = counterparts(bare, o.side)[0];
+  const zone = !best ? null : sell ? { from: span.lo, to: best.price } : { from: best.price, to: span.hi };
+  const marks: RulerMark[] = bare.buyers.slice(0, 10).map((r) => ({ key: rowKey("buy", r), price: r.price, face: r.owner, side: "buy" as Side }))
+    .concat(bare.stalls.filter((r) => !r.owner.mine || r.price !== o.price).slice(0, 10).map((r) => ({ key: rowKey("sell", r), price: r.price, face: r.owner, side: "sell" as Side })));
+  return (
+    <Sheet open={!!order} onClose={onClose} title={sell ? `Your ${lane.name.toLowerCase()} stall` : `Your sign for ${lane.name.toLowerCase()}`}
+           sub={sell ? `${u} out at ${o.price} each. ${ord(here.pos)} in line.` : `Offering ${o.price} each for ${u}. ${ord(here.pos)} in the queue.`}
+           icon={<GoodIcon good={lane.good_id} size={40} />}
+           footer={
+             <div className="a2-osheet__foot">
+               <Btn variant="paper" busy={busy} onClick={() => onPack(o)}>{sell ? "Pack it up" : "Take it down"}</Btn>
+               <Btn variant="gold" busy={busy} disabled={!moved || !!plan.block} onClick={() => onMove(o, price)}>
+                 {!moved ? "Pick a new price" : plan.kind === "rest" ? `Move it to ${price}` : sell ? `Sell ${plan.filled} now` : `Buy ${plan.filled} now`}
+               </Btn>
+             </div>
+           }>
+      <div className="a2-osheet">
+        <div className="a2-osheet__tag">
+          <IconBtn label="One copper less" icon={<Icon.minus />} onClick={() => setPrice((v) => clamp(v - 1, span.lo, span.hi))} />
+          <PriceTag value={price} size="lg" />
+          <IconBtn label="One copper more" icon={<Icon.plus />} onClick={() => setPrice((v) => clamp(v + 1, span.lo, span.hi))} />
+        </div>
+        <Ruler value={price} onChange={(v) => setPrice(v)} lo={span.lo} hi={span.hi} px={span.px} label={span.label}
+               zone={zone} marks={marks}
+               wallLo={lane.rules.floor != null ? `floor ${lane.rules.floor}` : null}
+               wallHi={lane.rules.ceiling != null ? `cap ${lane.rules.ceiling}` : null}
+               ariaLabel={sell ? "New price for your stall" : "New offer on your sign"} />
+        <p className={cx("a2-osheet__line", plan.block && "is-bad")}>
+          {plan.block ? plan.block
+            : !moved ? (sell ? "Slide the price down to sell sooner, or up to hold out for more." : "Slide your offer up to buy sooner, or down to wait for a bargain.")
+            : plan.kind === "rest" ? <>{plan.rest!.ahead === 0 ? "Front of the line" : `${ord(plan.rest!.pos)} in line, ${plan.rest!.ahead} ahead of you`} at {price}. Will it deal today? <b>{word!.word}.</b></>
+            : sell ? <>At {price}, {plan.filled} {plan.filled === 1 ? "sells" : "sell"} at once for <b>{fmt(plan.purse)}</b>{plan.rest ? ` and ${plan.rest.qty} stay on the stall` : ""}.</>
+            : <>At {price}, you get {plan.filled} at once for <b>{fmt(plan.gross)}</b>{plan.rest ? ` and keep waiting for ${plan.rest.qty}` : ""}.</>}
+        </p>
+        <p className="a2-small">{sell ? "Unsold goods come back to your pack" : "Coppers set aside come back to your purse"} when it is packed up, or by itself after day {o.expires_day}.</p>
+      </div>
+    </Sheet>
+  );
+}

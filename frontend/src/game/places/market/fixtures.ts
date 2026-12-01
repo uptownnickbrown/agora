@@ -31,7 +31,7 @@ const MATES: Face[] = [
   ["Lena F.", "a05"], ["Diego S.", "a03"], ["Priya R.", "a11"], ["Tomas W.", "a02"], ["Ines K.", "a09"], ["Jun P.", "a14"],
 ].map(([name, a], i) => ({ id: `mate-${i}`, name, kind: "player", portrait: `avatars/${a}`, mine: false }));
 
-const GOODS: { id: string; name: string; tier: string; week: number; anchor: number; licence?: boolean }[] = [
+export const MOCK_GOODS: { id: string; name: string; tier: string; week: number; anchor: number; licence?: boolean }[] = [
   { id: "grain", name: "Grain", tier: "raw", week: 1, anchor: 8 }, { id: "wood", name: "Wood", tier: "raw", week: 1, anchor: 7 },
   { id: "wool", name: "Wool", tier: "raw", week: 1, anchor: 8 }, { id: "fish", name: "Fish", tier: "raw", week: 1, anchor: 45 },
   { id: "ore", name: "Ore", tier: "raw", week: 4, anchor: 24 }, { id: "herbs", name: "Herbs", tier: "raw", week: 3, anchor: 22 },
@@ -63,6 +63,8 @@ interface Setup {
   licensed?: boolean;
   news: { kind: string; title: string; day: number }[];
   empty?: Record<string, "stalls" | "buyers" | "new">;
+  /** last night's close as a multiple of today's price: 0.84 means the good jumped overnight */
+  overnight?: Record<string, number>;
 }
 
 const SETUPS: Record<MarketScenario, Setup> = {
@@ -75,6 +77,7 @@ const SETUPS: Record<MarketScenario, Setup> = {
     drift: { bread: 1.32, flour: 1.24, grain: 1.5, garments: 0.92, fish: 1.06 },
     tags: { grain: ["drought"], flour: ["drought"], bread: ["drought"], garments: ["lull"] },
     mine: [{ good: "bread", side: "sell", price: 214, qty: 2 }, { good: "wool", side: "buy", price: 6, qty: 10 }],
+    overnight: { bread: 0.84, flour: 0.9, garments: 1.1 },
     news: [{ kind: "news", title: "Drought! The grain fields are cracking.", day: 16 }, { kind: "market_report", title: "Day 16 Market Close: Medicine tumbles to 142!", day: 16 }],
   },
   late: {
@@ -83,6 +86,7 @@ const SETUPS: Record<MarketScenario, Setup> = {
     drift: { bread: 0.93, tools: 1.18, tapestries: 1.4, medicine: 0.9, grain: 0.8, iron: 1.1, glowdye: 1.25 },
     tags: { bread: ["ceiling"], tools: ["tax"], medicine: ["subsidy"], grain: ["floor", "bumper"], tapestries: ["festival"], garments: ["festival"] },
     rules: { bread: { ceiling: 140 }, tools: { tax: 12 }, medicine: { subsidy: 15 }, grain: { floor: 6 } },
+    overnight: { tapestries: 0.82, garments: 0.9, iron: 1.12 },
     mine: [
       { good: "tools", side: "sell", price: 338, qty: 3 }, { good: "tapestries", side: "sell", price: 384, qty: 1 },
       { good: "iron", side: "buy", price: 104, qty: 4 }, { good: "tools", side: "sell", price: 352, qty: 1 },
@@ -96,6 +100,8 @@ const SETUPS: Record<MarketScenario, Setup> = {
   },
 };
 
+const GOODS = MOCK_GOODS;
+
 function rng(seed: string) {
   let a = 2166136261;
   for (let i = 0; i < seed.length; i++) a = Math.imul(a ^ seed.charCodeAt(i), 16777619);
@@ -107,18 +113,26 @@ function rng(seed: string) {
   };
 }
 
+export type MarketBeat = "undercut" | "outbid" | "mysale" | "sellout" | "jump";
+export const MARKET_BEATS: MarketBeat[] = ["mysale", "undercut", "outbid", "sellout", "jump"];
+
 export interface MockMarket extends MarketSource {
   coins(): number;
   held(): Record<string, number>;
   /** let the town do one thing (a deal, an arrival) */
   step(): void;
+  /** stage one beat in a lane, for the Lab: a rival undercuts (or outbids) me,
+      a stall of mine makes a sale, the front stall sells out, the price jumps */
+  nudge(kind: MarketBeat, good?: string): boolean;
+  /** my open stalls and signs across every lane, in the shape of /state open_orders */
+  orders(): { id: string; good_id: string; side: string; qty: number; remaining: number; price: number; expires_day: number }[];
   stop(): void;
   setup: Setup;
 }
 
 export function makeMockMarket(sc: MarketScenario, opts: {
   /** called whenever the pretend purse or pack changes */
-  onPurse?: (coins: number, held: Record<string, number>) => void;
+  onPurse?: (coins: number, held: Record<string, number>, orders: ReturnType<MockMarket["orders"]>) => void;
   /** the town deals by itself every few seconds (default true) */
   alive?: boolean;
 } = {}): MockMarket {
@@ -182,6 +196,7 @@ export function makeMockMarket(sc: MarketScenario, opts: {
       for (let i = 0; i < days; i++) { closes.unshift(Math.max(1, Math.round(c))); c *= (0.95 + r() * 0.1) / (i < 5 ? trend : 1); }
       closes.forEach((close, i) => history.push({ day: setup.day - days + i, close, volume: Math.floor(r() * 9) }));
     }
+    if (history.length && setup.overnight?.[g.id]) history[history.length - 1].close = Math.max(1, Math.round(going * setup.overnight[g.id]));
     const last_close = history.length ? history[history.length - 1].close : null;
     const prints: Book["prints"] = [];
     const now = Date.now();
@@ -204,7 +219,10 @@ export function makeMockMarket(sc: MarketScenario, opts: {
     if (b) b.mine.push({ id: `mock-${++seq}`, side: m.side, price: m.price, remaining: m.qty, expires_day: setup.day + 2 });
   }
 
-  const purse = () => opts.onPurse?.(coins, { ...held });
+  const orders = () => Array.from(books.values()).flatMap((b) => b.mine.map((o) => ({
+    id: o.id, good_id: b.id, side: o.side, qty: o.remaining, remaining: o.remaining, price: o.price, expires_day: o.expires_day,
+  })));
+  const purse = () => opts.onPurse?.(coins, { ...held }, orders());
   const emit = (good: string, price: number, qty: number, town: boolean) => {
     subs.forEach((fn) => fn({ type: "trade", good_id: good, price, qty, town } as unknown as WorldEvent));
   };
@@ -310,8 +328,49 @@ export function makeMockMarket(sc: MarketScenario, opts: {
   let timer = 0;
   if (opts.alive !== false && typeof window !== "undefined") timer = window.setInterval(() => { if (!document.hidden) step(); }, 4200);
 
+  const nudge = (kind: MarketBeat, goodId?: string): boolean => {
+    const b = books.get(goodId ?? watching ?? "");
+    if (!b) return false;
+    const mine = (s: Side) => b.mine.find((o) => o.side === s);
+    if (kind === "undercut" || kind === "outbid") {
+      const sell = kind === "undercut";
+      const o = mine(sell ? "sell" : "buy");
+      if (!o) return false;
+      const taken = new Set((sell ? b.stalls : b.buyers).map((r) => r.owner.id));
+      const who = (sell ? MATES : FOLK).find((f) => !taken.has(f.id));
+      if (!who) return false;
+      const price = sell ? Math.max(1, o.price - Math.max(1, Math.round(o.price * 0.02))) : o.price + Math.max(1, Math.round(o.price * 0.02));
+      (sell ? b.stalls : b.buyers).push({ owner: who, price, qty: sell ? 2 : 1 });
+      return true;
+    }
+    if (kind === "mysale") {
+      const o = mine("sell");
+      if (!o) return false;
+      o.remaining -= 1;
+      if (o.remaining <= 0) b.mine = b.mine.filter((x) => x !== o);
+      coins += o.price - b.rules.tax + b.rules.subsidy;
+      print(b, o.price, 1, true);
+      purse();
+      return true;
+    }
+    if (kind === "sellout") {
+      const top = rowsOf(b, "sell").find((r) => !r.owner.mine);
+      if (!top) return false;
+      b.stalls = b.stalls.filter((r) => !(r.owner.id === top.owner.id && r.price === top.price));
+      print(b, top.price, top.qty, true);
+      return true;
+    }
+    // jump: a keen newcomer bids right up against the cheapest stall, and gets served
+    const cheapest = rowsOf(b, "sell")[0];
+    if (!cheapest) return false;
+    print(b, cheapest.price, 1, true);
+    return true;
+  };
+
   return {
     setup,
+    nudge,
+    orders,
     coins: () => coins,
     held: () => ({ ...held }),
     step,

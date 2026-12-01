@@ -54,23 +54,20 @@ export function sourceFor(wid: string | null, offline: boolean): MarketSource | 
 
 export interface MarketIntent { good: string | null; side?: Side; curves?: boolean }
 
-function fromHash(): MarketIntent | null {
-  const q = location.hash.split("?")[1];
-  if (!q) return null;
-  const p = new URLSearchParams(q);
-  const good = p.get("good");
-  const side = p.get("side");
-  return good ? { good, side: side === "buy" || side === "sell" ? side : undefined } : null;
+/** The lane named in the address bar's `?good=bread&side=sell` (the store keeps it across reloads). */
+export function intentFromParams(p: Record<string, string> | null | undefined): MarketIntent | null {
+  const good = p?.good;
+  if (!good) return null;
+  return { good, side: p.side === "buy" || p.side === "sell" ? p.side : undefined, curves: p.view === "curves" || undefined };
 }
-// Read once at boot: the shell tidies the hash when it enters a world.
-let pending: MarketIntent | null = fromHash();
+let pending: MarketIntent | null = null;
 const intentListeners = new Set<() => void>();
 
 /** Send the player to a good's lane (or to the board with `null`). */
 export function openLane(good: string | null, side?: Side) {
   pending = { good, side };
   intentListeners.forEach((fn) => fn());
-  game().go("market");
+  game().go("market", good ? { params: side ? { good, side } : { good } } : undefined);
 }
 /** Set where the Market opens next, without navigating (the Lab uses this). */
 export function primeLane(good: string | null, side?: Side, curves?: boolean) { pending = { good, side, curves }; }
@@ -88,10 +85,12 @@ export function onIntent(fn: () => void): () => void {
 }
 /** Keep the lane in the address bar so a reload (or a pasted link) lands on it. */
 export function writeLaneUrl(good: string | null, side?: Side) {
-  const base = location.hash.split("?")[0];
-  if (!/\/market$/.test(base)) return;
-  const q = good ? `?good=${good}${side ? `&side=${side}` : ""}` : "";
-  try { history.replaceState(history.state, "", base + q); } catch { /* a sandboxed frame: the link is a nicety */ }
+  const g = game();
+  if (g.place !== "market") return;
+  const want: Record<string, string> = good ? (side ? { good, side } : { good }) : {};
+  const have = g.params ?? {};
+  if (Object.keys(want).length === Object.keys(have).length && Object.entries(want).every(([k, v]) => have[k] === v)) return;
+  g.setParams(want);
 }
 
 /* ───────── hooks ───────── */

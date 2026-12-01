@@ -1,48 +1,54 @@
-/* The Bazaar Lane for one good: the stage of stalls and buyers, and ONE
-   control under it. Pick a side, a quantity and a price; the people who would
-   deal step forward and the button says exactly what will happen. */
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+/* The Bazaar Lane for one good. You point at people: tap a buyer to sell to
+   them, tap a stall to buy from it, drag the tag on a stall of your own. The
+   dock under the stage only confirms what you pointed at: which way, how
+   many, at what price, and one big button that says exactly what will happen. */
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { arrival } from "../../arrival/flow";
 import { AnimatePresence, motion } from "motion/react";
-import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../../juice";
-import { Btn, Coin, cx, Empty, GoodIcon, Icon, IconBtn, Loading, Meter, Paper, PriceTag, Sheet, Tag } from "../../../ui";
+import { fx, haptic, reducedMotion, sfx } from "../../../juice";
+import { Btn, Coin, cx, Empty, GoodIcon, Icon, IconBtn, Loading, Meter, Paper, PriceTag, Tag, useIsDesktop } from "../../../ui";
 import { game, useGame } from "../../store";
 import type { MarketSource } from "./data";
+import { Decrees, OrderSheet, PriceChart, withoutOrder } from "./lanebits";
 import {
   ago, bestInstant, chanceWord, clamp, count, counterparts, fmt, friendly, makePlan, ord, queueSpot, quip, rowKey,
-  rulerSpan, shortName, suppressedLine, TAGS, unit,
+  nick, rulerSpan, shortName, suppressedLine, TAGS, unit,
 } from "./logic";
 import type { Plan } from "./logic";
 import { Arrow, changeOf, FaceChip, Ruler, RulerMark } from "./parts";
-import { Stage, StageView } from "./Stage";
+import { RowFlag, Say, Stage, StageView } from "./Stage";
 import type { Deal, Face, Lane, LaneRow, MyOrder, OrderResult, Side } from "./types";
 
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
-type Note = { tone: "good" | "bad" | "info"; text: string };
+type Note = { tone: "good" | "bad" | "info"; text: string; act?: { label: string; run: () => void } };
 
 /* ───────── what the big button says ───────── */
 
+/** The receipt, as one line. */
 function itemise(plan: Plan): string {
   const f = plan.fills;
   if (!f.length) return "";
   const sell = plan.side === "sell";
-  const who = (i: number) => (f[i].row.owner.portrait || f[i].row.owner.kind === "player" ? shortName(f[i].row.owner.name) : "the next in line");
+  const who = (i: number) => (f[i].row.owner.portrait || f[i].row.owner.kind === "player" ? nick(f[i].row.owner.name) : "the next in line");
   if (f.length === 1) {
-    return sell ? `${who(0)} pays ${f[0].row.price}${f[0].qty > 1 ? " each" : ""}` : `from ${who(0)} at ${f[0].row.price}${f[0].qty > 1 ? " each" : ""}`;
+    return sell ? `${shortName(f[0].row.owner.name)} pays ${f[0].row.price}${f[0].qty > 1 ? " each" : ""}` : `from ${shortName(f[0].row.owner.name)} at ${f[0].row.price}${f[0].qty > 1 ? " each" : ""}`;
   }
   const head = f.slice(0, 2).map((x, i) => (sell ? `${who(i)} ${i ? "" : "pays "}${x.row.price}` : `${who(i)} at ${x.row.price}`));
   const tail = f.length > 3 ? `, ${f.length - 2} more ${sell ? "down" : "up"} to ${f[f.length - 1].row.price}` : f.length === 3 ? `, ${who(2)} ${sell ? "" : "at "}${f[2].row.price}` : "";
   return (sell ? "" : "from ") + head.join(", ") + tail;
 }
 
-function ctaOf(plan: Plan, lane: Lane): { tone: "gold" | "forest" | "terra" | "mute"; main: string; amt: number | null; sub: string } {
+function ctaOf(plan: Plan, lane: Lane, gated: boolean): { tone: "gold" | "forest" | "terra" | "mute"; main: string; amt: number | null; sub: string } {
   const sell = plan.side === "sell";
   const good = lane.good_id;
+  if (sell && gated) {
+    return { tone: "mute", main: "Needs a Crown licence", amt: null, sub: "Licence holders only. You can still buy here." };
+  }
   if (plan.block) {
     const own = /yourself/.test(plan.block);
     if (own) return { tone: "mute", main: sell ? "That is your own sign" : "That is your own stall", amt: null, sub: "Move the price, or pack that one up first" };
     if (!sell) return { tone: "mute", main: "Not enough coppers", amt: null, sub: "Try fewer, or pay less for each" };
-    if (lane.held === 0) return { tone: "mute", main: `No ${lane.name.toLowerCase()} to sell`, amt: null, sub: "Gather or make some at the Workshop, or buy here" };
+    if (lane.held === 0) return { tone: "mute", main: `No ${lane.name.toLowerCase()} to sell`, amt: null, sub: "Tap to fetch more at the Workshop, or buy some here" };
     return { tone: "mute", main: `You only hold ${lane.held}`, amt: null, sub: "Try a smaller pile" };
   }
   if (plan.kind === "now") {
@@ -51,8 +57,9 @@ function ctaOf(plan: Plan, lane: Lane): { tone: "gold" | "forest" | "terra" | "m
   if (plan.kind === "mixed") {
     return {
       tone: sell ? "gold" : "terra",
-      main: sell ? `Sell ${plan.filled} now, stall ${plan.rest!.qty} at ${plan.price}` : `Buy ${plan.filled} now, wait for ${plan.rest!.qty}`,
-      amt: sell ? plan.purse : -plan.gross, sub: itemise(plan),
+      main: sell ? `Sell ${plan.filled} now, stall ${plan.rest!.qty}` : `Buy ${plan.filled} now, wait for ${plan.rest!.qty}`,
+      amt: sell ? plan.purse : -plan.gross,
+      sub: `${itemise(plan)}. ${sell ? `The other ${plan.rest!.qty} wait at ${plan.price}.` : `Your sign offers ${plan.price} for the rest.`}`,
     };
   }
   const r = plan.rest!;
@@ -60,206 +67,53 @@ function ctaOf(plan: Plan, lane: Lane): { tone: "gold" | "forest" | "terra" | "m
   if (sell) {
     return {
       tone: "forest", main: `Open a stall at ${plan.price}`, amt: null,
-      sub: r.ahead === 0 ? "Front of the line. The next buyer who pays that is yours." : `${ord(r.pos)} in line. ${r.ahead} ${noun} sell before yours.`,
+      sub: r.ahead === 0 ? "Front of the line: the next buyer is yours." : `${ord(r.pos)} in line. ${r.ahead} ${noun} sell before yours.`,
     };
   }
   return {
     tone: "forest", main: `Hang a sign at ${plan.price}`, amt: null,
-    sub: r.ahead === 0 ? "Front of the queue. The next stall that cheap is yours." : `${ord(r.pos)} in the queue. ${r.ahead} ${noun} go to keener buyers first.`,
+    sub: r.ahead === 0 ? "Front of the queue: the next stall that cheap is yours." : `${ord(r.pos)} in the queue. ${r.ahead} ${noun} go to keener buyers first.`,
   };
 }
 
-/* ───────── the "just now" strip ───────── */
+/* ───────── what a person says when you point at them ───────── */
 
-function JustNow({ deals, good }: { deals: Deal[]; good: string }) {
-  const mine = deals.filter((d) => d.good === good).slice(0, 5);
-  const [, tick] = useState(0);
-  useEffect(() => { const t = window.setInterval(() => tick((n) => n + 1), 20000); return () => window.clearInterval(t); }, []);
-  return (
-    <div className="a2-lane__now" aria-live="polite">
-      <span className="a2-lane__nowlbl"><i />Just now</span>
-      {mine.length === 0 && <span className="a2-lane__nowquiet">No deals yet today. Yours could be the first.</span>}
-      <AnimatePresence initial={false}>
-        {mine.map((d, i) => (
-          <motion.span key={d.id} layout className={cx("a2-lane__deal", d.fresh && i === 0 && "is-fresh")}
-                       initial={{ opacity: 0, x: -24, scale: 0.8 }} animate={{ opacity: 1, x: 0, scale: 1 }} exit={{ opacity: 0 }}
-                       transition={{ type: "spring", stiffness: 320, damping: 28 }}>
-            <b>{d.qty}</b> at <Coin size={13} /><b>{d.price}</b>
-            {i === 0 && <small>{ago((Date.now() - d.at) / 1000)}</small>}
-          </motion.span>
-        ))}
-      </AnimatePresence>
-    </div>
-  );
-}
-
-/* ───────── Crown decrees, as signage ───────── */
-
-function Decrees({ lane }: { lane: Lane }) {
-  const { ceiling, floor, tax, subsidy } = lane.rules;
+function pointLine(row: LaneRow, rowSide: Side, lane: Lane, inDeal: boolean, held: number, nth = 0): string {
+  const seed = (row.owner.name.length + row.price + nth) % 3;
   const name = lane.name.toLowerCase();
-  const u = unit(lane.good_id, 1);
-  const signs: { icon: string; text: React.ReactNode }[] = [];
-  if (ceiling != null) signs.push({ icon: "icon_license", text: <>Crown price cap: no {name} may sell above <b>{ceiling}</b>.</> });
-  if (floor != null) signs.push({ icon: "icon_license", text: <>Crown price floor: no {name} may sell below <b>{floor}</b>.</> });
-  if (tax > 0) signs.push({ icon: "icon_tax", text: <>Crown tax: sellers give up <b>{tax}</b> on every {u}.</> });
-  if (subsidy > 0) signs.push({ icon: "icon_subsidy", text: <>Crown bonus: sellers get <b>{subsidy}</b> extra on every {u}.</> });
-  if (!signs.length) return null;
-  return (
-    <div className="a2-lane__signs">
-      {signs.map((s, i) => (
-        <div key={i} className="a2-lane__sign"><img src={`/assets/ui/${s.icon}.png`} alt="" /><span>{s.text}</span></div>
-      ))}
-    </div>
-  );
+  if (rowSide === "buy") {
+    if (held === 0) return [`Got any ${name}? I'd pay ${row.price}.`, `Bring me ${name} and ${row.price} is yours.`, `${row.price} coppers, the day you have some.`][seed];
+    if (!inDeal) return ["Folk ahead of me pay more. Sell to them first!", "I'm further back. The keener ones get yours first.", "They outbid me. Fair is fair."][seed];
+    return [`I'll pay ${row.price}. Deal?`, `${row.price} each, coppers ready.`, `Mine for ${row.price}? Say the word.`][seed];
+  }
+  if (!inDeal) return ["Your purse won't stretch this far today.", "Come back with more coppers, friend.", "A little rich for you just now."][seed];
+  return [`${row.price} each. Fresh today.`, `Yours for ${row.price}. Say the word.`, `${row.price}, and worth every copper.`][seed];
 }
 
-/* ───────── the compact price chart ───────── */
-
-function useWidth(ref: React.RefObject<HTMLElement>, fallback = 320) {
-  const [w, setW] = useState(fallback);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const m = () => setW(el.clientWidth || fallback);
-    m();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(m);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [ref, fallback]);
-  return w;
-}
-
-function PriceChart({ lane }: { lane: Lane }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const W = useWidth(ref), H = 132;
-  const closes = lane.history.filter((h) => h.close != null).slice(-13) as { day: number; close: number }[];
-  const { high, low } = lane.today;
-  const hiT = Math.max(high ?? lane.going, lane.going), loT = Math.min(low ?? lane.going, lane.going);
-  const all = closes.map((c) => c.close).concat([hiT, loT]);
-  let lo = Math.min(...all), hi = Math.max(...all);
-  const pad = Math.max(1, (hi - lo) * 0.18);
-  lo = Math.max(0, lo - pad); hi += pad;
-  const X0 = 34, X1 = W - 46, Y0 = 12, Y1 = H - 24;
-  const n = closes.length;
-  const x = (i: number) => X0 + (n ? (i / n) * (X1 - X0) : 0);
-  const y = (p: number) => Y1 - ((p - lo) / Math.max(1, hi - lo)) * (Y1 - Y0);
-  const line = closes.map((c, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(c.close).toFixed(1)}`).join("");
-  const xt = X1;
-  const up = lane.last_close != null && lane.going > lane.last_close, down = lane.last_close != null && lane.going < lane.last_close;
-  return (
-    <Paper className="a2-lane__chart">
-      <div className="a2-lane__charthead">
-        <b>{lane.name} these past days</b>
-        <span>
-          {lane.last_close != null && <>Yesterday closed at <b>{lane.last_close}</b>. </>}
-          {high != null && low != null ? (high === low ? <>Today every deal was at <b>{high}</b>.</> : <>Today from <b>{low}</b> to <b>{high}</b>.</>) : "No deals yet today."}
-        </span>
-      </div>
-      <div ref={ref}>
-        <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${lane.name} closing prices and today's range`}>
-          {[lo + pad, hi - pad].map((p, i) => (
-            <g key={i}>
-              <line x1={X0} x2={X1 + 8} y1={y(p)} y2={y(p)} className="a2-pc__grid" />
-              <text x={X0 - 6} y={y(p) + 4} textAnchor="end" className="a2-pc__tick">{Math.round(p)}</text>
-            </g>
-          ))}
-          {lane.last_close != null && (
-            <>
-              <line x1={X0} x2={X1 + 8} y1={y(lane.last_close)} y2={y(lane.last_close)} className="a2-pc__close" />
-            </>
-          )}
-          {n > 1 && <path d={`${line}L${x(n - 1).toFixed(1)} ${Y1}L${X0} ${Y1}Z`} className="a2-pc__fill" />}
-          {n > 1 && <path d={line} className="a2-pc__line" />}
-          {closes.map((c, i) => <circle key={c.day} cx={x(i)} cy={y(c.close)} r={i === n - 1 ? 3.2 : 2} className="a2-pc__pt" />)}
-          {n > 0 && <line x1={x(n - 1)} x2={xt} y1={y(closes[n - 1].close)} y2={y(lane.going)} className="a2-pc__lead" />}
-          <line x1={xt} x2={xt} y1={y(hiT)} y2={y(loT)} className="a2-pc__range" />
-          <line x1={xt - 5} x2={xt + 5} y1={y(hiT)} y2={y(hiT)} className="a2-pc__range" />
-          <line x1={xt - 5} x2={xt + 5} y1={y(loT)} y2={y(loT)} className="a2-pc__range" />
-          <circle cx={xt} cy={y(lane.going)} r="5" className={cx("a2-pc__now", up && "is-up", down && "is-down")} />
-          <text x={xt + 10} y={y(lane.going) + 4} className="a2-pc__nowtext">{lane.going}</text>
-          {n > 0 && <text x={X0} y={H - 6} className="a2-pc__tick">day {closes[0].day}</text>}
-          <text x={xt} y={H - 6} textAnchor="middle" className="a2-pc__tick is-strong">today</text>
-        </svg>
-      </div>
-    </Paper>
-  );
-}
-
-/* ───────── my stalls and signs: reprice or pack up ───────── */
-
-function withoutOrder(lane: Lane, o: MyOrder): Lane {
-  const which = o.side === "sell" ? "asks" : "bids";
-  return {
-    ...lane,
-    my_orders: lane.my_orders.filter((x) => x.id !== o.id),
-    held: lane.held + (o.side === "sell" ? o.remaining : 0),
-    curve: { ...lane.curve, [which]: lane.curve[which].map(([p, q]) => [p, p === o.price ? Math.max(0, q - o.remaining) : q] as [number, number]) },
-  };
-}
-
-function OrderSheet({ order, lane, coins, secs, busy, onClose, onMove, onPack }: {
-  order: MyOrder | null; lane: Lane; coins: number; secs?: number | null; busy: boolean;
-  onClose: () => void; onMove: (o: MyOrder, price: number) => void; onPack: (o: MyOrder) => void;
-}) {
-  const [price, setPrice] = useState(order?.price ?? 1);
-  const kept = useRef<MyOrder | null>(order);
-  if (order) kept.current = order;
-  useEffect(() => { if (order) setPrice(order.price); }, [order?.id]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const o = kept.current;
-  if (!o) return null;
-  const sell = o.side === "sell";
-  const span = rulerSpan(lane);
-  const bare = withoutOrder(lane, o);
-  const plan = makePlan(bare, o.side, o.remaining, price, coins + (sell ? 0 : o.price * o.remaining), secs);
-  const here = queueSpot(bare, o.side, o.price);
-  const u = count(lane.good_id, o.remaining);
-  const word = plan.rest ? chanceWord(plan.rest.chance) : null;
-  const moved = price !== o.price;
-  const best = counterparts(bare, o.side)[0];
-  const zone = !best ? null : sell ? { from: span.lo, to: best.price } : { from: best.price, to: span.hi };
-  const marks: RulerMark[] = bare.buyers.slice(0, 10).map((r) => ({ key: rowKey("buy", r), price: r.price, face: r.owner, side: "buy" as Side }))
-    .concat(bare.stalls.filter((r) => !r.owner.mine || r.price !== o.price).slice(0, 10).map((r) => ({ key: rowKey("sell", r), price: r.price, face: r.owner, side: "sell" as Side })));
-  return (
-    <Sheet open={!!order} onClose={onClose} title={sell ? `Your ${lane.name.toLowerCase()} stall` : `Your sign for ${lane.name.toLowerCase()}`}
-           sub={sell ? `${u} out at ${o.price} each. ${ord(here.pos)} in line.` : `Offering ${o.price} each for ${u}. ${ord(here.pos)} in the queue.`}
-           icon={<GoodIcon good={lane.good_id} size={40} />}
-           footer={
-             <div className="a2-osheet__foot">
-               <Btn variant="paper" busy={busy} onClick={() => onPack(o)}>{sell ? "Pack it up" : "Take it down"}</Btn>
-               <Btn variant="gold" busy={busy} disabled={!moved || !!plan.block} onClick={() => onMove(o, price)}>
-                 {!moved ? "Pick a new price" : plan.kind === "rest" ? `Move it to ${price}` : sell ? `Sell ${plan.filled} now` : `Buy ${plan.filled} now`}
-               </Btn>
-             </div>
-           }>
-      <div className="a2-osheet">
-        <div className="a2-osheet__tag">
-          <IconBtn label="One copper less" icon={<Icon.minus />} onClick={() => setPrice((v) => clamp(v - 1, span.lo, span.hi))} />
-          <PriceTag value={price} size="lg" />
-          <IconBtn label="One copper more" icon={<Icon.plus />} onClick={() => setPrice((v) => clamp(v + 1, span.lo, span.hi))} />
-        </div>
-        <Ruler value={price} onChange={(v) => setPrice(v)} lo={span.lo} hi={span.hi} px={span.px} label={span.label}
-               zone={zone} marks={marks}
-               wallLo={lane.rules.floor != null ? `floor ${lane.rules.floor}` : null}
-               wallHi={lane.rules.ceiling != null ? `cap ${lane.rules.ceiling}` : null}
-               ariaLabel={sell ? "New price for your stall" : "New offer on your sign"} />
-        <p className={cx("a2-osheet__line", plan.block && "is-bad")}>
-          {plan.block ? plan.block
-            : !moved ? (sell ? "Slide the price down to sell sooner, or up to hold out for more." : "Slide your offer up to buy sooner, or down to wait for a bargain.")
-            : plan.kind === "rest" ? <>{plan.rest!.ahead === 0 ? "Front of the line" : `${ord(plan.rest!.pos)} in line, ${plan.rest!.ahead} ahead of you`} at {price}. <b>{word!.word}</b> to deal today.</>
-            : sell ? <>At {price}, {plan.filled} {plan.filled === 1 ? "sells" : "sell"} at once for <b>{fmt(plan.purse)}</b>{plan.rest ? ` and ${plan.rest.qty} stay on the stall` : ""}.</>
-            : <>At {price}, you get {plan.filled} at once for <b>{fmt(plan.gross)}</b>{plan.rest ? ` and keep waiting for ${plan.rest.qty}` : ""}.</>}
-        </p>
-        <p className="a2-small">{sell ? "Unsold goods come back to your pack" : "Coppers set aside come back to your purse"} when it is packed up, or by itself after day {o.expires_day}.</p>
-      </div>
-    </Sheet>
-  );
+/** Small talk from the lane while nothing else is being said: it reads the market out loud. */
+function chatter(lane: Lane, n: number): { face: Face; from: Side; text: string } | null {
+  const u = unit(lane.good_id, 1), us = unit(lane.good_id, 2);
+  const stalls = lane.stalls.filter((r) => !r.owner.mine).slice(0, 3), buyers = lane.buyers.filter((r) => !r.owner.mine).slice(0, 3);
+  const fromStall = n % 2 === 0 ? stalls.length > 0 : buyers.length === 0;
+  const list = fromStall ? stalls : buyers;
+  if (!list.length) return null;
+  const i = Math.floor(n / 2) % list.length, r = list[i];
+  const tag = lane.tags[0];
+  const lines = fromStall ? [
+    i === 0 ? `Cheapest ${us} in the lane. ${r.price}!` : `${r.price} a ${u}. Worth the walk.`,
+    tag === "drought" ? "Hard to come by this week. Price reflects it." : tag === "festival" ? "Festival week! Buy before they're gone." : tag === "bumper" ? "So much about I can hardly give it away." : `Fresh ${us}! ${r.price} each.`,
+    lane.best_buy != null && i === 0 ? `Somebody offer me more than ${lane.best_buy}, please.` : `${r.qty} left at ${r.price}.`,
+  ] : [
+    i === 0 ? `Who'll sell me a ${u} for ${r.price}?` : `${r.price} is my limit. I can wait.`,
+    tag === "drought" ? "These prices! Blame the drought." : tag === "lull" ? "Quiet today. No hurry on my side." : tag === "festival" ? "Festival coppers burning a hole in my pocket." : `I'd take ${r.qty} at ${r.price}, coppers ready.`,
+    lane.best_sell != null && i === 0 ? `${lane.best_sell} at the cheapest stall? I'll hold at ${r.price}.` : "Somebody always gives in before the bell.",
+  ];
+  return { face: r.owner, from: fromStall ? "sell" : "buy", text: lines[Math.floor(n / (2 * list.length)) % lines.length] };
 }
 
 /* ───────── the lane ───────── */
 
-export function LaneView({ src, good, name, lane, error, side0, curves0, deals, onBack, reload, onChanged }: {
+export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, gated, deals, onBack, reload, onChanged }: {
   src: MarketSource;
   good: string;
   /** shown while the lane loads */
@@ -268,6 +122,10 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, deals, 
   error: string | null;
   side0?: Side;
   curves0?: boolean;
+  /** arrive with my own stall (or sign) on this side open for a change */
+  mine0?: boolean;
+  /** selling this takes a Crown licence the player does not hold */
+  gated?: boolean;
   deals: Deal[];
   onBack: () => void;
   reload: () => Promise<Lane | null>;
@@ -280,6 +138,7 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, deals, 
   const merchant = state?.player.merchant ?? "You";
   const portrait = state?.player.portrait ?? null;
   const me: Face = useMemo(() => ({ name: merchant, kind: "player", portrait, mine: true }), [merchant, portrait]);
+  const desk = useIsDesktop();
 
   const [side, setSide] = useState<Side>(side0 ?? "sell");
   const [qty, setQty] = useState(1);
@@ -289,20 +148,36 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, deals, 
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note | null>(null);
   const [dealKeys, setDealKeys] = useState<Set<string>>(() => new Set());
-  const [says, setSays] = useState<Record<string, string>>({});
-  const [editing, setEditing] = useState<MyOrder | null>(null);
-  const [hint, setHint] = useState(true);
+  const [say, setSay] = useState<Say | null>(null);
+  const [tapped, setTapped] = useState<{ key: string; n: number } | null>(null);
+  const [flags, setFlags] = useState<Record<string, RowFlag>>({});
+  const [editing, setEditing] = useState<{ order: MyOrder; price0?: number } | null>(null);
+  const [fine, setFine] = useState(false);
   const els = useRef(new Map<string, HTMLElement>());
   const cta = useRef<HTMLButtonElement>(null);
-  const pack = useRef<HTMLSpanElement>(null);
+  const pack = useRef<HTMLButtonElement>(null);
   const stageWrap = useRef<HTMLDivElement>(null);
   const inited = useRef<string | null>(side0 ? good : null);
   const prev = useRef<Lane | null>(null);
+  const sayTimer = useRef(0), flagTimer = useRef(0), sayId = useRef(0);
+  const agreed = useRef<ReturnType<typeof ctaOf> | null>(null);
 
   // while a deal is being performed the lane holds still, so the people in it can finish their bow
   const [hold, setHold] = useState<Lane | null>(null);
   const skipDiff = useRef(false);
   const ready = hold ?? (lane && lane.good_id === good ? lane : null);
+
+  const speak = useCallback((s: Omit<Say, "id">, ms = 2600) => {
+    window.clearTimeout(sayTimer.current);
+    setSay({ ...s, id: ++sayId.current });
+    sayTimer.current = window.setTimeout(() => setSay(null), ms);
+  }, []);
+  const flag = useCallback((key: string, f: RowFlag, ms: number) => {
+    window.clearTimeout(flagTimer.current);
+    setFlags({ [key]: f });
+    flagTimer.current = window.setTimeout(() => setFlags({}), ms);
+  }, []);
+  useEffect(() => () => { window.clearTimeout(sayTimer.current); window.clearTimeout(flagTimer.current); }, []);
 
   // first sight of this lane: sell if there is something to sell, else buy
   useEffect(() => {
@@ -311,6 +186,34 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, deals, 
     setSide(ready.held > 0 ? "sell" : "buy");
   }, [ready, good]);
   useEffect(() => { if (side0) { setSide(side0); setTouched(false); } }, [side0, good]);
+
+  // sent here from "your stalls and signs": open that one, ready to move
+  const mineDone = useRef(false);
+  useEffect(() => {
+    if (!mine0 || mineDone.current || !ready) return;
+    mineDone.current = true;
+    const o = ready.my_orders.find((x) => x.side === (side0 ?? "sell")) ?? ready.my_orders[0];
+    if (o) setEditing({ order: o });
+  }, [mine0, ready, side0]);
+
+  // the lane makes small talk while nobody else is speaking
+  const quietRef = useRef({ say, busy, editing, view, ready });
+  quietRef.current = { say, busy, editing, view, ready };
+  useEffect(() => {
+    if (reducedMotion()) return;
+    let n = Math.floor(Math.random() * 12), t = 0;
+    const next = (ms: number) => { t = window.setTimeout(tick, ms); };
+    const tick = () => {
+      const q = quietRef.current;
+      if (!document.hidden && q.ready && !q.say && !q.busy && !q.editing && q.view === "lane") {
+        const line = chatter(q.ready, n++);
+        if (line) speak(line, 3000);
+      }
+      next(11000 + Math.random() * 6000);
+    };
+    next(6000);
+    return () => window.clearTimeout(t);
+  }, [good, speak]);
 
   const span = useMemo(() => (ready ? rulerSpan(ready) : { lo: 1, hi: 100, px: 9, label: 5 }), [ready]);
   const maxQty = side === "sell" ? Math.max(1, ready?.held ?? 1) : 40;
@@ -324,7 +227,7 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, deals, 
     if (ready.held >= 5) setQty(5);
   }, [ready, side]);
 
-  // the default is the best instant deal; once the ruler is touched the price is the player's
+  // the default is the best instant deal; once you point or fine-tune, the price is yours
   useEffect(() => {
     if (!ready) return;
     setPrice((p) => (touched && p != null ? clamp(p, span.lo, span.hi) : clamp(bestInstant(ready, side, qty), span.lo, span.hi)));
@@ -345,30 +248,93 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, deals, 
     kindWas.current = k;
   }, [plan, touched, busy]);
 
-  // what changed since the last look: a stall that sold, a buyer who was served
+  const myRow = (l: Lane, o: MyOrder) => (o.side === "sell" ? l.stalls : l.buyers).find((r) => r.owner.mine && r.price === o.price);
+
+  /* ── what changed since the last look: my stall sold, somebody undercut me, a pile shrank ── */
   useEffect(() => {
     const was = prev.current;
     prev.current = ready;
     if (!ready || !was || was.good_id !== ready.good_id || busy) return;
     if (skipDiff.current) { skipDiff.current = false; return; }
+
+    // 1. a stall or sign of mine dealt while I watched
+    for (const o of was.my_orders) {
+      const now = ready.my_orders.find((x) => x.id === o.id);
+      const moved = o.remaining - (now?.remaining ?? 0);
+      if (moved <= 0) continue;
+      const gotBack = ready.held - was.held;
+      if (o.side === "sell" && !now && gotBack >= o.remaining) continue;     // it came home unsold
+      if (o.side === "buy" && gotBack < moved) continue;                     // the sign came down, nothing bought
+      const row = myRow(was, o);
+      const key = row ? rowKey(o.side, row) : "";
+      const el = (key && els.current.get(key)) || stageWrap.current;
+      const out = !now;
+      if (o.side === "sell") {
+        const net = moved * (o.price - (ready.rules.tax || 0) + (ready.rules.subsidy || 0));
+        sfx.play("ching"); haptic("success");
+        if (el) {
+          fx.burst({ at: el, kind: "confetti", n: out ? 20 : 12, dist: 80 });
+          if (net > 0) fx.coins({ from: el, amount: net });
+        }
+        window.setTimeout(() => sfx.play("coins"), 260);
+        speak({ face: me, from: "me", text: out ? `Sold out! ${count(good, moved)} gone at ${o.price}.` : `Sold ${count(good, moved)} at ${o.price}!` }, 3200);
+        setNote({ tone: "good", text: `Your stall just sold ${count(good, moved)} for ${fmt(net)} coppers.${out ? " That is the lot." : ` ${now!.remaining} still out.`}` });
+      } else {
+        sfx.play("success"); haptic("success");
+        if (el && pack.current) fx.fly({ src: `/assets/goods/${good}.png`, from: el, to: pack.current, n: Math.min(4, moved) });
+        if (el) fx.burst({ at: el, kind: "spark", n: 10, dist: 60 });
+        speak({ face: me, from: "me", text: `Got ${count(good, moved)} at ${o.price}!` }, 3200);
+        setNote({ tone: "good", text: `Your sign just bought ${count(good, moved)} at ${o.price} each.${out ? "" : ` Still waiting for ${now!.remaining}.`}` });
+      }
+      if (key && !out) flag(key, "cheer", 1800);
+      game().refresh(); onChanged();
+      return;
+    }
+
+    // 2. somebody new stepped in front of a stall or sign of mine
+    for (const o of ready.my_orders) {
+      const before = was.my_orders.find((x) => x.id === o.id);
+      if (!before || before.price !== o.price) continue;
+      const sell = o.side === "sell";
+      const ahead = (l: Lane) => (sell ? l.stalls : l.buyers).filter((r) => !r.owner.mine && (sell ? r.price < o.price : r.price > o.price));
+      const a = ahead(was), b = ahead(ready);
+      const rival = b.find((r) => !a.some((x) => rowKey(o.side, x) === rowKey(o.side, r)));
+      if (!rival || b.length <= a.length) continue;
+      const row = myRow(ready, o);
+      sfx.play("sad"); haptic("error");
+      if (row) flag(rowKey(o.side, row), sell ? "undercut" : "outbid", 6000);
+      const who = nick(rival.owner.name);
+      speak({ face: rival.owner, from: o.side, text: sell ? `${rival.price} each! Cheaper than yours.` : `I'll pay ${rival.price}. More than you!` }, 4200);
+      const to = sell ? Math.max(span.lo, rival.price - 1) : Math.min(span.hi, rival.price + 1);
+      setNote({
+        tone: "bad",
+        text: sell ? `${who} undercut your stall: ${rival.price} against your ${o.price}.` : `${who} outbid your sign: ${rival.price} against your ${o.price}.`,
+        act: { label: sell ? `Drop to ${to}` : `Offer ${to}`, run: () => { sfx.play("tap"); setEditing({ order: o, price0: to }); } },
+      });
+      return;
+    }
+
+    // 3. other people's piles shrinking
     const now = new Map<string, number>();
     for (const r of ready.stalls) now.set(rowKey("sell", r), r.qty);
     for (const r of ready.buyers) now.set(rowKey("buy", r), r.qty);
     let shown = 0;
     const check = (sideOf: Side, rows: LaneRow[]) => {
       for (const r of rows) {
-        const k = rowKey(sideOf, r), q = now.get(k) ?? 0;
+        const k = rowKey(sideOf, r), q = now.get(k);
         const el = els.current.get(k);
-        if (q < r.qty && el && shown < 2) {
+        if (q != null && q < r.qty && el && shown < 2 && !r.owner.mine) {
           shown += 1;
           fx.floatText({ at: el, text: sideOf === "sell" ? `sold ${r.qty - q}` : `got ${r.qty - q}`, tone: "note" });
-          if (r.owner.mine) { sfx.play("ching"); haptic("success"); }
         }
       }
     };
-    check("sell", was.stalls.slice(0, 6));
-    check("buy", was.buyers.slice(0, 6));
-  }, [ready, busy]);
+    check("sell", was.stalls.slice(0, 5));
+    check("buy", was.buyers.slice(0, 5));
+    // the stall at the front of the line sold out while I watched: let it land
+    const front = was.stalls.find((r) => !r.owner.mine);
+    if (front && !now.has(rowKey("sell", front)) && ready.recent.some((p) => p.secs_ago < 45 && p.price === front.price)) { sfx.play("plop"); haptic("tick"); }
+  }, [ready, busy]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const marks: RulerMark[] = useMemo(() => {
     if (!ready) return [];
@@ -388,10 +354,10 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, deals, 
   const pickSide = (s: Side) => {
     if (s === side) return;
     sfx.play("tap"); haptic("tap");
-    setSide(s); setTouched(false); clearNote();
+    setSide(s); setTouched(false); setQty(1); clearNote();
   };
   const pickQty = (n: number) => { setQty(clamp(n, 1, maxQty)); clearNote(); };
-  const movePrice = (p: number) => { setPrice(clamp(p, span.lo, span.hi)); setTouched(true); setHint(false); clearNote(); };
+  const movePrice = (p: number) => { setPrice(clamp(p, span.lo, span.hi)); setTouched(true); clearNote(); };
   const nudge = (d: number) => {
     if (price == null) return;
     const next = clamp(price + d, span.lo, span.hi);
@@ -400,6 +366,62 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, deals, 
     movePrice(next);
   };
   const snapBest = () => { sfx.play("pop"); haptic("tap"); setTouched(false); clearNote(); };
+  /** The quantity pill: tap it to jump between one, a handful and the lot. */
+  const cycleQty = () => {
+    const stops = (side === "sell" ? [1, 5, maxQty] : [1, 5, 10]).filter((n, i, a) => n <= maxQty && a.indexOf(n) === i);
+    const next = stops.find((n) => n > qty) ?? stops[0];
+    sfx.play("tick"); haptic("tick");
+    pickQty(next);
+  };
+
+  /** Pointing at someone: "sell to them" (a buyer) or "buy from here" (a stall).
+      The price jumps to theirs and the quantity to what they and everyone
+      keener (or cheaper) will take, within what the pack or purse allows. */
+  const pick = (row: LaneRow, rowSide: Side) => {
+    if (!ready || busy) return;
+    const key = rowKey(rowSide, row);
+    const nth = (tapped?.n ?? 0) + 1;
+    setTapped({ key, n: nth });
+    if (row.owner.mine) {
+      const o = ready.my_orders.find((x) => x.side === rowSide && x.price === row.price);
+      if (o) { sfx.play("tap"); haptic("tap"); setEditing({ order: o }); }
+      return;
+    }
+    const mySide: Side = rowSide === "buy" ? "sell" : "buy";
+    const upto = counterparts(ready, mySide).filter((r) => (mySide === "sell" ? r.price >= row.price : r.price <= row.price));
+    const total = upto.reduce((n, r) => n + r.qty, 0);
+    let q: number;
+    if (mySide === "sell") q = clamp(total, 1, Math.max(1, ready.held));
+    else {
+      let can = 0, cost = 0;
+      outer: for (const r of upto) for (let i = 0; i < r.qty; i++) { if (cost + r.price > coins) break outer; cost += r.price; can += 1; }
+      q = clamp(Math.min(total, can), 1, 40);
+    }
+    const p = clamp(row.price, span.lo, span.hi);
+    setSide(mySide); setQty(q); setPrice(p); setTouched(true); setNote(null);
+    sfx.play("pop"); haptic("tap");
+    const would = makePlan(ready, mySide, q, p, coins, secs);
+    if (would.block && /yourself/.test(would.block)) {
+      // nobody deals with themselves: my own stall (or sign) stands between me and this person
+      speak({ face: me, from: "me", text: mySide === "buy" ? "That would be buying from my own stall. Pack it up first." : "That would be selling to my own sign. Take it down first." }, 3400);
+      return;
+    }
+    const inDeal = !would.block && would.fills.some((f) => rowKey(rowSide, f.row) === key);
+    speak({ face: row.owner, from: rowSide, text: pointLine(row, rowSide, ready, inDeal, ready.held, nth) });
+  };
+  /** My own tag is being dragged: say where that price would stand; on release, confirm it in the sheet. */
+  const retag = (row: LaneRow, rowSide: Side, to: number, done: boolean) => {
+    if (!ready) return;
+    const o = ready.my_orders.find((x) => x.side === rowSide && x.price === row.price);
+    if (!o) return;
+    const p = clamp(to, span.lo, span.hi);
+    if (done) { sfx.play("pop"); haptic("press"); setEditing({ order: o, price0: p }); return; }
+    const bare = withoutOrder(ready, o);
+    const would = makePlan(bare, rowSide, o.remaining, p, coins + (rowSide === "sell" ? 0 : o.price * o.remaining), secs);
+    const text = would.filled > 0 ? `${p}: ${would.filled} would ${rowSide === "sell" ? "sell" : "arrive"} at once.`
+      : would.rest ? `${p}: ${would.rest.ahead === 0 ? "front of the line" : `${ord(would.rest.pos)} in line`}. ${chanceWord(would.rest.chance).word}.` : `${p}`;
+    speak({ face: me, from: "me", text }, 2200);
+  };
 
   const refuse = (text: string) => {
     sfx.play("deny"); haptic("error");
@@ -408,7 +430,8 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, deals, 
     if (el && !reducedMotion()) { el.classList.remove("is-shake"); void el.offsetWidth; el.classList.add("is-shake"); }
   };
 
-  /** Play the server's answer: each named counterparty in turn, goods one way and coins the other. */
+  /** Play the server's answer: each named counterparty steps up in turn, goods
+      cross one way, coins the other, and they say a word of thanks. */
   const perform = async (res: OrderResult, p: { side: Side; qty: number; price: number }, laneNow: Lane) => {
     const sell = p.side === "sell";
     const noun = (n: number) => count(good, n);
@@ -420,21 +443,22 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, deals, 
     const rows = sell ? laneNow.buyers : laneNow.stalls;
     const other: Side = sell ? "buy" : "sell";
     const icon = `/assets/goods/${good}.png`;
+    const quick = fills.length > 3;
+    const beat = (ms: number) => sleep(reducedMotion() ? 0 : ms);
     for (let i = 0; i < fills.length; i++) {
       const f = fills[i];
       const row = rows.find((r) => r.price === f.price && r.owner.name === f.with.name) ?? rows.find((r) => r.price === f.price);
       const key = row ? rowKey(other, row) : "";
       const el: HTMLElement | null = (key && els.current.get(key)) || stageWrap.current;
-      if (key) {
-        setDealKeys((s) => new Set(s).add(key));
-        setSays({ [key]: quip(f.with, p.side, f.price, laneNow.going, good) });
-      }
+      if (key) setDealKeys((s) => new Set(s).add(key));
+      await beat(quick ? 90 : 200);                                   // they step up
       if (sell) {
         const share = i === fills.length - 1 ? proceeds - paid : Math.round((f.price * f.qty * proceeds) / Math.max(1, gross));
         paid += share;
-        if (el && cta.current) fx.fly({ src: icon, from: cta.current, to: el, n: Math.min(4, f.qty) });
-        await sleep(reducedMotion() ? 0 : 330);
-        if (el && share > 0) fx.coins({ from: el, amount: share });
+        if (el && pack.current) fx.fly({ src: icon, from: pack.current, to: el, n: Math.min(4, f.qty) });
+        sfx.play("whoosh");
+        await beat(quick ? 200 : 340);                                // goods cross
+        if (el && share > 0) fx.coins({ from: el, amount: share });   // coins arc home
         sfx.play("ching"); haptic("coin");
       } else {
         if (el) {
@@ -442,9 +466,12 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, deals, 
           if (pack.current) fx.fly({ src: icon, from: el, to: pack.current, n: Math.min(4, f.qty) });
         }
         sfx.play("pop"); haptic("coin");
-        await sleep(reducedMotion() ? 0 : 330);
+        await beat(quick ? 200 : 340);
       }
-      if (i < fills.length - 1) await sleep(reducedMotion() ? 0 : fills.length > 3 ? 110 : 240);
+      if (!quick || i === 0 || i === fills.length - 1) {
+        speak({ face: row?.owner ?? { name: f.with.name, kind: f.with.kind, portrait: f.with.portrait }, from: other, text: quip(f.with, p.side, f.price, laneNow.going, good) }, 2400);
+      }
+      if (i < fills.length - 1) await beat(quick ? 120 : 420);
     }
     const got = res.filled_qty ?? 0;
     const rest = p.qty - got;
@@ -462,7 +489,8 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, deals, 
       text = sell ? `Your stall is open: ${noun(rest)} at ${p.price}. It stays out for two days, or until it sells.`
         : `Your sign is up: ${p.price} each for ${noun(rest)}. ${fmt(rest * p.price)} coppers are set aside.`;
       sfx.play("stamp"); haptic("press");
-      if (stageWrap.current) fx.burst({ at: stageWrap.current, kind: "spark", n: 10, dist: 60 });
+      const ghost = els.current.get(`ghost:${p.side}`) ?? stageWrap.current;
+      if (ghost) fx.burst({ at: ghost, kind: "spark", n: 12, dist: 60 });
     } else {
       text = "Nobody was there at that price any more. The lane moved while you were choosing, so have another look.";
       sfx.play("sad");
@@ -471,17 +499,18 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, deals, 
     if (sell && got > 0) {
       window.dispatchEvent(new CustomEvent("agora:sold", { detail: { good, qty: got, coins: res.coins_delta } }));
     }
-    await sleep(reducedMotion() ? 0 : 700);
+    await beat(700);
     setTouched(false);
     if (got > 0 || res.status === "open") setQty(1);
     await Promise.all([reload(), game().refresh()]);
     onChanged();
     setDealKeys(new Set());
-    window.setTimeout(() => setSays({}), 900);
   };
 
   const commit = async () => {
     if (!ready || !plan || busy) return;
+    if (side === "sell" && gated) { refuse(friendly("licence", ready)); return; }
+    if (plan.block && side === "sell" && ready.held === 0) { game().go("workshop"); return; }
     if (plan.block) { refuse(plan.block); return; }
     sfx.play("press"); haptic("press");
     setBusy(true); setNote(null); setHold(ready);
@@ -508,6 +537,7 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, deals, 
         tone: "info",
         text: o.side === "sell" ? `Stall packed up. ${count(good, o.remaining)} back in your pack.` : `Sign taken down. ${fmt(o.price * o.remaining)} coppers back in your purse.`,
       });
+      skipDiff.current = true;
       await Promise.all([reload(), game().refresh()]);
       onChanged();
     } catch (e: any) {
@@ -537,10 +567,6 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, deals, 
       setHold(null); setBusy(false);
     }
   };
-  const openMine = (row: LaneRow, s: Side) => {
-    const o = ready?.my_orders.find((x) => x.side === s && x.price === row.price);
-    if (o) { sfx.play("tap"); setEditing(o); }
-  };
 
   /* ── loading and trouble ── */
   if (!ready) {
@@ -560,10 +586,23 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, deals, 
 
   const sell = side === "sell";
   const change = changeOf(ready.going, ready.last_close, ready.change_pct);
-  const c = plan ? ctaOf(plan, ready) : null;
+  // while the deal is being performed the button keeps saying what was agreed
+  const cNow = plan ? ctaOf(plan, ready, !!gated) : null;
+  if (!busy) agreed.current = cNow;
+  const c = busy ? agreed.current ?? cNow : cNow;
   const word = plan?.rest ? chanceWord(plan.rest.chance) : null;
-  const chips = sell ? [1, 5, ready.held].filter((n, i, a) => n >= 1 && n <= maxQty && a.indexOf(n) === i) : [1, 5, 10];
-  const lowName = ready.name.toLowerCase();
+  const last = deals.find((d) => d.good === good);
+  const open = desk || fine;
+  const tags = ready.tags.filter((t) => TAGS[t]).slice(0, desk ? 2 : 1);
+
+  const ticker = (
+    <>
+      <b><i />Just now</b>
+      {last
+        ? <span key={last.id} className={cx(last.fresh && "is-fresh")}><b>{last.qty}</b> at <Coin size={14} /><b>{last.price}</b><small>{ago((Date.now() - last.at) / 1000)}</small></span>
+        : <span>No deals yet today.</span>}
+    </>
+  );
 
   return (
     <div className="a2-lane" data-good={good}>
@@ -574,138 +613,123 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, deals, 
           <div className="a2-lane__title">
             <h1>{ready.name}</h1>
             <p>
-              {ready.tags.filter((t) => TAGS[t]).slice(0, 2).map((t) => <Tag key={t} tone={TAGS[t].tone}>{TAGS[t].label}</Tag>)}
-              {ready.tags.length === 0 && <span>{ready.today.volume > 0 ? `${ready.today.volume} dealt today` : "Bazaar Lane"}</span>}
+              <span className={cx("a2-lane__chg", `is-${change.dir}`)}><Arrow dir={change.dir} />{change.text}{change.dir !== "flat" && <small>today</small>}</span>
+              {tags.map((t) => <Tag key={t} tone={TAGS[t].tone}>{TAGS[t].label}</Tag>)}
+              {tags.length === 0 && ready.today.volume > 0 && <span>· {ready.today.volume} dealt</span>}
             </p>
           </div>
-          <div className="a2-lane__price">
-            <span className="a2-lane__going"><Coin size={20} /><RollNumber value={ready.going} /></span>
-            <span className={cx("a2-lane__chg", `is-${change.dir}`)}><Arrow dir={change.dir} />{change.text}{change.dir !== "flat" && <small> today</small>}</span>
-          </div>
+          <button type="button" className={cx("a2-lane__curves", view === "curves" && "is-on")} aria-pressed={view === "curves"}
+                  onClick={() => { sfx.play("page"); haptic("tap"); setView(view === "lane" ? "curves" : "lane"); }}>
+            {view === "lane"
+              ? <><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M2 3c5 0 11 4 16 10" fill="none" stroke="var(--forest)" strokeWidth="2.2" strokeLinecap="round" /><path d="M2 13C7 13 13 8 18 3" fill="none" stroke="var(--terra)" strokeWidth="2.2" strokeLinecap="round" /></svg>Curves</>
+              : <><Icon.back />The lane</>}
+          </button>
         </header>
 
-        <div className="a2-lane__strip">
-          <div className="a2-lane__striprow">
-            <JustNow deals={deals} good={good} />
-            <button type="button" className={cx("a2-lane__curves", view === "curves" && "is-on")} aria-pressed={view === "curves"}
-                    onClick={() => { sfx.play("page"); haptic("tap"); setView(view === "lane" ? "curves" : "lane"); }}>
-              {view === "lane"
-                ? <><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M2 3c5 0 11 4 16 10" fill="none" stroke="var(--forest)" strokeWidth="2.2" strokeLinecap="round" /><path d="M2 13C7 13 13 8 18 3" fill="none" stroke="var(--terra)" strokeWidth="2.2" strokeLinecap="round" /></svg>See the curves</>
-                : <><Icon.back />See the lane</>}
-            </button>
-          </div>
-          <Decrees lane={ready} />
-        </div>
+        <Decrees lane={ready} />
 
         <div className="a2-lane__stagewrap" ref={stageWrap}>
-          <Stage lane={ready} plan={plan} view={view} me={me} deals={dealKeys} says={says} els={els} onMine={openMine} />
+          <Stage lane={ready} plan={gated && sell ? null : plan} view={view} me={me} deals={dealKeys} say={say} tapped={tapped} flags={flags}
+                 quiet={busy} ticker={ticker} els={els} onPick={pick} onRetag={retag} />
         </div>
 
-        <div className={cx("a2-dock", sell ? "is-sell" : "is-buy")}>
-          <div className="a2-dock__row">
-            <div className="a2-dock__seg" role="tablist" aria-label="Selling or buying">
-              <span className="a2-dock__thumb" />
-              <button type="button" role="tab" aria-selected={sell} className={cx("a2-dock__side", sell && "is-on")} data-arrival="sell-side" onClick={() => pickSide("sell")}>I'm selling</button>
-              <button type="button" role="tab" aria-selected={!sell} className={cx("a2-dock__side", !sell && "is-on")} onClick={() => pickSide("buy")}>I'm buying</button>
+        <div className="a2-lane__side">
+        <div className={cx("a2-mdk", sell ? "is-sell" : "is-buy")}>
+          <div className="a2-mdk__row">
+            <div className="a2-mdk__seg" role="tablist" aria-label="Selling or buying">
+              <span className="a2-mdk__thumb" />
+              <button type="button" role="tab" aria-selected={sell} className={cx("a2-mdk__side", sell && "is-on")} data-arrival="sell-side" onClick={() => pickSide("sell")}>Sell</button>
+              <button type="button" role="tab" aria-selected={!sell} className={cx("a2-mdk__side", !sell && "is-on")} onClick={() => pickSide("buy")}>Buy</button>
             </div>
-            <div className="a2-dock__qty">
-              <button type="button" className="a2-dock__qb" aria-label="One fewer" disabled={qty <= 1}
+            <div className="a2-mdk__qty">
+              <button type="button" className="a2-mdk__qb" aria-label="One fewer" disabled={qty <= 1}
                       onClick={() => { sfx.play("tick"); haptic("tick"); pickQty(qty - 1); }}><Icon.minus /></button>
-              <span className="a2-dock__qv" ref={pack} aria-label={`${count(good, qty)}`}>
-                <img src={`/assets/goods/${good}.png`} alt="" draggable={false} /><i>×</i><b>{qty}</b>
-              </span>
-              <button type="button" className="a2-dock__qb" aria-label="One more" disabled={qty >= maxQty}
+              <button type="button" className="a2-mdk__qv" ref={pack} onClick={cycleQty}
+                      aria-label={`${count(good, qty)}${sell ? ` of the ${ready.held} in your pack` : ""}. Tap to jump to another amount.`}>
+                <img src={`/assets/goods/${good}.png`} alt="" draggable={false} />
+                <span><b>×{qty}</b><small>{sell ? `of ${ready.held}` : ready.held > 0 ? `have ${ready.held}` : "to buy"}</small></span>
+              </button>
+              <button type="button" className="a2-mdk__qb" aria-label="One more" disabled={qty >= maxQty}
                       onClick={() => { sfx.play("tick"); haptic("tick"); pickQty(qty + 1); }}><Icon.plus /></button>
             </div>
+            <button type="button" className={cx("a2-mdk__price", open && "is-on")} aria-expanded={open} disabled={desk}
+                    aria-label={`${price ?? ready.going} coppers each. ${open ? "Hide" : "Show"} the price ruler.`}
+                    onClick={() => { sfx.play("tap"); haptic("tap"); setFine((v) => !v); }}>
+              <span><b><Coin size={17} />{price ?? ready.going}</b><small>{sell ? "each" : "at most"}</small></span>
+              <Icon.chevron />
+            </button>
           </div>
 
-          <div className="a2-dock__row a2-dock__row--chips">
-            <span className="a2-dock__hold">
-              {sell ? (ready.held > 0 ? <>You hold <b>{count(good, ready.held)}</b></> : <>Your pack has no {lowName}</>)
-                : <>Purse <b>{fmt(coins)}</b>{ready.held > 0 && <>, pack <b>{ready.held}</b></>}</>}
-            </span>
-            <span className="a2-dock__chips">
-              {chips.map((n, i) => (
-                <button key={n} type="button" className={cx("a2-dock__chip", qty === n && "is-on")}
-                        onClick={() => { sfx.play("tap"); haptic("tap"); pickQty(n); }}>
-                  {sell && i === chips.length - 1 && n === ready.held && n > 1 ? `All ${n}` : n}
-                </button>
-              ))}
-            </span>
-          </div>
+          <AnimatePresence initial={false}>
+            {open && (
+              <motion.div key="fine" className="a2-mdk__fine" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }} transition={{ duration: reducedMotion() ? 0 : 0.22 }}>
+                <div className="a2-mdk__tape">
+                  <button type="button" className="a2-mdk__nb" aria-label="One copper less" onClick={() => nudge(-1)}><Icon.minus /></button>
+                  <Ruler value={price ?? ready.going} onChange={(p) => movePrice(p)} lo={span.lo} hi={span.hi} px={span.px} label={span.label}
+                         zone={zone} marks={marks}
+                         wallLo={ready.rules.floor != null ? `floor ${ready.rules.floor}` : null}
+                         wallHi={ready.rules.ceiling != null ? `cap ${ready.rules.ceiling}` : null}
+                         ariaLabel={sell ? `Price for each ${unit(good, 1)}` : `The most you will pay for each ${unit(good, 1)}`} />
+                  <button type="button" className="a2-mdk__nb" aria-label="One copper more" onClick={() => nudge(1)}><Icon.plus /></button>
+                </div>
+                <div className="a2-mdk__ends">
+                  {sell
+                    ? <><button type="button" className="a2-mdk__end" onClick={snapBest} disabled={!touched}>‹ sell at once</button><span>hold out for more ›</span></>
+                    : <><span>‹ pay less, wait</span><button type="button" className="a2-mdk__end" onClick={snapBest} disabled={!touched}>buy at once ›</button></>}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
-          <div className="a2-dock__read">
-            <button type="button" className="a2-dock__nb" aria-label="One copper less" onClick={() => nudge(-1)}><Icon.back /></button>
-            <div className="a2-dock__rd">
-              <small>{sell ? "Your price, each" : "The most you'll pay, each"}</small>
-              <span><Coin size={24} /><b>{price ?? ready.going}</b></span>
-            </div>
-            <button type="button" className="a2-dock__nb" aria-label="One copper more" onClick={() => nudge(1)}><Icon.chevron /></button>
-          </div>
-
-          <Ruler value={price ?? ready.going} onChange={(p) => movePrice(p)} lo={span.lo} hi={span.hi} px={span.px} label={span.label}
-                 zone={zone} marks={marks} hint={hint && !touched}
-                 wallLo={ready.rules.floor != null ? `floor ${ready.rules.floor}` : null}
-                 wallHi={ready.rules.ceiling != null ? `cap ${ready.rules.ceiling}` : null}
-                 ariaLabel={sell ? `Price for each ${unit(good, 1)}` : `The most you will pay for each ${unit(good, 1)}`} />
-          <div className="a2-dock__ends">
-            {sell
-              ? <><button type="button" className="a2-dock__end" onClick={snapBest} disabled={!touched}>‹ sell at once</button><span>hold out for more ›</span></>
-              : <><span>‹ pay less, wait longer</span><button type="button" className="a2-dock__end" onClick={snapBest} disabled={!touched}>buy at once ›</button></>}
-          </div>
-
-          <div className="a2-dock__info">
-            <AnimatePresence mode="wait" initial={false}>
-              {note ? (
-                <motion.div key={`n${note.text}`} className={cx("a2-dock__note", `is-${note.tone}`)} role="status"
-                            initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
-                  {note.text}
-                </motion.div>
-              ) : plan && plan.block ? (
-                <motion.div key="block" className="a2-dock__note is-warn" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
-                  {plan.block}
-                </motion.div>
-              ) : plan && plan.fills.length > 0 ? (
-                <motion.div key="receipt" className="a2-dock__receipt" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
-                  <span className="a2-dock__items">
-                    {plan.fills.slice(0, 6).map((f, i) => (
-                      <span key={rowKey(sell ? "buy" : "sell", f.row) + i} className="a2-dock__item">
-                        {i > 0 && <i>+</i>}
-                        <FaceChip face={f.row.owner} size={20} />
-                        <b>{f.row.price}</b>{f.qty > 1 && <small>×{f.qty}</small>}
-                      </span>
-                    ))}
-                    {plan.fills.length > 6 && <span className="a2-dock__item"><i>+</i><small>{plan.fills.length - 6} more</small></span>}
-                  </span>
-                  <span className="a2-dock__sum">
-                    {plan.rest
-                      ? <small className={`is-${word!.tone}`}>{sell ? "stall" : "sign"}: {word!.word.toLowerCase()}</small>
-                      : sell && (ready.rules.tax > 0 || ready.rules.subsidy > 0)
-                        ? <small>{ready.rules.tax > 0 ? `less ${ready.rules.tax * plan.filled} tax` : `plus ${ready.rules.subsidy * plan.filled} from the Crown`}</small>
-                        : plan.fills.length > 1 || plan.fills[0].qty > 1 ? <small>each {unit(good, 1)} {sell ? "fetches less" : "costs more"}</small> : <small>the best price in the lane</small>}
-                  </span>
-                </motion.div>
-              ) : plan && plan.rest ? (
-                <motion.div key="meter" className="a2-dock__meter" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
-                  <span>{plan.rest.qty > 1 ? `Chance all ${plan.rest.qty} ${sell ? "sell" : "arrive"} today` : `Chance to ${sell ? "sell" : "get it"} today`}</span>
+          <AnimatePresence initial={false} mode="wait">
+            {note ? (
+              <motion.div key={`n${note.text}`} className="a2-mdk__info" role="status"
+                          initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.18 }}>
+                <div className={cx("a2-mdk__note", `is-${note.tone}`)}>
+                  <span>{note.text}</span>
+                  {note.act && <button type="button" className="a2-mdk__act" onClick={note.act.run}>{note.act.label}</button>}
+                </div>
+              </motion.div>
+            ) : plan && plan.rest && !plan.block && !(gated && sell) ? (
+              <motion.div key="meter" className="a2-mdk__info" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.18 }}>
+                <div className="a2-mdk__meter">
+                  <span>{sell ? "Sells today?" : "Arrives today?"}</span>
                   <Meter value={plan.rest.chance} max={1} tone={word!.tone} label={`${Math.round(plan.rest.chance * 100)} percent`} />
                   <b className={`is-${word!.tone}`}>{word!.word}</b>
-                </motion.div>
-              ) : <span key="none" />}
-            </AnimatePresence>
-          </div>
+                </div>
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
+
+          {desk && plan && plan.fills.length > 0 && !plan.block && !(gated && sell) && (
+            <div className="a2-mdk__slip">
+              {plan.fills.slice(0, 4).map((f, i) => (
+                <div key={rowKey(sell ? "buy" : "sell", f.row) + i} className="a2-mdk__line">
+                  <span className="a2-mdk__lineface"><FaceChip face={f.row.owner} /></span>
+                  <span>{shortName(f.row.owner.name)}</span>
+                  <i>{f.qty} at</i><b><Coin size={15} />{f.row.price}</b>
+                </div>
+              ))}
+              {plan.fills.length > 4 && <div className="a2-mdk__line is-more">and {plan.fills.length - 4} more, {sell ? "down" : "up"} to {plan.fills[plan.fills.length - 1].row.price}</div>}
+              {sell && ready.rules.tax > 0 && <div className="a2-mdk__line is-more">less {ready.rules.tax * plan.filled} Crown tax</div>}
+              {sell && ready.rules.subsidy > 0 && <div className="a2-mdk__line is-more">plus {ready.rules.subsidy * plan.filled} from the Crown</div>}
+            </div>
+          )}
 
           {c && (
             <button type="button" ref={cta} className={cx("a2-cta", `a2-cta--${c.tone}`, busy && "is-busy")} onClick={commit} aria-busy={busy || undefined}
-                    data-arrival={sell && plan && plan.filled > 0 && !plan.block ? "sell-now" : undefined}
+                    data-arrival={sell && plan && plan.filled > 0 && !plan.block && !gated ? "sell-now" : undefined}
                     onAnimationEnd={(e) => e.currentTarget.classList.remove("is-shake")}>
               <span className="a2-cta__main">
                 <span>{c.main}</span>
-                {c.amt != null && <span className="a2-cta__amt"><Coin size={20} />{c.amt >= 0 ? "+" : "-"}{fmt(Math.abs(c.amt))}</span>}
+                {c.amt != null && <span className="a2-cta__amt" key={c.amt}><Coin size={20} />{c.amt >= 0 ? "+" : "-"}{fmt(Math.abs(c.amt))}</span>}
               </span>
               <span className="a2-cta__sub">{busy ? "Shaking on it" : c.sub}</span>
             </button>
           )}
+        </div>
+        {desk && <PriceChart lane={ready} />}
         </div>
       </div>
 
@@ -722,16 +746,16 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, deals, 
                     <b>{o.side === "sell" ? `Selling ${count(good, o.remaining)}` : `Wanting ${count(good, o.remaining)}`}</b>
                     <small>{spot.ahead === 0 ? "front of the line" : `${ord(spot.pos)} in line, ${spot.ahead} ahead`} · stays until day {o.expires_day}</small>
                   </span>
-                  <Btn size="sm" onClick={() => setEditing(o)}>Change</Btn>
+                  <Btn size="sm" onClick={() => setEditing({ order: o })}>Change</Btn>
                 </div>
               );
             })}
           </Paper>
         )}
-        <PriceChart lane={ready} />
+        {!desk && <PriceChart lane={ready} />}
       </div>
 
-      <OrderSheet order={editing} lane={ready} coins={coins} secs={secs} busy={busy}
+      <OrderSheet order={editing?.order ?? null} price0={editing?.price0 ?? null} lane={ready} coins={coins} secs={secs} busy={busy}
                   onClose={() => setEditing(null)} onMove={moveOrder} onPack={packUp} />
     </div>
   );

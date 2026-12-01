@@ -25,6 +25,12 @@ export const ord = (n: number) => {
 export const first = (name: string) => name.split(" ")[0];
 /** Names as they fit under a stall. */
 export const shortName = (name: string) => name.replace("Grandmother", "Granny");
+const TITLES = /^(Old|Big|Little|Mother|Father|Brother|Sister|Master|Mistress|Professor|Granny|Grandmother|Dusty|Captain|Widow|Uncle|Aunt)$/;
+/** What you would call them across a counter: "Tam" for Old Tam, "Priya" for Priya N. */
+export const nick = (name: string) => {
+  const w = name.split(" ").filter(Boolean);
+  return w.length > 1 && TITLES.test(w[0]) ? w.slice(1).join(" ") : w[0] ?? name;
+};
 export const fmt = (n: number) => Math.round(n).toLocaleString();
 export function ago(secs: number): string {
   if (secs < 50) return "just now";
@@ -49,7 +55,6 @@ export const TIERS: { id: string; title: string }[] = [
   { id: "finished", title: "Finished wares" },
 ];
 
-export const KIND_TAG: Record<Face["kind"], string> = { player: "classmate", townsfolk: "townsfolk", caravan: "caravan" };
 
 /* ───────── reading a lane ───────── */
 

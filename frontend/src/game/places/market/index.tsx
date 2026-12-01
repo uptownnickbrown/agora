@@ -7,10 +7,11 @@ import { Empty } from "../../../ui";
 import { game, useGame } from "../../store";
 import { PlaceScene } from "../PlaceScene";
 import { BoardView } from "./Board";
-import { onIntent, peekIntent, sourceFor, takeIntent, useBoard, useDeals, useLane, usePulse, writeLaneUrl } from "./data";
+import { intentFromParams, onIntent, peekIntent, sourceFor, takeIntent, useBoard, useDeals, useLane, usePulse, writeLaneUrl } from "./data";
 import { LaneView } from "./Lane";
 import type { CatalogGood, Side } from "./types";
 import "./market.css";
+import "./lane.css";
 
 export { openLane, setMarketSource } from "./data";
 export type { MarketSource } from "./data";
@@ -18,8 +19,11 @@ export type { MarketSource } from "./data";
 export function Market() {
   const wid = useGame((s) => s.wid);
   const offline = useGame((s) => s.offline);
+  const goods = useGame((s) => s.state?.goods);
+  const licenses = useGame((s) => s.state?.licenses);
+  const openOrders = useGame((s) => s.state?.open_orders);
   const src = useMemo(() => sourceFor(wid, offline), [wid, offline]);
-  const [view, setView] = useState<{ good: string | null; side?: Side; curves?: boolean }>(() => peekIntent() ?? { good: null });
+  const [view, setView] = useState<{ good: string | null; side?: Side; curves?: boolean; mine?: boolean }>(() => peekIntent() ?? intentFromParams(useGame.getState().params) ?? { good: null });
   const [catalog, setCatalog] = useState<CatalogGood[] | null>(null);
   const good = view.good;
   const goodRef = useRef(good);
@@ -69,7 +73,7 @@ export function Market() {
   }, []);
   useEffect(() => { writeLaneUrl(view.good, view.side); }, [view.good, view.side]);
 
-  const open = useCallback((g: string) => { sfx.play("whoosh"); setView({ good: g }); }, []);
+  const open = useCallback((g: string, side?: Side, mine?: boolean) => { sfx.play("whoosh"); setView({ good: g, side, mine }); }, []);
   const back = useCallback(() => { sfx.play("page"); setView({ good: null }); reloadBoard(); }, [reloadBoard]);
   const changed = useCallback(() => { reloadBoard(); game().refreshSignals(true); }, [reloadBoard]);
 
@@ -81,11 +85,13 @@ export function Market() {
     );
   }
   if (good) {
+    const needs = catalog?.find((c) => c.id === good)?.license_required ?? goods?.find((g) => g.id === good)?.license_required;
+    const gated = !!needs && !(licenses ?? []).includes(good);
     return (
       <LaneView key={good} src={src} good={good} name={board?.goods.find((g) => g.id === good)?.name}
-                lane={lane} error={laneError} side0={view.side} curves0={view.curves} deals={deals}
+                lane={lane} error={laneError} side0={view.side} curves0={view.curves} mine0={view.mine} gated={gated} deals={deals}
                 onBack={back} reload={reloadLane} onChanged={changed} />
     );
   }
-  return <BoardView board={board} error={boardError} catalog={catalog} deals={deals} onOpen={open} onRetry={reloadBoard} />;
+  return <BoardView board={board} error={boardError} catalog={catalog} deals={deals} orders={openOrders ?? []} onOpen={open} onRetry={reloadBoard} />;
 }
