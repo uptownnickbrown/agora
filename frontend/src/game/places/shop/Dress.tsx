@@ -4,13 +4,15 @@
    next thing to save for. A finer front wipes across the old one. */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fx, haptic, sfx } from "../../../juice";
-import { Btn, Coin, cx, Icon, IconBtn, Loading } from "../../../ui";
+import { Btn, Coin, cx, Icon, IconBtn, Loading, Sheet } from "../../../ui";
+import { rankOf } from "../../model";
 import { game, useGame } from "../../store";
 import { errorLine, shopApi } from "./api";
-import { frontArt, pieceArt, spotOf } from "./kit";
+import { collection, nextGoal } from "./goal";
+import { frontArt, pieceArt } from "./kit";
 import { Plot, Shopfront, Street } from "./Shopfront";
 import type { Front, FrontId, FrontTier, Kit, Perks, Piece } from "./types";
-import { fmt, FRONT_NAME, PERK_KEY, perkChips, perkLine } from "./words";
+import { fmt, FRONT_NAME, PERK_KEY, perkChips, perkLine, WALK_IN_CAP } from "./words";
 
 type CardState = "out" | "owned" | "locked" | "buy" | "dear";
 const stateOf = (p: Piece): CardState => (p.equipped ? "out" : p.owned ? "owned" : p.locked ? "locked" : p.affordable ? "buy" : "dear");
@@ -55,7 +57,10 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
   const [wipe, setWipe] = useState<{ from: FrontId; key: number } | null>(null);
   const [filled, setFilled] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** every spot is dressed and a piece wants out: which one comes down for it */
+  const [swap, setSwap] = useState<{ id: string; drop: string | null } | null>(null);
   const coins = useGame((s) => s.state?.player.coins ?? 0);
+  const rank = rankOf(useGame((s) => s.state));
   const stage = useRef<HTMLDivElement>(null);
   const hooks = useRef<HTMLDivElement>(null);
 
@@ -75,7 +80,8 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
     if (sel && !sel.equipped) list.push({ id: sel.id, asset: sel.asset });
     return list;
   }, [out, sel]);
-  const swaps = sel && !sel.equipped ? out.find((p) => spotOf(p.id, p.asset) === spotOf(sel.id, sel.asset)) : null;
+  // the town's rule: one piece per kind of spot (two awnings, or the cat and the peacock, trade places)
+  const swaps = sel && !sel.equipped ? out.find((p) => p.slot === sel.slot) : null;
   const full = !!sel && !sel.equipped && !swaps && slots.used >= slots.open;
   const liveFront = kit?.front ?? front.front;
   const shownFront = tryFront ?? liveFront;
@@ -83,20 +89,14 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
   const trying = sel && !sel.equipped ? sel : null;
   const chips = perkChips(trying ? previewPerks(perks, trying, swaps) : perks, trying ? perks : null, true);
 
-  /* the one next thing: the cheapest piece or front still out of reach, else the finest within reach */
-  const goal = useMemo(() => {
-    if (!kit) return null;
-    type G = { kind: "piece" | "front"; id: string; name: string; art: string; price: number; line: string };
-    const all: G[] = [
-      ...kit.pieces.filter((p) => !p.owned && !p.locked && (p.price ?? 0) > 0)
-        .map((p): G => ({ kind: "piece", id: p.id, name: p.name, art: pieceArt(p.id, p.asset), price: p.price ?? 0, line: perkLine(p.perk, p.perk_text) })),
-      ...kit.fronts.filter((f) => !f.owned && !f.locked && f.price > 0)
-        .map((f): G => ({ kind: "front", id: f.id, name: f.name ?? FRONT_NAME[f.id], art: frontArt(f.id), price: f.price, line: f.perk_text || "One more spot to dress" })),
-    ];
-    const far = all.filter((g) => g.price > coins).sort((a, b) => a.price - b.price)[0];
-    const near = all.filter((g) => g.price <= coins).sort((a, b) => b.price - a.price)[0];
-    return far ? { ...far, reach: false } : near ? { ...near, reach: true } : null;
-  }, [kit, coins]);
+  /* the one next thing, said honestly: only what could really be put out, else whatever opens the next spot */
+  const goal = useMemo(() => nextGoal(kit, coins, rank), [kit, coins, rank.renown, rank.name]); // eslint-disable-line react-hooks/exhaustive-deps
+  const have = kit ? collection(kit) : null;
+  const allOwned = !!have && have.owned >= have.total && have.fronts >= have.frontsTotal;
+  // a walk-in piece on a shop that is already a full house adds nobody
+  const walkNow = 10 + perks.walk_ins;
+  const walkAdd = trying?.perk && PERK_KEY[trying.perk.kind] === "walk_ins" ? trying.perk.value - (swaps?.perk && PERK_KEY[swaps.perk.kind] === "walk_ins" ? swaps.perk.value : 0) : 0;
+  const wasted = walkAdd > 0 ? Math.max(0, Math.min(walkAdd, walkNow + walkAdd - WALK_IN_CAP)) : 0;
 
   const pieceEl = (id: string) => stage.current?.querySelector(`[data-piece="${id}"]`) ?? stage.current;
 
@@ -147,19 +147,30 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
     window.setTimeout(() => fx.burst({ at: hooks.current?.querySelector(".is-new") ?? hooks.current, kind: "spark", n: 8, dist: 36 }), 260);
   };
 
-  const buy = (p: Piece) => {
-    let hung = true;
+  /** Buy a piece. With a free spot (or a piece of the same kind to trade for) it goes straight out; otherwise it is `drop` that comes down for it. */
+  const buy = (p: Piece, drop?: Piece | null) => {
+    const wasLast = !!have && have.owned === have.total - 1 && have.fronts >= have.frontsTotal;
+    let hung = false;
     return run(async () => {
       const got = await shopApi().kitBuy(p.id);
       fx.floatText({ at: "purse", text: `-${fmt(p.price ?? 0)}`, tone: "loss", dy: 34 });
-      if (!got.auto_equipped) { try { await shopApi().kitEquip(p.id, true); } catch { hung = false; } }
+      hung = got.auto_equipped;
+      if (!hung && drop) { await shopApi().kitEquip(drop.id, false); await shopApi().kitEquip(p.id, true); hung = true; }
+      else if (!hung && (swaps || slots.used < slots.open)) { await shopApi().kitEquip(p.id, true); hung = true; }
     }, () => {
       if (hung) fanfare(p, true);
-      else { sfx.play("success"); game().notify("Bought, and safe in the chest. Take something down to put it out."); }
-      setPick(null);
+      else { sfx.play("success"); haptic("success"); fx.floatText({ at: stage.current, text: `${p.name} is in your chest`, tone: "note" }); }
+      setPick(null); setSwap(null);
       after(hung ? p.id : undefined, hung);
+      if (wasLast) window.setTimeout(() => game().pushMoment({ kind: "card", key: "kit-complete", eyebrow: "The kit maker bows", title: "The whole collection", body: `All ${have!.total} pieces and every front are yours. Nobody on the Row can say the same.`, art: "/assets/ui/icon_trophy.png", cta: "Splendid" } as any), 1500);
     });
   };
+
+  /** Trade a piece from the chest for one that is out. */
+  const swapIn = (p: Piece, drop: Piece) => run(async () => {
+    await shopApi().kitEquip(drop.id, false);
+    await shopApi().kitEquip(p.id, true);
+  }, () => { fanfare(p, false); setPick(null); setSwap(null); after(p.id, true); });
 
   const equip = (p: Piece, on: boolean) => run(() => shopApi().kitEquip(p.id, on), () => {
     if (on) fanfare(p, false); else { sfx.play("whoosh"); haptic("tap"); }
@@ -232,6 +243,13 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
             <span className="a2-hooks__note">
               <b>{slots.used} of {slots.open}</b> spots dressed{locked > 0 ? ". A higher rank or a finer front opens more." : "."}
             </span>
+            {have && (
+              <span className={cx("a2-hooks__have", allOwned && "is-all")} aria-label={`Collection: ${have.owned} of ${have.total} pieces`}>
+                {allOwned && <img src="/assets/ui/icon_trophy.png" alt="" />}
+                <span>Collection <b className="a2-num">{have.owned} of {have.total}</b></span>
+                <i aria-hidden><em style={{ width: `${Math.round((have.owned / Math.max(1, have.total)) * 100)}%` }} /></i>
+              </span>
+            )}
           </div>
 
           <div className="a2-dress__perks">
@@ -245,7 +263,32 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
 
           {!kit ? <Loading label="Opening the kit chest" /> : (
             <>
-              {goal && (
+              {goal && goal.kind === "done" && (
+                <button type="button" className="a2-goal a2-goal--done" onClick={() => game().go("workshop")}>
+                  <span className="a2-goal__art"><img src="/assets/ui/icon_trophy.png" alt="" draggable={false} /></span>
+                  <span className="a2-goal__words">
+                    <small>Collection complete</small>
+                    <b>Every piece and every front is yours</b>
+                    <em>The kit maker has nothing left to sell you. Coppers still buy hands and bigger works at the Workshop.</em>
+                  </span>
+                </button>
+              )}
+              {goal && goal.kind === "rank" && (
+                <button type="button" className="a2-goal a2-goal--rank" onClick={() => game().go("guild")}>
+                  <span className="a2-goal__art"><img src={goal.art} alt="" draggable={false} /></span>
+                  <span className="a2-goal__words">
+                    <small>Every spot is dressed. The next one opens at</small>
+                    <b>{goal.name}</b>
+                    <em>{goal.line}. Until then, tap a piece to trade it for one out front.</em>
+                    <span className="a2-goal__meter" aria-hidden><i style={{ width: `${Math.round(goal.progress * 100)}%` }} /></span>
+                  </span>
+                  <span className="a2-goal__price">
+                    <b className="a2-num">{fmt(goal.togo)}</b>
+                    <small>renown to go</small>
+                  </span>
+                </button>
+              )}
+              {goal && (goal.kind === "piece" || goal.kind === "front") && (
                 <button type="button" className={cx("a2-goal", goal.reach && "is-reach")}
                         onClick={() => {
                           if (goal.kind === "piece") { const p = pieces.find((x) => x.id === goal.id); if (p && pick !== p.id) tryOn(p); }
@@ -256,11 +299,11 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                     <small>{goal.reach ? "Within reach right now" : "Next to save for"}</small>
                     <b>{goal.name}</b>
                     <em>{goal.line}</em>
-                    <span className="a2-goal__meter" aria-hidden><i style={{ width: `${Math.min(100, Math.round((coins / Math.max(1, goal.price)) * 100))}%` }} /></span>
+                    <span className="a2-goal__meter" aria-hidden><i style={{ width: `${Math.round(goal.progress * 100)}%` }} /></span>
                   </span>
                   <span className="a2-goal__price">
                     <b className="a2-num"><Coin size={18} />{fmt(goal.price)}</b>
-                    <small>{goal.reach ? "Try it on" : `${fmt(goal.price - coins)} to go`}</small>
+                    <small>{goal.reach ? "Try it on" : `${fmt(goal.togo)} to go`}</small>
                   </span>
                 </button>
               )}
@@ -313,13 +356,18 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                   <span className="a2-small">
                     {sel.blurb ? `${sel.blurb} ` : ""}<strong>{perkLine(sel.perk, sel.perk_text)}.</strong>
                     {swaps ? ` Takes the place of ${swaps.name.toLowerCase()}.` : ""}{sel.locked && !sel.owned ? ` ${sel.locked}.` : ""}
+                    {full && !sel.locked ? " Every spot is dressed, so something comes down for it." : ""}
+                    {wasted > 0 ? (wasted >= walkAdd ? ` Your shop is already a full house at ${WALK_IN_CAP} walk-ins, so this brings nobody new.` : ` The street tops out at ${WALK_IN_CAP} walk-ins, so only ${walkAdd - wasted} of these can come.`) : ""}
                   </span>
                 </div>
                 {sel.equipped ? <Btn variant="paper" busy={busy} onClick={() => equip(sel, false)}>Take it down</Btn>
-                  : sel.owned ? <Btn variant="gold" shine={!full} busy={busy} disabled={full} onClick={() => equip(sel, true)} sound={false}>{full ? "No spot free" : "Put it out"}</Btn>
+                  : sel.owned ? (full
+                    ? <Btn variant="gold" shine busy={busy} onClick={() => { sfx.play("open"); setSwap({ id: sel.id, drop: null }); }} sound={false}>Swap it in</Btn>
+                    : <Btn variant="gold" shine busy={busy} onClick={() => equip(sel, true)} sound={false}>Put it out</Btn>)
                     : sel.locked ? <Btn variant="paper" disabled icon={<Icon.lock />}>Locked</Btn>
                       : (sel.price ?? 0) > coins ? <Btn variant="paper" disabled>{fmt((sel.price ?? 0) - coins)} short</Btn>
-                        : <Btn variant="gold" shine busy={busy} onClick={() => buy(sel)} sound={false} icon={<Coin size={20} />}>Buy {fmt(sel.price ?? 0)}</Btn>}
+                        : full ? <Btn variant="gold" shine busy={busy} onClick={() => { sfx.play("open"); setSwap({ id: sel.id, drop: null }); }} sound={false} icon={<Coin size={20} />}>Buy {fmt(sel.price ?? 0)}</Btn>
+                          : <Btn variant="gold" shine busy={busy} onClick={() => buy(sel)} sound={false} icon={<Coin size={20} />}>Buy {fmt(sel.price ?? 0)}</Btn>}
               </>
             )}
             {!sel && tier && (
@@ -337,6 +385,50 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
           </div>
         )}
       </div>
+
+      {(() => {
+        const inn = swap ? pieces.find((p) => p.id === swap.id) ?? null : null;
+        const drop = swap?.drop ? out.find((p) => p.id === swap.drop) ?? null : null;
+        const was = perkChips(perks, null, true);
+        const moved = inn && drop ? perkChips(previewPerks(perks, inn, drop), perks, true).filter((c) => c.plus || c.minus).map((c) => ({ ...c, old: was.find((w) => w.key === c.key)?.value ?? "none" })) : [];
+        return (
+          <Sheet open={!!inn} onClose={() => setSwap(null)} label="Swap a piece" title={inn ? `Put ${inn.name} out in place of what?` : undefined}
+                 sub={inn ? `All ${slots.open} spots are dressed. Pick the piece that comes down; it waits in your chest.` : undefined}
+                 icon={inn ? <img src={pieceArt(inn.id, inn.asset)} alt="" width={44} height={44} style={{ objectFit: "contain" }} /> : undefined}
+                 footer={inn && (
+                   <div className="a2-swap__foot">
+                     {moved.length > 0 && (
+                       <div className="a2-swap__delta" aria-label="What changes">
+                         {moved.map((c) => <span key={c.key} className={cx("a2-perk", c.plus && "is-up", c.minus && "is-down")}><b className="a2-num"><s>{c.old}</s> {c.value}</b><small>{c.label}</small></span>)}
+                       </div>
+                     )}
+                     <Btn variant="gold" size="lg" block shine={!!drop} busy={busy} disabled={!drop} sound={false}
+                          icon={inn.owned ? undefined : <Coin size={22} />}
+                          onClick={() => { if (!drop) return; if (inn.owned) swapIn(inn, drop); else buy(inn, drop); }}>
+                       {!drop ? "Pick what comes down" : inn.owned ? `Swap for ${drop.name}` : `Buy ${fmt(inn.price ?? 0)} and swap`}
+                     </Btn>
+                     {!inn.owned && <button type="button" className="a2-linkbtn a2-swap__chest" disabled={busy} onClick={() => buy(inn, null)}>Just buy it for the chest</button>}
+                   </div>
+                 )}>
+            {inn && (
+              <div className="a2-swap">
+                <p className="a2-swap__in"><b>{inn.name}</b> {perkLine(inn.perk, inn.perk_text)}.</p>
+                {out.map((p) => (
+                  <button type="button" key={p.id} className={cx("a2-swap__row", swap?.drop === p.id && "is-on")} aria-pressed={swap?.drop === p.id}
+                          onClick={() => { sfx.play("tap"); haptic("tick"); setSwap({ id: inn.id, drop: p.id }); }}>
+                    <span className="a2-swap__art"><img src={pieceArt(p.id, p.asset)} alt="" draggable={false} /></span>
+                    <span className="a2-grow">
+                      <b>{p.name}</b>
+                      <small>You would lose: {perkLine(p.perk, p.perk_text).toLowerCase()}</small>
+                    </span>
+                    <i className="a2-swap__tick" aria-hidden>{swap?.drop === p.id && <Icon.check />}</i>
+                  </button>
+                ))}
+              </div>
+            )}
+          </Sheet>
+        );
+      })()}
     </div>
   );
 }

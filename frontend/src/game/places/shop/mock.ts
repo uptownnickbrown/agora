@@ -337,7 +337,7 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
         context: `${c.budgets.length} people wanted ${goodName(g).toLowerCase()}.`,
       };
     }
-    return { revenue: ses.revenue, units: ses.units, walked: ses.walked, stars: ses.stars, best_streak: ses.best, renown: 10 + ses.stars * 5, tips: ses.tips, customers, curves, question };
+    return { revenue: ses.revenue, units: ses.units, walked: ses.walked, stars: ses.stars, best_streak: ses.best, renown: 10 + ses.stars * 5, tips: ses.tips, customers, curves, question, answered: (ses as any).pick ?? null };
   }
 
   function start(): Session {
@@ -374,7 +374,22 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
 
   let acts = 0;
   adopt();
-  if (opts.shut) { st.rushesUsed = 9; st.lastRush = { session_id: null, revenue: 1420, units: 11, walked: 3, stars: 2, best_streak: 5, renown: 20, answered: true }; }
+  /** a whole rush played by rote, so a finished session (and its reveal) exists */
+  const playOut = () => {
+    const ses = st.session?.open ? st.session : start();
+    while (ses.open) {
+      view(ses);
+      const k = ses.dealt[ses.at].opening!.kind;
+      act(ses, k === "buy" ? "ring" : k === "walk" ? "next" : ses.at % 3 === 0 ? "halfway" : ses.at % 3 === 1 ? "firm" : k === "rival" ? "match" : "take");
+    }
+    return ses;
+  };
+  if (opts.shut) {
+    const ses = playOut(); close(ses); reveal(ses);
+    ses.answered = true; (ses as any).pick = { choice: ((ses.question?.correct ?? 0) + 1) % 4, correct: false };
+    if (st.lastRush) st.lastRush.answered = true;
+    st.rushesUsed = 9;
+  }
 
   const api: MockShop = {
     mock: true,
@@ -419,7 +434,7 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
       await wait(0, latency * 1.6);
       const right = st.session?.question?.correct ?? opts.answerIndex ?? null;
       const ok = choice === right;
-      if (st.session) { st.session.answered = true; if (st.lastRush) st.lastRush.answered = true; }
+      if (st.session) { st.session.answered = true; (st.session as any).pick = { choice, correct: ok }; if (st.lastRush) st.lastRush.answered = true; }
       return {
         correct: ok, correct_index: right,
         explanation: ok ? "That is it. What you take is the tag times the number who pay it, and the dots show both at once."
@@ -484,13 +499,7 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
     async cannedReveal(tag) {
       if (!st.shelves.some((s) => s.qty > 0)) st.shelves = [{ good_id: "bread", price: 150, qty: 14, sold_total: 0 }];
       if (tag) st.shelves[0].price = tag;
-      const ses = st.session?.open ? st.session : start();
-      while (ses.open) {
-        view(ses);
-        const k = ses.dealt[ses.at].opening!.kind;
-        act(ses, k === "buy" ? "ring" : k === "walk" ? "next" : ses.at % 3 === 0 ? "halfway" : ses.at % 3 === 1 ? "firm" : k === "rival" ? "match" : "take");
-      }
-      return reveal(ses);
+      return reveal(playOut());
     },
   };
   return api;

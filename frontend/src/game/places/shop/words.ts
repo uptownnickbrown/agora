@@ -34,6 +34,22 @@ const TITLES = new Set(["mother", "father", "brother", "sister", "big", "old", "
 /** What to call a townsperson in a sentence: "Marta", but "Mother Brioche" and "Big Osk" keep both words. */
 export const folkName = (name: string) => (TITLES.has(firstName(name).toLowerCase()) ? name.trim() : firstName(name));
 
+/** A customer's line, tidied: the Market stalls are plural and proper, and a sentence never starts lower-case. */
+export function tidyLine(line: string): string {
+  if (!line) return line;
+  return line
+    .replace(/\bthe market stalls (has|says|asks)\b/gi, (_m, v: string) => `the Market stalls ${v.toLowerCase() === "has" ? "have" : v.toLowerCase() === "says" ? "say" : "ask"}`)
+    .replace(/\bthe market stalls\b/gi, "the Market stalls")
+    .replace(/(^|[.!?]\s+)([a-z])/g, (_m, a: string, b: string) => a + b.toUpperCase());
+}
+
+/** Pip's question, tidied: the shopkeeper asked the price, the customer walked. */
+export function tidyPrompt(prompt: string, names: string[]): string {
+  const m = prompt.match(/^(.+?) asked ([\d,]+) for (.+?) and walked off to (.+?), who had it/);
+  if (m && names.includes(m[1])) prompt = prompt.replace(m[0], `You asked ${m[2]} for ${m[3]} and ${m[1]} walked off to ${m[4]}, who had it`);
+  return tidyLine(prompt);
+}
+
 export const TYPE_LABEL: Record<CustomerType, string> = {
   regular: "Regular",
   thrifty: "Penny-pincher",
@@ -52,6 +68,9 @@ export const snap = (v: number, step: number) => Math.max(step, Math.round(v / s
 
 /* ───────── perks ───────── */
 
+/** The most customers one rush can hold. */
+export const WALK_IN_CAP = 18;
+
 export interface PerkChip { key: keyof Perks; value: string; label: string; plus: boolean; minus: boolean }
 
 /** Which headline number a piece's perk moves. */
@@ -63,9 +82,12 @@ export const PERK_KEY: Record<string, keyof Perks> = {
 /** The headline chips: walk-ins, patience, rush length and charm always; with `all`, tips, overnight and streak when the shop has them.
     Against a `base`, a chip that moved is marked (a piece being tried on). */
 export function perkChips(p: Perks, base?: Perks | null, all = false): PerkChip[] {
-  const mk = (key: keyof Perks, value: string, label: string): PerkChip => ({ key, value, label, plus: !!base && p[key] > base[key], minus: !!base && p[key] < base[key] });
+  // walk-ins are judged as the street will count them (never past the cap), so a wasted piece does not light the tile
+  const seen = (q: Perks, key: keyof Perks) => (key === "walk_ins" ? Math.min(WALK_IN_CAP - 10, q.walk_ins) : q[key]);
+  const mk = (key: keyof Perks, value: string, label: string): PerkChip => ({ key, value, label, plus: !!base && seen(p, key) > seen(base, key), minus: !!base && seen(p, key) < seen(base, key) });
   const chips = [
-    mk("walk_ins", `${10 + p.walk_ins}`, "walk-ins"),
+    // the street only holds so many: past the cap, another walk-in piece adds nobody
+    mk("walk_ins", `${Math.min(WALK_IN_CAP, 10 + p.walk_ins)}`, 10 + p.walk_ins >= WALK_IN_CAP ? "full house" : "walk-ins"),
     mk("patience", p.patience ? `+${p.patience}s` : "steady", "patience"),
     mk("duration", `${60 + p.duration}s`, "open for"),
     mk("charm", p.charm ? `+${p.charm}%` : "plain", "charm"),

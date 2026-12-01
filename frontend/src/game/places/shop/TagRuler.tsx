@@ -8,7 +8,7 @@ import { haptic, sfx } from "../../../juice";
 import { Coin, cx, Icon, Portrait } from "../../../ui";
 import { portraitUrl } from "../../model";
 import type { HistoryDay, Rival } from "./types";
-import { firstName, goodIcon, snap, stepFor, unit } from "./words";
+import { goodIcon, snap, stepFor, unit } from "./words";
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
@@ -66,7 +66,7 @@ export function TagStepper({ good, value, onChange, lo, hi, step, size = "lg", n
   );
 }
 
-export interface TagContext { good: string; going: number; rivals: Rival[]; history: HistoryDay[]; today?: number }
+export interface TagContext { good: string; going: number; rivals: Rival[]; history: HistoryDay[]; today?: number; /** what each of the last rush crowd would have paid */ crowd?: number[] }
 
 /** The nearest price this shop has actually tried, with how it went. */
 export function nearestTried(history: HistoryDay[], value: number): HistoryDay | null {
@@ -76,27 +76,6 @@ export function nearestTried(history: HistoryDay[], value: number): HistoryDay |
     if (!best || Math.abs(d.price - value) < Math.abs(best.price - value) || (Math.abs(d.price - value) === Math.abs(best.price - value) && d.day > best.day)) best = d;
   }
   return best;
-}
-
-/** One plain sentence about this tag, from the data on the ruler. */
-export function tagHint({ good, going, rivals, history }: TagContext, value: number): { text: string; tone: "good" | "warn" | "note" } {
-  const cheapest = rivals[0];
-  const u = unit(good);
-  const tried = history.filter((d) => d.sold + d.walked > 0);
-  const higher = tried.filter((d) => d.price > value).sort((a, b) => b.sold * b.price - a.sold * a.price)[0];
-  const here = nearestTried(tried, value);
-  if (here && higher && Math.abs(here.price - value) <= stepFor(going) && higher.sold * higher.price > here.sold * here.price * 1.05) {
-    return { text: `You took more on the day you asked ${higher.price}: ${higher.sold} paid it.`, tone: "note" };
-  }
-  if (cheapest && cheapest.price < value) {
-    return { text: `${cheapest.name} sells a ${u} for ${cheapest.price}. Folks who shop around will know.`, tone: "warn" };
-  }
-  if (going && value >= going * 1.18) return { text: "Well over the going price. Only the keenest will pay it.", tone: "warn" };
-  if (going && value <= going * 0.86) return { text: "Well under the going price. They will love you, and you will feel it in the till.", tone: "warn" };
-  if (cheapest && value < cheapest.price) return { text: "Cheapest on the Row. Shoppers will come to you first.", tone: "good" };
-  if (going && value > going) return { text: "A little over the going price. Fewer will pay, each pays more.", tone: "note" };
-  if (going && value < going) return { text: "A little under the going price. More will pay, each pays less.", tone: "note" };
-  return { text: "Right on the going price. A safe place to start.", tone: "good" };
 }
 
 export function TagRuler({ ctx, value, onChange, lo, hi, step }: {
@@ -155,6 +134,7 @@ export function TagRuler({ ctx, value, onChange, lo, hi, step }: {
             return <span key={d.day} className="a2-tagruler__dot" title={`${d.sold} of ${d.sold + d.walked} paid ${d.price}`}
                          style={{ left: `${pct(d.price)}%`, background: `color-mix(in srgb, var(--sage-d) ${Math.round(share * 100)}%, var(--terra))` }} />;
           })}
+          {(ctx.crowd ?? []).map((b, i) => (b >= lo && b <= hi ? <span key={`c${i}`} className={cx("a2-tagruler__crowd", b >= value && "is-in")} style={{ left: `${pct(b)}%` }} /> : null))}
           {ctx.going > 0 && <span className="a2-tagruler__going" style={{ left: `${pct(ctx.going)}%` }}><i /><em>going price {ctx.going}</em></span>}
           <span className="a2-tagruler__you" style={{ left: `${pct(value)}%` }}>YOU</span>
         </div>
@@ -169,8 +149,11 @@ export function TagRuler({ ctx, value, onChange, lo, hi, step }: {
               <b>{tried.sold} of {n}</b> paid {exact ? "this much" : <b>{tried.price}</b>} {when}
             </span>
           </>
-        ) : (
+        ) : !ctx.crowd?.length ? (
           <span className="a2-tagruler__piptext">No days on record yet. Your first rush will draw the dots.</span>
+        ) : null}
+        {!!ctx.crowd?.length && (
+          <span className="a2-tagruler__piptext a2-tagruler__crowdkey"><i className="a2-tagruler__crowd is-in" />Each tick is someone from your last rush. <b>{ctx.crowd.filter((b) => b >= value).length} of {ctx.crowd.length}</b> would pay this.</span>
         )}
       </div>
     </div>

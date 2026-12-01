@@ -6,7 +6,9 @@ import { fx, haptic, sfx } from "../../../juice";
 import { Btn, Coin, cx, Empty, GoodIcon, Icon, PriceTag, Sheet } from "../../../ui";
 import { game } from "../../store";
 import { errorLine, shopApi } from "./api";
-import { tagHint, tagRange, TagRuler, TagStepper, useHold } from "./TagRuler";
+import { bestFor, useShopMemory } from "./memory";
+import { tagRange, TagRuler, TagStepper, useHold } from "./TagRuler";
+import { tagVerdict } from "./verdict";
 import type { Front, Shelf } from "./types";
 import { count, goodIcon, goodName, snap, stepFor, unit } from "./words";
 
@@ -68,20 +70,25 @@ function QtyControl({ good, value, max, onChange }: { good: string; value: numbe
 
 function Editor({ line, front, onDone }: { line: Line; front: Front; onDone: (saved: boolean) => void }) {
   const history = front.history[line.good_id] ?? [];
+  const today = game().state?.world.day;
+  const mem = useShopMemory();
+  const seenDots = mem.dots[line.good_id] ?? null;
+  // a crowd from more than two days back says little about today's street
+  const dots = seenDots && (today == null || today - seenDots.day <= 2) ? seenDots : null;
+  const max = line.onShelf + line.held;
   const range = useMemo(
-    () => tagRange(line.going, [line.price ?? 0, ...(line.shelf?.rivals ?? []).map((r) => r.price), ...history.map((h) => h.price)]),
+    () => tagRange(line.going, [line.price ?? 0, ...(line.shelf?.rivals ?? []).map((r) => r.price), ...history.map((h) => h.price), ...(dots ? [bestFor(dots.crowd, max).price] : [])]),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [line.good_id],
   );
   const start = line.price ?? snap(line.going || 10, stepFor(line.going || 10));
-  const max = line.onShelf + line.held;
   const [price, setPrice] = useState(start);
   const [qty, setQty] = useState(line.onShelf > 0 ? line.onShelf : Math.min(max, Math.max(1, line.held)));
   const [busy, setBusy] = useState(false);
   const foot = useRef<HTMLDivElement>(null);
-  const ctx = { good: line.good_id, going: line.going, rivals: line.shelf?.rivals ?? [], history, today: undefined as number | undefined };
-  ctx.today = game().state?.world.day;
-  const hint = tagHint(ctx, price);
+  const ctx = { good: line.good_id, going: line.going, rivals: line.shelf?.rivals ?? [], history, today, crowd: dots?.crowd.map(([b]) => b) };
+  const hint = tagVerdict({ good: line.good_id, price, going: line.going, rivals: ctx.rivals, qty, history, dots, today });
+  const fixTo = hint.fix?.price != null ? Math.max(range.lo, Math.min(range.hi, snap(hint.fix.price, range.step))) : null;
   const changed = price !== line.price || qty !== line.onShelf;
   const y = line.shelf?.yesterday;
 
@@ -110,8 +117,16 @@ function Editor({ line, front, onDone }: { line: Line; front: Front; onDone: (sa
         </div>
         <TagStepper good={line.good_id} value={price} onChange={setPrice} {...range} />
         <TagRuler ctx={ctx} value={price} onChange={setPrice} {...range} />
-        <p className={cx("a2-stock__hint", `a2-stock__hint--${hint.tone}`)} key={hint.text}>{hint.text}</p>
-        {y && <p className="a2-small a2-stock__y">Last night at <b>{y.price}</b>: {y.sold} sold{y.walked ? `, ${y.walked} walked away` : ""}.</p>}
+        <div className={cx("a2-stock__hint", `a2-stock__hint--${hint.tone}`)} key={hint.line}>
+          <p>{hint.line}</p>
+          {fixTo != null && fixTo !== price && (
+            <button type="button" className="a2-stock__fix" onClick={() => { sfx.play("stamp"); haptic("tick"); setPrice(fixTo); }}>
+              <Coin size={16} />{hint.fix!.label.startsWith("Match the") ? `Match ${fixTo}` : hint.fix!.label.replace(/[\d,]+$/, String(fixTo))}
+            </button>
+          )}
+        </div>
+        {hint.aside && <p className="a2-small a2-stock__aside">At the Market: {hint.aside.charAt(0).toLowerCase()}{hint.aside.slice(1)}</p>}
+        {y && <p className="a2-small a2-stock__y">Yesterday at <b>{y.price}</b>: {y.sold} sold{y.walked ? `, ${y.walked} walked away` : ""}.</p>}
       </div>
       <div className="a2-stock__foot" ref={foot}>
         <Btn variant="paper" onClick={() => onDone(false)}>Back</Btn>

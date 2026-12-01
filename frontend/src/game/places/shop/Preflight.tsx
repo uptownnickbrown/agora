@@ -1,48 +1,21 @@
 /* Before the bell: one look over the shelves with a shopkeeper's eye. Each
-   shelf gets a plain verdict (too dear, a steal, a rival is cheaper, nearly
-   bare) and a one-tap fix, then the opening bell. The server still decides
-   every sale; this only reads the tags against the going price. */
+   shelf gets the same verdict the tag sheet gave it (shop/verdict.ts) and a
+   one-tap fix, then the opening bell. When every shelf is in order the shop
+   home skips this sheet and rings the bell directly. */
 import React, { useState } from "react";
 import { fx, haptic, sfx } from "../../../juice";
 import { Btn, Coin, cx, GoodIcon, Icon, PriceTag, Sheet } from "../../../ui";
 import { game } from "../../store";
 import { errorLine, shopApi } from "./api";
+import { useShopMemory } from "./memory";
 import type { Front, Shelf } from "./types";
-import { count, fmt, goodName, snap, stepFor, unit } from "./words";
+import { shelfVerdict, Verdict } from "./verdict";
+import { count, fmt, goodName } from "./words";
 
-export type Tone = "good" | "warn" | "note";
-export interface Verdict {
-  tone: Tone;
-  line: string;
-  fix?: { label: string; price?: number; qty?: number };
-}
-
-/** How a tag sits against the market, in a sentence, with the fix that would mend it. */
-export function judgeShelf(s: Shelf, held = 0): Verdict {
-  const good = goodName(s.good_id).toLowerCase();
-  const going = s.going > 0 ? snap(s.going, stepFor(s.going)) : 0;
-  const ratio = going > 0 ? s.price / going : 1;
-  const cheapest = s.rivals[0];
-  if (going > 0 && ratio >= 1.75) {
-    return {
-      tone: "warn",
-      line: `Your ${good} tag is ${ratio >= 2.15 ? "more than double" : "nearly double"} what the market pays. Most folks will walk.`,
-      fix: { label: "Match the going price", price: going },
-    };
-  }
-  if (going > 0 && ratio >= 1.3) {
-    return { tone: "warn", line: `${fmt(s.price)} is well over the going price of ${fmt(going)}. Expect hard haggling and a few walk-outs.`, fix: { label: "Match the going price", price: going } };
-  }
-  if (cheapest && cheapest.price < s.price) {
-    return { tone: "note", line: `${cheapest.name} sells ${good} at ${fmt(cheapest.price)}. Anyone shopping around will say so.`, fix: { label: `Match ${fmt(cheapest.price)}`, price: cheapest.price } };
-  }
-  if (going > 0 && ratio <= 0.72) {
-    return { tone: "note", line: `A steal at ${fmt(s.price)}. The market pays ${fmt(going)}, so every sale leaves coppers on the counter.`, fix: { label: `Raise to ${fmt(going)}`, price: going } };
-  }
-  if (s.qty <= 3 && held > 0) {
-    return { tone: "note", line: `Only ${count(s.good_id, s.qty)} out. You are carrying ${held} more.`, fix: { label: `Put all ${s.qty + held} out`, qty: s.qty + held } };
-  }
-  return { tone: "good", line: going > 0 ? `Priced about right. The market pays ${fmt(going)} a ${unit(s.good_id)}.` : "Tagged and ready." };
+/** The shelves that are out, each with its verdict. `clear` means there is nothing to say before the bell. */
+export function lookOver(front: Front, dots: Record<string, any>, today?: number) {
+  const verdicts = front.shelves.filter((s) => s.qty > 0).map((s) => ({ s, v: shelfVerdict(front, s, dots[s.good_id] ?? null, today) }));
+  return { verdicts, worries: verdicts.filter((x) => x.v.tone === "warn").length, clear: verdicts.every((x) => x.v.tone === "good") };
 }
 
 export function Preflight({ open, front, busy, onClose, onGo, onFixed }: {
@@ -50,11 +23,9 @@ export function Preflight({ open, front, busy, onClose, onGo, onFixed }: {
 }) {
   const [fixing, setFixing] = useState<string | null>(null);
   const [mended, setMended] = useState<Record<string, boolean>>({});
-  const stocked = front.shelves.filter((s) => s.qty > 0);
-  const held = (g: string) => front.stockable.find((p) => p.good_id === g)?.held ?? 0;
+  const mem = useShopMemory();
   const walkIns = Math.min(18, 10 + front.perks.walk_ins);
-  const verdicts = stocked.map((s) => ({ s, v: judgeShelf(s, held(s.good_id)) }));
-  const worries = verdicts.filter((x) => x.v.tone === "warn").length;
+  const { verdicts, worries } = lookOver(front, mem.dots, game().state?.world.day);
 
   const fix = async (s: Shelf, v: Verdict, at: Element) => {
     if (!v.fix || fixing) return;

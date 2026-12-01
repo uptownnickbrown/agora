@@ -4,11 +4,17 @@
    have taken the most. Pip then asks one question about those very dots. */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../../juice";
-import { Btn, Coin, cx, GoodIcon, Meter, Seg } from "../../../ui";
+import { Btn, Coin, cx, GoodIcon, Icon, Seg } from "../../../ui";
+import { CheckCard, checkQuestion, checkResult } from "../../pip/CheckCard";
+import { usePipData } from "../../pip/data";
+import type { CheckDriver, CheckMastery } from "../../pip/types";
+import "../../pip/pip.css";
 import { game } from "../../store";
-import { errorLine, shopApi } from "./api";
+import { shopApi } from "./api";
+import { answerFor, KeptAnswer, rememberAnswer } from "./memory";
+import { PracticeDoor } from "./PracticeDoor";
 import type { Answer, Curve, Reveal as RevealData, RevealCustomer } from "./types";
-import { fmt, goodName } from "./words";
+import { fmt, goodName, tidyPrompt } from "./words";
 
 const W = 340, H = 196, PAD = { l: 30, r: 10, t: 16, b: 22 };
 
@@ -107,17 +113,35 @@ function masteryView(m: Answer["mastery"]): { before: number | null; after: numb
   return null;
 }
 
-export function Reveal({ data, sessionId, onHome, onDress }: {
+/** "grain", "grain and bread", "grain, bread and fish" */
+const listOf = (goods: string[]) => {
+  const names = goods.map((g) => goodName(g).toLowerCase());
+  return names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+};
+
+export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags, practice, onPractice }: {
   data: RevealData; sessionId: string; onHome: () => void; onDress: () => void;
+  /** the goods that were on the shelves when the bell rang, so a shelf nobody came for can say so */
+  shelved?: string[];
+  going?: Record<string, number>;
+  /** the tags a dry run should start from */
+  tags?: Record<string, number>;
+  /** this was a dry run of `real`: nothing was paid, and the two are set side by side */
+  practice?: { real: RevealData; tags: Record<string, number> };
+  /** run the same crowd again against these tags */
+  onPractice?: (tags: Record<string, number>) => void;
 }) {
   const goods = Object.keys(data.curves);
   const [good, setGood] = useState(goods.sort((a, b) => data.curves[b].budgets.length - data.curves[a].budgets.length)[0] ?? "");
   const [stage, setStage] = useState(reducedMotion() ? 3 : 0);
-  const [choice, setChoice] = useState<number | null>(null);
-  const [answer, setAnswer] = useState<Answer | null>(null);
-  const [busy, setBusy] = useState(false);
+  // how Pip's question stands: answered before this visit (the server says so), or just now
+  const [kept, setKept] = useState<KeptAnswer | null>(() => {
+    if (!data.answered) return null;
+    const mine = answerFor(sessionId);
+    return mine && mine.choice === data.answered.choice ? mine : { choice: data.answered.choice, correct: data.answered.correct, explanation: "", correct_index: data.answered.correct ? data.answered.choice : null };
+  });
+  const [justNow, setJustNow] = useState(false);
   const starsRef = useRef<HTMLDivElement>(null);
-  const sealRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (stage >= 3) return;
@@ -133,33 +157,61 @@ export function Reveal({ data, sessionId, onHome, onDress }: {
 
   const curve = data.curves[good];
   const people = data.customers.filter((c) => c.good_id === good);
-  const q = data.question;
-  const mastery = masteryView(answer?.mastery ?? null);
+  const q = practice ? null : data.question;
+  const noShow = (shelved ?? []).filter((g) => !data.curves[g]);
+  const real = practice?.real;
+  const delta = real ? data.revenue - real.revenue : 0;
 
-  const pickAnswer = async (i: number) => {
-    if (busy || answer) return;
-    setChoice(i); setBusy(true);
-    try {
-      const a = await shopApi().rushAnswer(sessionId, i);
-      setAnswer(a);
-      if (a.correct) { sfx.play("success"); haptic("success"); setTimeout(() => { sfx.play("stamp"); fx.burst({ at: sealRef.current, kind: "spark", n: 16 }); }, 380); }
-      else { sfx.play("deny"); haptic("error"); }
+  const question = useMemo(
+    () => (q ? checkQuestion({ id: `rush:${sessionId}`, prompt: tidyPrompt(q.prompt, data.customers.map((c) => c.name)), choices: q.choices }) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sessionId, q?.prompt],
+  );
+  const driver = useMemo<CheckDriver>(() => ({
+    submit: async ({ choice }) => {
+      // where the skill's seal stood before, so the tick can show which way it moved
+      const lo = q?.lo_id ?? null, offline = game().offline;
+      const skillOf = () => usePipData.getState().skills?.find((k) => k.lo_id === lo) ?? null;
+      if (lo && !offline && !usePipData.getState().skills) { try { await usePipData.getState().loadSkills(); } catch { /* the mark stands without it */ } }
+      const was = lo ? skillOf() : null;
+      const a: Answer = await shopApi().rushAnswer(sessionId, choice ?? 0);
+      rememberAnswer(sessionId, { choice: choice ?? 0, correct: a.correct, explanation: a.explanation, correct_index: a.correct_index ?? null });
+      setJustNow(true);
       void game().refresh();
-    } catch (e) {
-      game().notify({ message: errorLine(e), tone: "error" });
-      setChoice(null);
-    } finally { setBusy(false); }
-  };
+      const m = masteryView(a.mastery ?? null);
+      let mastery: CheckMastery | null = m ? { before: m.before != null ? Math.round(m.before * 100) : null, after: Math.round(m.after * 100), band: null, band_before: null, short: null } : null;
+      if (lo && !offline) {
+        try {
+          await usePipData.getState().loadSkills(true);
+          const now = skillOf();
+          // a first answer starts from the even prior every seal starts at
+          if (now && now.pct != null) mastery = { before: was?.pct ?? (was ? null : 50), after: now.pct, band: now.band, band_before: was?.band ?? null, short: now.short };
+        } catch { /* keep what the answer itself said */ }
+      }
+      return checkResult({ correct: a.correct, feedback: a.explanation, correct_id: a.correct_index ?? null, mastery });
+    },
+  }), [sessionId, q?.lo_id]);
+  const pending = !!q && !kept && !justNow;
 
   return (
-    <div className="a2-reveal a2-parchment">
+    <div className={cx("a2-reveal a2-parchment", practice && "a2-reveal--dry")}>
       <div className="a2-reveal__inner">
         <header className="a2-reveal__head">
-          <span className="a2-shoplabel">The till, counted</span>
+          <span className="a2-shoplabel">{practice ? "A dry run, counted" : "The till, counted"}</span>
           <div className="a2-reveal__take">
             <Coin size={38} />
             <b className="a2-num"><RollNumber value={data.revenue} from={0} duration={900} /></b>
           </div>
+          {real && (
+            <div className={cx("a2-reveal__versus", stage >= 1 && "is-on", delta > 0 ? "is-up" : delta < 0 ? "is-down" : "")}>
+              {delta !== 0 && (delta > 0 ? <Icon.up /> : <Icon.down />)}
+              <span>
+                {delta > 0 ? <><b>{fmt(delta)} more</b> than the real rush took ({fmt(real.revenue)})</>
+                  : delta < 0 ? <><b>{fmt(-delta)} less</b> than the real rush took ({fmt(real.revenue)})</>
+                    : <>The same as the real rush: <b>{fmt(real.revenue)}</b></>}
+              </span>
+            </div>
+          )}
           <div className={cx("a2-reveal__stars", stage >= 1 && "is-on")} ref={starsRef} aria-label={`${data.stars} stars`}>
             {data.stars > 0
               ? Array.from({ length: Math.min(data.stars, 7) }, (_, i) => <img key={i} src="/assets/ui/icon_star.png" alt="" style={{ animationDelay: `${i * 0.09}s` }} />)
@@ -172,6 +224,7 @@ export function Reveal({ data, sessionId, onHome, onDress }: {
             {data.tips > 0 && <span>tips <b>+{data.tips}</b></span>}
             {data.renown > 0 && <span className="a2-reveal__fact--gold"><b>+{data.renown}</b> renown</span>}
           </div>
+          {practice && <p className={cx("a2-reveal__drynote", stage >= 1 && "is-on")}>Nothing went in the till and nothing left the shelf. Tomorrow brings new faces; what you learned about the tag comes with you.</p>}
         </header>
 
         <section className={cx("a2-reveal__card", stage >= 2 && "is-on")}>
@@ -205,57 +258,66 @@ export function Reveal({ data, sessionId, onHome, onDress }: {
               )}
             </div>
           )}
+          {noShow.length > 0 && goods.length > 0 && (
+            <p className="a2-reveal__noshow">
+              <span className="a2-reveal__noshowart" aria-hidden>{noShow.slice(0, 3).map((g) => <GoodIcon key={g} good={g} size={24} />)}</span>
+              <span>
+                Nobody asked for your <b>{listOf(noShow)}</b> this time. Each walk-in comes for one thing, and this crowd wanted {listOf(goods)}.
+                It is the luck of the street, not the tag. A busier shop brings more of them by.
+              </span>
+            </p>
+          )}
         </section>
 
         <section className={cx("a2-reveal__pip", stage >= 3 && "is-on")}>
-          <img className="a2-reveal__pipimg" src={answer ? (answer.correct ? "/assets/pip/pip_astonished.png" : "/assets/pip/pip_ledger.png") : "/assets/pip/pip_talking.png"} alt="Professor Pip"
+          <img className="a2-reveal__pipimg" src={justNow || kept ? "/assets/pip/pip_ledger.png" : "/assets/pip/pip_talking.png"} alt="Professor Pip"
                onError={(e) => { (e.currentTarget as HTMLImageElement).src = "/assets/pip/pip_idle.png"; }} />
           <div className="a2-reveal__bubble">
             <p>{pipLine(curve, good)}</p>
           </div>
         </section>
 
-        {q && (
+        {onPractice && goods.length > 0 && (
+          <PracticeDoor key={practice ? "again" : "first"} reveal={real ?? data} tags={practice?.tags ?? tags ?? {}} going={going ?? {}} again={!!practice}
+                        onGo={onPractice} className={cx("a2-reveal__door", stage >= 3 && "is-on")} />
+        )}
+
+        {question && q && !kept && (
           <section className={cx("a2-reveal__q", stage >= 3 && "is-on")}>
             <span className="a2-shoplabel">Pip has one question</span>
-            <p className="a2-reveal__prompt">{q.prompt}</p>
+            <CheckCard compact question={question} driver={driver}
+                       signoff={<p className="a2-reveal__stakes">This one goes in Pip's ledger. A miss costs no coppers, and your later answers count for more than this one.</p>} />
+          </section>
+        )}
+        {q && kept && (
+          <section className={cx("a2-reveal__q", stage >= 3 && "is-on")}>
+            <span className="a2-shoplabel">Pip asked, you answered</span>
+            <p className="a2-reveal__prompt">{tidyPrompt(q.prompt, data.customers.map((c) => c.name))}</p>
             <div className="a2-reveal__choices">
               {q.choices.map((c, i) => {
-                const right = answer && (answer.correct ? choice === i : answer.correct_index === i);
-                const wrong = answer && !answer.correct && choice === i;
+                const right = kept.correct ? kept.choice === i : kept.correct_index === i;
+                const wrong = !kept.correct && kept.choice === i;
                 return (
-                  <button type="button" key={i} disabled={busy || !!answer}
-                          className={cx("a2-reveal__choice", choice === i && "is-picked", right && "is-right", wrong && "is-wrong")}
-                          onPointerDown={() => { if (!answer && !busy) sfx.play("tap"); }} onClick={() => pickAnswer(i)}>
-                    <i>{String.fromCharCode(65 + i)}</i>
-                    <span>{c}</span>
-                  </button>
+                  <div key={i} className={cx("a2-reveal__choice is-done", right && "is-right", wrong && "is-wrong", kept.choice === i && "is-picked")}>
+                    <i>{right ? <Icon.check /> : wrong ? <Icon.close /> : String.fromCharCode(65 + i)}</i>
+                    <span>{c}{kept.choice === i && <em> Your answer</em>}</span>
+                  </div>
                 );
               })}
             </div>
-            {answer && (
-              <div className={cx("a2-reveal__fb", answer.correct ? "is-right" : "is-wrong")}>
-                <div className="a2-reveal__seal" ref={sealRef}>
-                  <img src={answer.correct ? "/assets/ui/seal_gold.png" : "/assets/ui/seal_bronze.png"} alt="" />
-                </div>
-                <div className="a2-grow">
-                  <b>{answer.correct ? "Called it." : "Not quite. Look again at the dots."}</b>
-                  <p>{answer.explanation}</p>
-                  {mastery && (
-                    <div className="a2-reveal__mastery">
-                      <Meter value={mastery.after} max={1} tone={answer.correct ? "gold" : "terra"} />
-                      <span className="a2-small">{answer.correct ? "Marked in your Study" : "Pip noted it. The next one counts too."}</span>
-                    </div>
-                  )}
-                </div>
+            <div className={cx("a2-reveal__fb", kept.correct ? "is-right" : "is-wrong")}>
+              <div className="a2-reveal__seal"><img src={kept.correct ? "/assets/ui/seal_gold.png" : "/assets/ui/seal_bronze.png"} alt="" /></div>
+              <div className="a2-grow">
+                <b>{kept.correct ? "Called it." : "Not this time."}</b>
+                <p>{kept.explanation || (kept.correct ? "Pip marked it in your ledger at the Roost." : "Pip's note on it is in your ledger at the Roost. The next rush brings a fresh question.")}</p>
               </div>
-            )}
+            </div>
           </section>
         )}
 
         <div className={cx("a2-reveal__foot", stage >= 3 && "is-on")}>
           <Btn variant="paper" onClick={onDress} icon={<img src="/assets/shopkit/sign_gilt.webp" alt="" style={{ width: 26, height: 26, objectFit: "contain" }} />}>Dress up</Btn>
-          <Btn variant="gold" block shine={!q || !!answer} onClick={onHome}>{q && !answer ? "Skip for now" : "Back to the shop"}</Btn>
+          <Btn variant={pending ? "paper" : "gold"} block shine={!pending} onClick={onHome}>{pending ? "Answer later" : "Back to the shop"}</Btn>
         </div>
       </div>
     </div>

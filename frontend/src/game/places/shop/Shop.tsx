@@ -4,19 +4,25 @@
    which room you are in; each room is its own file. */
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { fx, haptic, sfx } from "../../../juice";
-import { Btn, Coin, cx, Icon, IconBtn, Loading, Portrait, PriceTag } from "../../../ui";
+import { Btn, cx, Icon, IconBtn, Loading, Portrait, PriceTag, Sheet } from "../../../ui";
 import { ApiError } from "../../../api";
 import { portraitUrl, rankOf } from "../../model";
 import { game, useGame, useVariant } from "../../store";
 import { errorLine, shopApi } from "./api";
 import { Dress } from "./Dress";
-import { judgeShelf, Preflight } from "./Preflight";
+import { Goal, nextGoal } from "./goal";
+import { GoodDots, remember, useShopMemory } from "./memory";
+import { practiceRush, RushDriver } from "./practice";
+import { PracticeDoor } from "./PracticeDoor";
+import { lookOver, Preflight } from "./Preflight";
+import { Regulars } from "./Regulars";
 import { recapLine, Reveal } from "./Reveal";
 import { Row } from "./Row";
 import { Rush } from "./Rush";
 import { Plot, Shopfront, Street } from "./Shopfront";
 import { Pile, StockSheet } from "./Stock";
-import type { Front, Reveal as RevealData, Rival, RushStart, Shelf } from "./types";
+import type { Front, HistoryDay, Kit, Reveal as RevealData, Rival, RushShelf, RushStart, Shelf } from "./types";
+import { shelfVerdict } from "./verdict";
 import { count, fmt, goodName, perkChips } from "./words";
 import "./shop.css";
 
@@ -24,29 +30,75 @@ export type ShopView = "home" | "stock" | "rush" | "reveal" | "dress" | "row";
 
 const LegacyShop = React.lazy(() => import("../legacy").then((m) => ({ default: m.ShopPlace })));
 
-/** "Last night: 14 sold, 5 walked", the whole shop in one line. Each shelf says its own. */
-function Overnight({ shelves }: { shelves: Shelf[] }) {
+/** The starkest thing yesterday taught: a tag that sold nothing against a lower one that did (or the other way about). */
+function lessonOf(shelves: Shelf[], history: Record<string, HistoryDay[]>, today?: number): string | null {
+  if (today == null) return null;
+  let best: { line: string; weight: number } | null = null;
+  for (const s of shelves) {
+    const rows = history[s.good_id] ?? [];
+    const y = rows.find((r) => r.day === today - 1), was = rows.filter((r) => r.day < today - 1 && r.sold + r.walked > 0).sort((a, b) => b.day - a.day)[0];
+    if (!y || !was || y.price === was.price || y.sold + y.walked === 0) continue;
+    const name = goodName(s.good_id), when = was.day === today - 2 ? "the day before" : `${today - 1 - was.day} days earlier`;
+    const say = (n: number) => (n === 0 ? "none sold" : `${n} sold`);
+    if (y.price > was.price && y.sold < was.sold) best = pick(best, { line: `${name} at ${fmt(y.price)}: ${say(y.sold)}. At ${fmt(was.price)} ${when}: ${say(was.sold)}.`, weight: (was.sold - y.sold) * was.price });
+    else if (y.price < was.price && y.sold * y.price < was.sold * was.price) best = pick(best, { line: `${name} at ${fmt(y.price)} took less than it did at ${fmt(was.price)} ${when}.`, weight: was.sold * was.price - y.sold * y.price });
+  }
+  return best?.line ?? null;
+}
+const pick = <T extends { weight: number }>(a: T | null, b: T): T => (!a || b.weight > a.weight ? b : a);
+
+/** "Yesterday: 14 sold, 5 walked": the whole day in one line (the rush and the night together; the dawn card has the coppers). */
+function Yesterday({ shelves, history, today }: { shelves: Shelf[]; history: Record<string, HistoryDay[]>; today?: number }) {
   const rows = shelves.filter((s) => s.yesterday && s.yesterday.sold + s.yesterday.walked > 0);
   if (!rows.length) return null;
-  const took = rows.reduce((n, s) => n + s.yesterday!.sold * s.yesterday!.price, 0);
   const sold = rows.reduce((n, s) => n + s.yesterday!.sold, 0), walked = rows.reduce((n, s) => n + s.yesterday!.walked, 0);
+  const lesson = lessonOf(shelves, history, today);
   return (
-    <section className="a2-night" aria-label="Last night">
+    <section className="a2-night" aria-label="Yesterday">
       <span className="a2-night__text">
-        <b>Last night:</b> {sold} sold{walked > 0 && <>, <em>{walked} walked</em></>}
+        <b>Yesterday:</b> {sold} sold{walked > 0 && <>, <em>{walked} walked</em></>}
       </span>
-      {took > 0 && <span className="a2-night__took"><Coin size={15} /><b className="a2-num">+{fmt(took)}</b></span>}
+      {lesson && <span className="a2-night__lesson">{lesson}</span>}
     </section>
   );
 }
 
-function ShelfRow({ s, mood, fresh, onTap }: { s: Shelf; mood?: "up" | "down" | "flat"; fresh?: boolean; onTap: () => void }) {
-  const cheapest = s.rivals[0];
+/** The one thing being saved for, pinned to the shop home. */
+function SavingFor({ goal, onTap }: { goal: Goal; onTap: () => void }) {
+  if (goal.kind === "done") {
+    return (
+      <button type="button" className="a2-save is-done" onClick={onTap}>
+        <img className="a2-save__art" src="/assets/ui/icon_trophy.png" alt="" draggable={false} />
+        <span className="a2-save__words"><small>The whole kit</small><b>Collection complete: {goal.owned} of {goal.total}</b></span>
+        <Icon.chevron />
+      </button>
+    );
+  }
+  const rank = goal.kind === "rank";
+  return (
+    <button type="button" className={cx("a2-save", !rank && goal.reach && "is-reach", rank && "is-rank")} onClick={onTap}
+            aria-label={rank ? `Your next spot opens at ${goal.name}, ${fmt(goal.togo)} renown to go` : `${goal.reach ? "Within reach" : "Saving for"}: ${goal.name}`}>
+      <img className="a2-save__art" src={goal.art} alt="" draggable={false} />
+      <span className="a2-save__words">
+        <small>{rank ? "Every spot is dressed. The next one opens at" : goal.reach ? "Within reach right now" : "Saving for"}</small>
+        <b>{goal.name}</b>
+        <span className="a2-save__meter" aria-hidden><i style={{ width: `${Math.round(goal.progress * 100)}%` }} /></span>
+      </span>
+      <span className="a2-save__togo">
+        {rank ? <><b className="a2-num">{fmt(goal.togo)}</b><small>renown to go</small></>
+          : goal.reach ? <><b className="a2-num">{fmt(goal.price)}</b><small>try it on</small></>
+            : <><b className="a2-num">{fmt(goal.togo)}</b><small>to go</small></>}
+      </span>
+    </button>
+  );
+}
+
+function ShelfRow({ s, front, dots, today, mood, fresh, onTap }: { s: Shelf; front: Front; dots?: GoodDots | null; today?: number; mood?: "up" | "down" | "flat"; fresh?: boolean; onTap: () => void }) {
   const bare = s.qty <= 0;
   const y = s.yesterday;
-  const dear = !bare && judgeShelf(s).tone === "warn";
+  const v = bare ? null : shelfVerdict(front, s, dots, today);
   return (
-    <button type="button" className={cx("a2-shelf", bare && "is-bare", fresh && "is-fresh", dear && "is-dear")} onClick={onTap}
+    <button type="button" className={cx("a2-shelf", bare && "is-bare", fresh && "is-fresh", v?.tone === "warn" && "is-dear")} onClick={onTap}
             aria-label={`${goodName(s.good_id)}: ${s.qty} on the shelf at ${s.price}. Change it.`}>
       <span className="a2-shelf__goods">
         <Pile good={s.good_id} n={s.qty} max={9} size={34} />
@@ -57,10 +109,7 @@ function ShelfRow({ s, mood, fresh, onTap }: { s: Shelf; mood?: "up" | "down" | 
       <span className="a2-shelf__label">
         <b>{goodName(s.good_id)}</b>
         <small>
-          {bare ? "Bare. Tap to put more out."
-            : dear ? <em className="a2-shelf__under">Well over the going price of {s.going}</em>
-            : cheapest && cheapest.price < s.price ? <>{cheapest.name} sells at <em className="a2-shelf__under">{cheapest.price}</em></>
-              : s.going > 0 ? <>going for about {s.going}</> : <>sold by the tag</>}
+          {!v ? "Bare. Tap to put more out." : v.tone === "good" ? v.short : <em className={cx("a2-shelf__under", v.tone === "note" && "a2-shelf__under--note")}>{v.short}</em>}
           {mood && mood !== "flat" && <span className={cx("a2-shelf__mood", `is-${mood}`)}>{mood === "up" ? <Icon.up /> : <Icon.down />} tomorrow</span>}
         </small>
         {y && y.sold + y.walked > 0 && (
@@ -68,7 +117,7 @@ function ShelfRow({ s, mood, fresh, onTap }: { s: Shelf; mood?: "up" | "down" | 
             <span className="a2-shelf__pips" aria-hidden>
               {Array.from({ length: Math.min(12, y.sold + y.walked) }, (_, i) => <i key={i} className={i < Math.round((y.sold / (y.sold + y.walked)) * Math.min(12, y.sold + y.walked)) ? "is-on" : ""} />)}
             </span>
-            Last night: <b>{y.sold}</b> sold{y.walked > 0 && <>, <b className="a2-shelf__walk">{y.walked}</b> walked</>} at <b>{y.price}</b>
+            Yesterday: <b>{y.sold}</b> sold{y.walked > 0 && <>, <b className="a2-shelf__walk">{y.walked}</b> walked</>} at <b>{y.price}</b>
           </span>
         )}
       </span>
@@ -76,11 +125,16 @@ function ShelfRow({ s, mood, fresh, onTap }: { s: Shelf; mood?: "up" | "down" | 
   );
 }
 
+interface Practice { driver: RushDriver; real: RevealData; realSid: string; tags: Record<string, number> }
+
 export function Shop({ initial, preflight }: { initial?: ShopView; /** open on the look-over before the bell (the Lab) */ preflight?: boolean }) {
   const wid = useGame((s) => s.wid);
   const state = useGame((s) => s.state);
+  const coins = useGame((s) => s.state?.player.coins ?? 0);
   const variant = useVariant();
+  const mem = useShopMemory();
   const [front, setFront] = useState<Front | null>(null);
+  const [kit, setKit] = useState<Kit | null>(null);
   const [failed, setFailed] = useState<{ line: string; old: boolean } | null>(null);
   const [view, setView] = useState<ShopView>(initial && initial !== "stock" && initial !== "rush" && initial !== "reveal" ? initial : "home");
   const [stock, setStock] = useState<{ open: boolean; focus: string | null }>({ open: initial === "stock", focus: null });
@@ -93,10 +147,19 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
   }, [initial]);
   const [pre, setPre] = useState(!!preflight);
   const [start, setStart] = useState<RushStart | null>(null);
-  const [reveal, setReveal] = useState<{ data: RevealData; sid: string } | null>(null);
+  const [practice, setPractice] = useState<Practice | null>(null);
+  const [reveal, setReveal] = useState<{ data: RevealData; sid: string; practice?: Practice; shelved?: string[] } | null>(null);
+  /** the dry-run door, opened from the shop home once today's rush is spent */
+  const [door, setDoor] = useState<{ real: RevealData; sid: string } | null>(null);
   const [opening, setOpening] = useState(false);
   const [fresh, setFresh] = useState<string | null>(null);
+  /** seconds left on a rush that was stepped away from */
+  const [openLeft, setOpenLeft] = useState<{ until: number } | null>(null);
+  const [, setTick] = useState(0);
   const booted = useRef(false);
+  const round = useRef(0);
+  const shelved = useRef<string[] | undefined>(undefined);
+  const today = state?.world.day;
 
   const load = useCallback(async () => {
     try {
@@ -109,17 +172,30 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
       return null;
     }
   }, []);
+  const loadKit = useCallback(() => { shopApi().kit().then(setKit).catch(() => { /* the home runs without the saving-for chip */ }); }, []);
 
-  useEffect(() => { setFront(null); load(); }, [load, wid]);
+  useEffect(() => { setFront(null); setKit(null); if (!wid) return; load(); loadKit(); }, [load, loadKit, wid]);
   // each room starts at its top, whatever the last one was scrolled to
   useEffect(() => { document.querySelector(".a2-main .a2-view")?.scrollTo({ top: 0 }); }, [view]);
+
+  // a rush left running: how long is left on its clock
+  const openSid = front?.rush.open_session_id ?? null;
+  useEffect(() => {
+    if (!openSid || view !== "home") { setOpenLeft(null); return; }
+    let live = true;
+    shopApi().rushGet(openSid).then((r) => { if (live && "open" in r && r.open.remaining_s != null) setOpenLeft({ until: Date.now() + r.open.remaining_s * 1000 }); }).catch(() => {});
+    const t = window.setInterval(() => setTick((n) => n + 1), 1000);
+    return () => { live = false; clearInterval(t); };
+  }, [openSid, view]);
 
   const openShop = useCallback(async () => {
     if (opening) return;
     setOpening(true);
     try {
       const s = await shopApi().rushStart();
+      shelved.current = s.resumed ? undefined : s.shelves.filter((x) => x.qty > 0).map((x) => x.good_id);
       setPre(false);
+      setPractice(null);
       setStart(s);
       setView("rush");
     } catch (e) {
@@ -129,13 +205,41 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
     } finally { setOpening(false); }
   }, [opening, load]);
 
+  const keep = useCallback((sid: string, data: RevealData) => { if (sid && sid !== "mock") remember(sid, data, game().state?.world.day ?? 0); }, []);
+
   const showTill = useCallback(async (sid: string) => {
     try {
       const r = await shopApi().rushGet(sid);
-      if ("reveal" in r) { setReveal({ data: r.reveal, sid }); setView("reveal"); }
-      else { setStart(r.open); setView("rush"); }
+      if ("reveal" in r) { keep(sid, r.reveal); setReveal({ data: r.reveal, sid }); setView("reveal"); }
+      else { setPractice(null); setStart(r.open); setView("rush"); }
     } catch (e) { game().notify({ message: errorLine(e, "The till book is shut. Try again."), tone: "error" }); }
-  }, []);
+  }, [keep]);
+
+  /** the same crowd again, against new tags: a dry run on this device */
+  const goAgain = useCallback((real: RevealData, realSid: string, tags: Record<string, number>) => {
+    const f = front;
+    if (!f) return;
+    const rivals: Record<string, Rival[]> = {}, going: Record<string, number> = {};
+    for (const s of f.shelves) { rivals[s.good_id] = s.rivals; going[s.good_id] = s.going; }
+    const shelves: RushShelf[] = Object.keys(real.curves).filter((g) => real.curves[g].budgets.length > 0).map((g) => ({
+      good_id: g, price: tags[g] ?? real.curves[g].your_tag,
+      // the shelf as it stood when the real bell rang: what sold then, plus what is still out
+      qty: Math.max(1, real.customers.filter((c) => c.good_id === g && c.outcome === "bought").reduce((n, c) => n + Math.max(1, c.qty), 0) + (f.shelves.find((x) => x.good_id === g)?.qty ?? 0)),
+    }));
+    const p = practiceRush({ reveal: real, shelves, rivals, going, perks: f.perks, round: round.current++ });
+    setDoor(null);
+    setPractice({ driver: p.driver, real, realSid, tags });
+    setStart(p.start);
+    setView("rush");
+  }, [front]);
+
+  const openDoor = useCallback(async (sid: string) => {
+    try {
+      const r = await shopApi().rushGet(sid);
+      if ("reveal" in r) { keep(sid, r.reveal); sfx.play("open"); setDoor({ real: r.reveal, sid }); }
+      else { setPractice(null); setStart(r.open); setView("rush"); }
+    } catch (e) { game().notify({ message: errorLine(e, "Pip could not find the door wedge. Try again."), tone: "error" }); }
+  }, [keep]);
 
   // the Lab can land straight in a room
   useEffect(() => {
@@ -144,7 +248,7 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
     if (initial === "rush") openShop();
     if (initial === "reveal") {
       const api = shopApi() as any;
-      if (typeof api.cannedReveal === "function") api.cannedReveal().then((data: RevealData) => { setReveal({ data, sid: "mock" }); setView("reveal"); load(); });
+      if (typeof api.cannedReveal === "function") api.cannedReveal().then((data: RevealData) => { remember("lab-canned", data, game().state?.world.day ?? 0); setReveal({ data, sid: "mock" }); setView("reveal"); load(); });
     }
   }, [front, initial, openShop, load]);
 
@@ -166,21 +270,36 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
 
   const equipped = front.equipped.map((id) => ({ id }));
   const goodsOut = front.shelves.filter((s) => s.qty > 0).map((s) => s.good_id);
+  const goingNow: Record<string, number> = Object.fromEntries(front.shelves.map((s) => [s.good_id, s.going]));
+  const tagsNow: Record<string, number> = Object.fromEntries(front.shelves.map((s) => [s.good_id, s.price]));
 
   if (view === "rush" && start) {
     const rivals: Record<string, Rival[]> = {}, going: Record<string, number> = {};
     for (const s of front.shelves) { rivals[s.good_id] = s.rivals; going[s.good_id] = s.going; }
+    const pr = practice;
     return (
-      <Rush key={start.session_id} start={start} equipped={equipped} rivals={rivals} going={going}
-            onDone={(data, sid) => { setReveal({ data, sid }); setView("reveal"); setStart(null); load(); void game().refresh(); void game().refreshSignals(true); }}
-            onLeave={() => { setView("home"); setStart(null); load(); }} />
+      <Rush key={start.session_id} start={start} equipped={equipped} rivals={rivals} going={going} driver={pr?.driver} practice={!!pr}
+            onDone={(data, sid) => {
+              setStart(null);
+              if (pr) { setReveal({ data, sid, practice: pr }); setView("reveal"); return; }
+              keep(sid, data);
+              setReveal({ data, sid, shelved: shelved.current }); setView("reveal"); load(); loadKit(); void game().refresh(); void game().refreshSignals(true);
+            }}
+            onLeave={() => { setView("home"); setStart(null); setPractice(null); load(); }} />
     );
   }
   if (view === "reveal" && reveal) {
-    return <Reveal data={reveal.data} sessionId={reveal.sid} onHome={() => { setView("home"); load(); }} onDress={() => { setView("dress"); load(); }} />;
+    const pr = reveal.practice;
+    return (
+      <Reveal key={`${reveal.sid}${pr ? round.current : ""}`} data={reveal.data} sessionId={reveal.sid} shelved={reveal.shelved} going={goingNow}
+              practice={pr ? { real: pr.real, tags: pr.tags } : undefined}
+              tags={pr ? pr.tags : tagsNow}
+              onPractice={(tags) => goAgain(pr ? pr.real : reveal.data, pr ? pr.realSid : reveal.sid, tags)}
+              onHome={() => { setView("home"); setPractice(null); load(); }} onDress={() => { setView("dress"); setPractice(null); load(); }} />
+    );
   }
   if (view === "dress") {
-    return <Dress front={front} onBack={() => setView("home")} onChanged={() => { load(); }} />;
+    return <Dress front={front} onBack={() => { setView("home"); loadKit(); }} onChanged={() => { load(); }} />;
   }
   if (view === "row") {
     return <Row onBack={() => { setView("home"); load(); }} onHome={() => setView("home")} />;
@@ -205,6 +324,17 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
   const canOpen = !rush.open_session_id && rush.available && !bare;
   const soldSoFar = front.shelves.reduce((n, s) => n + (s.sold_total ?? 0), 0);
   const spotsFree = Math.max(0, front.slots.open - front.slots.used);
+  const look = lookOver(front, mem.dots, today);
+  const goal = nextGoal(kit, coins, rank);
+  const firstEver = !rush.last && rush.used_today === 0 && Object.values(front.history).every((h) => h.length === 0);
+  const spent = !rush.open_session_id && !canOpen && !(bare && rush.used_today < rush.limit);
+  const canPractice = spent && !!rush.last?.session_id && (rush.last.units + (rush.last.walked ?? 0)) > 0;
+  const secsLeft = openLeft ? Math.max(0, Math.ceil((openLeft.until - Date.now()) / 1000)) : null;
+  const ringBell = (e: React.MouseEvent) => {
+    sfx.play("press"); haptic("press"); fx.burst({ at: e, kind: "spark", n: 10, dist: 60 });
+    // shelves in order: the bell rings straight away. Anything worth a second look gets the look-over first.
+    if (look.clear) openShop(); else setPre(true);
+  };
 
   return (
     <div className="a2-shop">
@@ -255,14 +385,21 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
             </button>
           )}
 
-          <Overnight shelves={front.shelves} />
+          {firstEver && !bare && (
+            <div className="a2-shop__pip" role="note">
+              <img src="/assets/pip/pip_pointing.png" alt="" draggable={false} />
+              <p><b>The Market is quick. The shop is where people pay for convenience.</b> Walk-ins often pay over the going price. After the bell you see what each would have paid.</p>
+            </div>
+          )}
+
+          <Yesterday shelves={front.shelves} history={front.history} today={today} />
 
           <section className="a2-shelves" aria-label="Your shelves">
             <div className="a2-shelves__head">
               <span className="a2-shoplabel">Your shelves</span>
               <span className="a2-small">{bare ? "Nothing out yet" : `${stocked.reduce((n, s) => n + s.qty, 0)} out, ${packCount} more in your pack`}</span>
             </div>
-            {front.shelves.map((s) => <ShelfRow key={s.good_id} s={s} mood={mood(s.good_id)} fresh={fresh === s.good_id} onTap={() => openStock(s.good_id)} />)}
+            {front.shelves.map((s) => <ShelfRow key={s.good_id} s={s} front={front} dots={mem.dots[s.good_id] ?? null} today={today} mood={mood(s.good_id)} fresh={fresh === s.good_id} onTap={() => openStock(s.good_id)} />)}
             {(front.shelves.length < 4 || bare) && (
               <button type="button" className="a2-shelf a2-shelf--empty" onClick={() => openStock(null)}>
                 <span className="a2-shelf__plank" aria-hidden />
@@ -276,37 +413,45 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
             )}
           </section>
 
+          {goal && <SavingFor goal={goal} onTap={() => goDress()} />}
+
           <button type="button" className="a2-shop__perks" aria-label="What your shop does for you. Dress the shop." onClick={() => goDress()}>
             {chips.map((c) => (
               <span key={c.key} className="a2-perk a2-perk--sm"><b className="a2-num">{c.value}</b><small>{c.label}</small></span>
             ))}
           </button>
+
+          <Regulars />
         </div>
 
         <div className="a2-shop__doors">
           {rush.open_session_id ? <p className="a2-shop__ctanote">Your doors are still open. The clock is running.</p>
             : canOpen ? <p className="a2-shop__ctanote"><b>{walkIns} customers</b> on their way. <b>{60 + front.perks.duration} seconds</b> on the clock{rush.limit > 1 ? `, ${rush.limit - rush.used_today} of ${rush.limit} rushes left today` : ""}.</p>
               : bare && rush.used_today < rush.limit ? <p className="a2-shop__ctanote">{packCount > 0 ? "Put something out, hang a tag on it, then ring the bell." : "Bare shelves cannot open. Gather or craft at the Workshop, or buy at the Market."}</p>
-                : null}
+                : <p className="a2-shop__ctanote"><b>Shut for today.</b> {rush.limit > 1 ? "Both rushes are spent." : "Today's rush is spent."} Fresh faces at dawn, and the shelves sell on overnight.</p>}
           <div className="a2-shopdock">
             <button type="button" className="a2-shopdoor" onClick={() => openStock(null)}>
               <img src="/assets/shopkit/basket.webp" alt="" /><span>Stock</span>
             </button>
             {rush.open_session_id ? (
-              <Btn variant="gold" size="lg" block shine busy={opening} onClick={openShop} sound={false}
-                   icon={<img className="a2-shop__bell" src="/assets/ui/bell.png" alt="" />}>Back to the counter</Btn>
+              <Btn variant="gold" size="lg" block shine busy={opening} onClick={openShop} sound={false} className="a2-shop__tillbtn"
+                   icon={<img className="a2-shop__bell" src="/assets/ui/bell.png" alt="" />}>
+                {secsLeft === 0 ? "Count the till" : <>Back to the till{secsLeft != null && <span className="a2-shop__secs a2-num">{secsLeft}s</span>}</>}
+              </Btn>
             ) : canOpen ? (
-              <Btn variant="gold" size="lg" block shine sound={false}
-                   onClick={(e) => { sfx.play("press"); haptic("press"); fx.burst({ at: e, kind: "spark", n: 10, dist: 60 }); setPre(true); }}
-                   icon={<img className="a2-shop__bell" src="/assets/ui/bell.png" alt="" />}>Open the shop</Btn>
+              <Btn variant="gold" size="lg" block shine busy={opening} sound={false} onClick={ringBell}
+                   icon={<img className="a2-shop__bell" src="/assets/ui/bell.png" alt="" />}>{look.clear ? "Ring the bell" : "Open the shop"}</Btn>
             ) : bare && rush.used_today < rush.limit ? (
               <Btn variant="gold" size="lg" block shine={packCount > 0} onClick={() => (packCount > 0 ? openStock(null) : game().go("workshop"))}>
                 {packCount > 0 ? "Stock the shelves" : "Go and make something"}
               </Btn>
+            ) : canPractice ? (
+              <Btn variant="sage" size="lg" block sound={false} onClick={() => openDoor(rush.last!.session_id!)}
+                   icon={<img className="a2-shop__bell" src="/assets/ui/bell.png" alt="" />}>Practice rush</Btn>
             ) : (
               <div className="a2-shop__shut">
                 <b>Shut for today</b>
-                <span>{rush.reason || "The Row opens again at dawn."} The shelves sell on overnight.</span>
+                <span>The Row opens again at dawn.</span>
               </div>
             )}
             <button type="button" className="a2-shopdoor" onClick={() => goDress()}>
@@ -319,6 +464,10 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
       <StockSheet open={stock.open} focus={stock.focus} front={front} onClose={() => setStock((s) => ({ ...s, open: false }))}
                   onSaved={(g) => { load().then((f) => { if (f) { setFresh(g); setTimeout(() => setFresh((x) => (x === g ? null : x)), 900); } }); void game().refresh(); void game().refreshSignals(true); }} />
       <Preflight open={pre} front={front} busy={opening} onClose={() => setPre(false)} onGo={openShop} onFixed={load} />
+      <Sheet open={!!door} onClose={() => setDoor(null)} title="A practice rush" label="A practice rush" sub="Today's crowd, one more time"
+             icon={<img src="/assets/ui/bell.png" alt="" width={44} height={44} />}>
+        {door && <PracticeDoor reveal={door.real} tags={tagsNow} going={goingNow} onGo={(tags) => goAgain(door.real, door.sid, tags)} className="a2-dry--sheet" />}
+      </Sheet>
     </div>
   );
 }

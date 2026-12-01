@@ -5,14 +5,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fx, haptic, sfx } from "../../../juice";
 import { Btn, Coin, cx, Empty, GoodIcon, Icon, IconBtn, Loading, Portrait, PriceTag, Sheet } from "../../../ui";
+import { api } from "../../../api";
 import { portraitUrl } from "../../model";
 import { game, useGame } from "../../store";
 import { errorLine, shopApi } from "./api";
+import { pieceArt } from "./kit";
 import { Shopfront, Street } from "./Shopfront";
 import { Pile } from "./Stock";
 import { useHold } from "./TagRuler";
-import type { RowShop } from "./types";
-import { count, firstName, fmt, goodName, unit } from "./words";
+import type { Piece, RowShop } from "./types";
+import { count, firstName, fmt, FRONT_NAME, goodName, perkLine, unit } from "./words";
+
+/** How dressed a window is: every piece out counts, and a finer building counts for two. */
+const dressScore = (s: RowShop) => s.equipped.length + (s.front === "front_grand" ? 4 : s.front === "front_fine" ? 2 : 0);
+
+const nth = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
 
 const THANKS = [
   (me: string, g: string) => `Thank you kindly${me}! Enjoy the ${g}.`,
@@ -21,7 +28,7 @@ const THANKS = [
   (me: string, g: string) => `Sold${me}! Mind how you carry the ${g}.`,
 ];
 
-function BuyRow({ shop, shelf, focus, onBought }: { shop: RowShop; shelf: RowShop["shelves"][number]; focus?: boolean; onBought: (n: number, cost: number, from: Element | null) => void }) {
+function BuyRow({ shop, shelf, focus, going, onBought }: { shop: RowShop; shelf: RowShop["shelves"][number]; focus?: boolean; /** what the Market asks for this good today */ going?: number; onBought: (n: number, cost: number, from: Element | null) => void }) {
   const coins = useGame((s) => s.state?.player.coins ?? 0);
   const [n, setN] = useState(1);
   const [busy, setBusy] = useState(false);
@@ -54,7 +61,11 @@ function BuyRow({ shop, shelf, focus, onBought }: { shop: RowShop; shelf: RowSho
     <div className={cx("a2-peek__row", focus && "is-focus")} ref={ref}>
       <div className="a2-peek__top">
         <Pile good={shelf.good_id} n={shelf.qty} max={8} size={30} />
-        <div className="a2-grow"><b>{goodName(shelf.good_id)}</b><small>{shelf.qty} on the shelf</small></div>
+        <div className="a2-grow">
+          <b>{goodName(shelf.good_id)}</b>
+          <small>{shelf.qty} on the shelf{going ? (shelf.price < going ? "" : shelf.price === going ? ". The Market's price too." : `. The Market has it for ${fmt(going)}.`) : ""}</small>
+          {!!going && shelf.price < going && <span className="a2-bargain">{fmt(going - shelf.price)} under the Market</span>}
+        </div>
         <PriceTag value={shelf.price} size="sm" tilt={-2} />
       </div>
       {!shop.you && (
@@ -77,6 +88,8 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
   const [open, setOpen] = useState<{ id: string; good?: string } | null>(null);
   const [thanks, setThanks] = useState<{ key: number; line: string } | null>(null);
   const [at, setAt] = useState(0);
+  const [going, setGoing] = useState<Record<string, number>>({});
+  const [kitNames, setKitNames] = useState<Record<string, Piece>>({});
   const strip = useRef<HTMLDivElement>(null);
   const face = useRef<HTMLDivElement>(null);
   const me = useGame((s) => s.state?.player.merchant ?? "");
@@ -86,6 +99,22 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
     catch (e) { setFailed(errorLine(e, "The Row is fogged in. Try again in a moment.")); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  // what the Market asks today (for the bargain ribbons) and what each dressing piece is called
+  useEffect(() => {
+    let live = true;
+    const add = (m: Record<string, number>) => { if (live) setGoing((g) => ({ ...g, ...m })); };
+    shopApi().front().then((f) => add(Object.fromEntries([...f.stockable, ...f.shelves].filter((x) => x.going > 0).map((x) => [x.good_id, x.going])))).catch(() => {});
+    shopApi().kit().then((k) => { if (live) setKitNames(Object.fromEntries(k.pieces.map((p) => [p.id, p]))); }).catch(() => {});
+    const s = game();
+    if (!s.offline && s.wid) {
+      api.maybe("GET", `/worlds/${s.wid}/market/board`).then((b: any) => {
+        const m: Record<string, number> = {};
+        for (const g of Array.isArray(b?.goods) ? b.goods : []) if (g?.id && typeof g.going === "number" && g.going > 0) m[String(g.id)] = g.going;
+        add(m);
+      }).catch(() => {});
+    }
+    return () => { live = false; };
+  }, []);
 
   // a mouse wheel walks the street sideways; the dots follow the scroll
   useEffect(() => {
@@ -118,6 +147,17 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shops]);
   const myTag = (g: string) => mine?.shelves.find((x) => x.good_id === g && x.qty > 0)?.price ?? null;
+  /* the best-dressed window on the Row (a tie goes to whoever is further up the street) */
+  const best = useMemo(() => {
+    const top = [...(shops ?? [])].sort((a, b) => dressScore(b) - dressScore(a))[0];
+    return top && dressScore(top) >= 3 ? top : null;
+  }, [shops]);
+  const myPlace = useMemo(() => {
+    if (!mine || !shops) return null;
+    const order = [...shops].sort((a, b) => dressScore(b) - dressScore(a));
+    return { pos: order.findIndex((s) => s.you) + 1, of: order.length };
+  }, [shops, mine]);
+  const bargains = board.filter((b) => (going[b.good] ?? 0) > b.price).length;
 
   const step = (s: RowShop, good?: string) => {
     sfx.play("open"); haptic("tap");
@@ -165,6 +205,7 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
                     return (
                       <div className={cx("a2-lot", s.you && "is-you", s.open ? "is-open" : "is-shut")} key={s.player_id} style={{ ["--i" as any]: Math.min(i, 8) }}>
                         <div className="a2-lot__front">
+                          {best?.player_id === s.player_id && <span className="a2-lot__rosette" aria-label="Best window on the Row"><img src="/assets/ui/ribbon.png" alt="" /></span>}
                           <Shopfront front={s.front} pieces={s.equipped} name={s.shop_name} still lit={s.open}
                                      goods={out.map((x) => x.good_id)} label={s.you ? "Back to your own shop" : `Step into ${s.shop_name}`}
                                      onClick={() => step(s)} />
@@ -179,7 +220,7 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
                         </button>
                         <div className="a2-lot__tags">
                           {out.slice(0, 2).map((x) => (
-                            <span key={x.good_id}><img src={`/assets/goods/${x.good_id}.png`} alt={goodName(x.good_id)} />{fmt(x.price)}</span>
+                            <span key={x.good_id} className={!s.you && (going[x.good_id] ?? 0) > x.price ? "is-bargain" : undefined}><img src={`/assets/goods/${x.good_id}.png`} alt={goodName(x.good_id)} />{fmt(x.price)}</span>
                           ))}
                           {out.length > 2 && <span className="a2-lot__more">+{out.length - 2}</span>}
                           {!out.length && <em>Bare shelves</em>}
@@ -194,10 +235,25 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
                 <span>Swipe along the street</span>
               </div>
 
+              {best && (
+                <button type="button" className={cx("a2-window", best.you && "is-you")} onClick={() => step(best)}>
+                  <span className="a2-window__front"><Shopfront front={best.front} pieces={best.equipped} name={best.shop_name} still lit /></span>
+                  <span className="a2-window__words">
+                    <small><img src="/assets/ui/ribbon.png" alt="" />Best window on the Row</small>
+                    <b>{best.you ? "Yours" : best.shop_name}</b>
+                    <em>
+                      {best.equipped.length} {best.equipped.length === 1 ? "piece" : "pieces"} out on {(FRONT_NAME[best.front] ?? "the front").toLowerCase()}.
+                      {best.you ? " The whole street looks up." : myPlace ? ` Yours is ${nth(myPlace.pos)} of ${myPlace.of}.` : ""}
+                    </em>
+                  </span>
+                  {!best.you && <Icon.chevron />}
+                </button>
+              )}
+
               <section className="a2-row2__board" aria-label="Best tags on the Row">
                 <div className="a2-row2__boardhead">
                   <h2 className="a2-h">Best tags on the Row</h2>
-                  <span className="a2-small">Tap one to step inside</span>
+                  <span className="a2-small">{bargains > 0 ? `${bargains} ${bargains === 1 ? "is" : "are"} cheaper than the Market today` : "Tap one to step inside"}</span>
                 </div>
                 {board.length === 0 ? <p className="a2-small a2-row2__none">Every shelf on the Row is bare right now. Yours could be the only shop in town.</p> : (
                   <div className="a2-row2__list">
@@ -210,6 +266,7 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
                             <b>{goodName(b.good)}</b>
                             <small>
                               {b.shop.shop_name}
+                              {(going[b.good] ?? 0) > b.price && <em className="a2-bargain">{fmt(going[b.good] - b.price)} under the Market</em>}
                               {mineTag != null && (mineTag > b.price ? <em className="is-under">{fmt(mineTag - b.price)} under yours</em> : <em className="is-over">yours is cheaper</em>)}
                             </small>
                           </span>
@@ -228,6 +285,29 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
              icon={sel ? <span ref={face as any} className={cx("a2-peek__face", thanks && "is-glad")} key={thanks?.key ?? 0}><Portrait name={sel.name} src={portraitUrl(sel.portrait)} size={52} /></span> : undefined}>
         {sel && (
           <div className="a2-peek">
+            <div className="a2-peek__stage">
+              <Street className="a2-peek__street">
+                <div className="a2-peek__lot"><Shopfront front={sel.front} pieces={sel.equipped} name={sel.shop_name} lit={sel.open} goods={sel.shelves.filter((x) => x.qty > 0).map((x) => x.good_id)} /></div>
+              </Street>
+              {best?.player_id === sel.player_id && <span className="a2-peek__best"><img src="/assets/ui/ribbon.png" alt="" />Best window on the Row</span>}
+            </div>
+            {sel.equipped.length > 0 ? (
+              <div className="a2-peek__kit" aria-label="What is out front">
+                <span className="a2-shoplabel">Out front{mine ? `: ${sel.equipped.length} to your ${mine.equipped.length}` : ""}</span>
+                <div className="a2-peek__pieces">
+                  {sel.equipped.map((id) => {
+                    const p = kitNames[id];
+                    return (
+                      <span key={id} className={cx("a2-peek__piece", p && !p.owned && "is-new")}>
+                        <img src={pieceArt(id, p?.asset)} alt="" draggable={false} />
+                        <span><b>{p?.name ?? "A keepsake"}</b><small>{p ? perkLine(p.perk, p.perk_text) : "Earned, not bought"}{p && !p.owned && p.price ? `. ${fmt(p.price)} at the kit maker's.` : ""}</small></span>
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : <p className="a2-small a2-peek__plain">A plain front so far. Nothing hung, nothing lit.</p>}
+            <span className="a2-shoplabel">On the shelves</span>
             {thanks && (
               <div className="a2-peek__thanks" key={thanks.key} role="status">
                 <Portrait name={sel.name} src={portraitUrl(sel.portrait)} size={60} />
@@ -237,7 +317,7 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
             {sel.shelves.length === 0
               ? <Empty title="Bare shelves">{firstName(sel.name)} has nothing out today. Their loss could be your customers.</Empty>
               : shelvesOf(sel).map((sh) => (
-                <BuyRow key={sh.good_id} shop={sel} shelf={sh} focus={open?.good === sh.good_id}
+                <BuyRow key={sh.good_id} shop={sel} shelf={sh} focus={open?.good === sh.good_id} going={going[sh.good_id]}
                         onBought={(n, cost, from) => bought(sel, sh.good_id, n, cost, from)} />
               ))}
             {sel.shelves.some((x) => x.qty > 0) && !thanks && (
