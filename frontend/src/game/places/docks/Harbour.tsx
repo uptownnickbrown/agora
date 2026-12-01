@@ -69,7 +69,7 @@ export function Gauge({ s }: { s: DocksState }) {
       <div className="a2-dkh__ticks" aria-hidden>
         {TICKS.map((t) => <span key={t.at} style={{ left: `${t.at * 100}%` }}>{t.label}</span>)}
       </div>
-      <p className="a2-dkh__count a2-small"><b className="a2-num">{h.stock}</b> of {h.capacity} fish are left in the water. {TREND_LINE[h.direction]}</p>
+      <p className="a2-dkh__count a2-small"><b className="a2-num"><RollNumber value={h.stock} /></b> of {h.capacity} fish are left in the water. {TREND_LINE[h.direction]}</p>
       <Sparkline h={h} />
       {h.share < 0.25 && <p className="a2-dkh__warn">Below a quarter, the fish that remain are too few to grow back quickly. Every one you let go helps.</p>}
     </Paper>

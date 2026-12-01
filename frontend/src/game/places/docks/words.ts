@@ -27,7 +27,27 @@ export function oddsLine(hitPct: number, water: Water): string {
   return water === "deep" ? `${base}, often in bunches` : base;
 }
 
-export const WATER_TAG: Record<Water, string> = { shallows: "Steady luck", deep: "Big risks, big hauls" };
+export const WATER_TAG: Record<Water, string> = { shallows: "Small and steady", deep: "Big hauls, and legends" };
+
+/** The odds in words for the water picker: "7 in 10 casts land". */
+export function oddsWords(hitPct: number): string {
+  if (hitPct <= 4) return "Nothing is biting";
+  const n = Math.max(1, Math.min(10, Math.round(hitPct / 10)));
+  return n >= 10 ? "Nearly every cast lands" : `${n} in 10 casts land`;
+}
+
+/** Said under a miss, so an empty line reads as the odds and not as a fault. */
+export function oddsAfterMiss(hitPct: number, water: Water): string {
+  const n = Math.max(1, Math.min(9, Math.round(hitPct / 10)));
+  const where = water === "deep" ? "out in the Deep" : "in the Shallows";
+  if (hitPct <= 4) return `Nothing is biting ${where} right now.`;
+  const rest = 10 - n;
+  return `About ${n} in 10 casts land ${where}. ${rest === 1 ? "This was the tenth." : `This was one of the other ${NUM[rest] ?? rest}.`}`;
+}
+const NUM: Record<number, string> = { 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine" };
+
+/** What the strike and the reel really decide. Said plainly on the water. */
+export const HONEST_LINE = "The harbour picks the fish. Clean timing earns the Textbook stamp.";
 
 export const WHERE_WORD: Record<Water, string> = { shallows: "the Shallows", deep: "the Deep" };
 

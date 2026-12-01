@@ -2,7 +2,8 @@
    come back.
 
      idle -> charging -> casting -> waiting -> strike -> reel -> result -> idle
-                                       \__________________________/
+                                       |\_ away ________________/   (it swam off)
+                                       \__ reel (a snag) _______/   (junk on the hook)
                                    any phase can be left by dismiss()
 
    Rules that make it safe:
@@ -11,6 +12,10 @@
    - Every phase that waits has a watchdog that moves it on.
    - The strike and the reel are theatre. The server decided the catch before
      the response arrived; timing changes the show, never the haul.
+   - STRIKE ALWAYS MEANS A FISH. A cast that lands nothing never asks for a
+     strike: the shadow nibbles and swims off ("away"), or the line snags on
+     something that is not a fish and is hauled up, or (a bare harbour) nothing
+     stirs at all.
    - `pressStart` is honoured from idle AND result, so recasting right away
      always works (the open card is kept as it stands: fish are kept by default).
    - A stale response (the player left, a newer cast began) is dropped by token. */
@@ -20,14 +25,18 @@ import { errorLine } from "./api";
 import type { CastResult, DocksApi, Water } from "./types";
 import { pick, STRIKE_LINES } from "./words";
 
-export type Phase = "idle" | "charging" | "casting" | "waiting" | "strike" | "reel" | "result";
-export type Grade = "clean" | "ok" | "late";
+export type Phase = "idle" | "charging" | "casting" | "waiting" | "strike" | "away" | "reel" | "result";
+export type Grade = "clean" | "ok" | "late" | "snag";
+/** what a cast that lands nothing looks like (decided by the screen, see extras.planMiss) */
+export type MissKind = "junk" | "away" | "empty";
 
 export const CAST_MS = 720;
 const SWEET: [number, number] = [0.58, 0.84];
 const CHARGE_MS = 1150;
 /** how long the strike prompt stays up after the window closes before the line takes itself */
 const STRIKE_GRACE = 900;
+/** how long after the line comes in before the button will cast again */
+const RESULT_GUARD = 1200;
 const REEL_MS = { light: 950, firm: 1350, heavy: 1900 } as const;
 
 export const sweetSpot = SWEET;
@@ -36,6 +45,8 @@ export interface Angler {
   phase: Phase;
   water: Water;
   cast: CastResult | null;
+  /** set when the cast landed no fish */
+  miss: MissKind | null;
   /** nibbles shown so far */
   nibbles: number;
   grade: Grade | null;
@@ -62,20 +73,21 @@ export interface Angler {
   /** close the result and go back to idle */
   dismiss: () => void;
   /** Lab: jump to a phase with a ready cast */
-  seed: (phase: Phase, cast: CastResult | null) => void;
+  seed: (phase: Phase, cast: CastResult | null, miss?: MissKind | null) => void;
 }
 
 export function useAngler(opts: {
   api: () => DocksApi;
   /** can the player cast right now? returns a plain reason when not */
   canCast: () => string | null;
-  /** after a cast response lands (effort has been spent) */
-  onCast: (c: CastResult) => void;
+  /** after a cast response lands (effort has been spent). For a cast that landed nothing, says how it plays. */
+  onCast: (c: CastResult) => MissKind | null | void;
   onResult: (c: CastResult) => void;
 }): Angler {
   const [phase, setPhase] = useState<Phase>("idle");
   const [water, setWaterState] = useState<Water>("shallows");
   const [cast, setCast] = useState<CastResult | null>(null);
+  const [miss, setMiss] = useState<MissKind | null>(null);
   const [nibbles, setNibbles] = useState(0);
   const [grade, setGrade] = useState<Grade | null>(null);
   const [caption, setCaption] = useState("");
@@ -85,7 +97,7 @@ export function useAngler(opts: {
   const progress = useRef(0);
   const charge = useRef(0);
 
-  const live = useRef({ phase: "idle" as Phase, water: "shallows" as Water, cast: null as CastResult | null, holding: false, alive: true, epoch: 0, strikeAt: 0, grade: null as Grade | null });
+  const live = useRef({ phase: "idle" as Phase, water: "shallows" as Water, cast: null as CastResult | null, holding: false, alive: true, epoch: 0, strikeAt: 0, resultAt: 0, grade: null as Grade | null, miss: null as MissKind | null });
   const timers = useRef(new Set<number>());
   const raf = useRef(0);
   const o = useRef(opts);
@@ -125,11 +137,15 @@ export function useAngler(opts: {
   const toResult = useCallback(() => {
     const c = live.current.cast;
     to("result");
+    live.current.resultAt = performance.now();
     if (!c) return;
     setCaption("");
     if (c.qty > 0) {
       sfx.play("plop");
       haptic(c.trophy ? "heavy" : "press");
+    } else if (live.current.miss === "junk") {
+      sfx.play("plop");
+      haptic("press");
     } else {
       sfx.play("sad");
     }
@@ -144,10 +160,10 @@ export function useAngler(opts: {
     setGrade(g);
     to("reel");
     progress.current = 0;
-    setCaption(g === "clean" ? pick(STRIKE_LINES.clean, c.casts_today) : g === "ok" ? pick(STRIKE_LINES.ok, c.casts_today) : pick(STRIKE_LINES.late, c.casts_today));
-    sfx.play(g === "clean" ? "star" : "pop");
+    setCaption(g === "snag" ? "Something is snagged. Haul it up." : g === "clean" ? pick(STRIKE_LINES.clean, c.casts_today) : g === "ok" ? pick(STRIKE_LINES.ok, c.casts_today) : pick(STRIKE_LINES.late, c.casts_today));
+    sfx.play(g === "clean" ? "star" : g === "snag" ? "thud" : "pop");
     haptic(g === "late" ? "tap" : "heavy");
-    const total = REEL_MS[c.bite] * (reducedMotion() ? 0.5 : 1);
+    const total = (g === "snag" ? REEL_MS.firm : REEL_MS[c.bite]) * (reducedMotion() ? 0.5 : 1);
     let last = performance.now();
     const t0 = last;
     const tick = (now: number) => {
@@ -177,6 +193,15 @@ export function useAngler(opts: {
     after(c.strike_ms + STRIKE_GRACE, () => startReel("late"));
   }, [after, startReel, to]);
 
+  /* ───────── it swam off ───────── */
+  const swimOff = useCallback(() => {
+    to("away");
+    setCaption("It thought better of it.");
+    sfx.play("whoosh");
+    haptic("tap");
+    after(reducedMotion() ? 500 : 1150, toResult);
+  }, [after, to, toResult]);
+
   /* ───────── the wait ───────── */
   const beginWait = useCallback((c: CastResult) => {
     to("waiting");
@@ -185,8 +210,22 @@ export function useAngler(opts: {
     setCaption("Wait for it...");
     const fast = reducedMotion() ? 0.7 : 1;
     const bite = Math.max(500, c.bite_ms * fast);
-    for (let i = 0; i < c.nibbles; i++) {
-      const at = bite * (i + 1) / (c.nibbles + 1);
+    const kind = c.qty > 0 ? null : live.current.miss ?? "away";
+    if (kind === "empty") {
+      // A bare harbour: nothing even looks at the bait.
+      after(bite * 0.7, () => setCaption("Nothing stirs."));
+      after(bite + 500, toResult);
+      return;
+    }
+    if (kind === "junk") {
+      // No fish, no nibble: the line just goes heavy.
+      after(bite * 0.8, () => startReel("snag"));
+      return;
+    }
+    // A fish that will swim off still comes for a look first.
+    const nibbles = kind === "away" ? Math.max(1, c.nibbles) : c.nibbles;
+    for (let i = 0; i < nibbles; i++) {
+      const at = bite * (i + 1) / (nibbles + 1);
       after(at, () => {
         setNibbles((n) => n + 1);
         sfx.play("tick");
@@ -194,8 +233,8 @@ export function useAngler(opts: {
         setCaption(i === 0 ? "A nibble..." : "Another...");
       });
     }
-    after(bite, strike);
-  }, [after, strike, to]);
+    after(bite, kind === "away" ? swimOff : strike);
+  }, [after, startReel, strike, swimOff, to, toResult]);
 
   /* ───────── casting ───────── */
   const doCast = useCallback(async (p: number, clean: boolean) => {
@@ -205,7 +244,9 @@ export function useAngler(opts: {
     setNibbles(0);
     setGrade(null);
     live.current.cast = null;
+    live.current.miss = null;
     setCast(null);
+    setMiss(null);
     setCastKey((k) => k + 1);
     setCaption(clean ? "A clean cast." : "");
     sfx.play("whoosh");
@@ -221,7 +262,9 @@ export function useAngler(opts: {
       live.current.cast = c;
       setCast(c);
       sfx.play("plop");
-      o.current.onCast(c);
+      const kind = o.current.onCast(c) ?? null;
+      live.current.miss = c.qty > 0 ? null : kind ?? "away";
+      setMiss(live.current.miss);
       beginWait(c);
     } catch (e) {
       if (!live.current.alive || live.current.epoch !== epoch) return;
@@ -236,6 +279,9 @@ export function useAngler(opts: {
   const pressStart = useCallback((): boolean => {
     const ph = live.current.phase;
     if (ph !== "idle" && ph !== "result") return false;
+    // A thumb still drumming on the reel must not throw the catch away unseen:
+    // the card gets its moment before the button casts again.
+    if (ph === "result" && performance.now() - live.current.resultAt < RESULT_GUARD) return false;
     const why = o.current.canCast();
     if (why) { setCaption(why); sfx.play("deny"); haptic("error"); return false; }
     to("charging");
@@ -282,21 +328,24 @@ export function useAngler(opts: {
     setWaterState(w);
   }, []);
 
-  const seed = useCallback((ph: Phase, c: CastResult | null) => {
+  const seed = useCallback((ph: Phase, c: CastResult | null, kind: MissKind | null = null) => {
     live.current.cast = c;
+    live.current.miss = c && c.qty === 0 ? kind ?? "away" : null;
+    setMiss(live.current.miss);
     setCast(c);
     setCastKey((k) => k + 1);
     if (c) { live.current.water = c.water; setWaterState(c.water); }
     if (ph === "waiting" && c) beginWait(c);
     else if (ph === "strike" && c) { setNibbles(c.nibbles); strike(); }
-    else if (ph === "reel" && c) { setNibbles(c.nibbles); live.current.cast = c; startReel("ok"); }
+    else if (ph === "away" && c) { setNibbles(1); swimOff(); }
+    else if (ph === "reel" && c) { setNibbles(c.nibbles); live.current.cast = c; startReel(c.qty > 0 ? "ok" : "snag"); }
     else if (ph === "result") { to("result"); }
     else to(ph);
-  }, [beginWait, startReel, strike, to]);
+  }, [beginWait, startReel, strike, swimOff, to]);
 
   const clean = power >= SWEET[0] && power <= SWEET[1];
   return useMemo<Angler>(() => ({
-    phase, water, cast, nibbles, grade, caption, jig, castKey, power, clean, progress, charge,
+    phase, water, cast, miss, nibbles, grade, caption, jig, castKey, power, clean, progress, charge,
     setWater, pressStart, pressEnd, cancel, tap, hold, dismiss, seed,
-  }), [phase, water, cast, nibbles, grade, caption, jig, castKey, power, clean, setWater, pressStart, pressEnd, cancel, tap, hold, dismiss, seed]);
+  }), [phase, water, cast, miss, nibbles, grade, caption, jig, castKey, power, clean, setWater, pressStart, pressEnd, cancel, tap, hold, dismiss, seed]);
 }

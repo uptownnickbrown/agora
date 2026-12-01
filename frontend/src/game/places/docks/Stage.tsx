@@ -69,12 +69,16 @@ function visibleSlots(n: number) {
 
 const FISH_PATH = "M-30,0 C-18,-12 8,-13 20,-3 L36,-13 L31,0 L36,13 L20,3 C8,13 -18,12 -30,0 Z";
 
-export function Stage({ a, harbour, band, leap, onTap, children }: {
+export function Stage({ a, harbour, band, leap, flourish, back, onTap, children }: {
   a: Angler;
   harbour: { shadows: number };
   band: Band;
-  /** art of the fish that leaps when a catch comes in */
+  /** picture (a full url) of what comes out of the water when the line is in: the biggest fish, or the junk */
   leap: string | null;
+  /** a clean strike earns the bigger splash */
+  flourish?: boolean;
+  /** a fish that was just let go: it drops back in, splashes and swims off. `key` replays it. */
+  back?: { key: number; art: string } | null;
   onTap: () => void;
   children?: React.ReactNode;
 }) {
@@ -115,7 +119,7 @@ export function Stage({ a, harbour, band, leap, onTap, children }: {
         bob = { x: tip0.x + (land.x - tip0.x) * e, y: tip0.y + (land.y - tip0.y) * e - Math.sin(Math.PI * u) * arc, vis: true, scale: 1 };
         tip = { x: tip0.x + 30 * (1 - u) * Math.sin(u * Math.PI), y: tip0.y + 14 * Math.sin(u * Math.PI) };
         slack = 40 * (1 - u) + 16;
-      } else if (L.phase === "waiting" || L.phase === "strike") {
+      } else if (L.phase === "waiting" || L.phase === "strike" || L.phase === "away") {
         let dy = Math.sin(now / 520) * 3.5;
         let dx = Math.sin(now / 910) * 2;
         const nibble = clamp(1 - (now - L.nibbleAt) / 420, 0, 1);
@@ -171,7 +175,7 @@ export function Stage({ a, harbour, band, leap, onTap, children }: {
   const shadows = useMemo(() => visibleSlots(harbour.shadows), [harbour.shadows]);
   const land = px(landing(a.water, a.power));
   const end = reelEnd(land, px(TIP));
-  const casting = a.phase === "casting" || a.phase === "waiting" || a.phase === "strike" || a.phase === "reel";
+  const casting = a.phase === "casting" || a.phase === "waiting" || a.phase === "strike" || a.phase === "away" || a.phase === "reel";
   const aiming = a.phase === "idle" || a.phase === "charging" || a.phase === "result";
   const hit = !!a.cast && a.cast.qty > 0;
   const heroSize = a.cast ? (a.cast.qty === 0 ? 0.7 : a.cast.bite === "heavy" ? 1.6 : a.cast.bite === "firm" ? 1.15 : 0.9) : 1;
@@ -220,7 +224,7 @@ export function Stage({ a, harbour, band, leap, onTap, children }: {
               <ellipse className="r1" rx="30" ry="9" /><ellipse className="r2" rx="30" ry="9" /><ellipse className="r3" rx="30" ry="9" />
             </g>
           )}
-          {a.phase === "waiting" && a.cast && (
+          {a.phase === "waiting" && a.cast && (hit || a.miss === "away") && (
             <g transform={`translate(${land.x} ${land.y + 14})`}>
               <g className={`a2-dk__hero n${Math.min(2, a.nibbles)}${hit ? "" : " is-miss"}`} style={{ "--s": heroSize } as React.CSSProperties}>
                 <g className="a2-dk__orbit"><g transform="translate(70 0)"><path d={FISH_PATH} fill="#173f45" opacity=".55" transform={`rotate(-90) scale(${heroSize})`} /></g></g>
@@ -229,8 +233,15 @@ export function Stage({ a, harbour, band, leap, onTap, children }: {
           )}
           {a.phase === "strike" && a.cast && (
             <g transform={`translate(${land.x} ${land.y + 14})`}>
-              <g className={hit ? "a2-dk__dart" : "a2-dk__dart is-miss"}><path d={FISH_PATH} fill="#173f45" opacity=".6" transform={`scale(${heroSize})`} /></g>
+              <g className="a2-dk__dart"><path d={FISH_PATH} fill="#173f45" opacity=".6" transform={`scale(${heroSize})`} /></g>
               <g key={`sp-${a.castKey}`} className="a2-dk__drops">{Array.from({ length: 7 }, (_, i) => <circle key={i} r="4" style={{ "--a": `${i * 51 - 150}deg` } as React.CSSProperties} />)}</g>
+            </g>
+          )}
+          {/* it came for a look and thought better of it: no strike is ever asked for */}
+          {a.phase === "away" && a.cast && (
+            <g transform={`translate(${land.x} ${land.y + 14})`}>
+              <g className="a2-dk__flee"><path d={FISH_PATH} fill="#173f45" opacity=".6" transform="scale(-1 1)" /></g>
+              <g className="a2-dk__wake"><ellipse rx="26" ry="7" /><ellipse rx="26" ry="7" /></g>
             </g>
           )}
           {a.phase === "reel" && a.cast && hit && (
@@ -252,10 +263,20 @@ export function Stage({ a, harbour, band, leap, onTap, children }: {
           {/* the fish you landed leaps out of the water */}
           {a.phase === "result" && leap && (
             <g key={`leap-${a.castKey}`} transform={`translate(${end.x} ${end.y})`}>
-              <g className="a2-dk__leap">
-                <image href={`/assets/${leap}.webp`} x="-80" y="-60" width="160" height="120" preserveAspectRatio="xMidYMid meet" />
+              <g className={flourish ? "a2-dk__crown is-big" : "a2-dk__crown"}><image href="/assets/fx/splash.webp" x="-96" y="-104" width="192" height="129" /></g>
+              <g className={flourish ? "a2-dk__leap is-big" : "a2-dk__leap"}>
+                <image href={leap} x="-80" y="-60" width="160" height="120" preserveAspectRatio="xMidYMid meet" />
               </g>
-              <g className="a2-dk__drops big">{Array.from({ length: 9 }, (_, i) => <circle key={i} r="5" style={{ "--a": `${i * 40 - 160}deg` } as React.CSSProperties} />)}</g>
+              <g className="a2-dk__drops big">{Array.from({ length: flourish ? 13 : 9 }, (_, i) => <circle key={i} r="5" style={{ "--a": `${i * (flourish ? 28 : 40) - 170}deg` } as React.CSSProperties} />)}</g>
+            </g>
+          )}
+          {/* a fish let go: back into the water it goes, and off to join the others */}
+          {back && (
+            <g key={`back-${back.key}`} transform={`translate(${px(SPOT.shallows).x} ${px(SPOT.shallows).y})`} className="a2-dk__back">
+              <g className="a2-dk__backfish"><image href={back.art} x="-90" y="-68" width="180" height="136" preserveAspectRatio="xMidYMid meet" /></g>
+              <g className="a2-dk__backcrown"><image href="/assets/fx/splash.webp" x="-110" y="-118" width="220" height="148" /></g>
+              <g className="a2-dk__backrings"><ellipse className="r1" rx="34" ry="10" /><ellipse className="r2" rx="34" ry="10" /><ellipse className="r3" rx="34" ry="10" /></g>
+              <g className="a2-dk__backshadow"><path d={FISH_PATH} fill="#173f45" transform="scale(-1.25 1.25)" /></g>
             </g>
           )}
         </svg>

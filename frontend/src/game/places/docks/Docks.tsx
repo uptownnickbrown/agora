@@ -5,25 +5,35 @@
    the water.
 
    The server decides every catch before the bobber lands; the strike and the
-   reel are show. All the state lives in angler.ts (one machine). This file
-   is layout, the pad, and the wiring to the store. */
+   reel are show, and the water says so. A strike is only ever asked for when
+   there is a fish on the line; an empty cast swims off or hauls up something
+   for the shelf of things that are not fish (extras.ts).
+
+   On a phone the water gets the screen. Under it sits one strip with the live
+   harbour count; it opens the harbour board (gauge, class, hauls, friends) as
+   a sheet, and the catch-book pill opens the book as a full-height sheet. On a
+   desktop both live in the side column.
+
+   All the cast state lives in angler.ts (one machine). This file is layout,
+   the pad, and the wiring to the store. */
 import { holdMoments } from "../../moments/hold";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { fx, haptic, reducedMotion, sfx } from "../../../juice";
+import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../../juice";
 import { ApiError } from "../../../api";
-import { Art, Btn, cx, Icon, IconBtn, Loading, Paper, useIsDesktop } from "../../../ui";
+import { Art, Btn, cx, Icon, IconBtn, Loading, Paper, Seg, Sheet, Tag, useIsDesktop } from "../../../ui";
 import { game, useGame } from "../../store";
 import { Angler, sweetSpot, useAngler } from "./angler";
 import { docksApi, errorLine } from "./api";
 import { CatchCard } from "./CatchCard";
+import { Form, JUNK, MissPlan, noteForm, planMiss, recall, starsOf } from "./extras";
 import { Gauge, Hauls, Stewards, Today } from "./Harbour";
 import { Book } from "./Log";
 import { Stage } from "./Stage";
 import type { CastResult, DocksState, Harbour, ReleaseResult, Water } from "./types";
-import { BAND_LINE, BAND_NAME, oddsLine, WATER_TAG } from "./words";
+import { BAND_LINE, BAND_NAME, HONEST_LINE, oddsAfterMiss, oddsLine, oddsWords, plural, WATER_TAG } from "./words";
 import "./docks.css";
 
-export type DocksView = "home" | "wait" | "strike" | "reel" | "haul" | "trophy" | "miss" | "book" | "harbour";
+export type DocksView = "home" | "wait" | "strike" | "reel" | "haul" | "trophy" | "miss" | "junk" | "away" | "release" | "book" | "harbour";
 
 const LegacyDocks = React.lazy(() => import("../legacy").then((m) => ({ default: m.DocksPlace })));
 
@@ -65,7 +75,7 @@ function CastPad({ a, disabled, label, onTapNoCast }: { a: Angler; disabled: boo
   useEffect(() => () => stopLoop(), []);
   useEffect(() => {
     if (a.phase === "reel") loop(performance.now());
-    if (a.phase === "idle" || a.phase === "result" || a.phase === "casting" || a.phase === "waiting") {
+    if (a.phase === "idle" || a.phase === "result" || a.phase === "casting" || a.phase === "waiting" || a.phase === "away") {
       stopLoop();
       if (ringRef.current) { ringRef.current.style.strokeDashoffset = String(C); ringRef.current.classList.remove("is-sweet"); }
     }
@@ -117,20 +127,21 @@ function CastPad({ a, disabled, label, onTapNoCast }: { a: Angler; disabled: boo
         <circle ref={ringRef} cx="50" cy="50" r={R} className="fill" strokeDasharray={C} strokeDashoffset={C} transform="rotate(-90 50 50)" />
       </svg>
       <span className="a2-dk__padtext">
-        <b>{padWord(a.phase, disabled)}</b>
-        <small>{padSub(a.phase)}</small>
+        <b>{padWord(a.phase, disabled, a.grade === "snag")}</b>
+        <small>{disabled && (a.phase === "idle" || a.phase === "result") ? "" : padSub(a.phase)}</small>
       </span>
     </button>
   );
 }
 
-function padWord(p: Angler["phase"], off: boolean): string {
+function padWord(p: Angler["phase"], off: boolean, snag = false): string {
   switch (p) {
     case "charging": return "Let go!";
     case "casting": return "Cast";
     case "waiting": return "Wait";
     case "strike": return "Strike!";
-    case "reel": return "Reel";
+    case "away": return "Gone";
+    case "reel": return snag ? "Haul" : "Reel";
     default: return off ? "Rest" : "Cast";
   }
 }
@@ -139,6 +150,7 @@ function padSub(p: Angler["phase"]): string {
     case "charging": return "in the green";
     case "waiting": return "for a bite";
     case "strike": return "tap now";
+    case "away": return "it swam off";
     case "reel": return "hold it";
     case "casting": return "";
     default: return "hold, then let go";
@@ -165,20 +177,54 @@ function WaterPick({ s, water, onPick, locked }: { s: DocksState; water: Water; 
                 onPointerDown={() => { sfx.play("tap"); haptic("tap"); }} onClick={() => onPick(w.id)}>
           <b>{w.name}</b>
           <Pips n={Math.round(w.hit_pct / 10)} label={oddsLine(w.hit_pct, w.id)} />
-          <em>{w.hit_pct > 4 ? (w.id === "deep" ? `Up to ${w.most} a cast, and legends` : WATER_TAG[w.id]) : "Nothing is biting"}</em>
+          <strong>{oddsWords(w.hit_pct)}</strong>
+          {w.hit_pct >= 30 && <em>{w.id === "deep" ? `Up to ${w.most}, and legends` : WATER_TAG[w.id]}</em>}
         </button>
       ))}
     </div>
   );
 }
 
-function HarbourPill({ h, onTap }: { h: Harbour; onTap: () => void }) {
-  const tone = h.band === "teeming" || h.band === "steady" ? "ok" : h.band === "thinning" ? "warn" : "bad";
+const toneOf = (h: Harbour) => (h.band === "teeming" || h.band === "steady" ? "ok" : h.band === "thinning" ? "warn" : "bad");
+
+function HarbourPill({ h, onTap, countRef }: { h: Harbour; onTap: () => void; countRef: React.Ref<HTMLButtonElement> }) {
+  const tone = toneOf(h);
   return (
-    <button type="button" className={cx("a2-dk__pill", `is-${tone}`)} onClick={onTap} aria-label={`The harbour is ${BAND_NAME[h.band]}, ${Math.round(h.share * 100)} percent full. See the gauge.`} data-nostage>
+    <button type="button" ref={countRef} className={cx("a2-dk__pill", `is-${tone}`)} onClick={onTap} aria-label={`The harbour is ${BAND_NAME[h.band]}, ${Math.round(h.share * 100)} percent full. See the gauge.`} data-nostage>
       <span className="a2-dk__pillbar"><i style={{ width: `${Math.round(h.share * 100)}%` }} /></span>
       <b>{BAND_NAME[h.band]}</b>
       <span className="a2-num">{Math.round(h.share * 100)}%</span>
+    </button>
+  );
+}
+
+/* ───────── the strip under the water (phones) ─────────
+   The live count sits right under the cast button, so every fish taken and
+   every fish let go is seen to move it. Tap it or drag it up for the board. */
+function Peek({ s, onOpen, countRef }: { s: DocksState; onOpen: () => void; countRef: React.Ref<HTMLElement> }) {
+  const h = s.harbour;
+  const tone = toneOf(h);
+  const top = s.hauls[0];
+  const y0 = useRef<number | null>(null);
+  return (
+    <button type="button" className={cx("a2-dk__peek", `is-${tone}`)} onClick={onOpen}
+            onPointerDown={(e) => { y0.current = e.clientY; try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* an old browser: a tap still opens it */ } }}
+            onPointerMove={(e) => { if (y0.current != null && y0.current - e.clientY > 18) { y0.current = null; onOpen(); } }}
+            onPointerUp={() => { y0.current = null; }} onPointerCancel={() => { y0.current = null; }}
+            aria-label={`The harbour: ${h.stock} of ${h.capacity} fish left, ${BAND_NAME[h.band]}. Open the harbour board.`}>
+      <i className="a2-dk__peekgrab" aria-hidden />
+      <span className="a2-dk__peekrow">
+        <b className="a2-dk__peeknum" ref={countRef}><RollNumber value={h.stock} /></b>
+        <span className="a2-dk__peekof">of {h.capacity} fish left</span>
+        <span className="a2-dk__peekbar" aria-hidden><i style={{ width: `${Math.round(h.share * 100)}%` }} /></span>
+        <Tag tone={tone === "ok" ? "sage" : tone === "warn" ? "gold" : "terra"}>{BAND_NAME[h.band]}</Tag>
+      </span>
+      <span className="a2-dk__peeksub">
+        <span>{top
+          ? `Biggest today: ${top.mine ? "You" : top.player.shop_name}, ${top.trophy ?? plural(top.qty, "fish", "fish")}`
+          : `The class today: ${plural(s.class_today.casts, "cast")}, nothing landed yet`}</span>
+        <em>Board<Icon.chevron /></em>
+      </span>
     </button>
   );
 }
@@ -187,6 +233,7 @@ function HarbourPill({ h, onTap }: { h: Harbour; onTap: () => void }) {
 
 export function Docks({ initial }: { initial?: DocksView }) {
   const offline = useGame((s) => s.offline);
+  const pid = useGame((s) => s.state?.player?.id) ?? "me";
   const effortCap = useGame((s) => s.state?.effort_cap) || 40;
   const go = useGame((s) => s.go);
   const desktop = useIsDesktop();
@@ -222,25 +269,60 @@ export function Docks({ initial }: { initial?: DocksView }) {
   const [leap, setLeap] = useState<string | null>(null);
   // The fish gets a beat to leap out of the water before the card is dealt.
   const [showCard, setShowCard] = useState(false);
+  // What an empty cast turned out to be, how well the catch was landed, and the best weights before it.
+  const [miss, setMiss] = useState<MissPlan | null>(null);
+  const [form, setForm] = useState<{ form: Form; run: number }>({ form: null, run: 0 });
+  const [before, setBefore] = useState<Record<string, number>>({});
+  const [mem, setMem] = useState(() => recall(pid));
+  useEffect(() => { setMem(recall(pid)); }, [pid]);
+  const [sheet, setSheet] = useState<"" | "book" | "harbour">("");
+  const pageRef = useRef<"book" | "harbour">("harbour");
+  // A fish on its way back into the water: the card steps aside so it can be seen.
+  const [back, setBack] = useState<{ key: number; art: string } | null>(null);
+  const [aside, setAside] = useState(false);
+  const countRef = useRef<HTMLElement | null>(null);
+  const setCount = useCallback((el: HTMLElement | null) => { countRef.current = el; }, []);
+  const later = useRef(new Set<number>());
+  const soon = useCallback((ms: number, fn: () => void) => {
+    const id = window.setTimeout(() => { later.current.delete(id); if (alive.current) fn(); }, ms);
+    later.current.add(id);
+  }, []);
+  useEffect(() => () => { later.current.forEach((t) => window.clearTimeout(t)); later.current.clear(); }, []);
+
   const a = useAngler({
     api: docksApi,
     canCast,
     onCast: (c: CastResult) => {
-      setData((d) => (d ? { ...d, effort: { ...d.effort, have: c.effort, casts: Math.floor(c.effort / d.effort.cost) } } : d));
+      const d = dataRef.current;
+      setBefore(Object.fromEntries((d?.mine.collection ?? []).map((e) => [e.species_id, e.best_weight])));
+      setData((x) => (x ? { ...x, effort: { ...x.effort, have: c.effort, casts: Math.floor(c.effort / x.effort.cost) } } : x));
+      if (c.qty > 0) { setMiss(null); return null; }
+      const plan = planMiss(c, pid);
+      setMiss(plan);
+      return plan.kind;
     },
     onResult: (c: CastResult) => {
       const big = c.fish.find((f) => f.trophy) ?? [...c.fish].sort((x, y) => y.weight - x.weight)[0];
-      setLeap(big ? big.art : null);
+      setLeap(big ? `/assets/${big.art}.webp` : missRef.current?.kind === "junk" ? missRef.current.junk.art : null);
+      if (c.qty > 0) {
+        const f: Form = gradeRef.current.grade === "clean" ? (gradeRef.current.clean ? "textbook" : "clean") : null;
+        setForm({ form: f, run: noteForm(pid, f).run });
+      } else setForm({ form: null, run: 0 });
+      setMem(recall(pid));
       void load();
     },
   });
+  const missRef = useRef(miss);
+  missRef.current = miss;
+  const gradeRef = useRef({ grade: a.grade, clean: a.clean });
+  gradeRef.current = { grade: a.grade, clean: a.clean };
 
   useEffect(() => {
     if (a.phase !== "result") { setShowCard(false); return; }
     const hit = (a.cast?.qty ?? 0) > 0;
-    const t = window.setTimeout(() => setShowCard(true), reducedMotion() ? 0 : hit ? 780 : 420);
+    const t = window.setTimeout(() => setShowCard(true), reducedMotion() ? 0 : hit || a.miss === "junk" ? 780 : 320);
     return () => window.clearTimeout(t);
-  }, [a.phase, a.cast]);
+  }, [a.phase, a.cast, a.miss]);
 
   // The card closed (Cast again, or a new hold): the town may have news (effort, a trophy's renown).
   const prev = useRef(a.phase);
@@ -259,17 +341,29 @@ export function Docks({ initial }: { initial?: DocksView }) {
     if (!offline || !initial || initial === "home" || seeded.current || !data) return;
     seeded.current = true;
     if (initial === "book" || initial === "harbour") {
-      window.setTimeout(() => panelRef.current?.querySelector(initial === "book" ? "[aria-label='Your catch book']" : "[aria-label='The harbour gauge']")?.scrollIntoView({ block: "start" }), 300);
+      window.setTimeout(() => openBoard(initial), 300);
       return;
     }
     void (async () => {
       try {
         const water: Water = initial === "trophy" ? "deep" : "shallows";
         a.setWater(water);
+        setBefore(Object.fromEntries(data.mine.collection.map((e) => [e.species_id, e.best_weight])));
         const c = await docksApi().cast(water);
         setData((d) => (d ? { ...d, effort: { ...d.effort, have: c.effort } } : d));
-        a.seed(initial === "wait" ? "waiting" : initial === "strike" ? "strike" : initial === "reel" ? "reel" : "result", c);
-        if (["haul", "trophy", "miss"].includes(initial)) { const big = c.fish[0]; setLeap(big ? big.art : null); void load(); }
+        let plan: MissPlan | null = null;
+        if (c.qty === 0) {
+          plan = initial === "junk" ? { kind: "junk", junk: JUNK[0], line: JUNK[0].line, fresh: true, count: 1, found: 1 }
+            : { kind: "away", line: c.miss_flavor && !/boot|seaweed/i.test(c.miss_flavor) ? c.miss_flavor : "Something enormous inspects your bait, and declines." };
+          setMiss(plan);
+        }
+        a.seed(initial === "wait" ? "waiting" : initial === "strike" ? "strike" : initial === "reel" ? "reel" : "result", c, plan?.kind ?? null);
+        if (["haul", "trophy", "miss", "junk", "away", "release"].includes(initial)) {
+          const big = c.fish[0];
+          setLeap(big ? `/assets/${big.art}.webp` : plan?.kind === "junk" ? plan.junk.art : null);
+          if (initial === "haul") setForm({ form: "textbook", run: 3 });
+          void load();
+        }
       } catch { /* the lab's mock refused: nothing to show */ }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -297,22 +391,48 @@ export function Docks({ initial }: { initial?: DocksView }) {
     if (!c) return null;
     try {
       const r = await docksApi().release(c.catch_id, indices);
-      sfx.play("plop"); haptic("success");
-      if (from) fx.floatText({ at: from, text: "Back in the harbour", tone: "note" });
-      setData((d) => (d ? { ...d, harbour: r.harbour, mine: { ...d.mine, steward: r.steward, fish_in_pack: r.fish_in_pack } } : d));
-      if (r.achievement) game().notify({ message: `${r.achievement.name}. The harbour is grateful.`, tone: "good", sound: "star" });
+      const n = Math.max(1, r.released || indices.length);
+      // The count moves when the fish hits the water, not before.
+      const land = () => {
+        sfx.play("plop"); haptic("success");
+        setData((d) => (d ? { ...d, harbour: r.harbour, mine: { ...d.mine, steward: r.steward, fish_in_pack: r.fish_in_pack } } : d));
+        const at = countRef.current;
+        if (at) { fx.floatText({ at, text: `+${n} fish`, tone: "gain" }); fx.bump(at); }
+        if (r.achievement) game().notify({ message: `${r.achievement.name}. The harbour is grateful.`, tone: "good", sound: "star" });
+      };
+      const f = c.fish[indices[0]];
+      if (reducedMotion() || !f) {
+        land();
+        if (from) fx.floatText({ at: from, text: "Back in the harbour", tone: "note" });
+      } else {
+        sfx.play("whoosh");
+        setBack({ key: Date.now(), art: `/assets/${f.art}.webp` });
+        setAside(true);
+        soon(470, land);
+        soon(1350, () => setAside(false));
+        soon(2000, () => setBack(null));
+      }
       return r;
     } catch (e) {
       sfx.play("deny");
       game().notify({ message: errorLine(e), tone: "error", sound: false });
       return null;
     }
-  }, [a.cast]);
+  }, [a.cast, soon]);
 
-  const scrollTo = (label: string) => {
-    const el = panelRef.current?.querySelector(`[aria-label='${label}']`);
-    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  // The book and the board: a sheet on a phone, the side column on a desktop.
+  const openBoard = (which: "book" | "harbour" | "shelf") => {
+    const name = which === "book" ? "Your catch book" : which === "shelf" ? "Things that are not fish" : "The harbour gauge";
+    const show = (root: ParentNode | null | undefined) => {
+      const el = root?.querySelector(`[aria-label='${name}']`);
+      if (el) { el.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "start" }); fx.ring({ at: el }); }
+    };
+    if (desktop) { show(panelRef.current); return; }
+    setSheet(which === "harbour" ? "harbour" : "book");
+    // The shelf is a page down in the book: turn to it once the sheet is up.
+    if (which === "shelf") soon(520, () => show(document.querySelector(".a2-dk-sheet")));
   };
+  useEffect(() => { if (desktop) setSheet(""); }, [desktop]);
 
   const band = data?.harbour.band ?? "steady";
   const shadowFor = useMemo(() => ({ shadows: data?.harbour.shadows ?? 8 }), [data?.harbour.shadows]);
@@ -338,21 +458,36 @@ export function Docks({ initial }: { initial?: DocksView }) {
     || (effort < cost ? `Too tired to cast. A fish for supper gives you ${data.meal.effort_per_meal} effort.` : "")
     || (band === "thinning" || band === "scarce" || band === "bare" ? BAND_LINE[band] : "")
     || (data.quota ? `Royal quota: ${data.quota.per_player_per_day} fish a day. You have kept ${data.quota.kept_today}.` : "")
-    || (data.mine.casts_today === 0 ? "Pick your water, hold the button, let go in the green." : "");
+    || (data.mine.casts_today === 0 ? "Pick your water, hold the button, let go in the green." : HONEST_LINE);
   const resultOpen = a.phase === "result" && !!a.cast && showCard;
   const canEat = data.mine.fish_in_pack > 0 && effort < effortCap;
+  const hitPct = data.waters.find((w) => w.id === (a.cast?.water ?? a.water))?.hit_pct ?? 0;
+  const resultWord = (a.cast?.qty ?? 0) > 0 ? (a.cast?.trophy ? "A legend!" : "Got one!") : a.miss === "junk" ? "That is no fish..." : a.miss === "empty" ? "Nothing." : "Gone.";
+  const stars = data.mine.collection.reduce((n, e) => n + starsOf(e.species_id, e.best_weight), 0);
+  // The page the sheet is showing (kept while it slides shut).
+  if (sheet) pageRef.current = sheet;
+  const page = pageRef.current;
+  const board = (
+    <>
+      <Gauge s={data} />
+      <Today s={data} />
+      <Hauls s={data} />
+      <Stewards rows={data.stewards} />
+    </>
+  );
 
   return (
     <div className={cx("a2-dk", desktop && "is-wide")} data-band={band}>
-      <Stage a={a} harbour={shadowFor} band={band} leap={leap} onTap={() => { if (a.phase === "waiting" || a.phase === "strike") a.tap(); }}>
-        <div className="a2-dk__ui">
+      <Stage a={a} harbour={shadowFor} band={band} leap={leap} flourish={form.form != null} back={back} onTap={() => { if (a.phase === "waiting" || a.phase === "strike") a.tap(); }}>
+        <div className={cx("a2-dk__ui", resultOpen && "has-result")}>
           <header className="a2-dk__bar" data-nostage>
             <IconBtn label="Back to town" icon={<Icon.back />} dark onClick={() => go("town")} />
             <div className="a2-dk__title"><h1>The Docks</h1></div>
-            <button type="button" className="a2-dk__pill a2-dk__pill--book" onClick={() => scrollTo("Your catch book")} aria-label={`Your catch book: ${data.mine.species_found} of ${data.mine.species_total} fish found`}>
+            <button type="button" className="a2-dk__pill a2-dk__pill--book" onClick={() => openBoard("book")} aria-label={`Your catch book: ${data.mine.species_found} of ${data.mine.species_total} fish found, ${stars} of ${data.mine.species_total * 3} stars. Open it.`}>
               <Art src="/assets/fish/copper_minnow.webp" alt="" /><span className="a2-num">{data.mine.species_found}/{data.mine.species_total}</span>
+              <span className="a2-dk__pillstars"><Art src="/assets/fx/star.webp" alt="" /><span className="a2-num">{stars}</span></span>
             </button>
-            <HarbourPill h={data.harbour} onTap={() => scrollTo("The harbour gauge")} />
+            {desktop && <HarbourPill h={data.harbour} onTap={() => openBoard("harbour")} countRef={setCount} />}
           </header>
 
           {!resultOpen && (
@@ -363,14 +498,17 @@ export function Docks({ initial }: { initial?: DocksView }) {
                 <div className="a2-dk__wheres"><span>{a.water === "deep" ? "Out in the Deep" : "In the Shallows"}</span></div>
               )}
               <p className={cx("a2-dk__caption", a.phase === "strike" && "is-strike", a.grade === "clean" && (a.phase === "reel" || a.phase === "result") && "is-clean")} role="status" aria-live="polite" key={`${a.phase}-${a.caption}`}>
-                {a.phase === "idle" || a.phase === "charging" ? idleCaption : a.phase === "result" ? ((a.cast?.qty ?? 0) > 0 ? (a.cast?.trophy ? "A legend!" : "Got one!") : "Empty...") : a.caption}
+                {a.phase === "idle" || a.phase === "charging" ? idleCaption : a.phase === "result" ? resultWord : a.caption}
               </p>
             </div>
           )}
 
           {resultOpen && (
-            <div className="a2-dk__result" data-nostage>
+            <div className={cx("a2-dk__result", aside && "is-aside")} data-nostage>
               <CatchCard key={a.cast!.catch_id} cast={a.cast!} onRelease={onRelease} onDone={a.dismiss}
+                         miss={miss} form={form.form} run={form.run} before={before}
+                         odds={oddsAfterMiss(hitPct, a.cast!.water)} shelf={{ found: Math.max(Object.keys(mem.junk).length, miss?.kind === "junk" ? miss.found : 0), total: JUNK.length }}
+                         onShelf={() => openBoard("shelf")}
                          steward={{ released: data.mine.steward.released, next: data.mine.steward.next }} />
             </div>
           )}
@@ -394,13 +532,24 @@ export function Docks({ initial }: { initial?: DocksView }) {
         </div>
       </Stage>
 
-      <div className="a2-dk__panel" ref={panelRef}>
-        <Gauge s={data} />
-        <Today s={data} />
-        <Hauls s={data} />
-        <Stewards rows={data.stewards} />
-        <Book s={data} />
-      </div>
+      {desktop ? (
+        <div className="a2-dk__panel" ref={panelRef}>
+          {board}
+          <Book s={data} mem={mem} />
+        </div>
+      ) : (
+        <Peek s={data} onOpen={() => openBoard("harbour")} countRef={setCount} />
+      )}
+
+      {/* One sheet, two pages: the board and the book are a tap apart whichever way you came in. */}
+      <Sheet open={sheet !== ""} onClose={() => setSheet("")} className="a2-dk-sheet"
+             title={page === "book" ? "Your catch book" : "The harbour"}
+             sub={page === "book" ? `${data.mine.species_found} of ${data.mine.species_total} fish, ${stars} of ${data.mine.species_total * 3} stars` : "One water, shared by the whole class"}
+             icon={<Art src={page === "book" ? "/assets/fish/copper_minnow.webp" : "/assets/fx/bobber.webp"} alt="" />}>
+        <Seg className="a2-dk-sheet__tabs" value={page} onChange={(v) => setSheet(v)}
+             options={[{ id: "harbour", label: "The harbour" }, { id: "book", label: "Catch book", count: `${data.mine.species_found}/${data.mine.species_total}` }]} />
+        {page === "book" ? <Book s={data} mem={mem} /> : board}
+      </Sheet>
     </div>
   );
 }

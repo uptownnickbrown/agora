@@ -5,7 +5,7 @@
      <DocksLabSection />                                        the gallery block for Lab.tsx
 
    preset: fresh | mid | late (a thinner harbour, a full catch book)
-   view:   home | wait | strike | reel | haul | trophy | miss | harbour | book
+   view:   home | wait | strike | reel | haul | trophy | miss (it swam off) | junk (not a fish) | release | harbour | book
    share=0.08 (harbour stock as a share of capacity: try 0.5, 0.2, 0.05)
    quota=2   closed=1   effort=2   fast=1 (quick bites)   seed=N
    forced=haul,trophy,miss,single   the outcomes of the next casts, in order */
@@ -34,9 +34,9 @@ export function DocksLabPage() {
     const q = new URLSearchParams(location.search);
     const preset = (["fresh", "mid", "late"].includes(q.get("preset") ?? "") ? q.get("preset") : "mid") as MockPreset;
     const view = (q.get("view") ?? "home") as DocksView;
-    const forced = (q.get("forced") ?? ({ haul: "haul", trophy: "trophy", miss: "miss" } as Record<string, string>)[view] ?? "").split(",").filter(Boolean) as MockOptions["forced"];
+    const forced = (q.get("forced") ?? ({ haul: "haul", trophy: "trophy", miss: "miss", junk: "miss", away: "miss", release: "haul" } as Record<string, string>)[view] ?? "").split(",").filter(Boolean) as MockOptions["forced"];
     const opts: MockOptions = {
-      preset, seed: Number(q.get("seed")) || undefined, fast: q.get("fast") === "1" || ["wait", "strike", "reel", "haul", "trophy", "miss"].includes(view),
+      preset, seed: Number(q.get("seed")) || undefined, fast: q.get("fast") === "1" || ["wait", "strike", "reel", "haul", "trophy", "miss", "junk", "away", "release"].includes(view),
       share: q.get("share") != null ? Number(q.get("share")) : undefined, quota: q.get("quota") != null ? Number(q.get("quota")) : null,
       closed: q.get("closed") === "1", effort: q.get("effort") != null ? Number(q.get("effort")) : undefined, forced,
     };
@@ -65,7 +65,9 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "Reeling in", q: "preset=mid&view=reel" },
   { label: "A haul, face down then up", q: "preset=mid&view=haul" },
   { label: "A trophy", q: "preset=late&view=trophy" },
-  { label: "A miss", q: "preset=mid&view=miss" },
+  { label: "It swam off (no strike is asked for)", q: "preset=mid&view=miss" },
+  { label: "Not a fish: one for the shelf", q: "preset=mid&view=junk" },
+  { label: "Play a cast that swims off", q: "preset=mid&forced=miss&fast=1" },
   { label: "A thin harbour (late game)", q: "preset=late" },
   { label: "A barely-there harbour", q: "preset=late&share=0.06" },
   { label: "The harbour gauge", q: "preset=late&view=harbour" },
