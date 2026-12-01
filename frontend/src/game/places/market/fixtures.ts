@@ -60,6 +60,8 @@ interface Setup {
   drift?: Record<string, number>;
   tags?: Record<string, string[]>;
   rules?: Record<string, Partial<LaneRules>>;
+  /** the Crown's per-unit bonus to makers (the lane's subsidy_per_made); it is paid at production, never on a sale */
+  makerBonus?: Record<string, number>;
   mine?: { good: string; side: Side; price: number; qty: number }[];
   licensed?: boolean;
   news: { kind: string; title: string; day: number }[];
@@ -86,7 +88,8 @@ const SETUPS: Record<MarketScenario, Setup> = {
     held: { bread: 9, tools: 4, medicine: 3, tapestries: 2, iron: 6, glowdye: 2, grain: 20, cloth: 5 },
     drift: { bread: 0.93, tools: 1.18, tapestries: 1.4, medicine: 0.9, grain: 0.8, iron: 1.1, glowdye: 1.25 },
     tags: { bread: ["ceiling"], tools: ["tax"], medicine: ["subsidy"], grain: ["floor", "bumper"], tapestries: ["festival"], garments: ["festival"] },
-    rules: { bread: { ceiling: 140 }, tools: { tax: 12 }, medicine: { subsidy: 15 }, grain: { floor: 6 } },
+    rules: { bread: { ceiling: 140 }, tools: { tax: 12 }, grain: { floor: 6 } },
+    makerBonus: { medicine: 15 },
     overnight: { tapestries: 0.82, garments: 0.9, iron: 1.12 },
     mine: [
       { good: "tools", side: "sell", price: 338, qty: 3 }, { good: "tapestries", side: "sell", price: 384, qty: 1 },
@@ -269,7 +272,7 @@ export function makeMockMarket(sc: MarketScenario, opts: {
       curve: { asks: levels(stalls), bids: levels(buyers) },
       my_orders: b.mine.map((o) => ({ ...o })), held: held[b.id] ?? 0,
       today: { volume: b.volume, high: b.high, low: b.low, last: b.prints.length ? b.last : null },
-      rules: { ...b.rules }, tags: b.tags.slice(),
+      rules: { ...b.rules }, ...(setup.makerBonus?.[b.id] ? { subsidy_per_made: setup.makerBonus[b.id] } : {}), tags: b.tags.slice(),
       recent: b.prints.map((x) => ({ price: x.price, qty: x.qty, secs_ago: Math.round((now - x.at) / 1000) })),
       history: b.history.slice(),
     };

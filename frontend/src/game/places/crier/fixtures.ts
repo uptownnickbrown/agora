@@ -55,6 +55,29 @@ export function quietEdition(base: Edition): Edition {
   return e;
 }
 
+/** A pretend late-game paper: the Market Wars, the lighthouse fund, the best window and the Auction Ring all in one edition,
+    and a lead the model wrote in Title Case (it should come back in sentence case). */
+export function finaleEdition(base: Edition): Edition {
+  const e: Edition = JSON.parse(JSON.stringify(base));
+  const who = (id: string, name: string, shop: string, portrait: string, house: string | null) => ({
+    player_id: id, name, shop_name: shop, shop, portrait, rank: { id: "trader", name: "Trader" },
+    house: house ? { id: `h-${house}`, key: house, name: `House ${house[0].toUpperCase()}${house.slice(1)}`, short: house[0].toUpperCase() + house.slice(1), color: "#D9A93F" } : null,
+  });
+  e.lead = { ...e.lead, polished: true, kind: "beat", art: "events/market_wars", good: null, scripted: false,
+    headline: "Market Wars Day Two: House Lantern Edges Ahead As Maya Takes The Best Rush",
+    lede: "Eleven points separate the houses, and every one of them was earned at a stall, a rush bell or the harbour.",
+    body: ["The race is public and so is every score. Houses take points for renown earned, rush stars, forecasts called right and a tidy harbour."] };
+  e.items = [
+    { id: "i1", kind: "wars", headline: "Maya carried House Lantern", text: "34 points in a single day of the Market Wars, more than any other merchant in town. House Lantern leads after day 2 of 4.", who: who("p-me", "Maya", "The Merry Shuttle", "avatars/a07", "lantern"), good: null, art: null },
+    { id: "i2", kind: "project", headline: "7 merchants put coppers in the lighthouse fund", text: "The fund stands at 1,420 of 2,400. The day's largest gift, 300, came from Jayden. The light would shine on givers and non-givers alike.", who: who("p-jay", "Jayden", "Jayden's Vape Emporium", "avatars/a03", "lantern"), good: null, art: null },
+    { id: "i3", kind: "window", headline: "The best window on the Row: The Brass Button", text: "4 merchants left a stamp on it today. The paint is said to be still wet, and the street is pleased about it.", who: who("p-zoe", "Zoe M.", "The Brass Button", "avatars/a09", "anchor"), good: null, art: null },
+    { id: "i4", kind: "ring", headline: "Old Tam's grain cart went for 41", text: "Lena F. grabbed 4 sacks at 41 with two rivals still hovering at 43. The Market would have charged 49.", who: who("p-lena", "Lena F.", "Lena's", "avatars/a05", "anchor"), good: "grain", art: null },
+    ...e.items.filter((i) => i.kind === "mover").slice(0, 1).map((i) => ({ ...i, id: "i5" })),
+  ];
+  // through the same door as a live edition: a polished lead comes back in sentence case
+  return normEdition(e);
+}
+
 /** A pretend first morning: the press has nothing to print yet. */
 export const EMPTY_LIST: CoverList = { latest: null, covers: [], kinds: [] };
 
@@ -117,13 +140,14 @@ let blank = false;
 let extra = false;
 const fresh = () => (world ??= build());
 
-export function resetMockCrier(opts: { empty?: boolean; opening?: boolean; quiet?: boolean; slow?: number; polish?: boolean } = {}) {
+export function resetMockCrier(opts: { empty?: boolean; opening?: boolean; quiet?: boolean; finale?: boolean; slow?: number; polish?: boolean } = {}) {
   world = build();
   blank = !!opts.empty || !!opts.opening;
   extra = !!opts.opening;
   polishing = !!opts.polish;
   opened = false;
   if (opts.quiet) world[FIXTURE_LATEST] = quietEdition(world[FIXTURE_LATEST]);
+  if (opts.finale) world[FIXTURE_LATEST] = finaleEdition(world[FIXTURE_LATEST]);
   slowMs = opts.slow ?? 0;
 }
 

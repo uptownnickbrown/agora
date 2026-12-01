@@ -46,7 +46,7 @@ export const TAGS: Record<string, { label: string; tone: "gold" | "sage" | "terr
   ceiling: { label: "Price cap", tone: "rose", line: "The Crown has capped this price." },
   floor: { label: "Price floor", tone: "rose", line: "The Crown has set a lowest price." },
   tax: { label: "Taxed", tone: "rose", line: "The Crown takes a cut of every sale." },
-  subsidy: { label: "Subsidy", tone: "sage", line: "The Crown pays makers a bonus on every one they make." },
+  subsidy: { label: "Subsidy", tone: "sage", line: "The Crown pays makers a bonus for every one they gather or craft." },
 };
 
 /* A spell that has just ended is news too, and it pushes the other way. */

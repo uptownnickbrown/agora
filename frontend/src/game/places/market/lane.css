@@ -508,3 +508,25 @@
   .a2 .a2-who__in { transition: none; }
 }
 
+
+/* ── "leave my price" from the Auction Ring ── */
+.a2 .a2-lane__stand {
+  flex: none; display: flex; align-items: center; gap: 9px; margin: 0 12px 8px; padding: 7px 6px 7px 9px; border-radius: 14px;
+  background: linear-gradient(#FBEBB8, #F5DC93); border: 1.5px solid var(--gold-d); color: var(--ink);
+  box-shadow: 0 2px 0 rgba(150, 110, 30, .35), inset 0 1.5px 0 rgba(255, 255, 255, .55);
+  animation: a2-stand-in .42s var(--out, ease-out) both;
+}
+.a2 .a2-lane__stand > img { width: 32px; height: 32px; object-fit: contain; flex: none; }
+.a2 .a2-lane__standtxt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.a2 .a2-lane__standtxt b { font: 700 15px/1.2 var(--f-display); }
+.a2 .a2-lane__standtxt small { font: 500 13px/1.3 var(--f-ui); color: var(--ink2); }
+.a2 .a2-lane__standbtn {
+  flex: none; min-height: 44px; padding: 0 12px; border-radius: 12px; cursor: pointer; font: 700 14px/1 var(--f-ui); white-space: nowrap;
+  background: var(--forest); color: #FFF4D8; border: 1.5px solid var(--forest-dd); box-shadow: 0 2px 0 var(--forest-dd);
+}
+.a2 .a2-lane__standbtn.is-quiet { background: rgba(255, 255, 255, .55); color: var(--ink); border-color: var(--gold-d); box-shadow: 0 2px 0 rgba(150, 110, 30, .35); }
+.a2 .a2-lane__standbtn:active { transform: translateY(2px); box-shadow: none; }
+.a2 .a2-lane__standx { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; background: none; border: 0; color: var(--ink2); cursor: pointer; margin-left: -4px; }
+@keyframes a2-stand-in { from { opacity: 0; transform: translateY(-8px) scale(.97); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .a2 .a2-lane__stand { animation: none; } }
+@media (max-width: 380px) { .a2 .a2-lane__standtxt small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } }

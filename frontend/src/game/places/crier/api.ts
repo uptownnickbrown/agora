@@ -11,13 +11,16 @@ import type {
   StampId, StampKind, StampResult, Tally, Teaser, Who,
 } from "./types";
 import { STAMP_IDS } from "./types";
-import { bandOf, DEFAULT_KINDS } from "./words";
+import { bandOf, DEFAULT_KINDS, sentenceCase } from "./words";
 
 const num = (v: unknown, d = 0): number => (typeof v === "number" && isFinite(v) ? v : typeof v === "string" && v.trim() !== "" && isFinite(+v) ? +v : d);
 const str = (v: unknown, d = ""): string => (typeof v === "string" ? v : v == null ? d : String(v));
 const arr = <T = any>(v: unknown): T[] => (Array.isArray(v) ? v : []);
 
-const ITEM_KINDS: ItemKind[] = ["rush", "sellout", "rank", "undercut", "fishery", "houses", "mover", "works", "busy", "plain", "arrival", "purse"];
+const ITEM_KINDS: ItemKind[] = ["rush", "sellout", "rank", "undercut", "fishery", "houses", "mover", "works", "busy", "plain", "arrival", "purse", "wars", "project", "window", "ring"];
+/** other names the server (or a story's template) may give the same section */
+const KIND_ALIAS: Record<string, ItemKind> = { tournament: "wars", wars: "wars", lighthouse: "project", fund: "project", cart: "ring", carts: "ring", ring: "ring", cheer: "window", cheers: "window" };
+const itemKind = (k: unknown): ItemKind => (typeof k === "string" ? (ITEM_KINDS.includes(k as ItemKind) ? (k as ItemKind) : KIND_ALIAS[k] ?? "plain") : "plain");
 const LEAD_KINDS: LeadKind[] = ["beat", "mover", "quiet"];
 
 const normHouse = (h: any): House | null => (h && h.name ? { id: str(h.id), key: str(h.key), name: str(h.name), short: str(h.short, str(h.name)), color: str(h.color, "#8A6A48") } : null);
@@ -43,7 +46,7 @@ export const harbourWords = (t: string): string => t
   .replace(/\b(F|f)ishery\b/g, (_m, c) => (c === "F" ? "Harbour" : "harbour"));
 
 const normItem = (it: any, i: number): Item => ({
-  id: str(it?.id, `i${i + 1}`), kind: ITEM_KINDS.includes(it?.kind) ? it.kind : "plain", headline: harbourWords(str(it?.headline)), text: harbourWords(str(it?.text)),
+  id: str(it?.id, `i${i + 1}`), kind: itemKind(it?.kind), headline: harbourWords(str(it?.headline)), text: harbourWords(str(it?.text)),
   who: normWho(it?.who), good: it?.good ? str(it.good) : null, art: it?.art ? str(it.art) : null,
 });
 
@@ -86,6 +89,16 @@ export const normKinds = (k: unknown): StampKind[] => {
   return rows.length === 4 ? rows : (DEFAULT_KINDS as unknown as StampKind[]);
 };
 
+/** A polished lead is the model's own words: bring its headline back to sentence case, keeping every name in the paper. */
+function calmLead(lead: Lead, raw: any): Lead {
+  if (!lead.polished) return lead;
+  const names: string[] = [];
+  for (const it of arr(raw?.items)) names.push(str(it?.who?.name), str(it?.who?.shop), str(it?.who?.shop_name));
+  for (const m of arr(raw?.standings?.merchants)) names.push(str(m?.name), str(m?.shop), str(m?.shop_name));
+  for (const h of arr(raw?.standings?.houses)) names.push(str(h?.name), str(h?.short));
+  return { ...lead, headline: sentenceCase(lead.headline, names.filter(Boolean)) };
+}
+
 export function normEdition(raw: any): Edition {
   const o = raw ?? {};
   const by: Record<string, Tally> = {};
@@ -94,7 +107,7 @@ export function normEdition(raw: any): Edition {
   return {
     day, week: num(o.week, 1), no: num(o.no, day), dateline: str(o.dateline, `Market Day ${day}`),
     masthead: { title: str(o.masthead?.title, "The Agora Crier"), motto: str(o.masthead?.motto), price_line: str(o.masthead?.price_line) },
-    lead: normLead(o.lead), items: arr(o.items).map(normItem), prices: arr(o.prices).map(normPrice), fishery: normFishery(o.fishery),
+    lead: calmLead(normLead(o.lead), o), items: arr(o.items).map(normItem), prices: arr(o.prices).map(normPrice), fishery: normFishery(o.fishery),
     standings: {
       merchants: arr(o.standings?.merchants).map(normMerchant), of: num(o.standings?.of), houses: arr(o.standings?.houses).map(normHouseRow),
       you: o.standings?.you ? { pos: num(o.standings.you.pos), of: num(o.standings.you.of), net_worth: num(o.standings.you.net_worth) } : null,

@@ -37,6 +37,8 @@ export type Lead = {
 
 export type ItemKind =
   | "rush" | "sellout" | "rank" | "undercut" | "fishery" | "houses" | "mover" | "works" | "busy" | "plain"
+  /* stage 4: the Market Wars, the lighthouse fund, the best window on the Row, the Auction Ring's carts */
+  | "wars" | "project" | "window" | "ring"
   /* opening day only (composed here, see opening.ts) */
   | "arrival" | "purse";
 

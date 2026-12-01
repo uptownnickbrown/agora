@@ -8,7 +8,7 @@ import { Coin, cx, Empty, GoodIcon, Icon, Loading, Tag, useIsDesktop } from "../
 import { game } from "../../store";
 import { PlaceScene } from "../PlaceScene";
 import { ago, count, fmt, listOf, MADE_FROM, OVER, TAGS, TIERS } from "./logic";
-import { Arrow, changeOf, Spark, StallMark } from "./parts";
+import { Arrow, CartChip, changeOf, Spark, StallMark } from "./parts";
 import type { Board, BoardGood, CatalogGood, Deal, Side } from "./types";
 import { Ended, firstSight, overTagsFor, reachOf } from "./weather";
 
@@ -365,6 +365,7 @@ export function BoardView({ board: raw, error, catalog, deals, orders, ended, sh
   return (
     <PlaceScene place="market" sub={`${board.goods.length} goods trading · day ${board.day}${moving ? ` · ${moving} on the move` : ""}`}>
       <div className="a2-board">
+        <CartChip />
         <Ticker deals={deals} names={names} />
         {over.map((e) => <Turned key={`${e.tag}:${e.day}`} e={e} wid={wid ?? null} day={board.day} goods={board.goods} shelves={shelves ?? []} orders={mine} onOpen={onOpen} />)}
         {hot.length > 0 && <HotToday list={hot} all={board.goods} ended={over} onOpen={onOpen} />}

@@ -8,9 +8,9 @@ import { api } from "../../../api";
 import { game, useGame } from "../../store";
 import { openLane } from "../market/data";
 import type { GameState } from "../../types";
-import { fixtureBoard, fixtureCatalog, fixtureLane } from "./fixtures";
+import { fixtureBoard, fixtureCatalog, fixtureLane, fixtureRent } from "./fixtures";
 import { mock } from "./mock";
-import type { Board, Catalog, GatherResult, LaneLite, MealResult, MealStatus } from "./types";
+import type { Board, Catalog, GatherResult, LaneLite, MealResult, MealStatus, ShopRent } from "./types";
 import type { Going } from "./calc";
 
 export interface Ops {
@@ -29,6 +29,8 @@ export interface W {
   catalog: Catalog | null;
   board: Board | null;
   meal: MealStatus | null;
+  /** what the shop front costs to keep open each night (GET /shop/front); null on a server without rent */
+  rent: ShopRent | null;
   going: Going;
   /** a good's lane (the visible book) if it has been read; ask with `wantLanes` */
   lane(good: string): LaneLite | null;
@@ -77,7 +79,19 @@ export function WorkshopProvider({ children }: { children: React.ReactNode }) {
     if (offline) { setMeal(mock.mealStatus()); return; }
     api.maybe<MealStatus>("GET", `/worlds/${wid}/meal`).then((m) => { if (live.current && m) setMeal(m); }).catch(() => {});
   }, [wid, offline]);
-  useEffect(() => { reloadMeal(); }, [reloadMeal]);
+  // the day's meal ledger is read again when the world day turns, so "2 left" is never yesterday's
+  const day = state.world.day;
+  useEffect(() => { setMeal(null); reloadMeal(); }, [reloadMeal, day]);
+
+  // the shop's rent: a fixed cost that belongs in any honest count of what a night costs
+  const [rent, setRent] = useState<ShopRent | null>(null);
+  useEffect(() => {
+    if (offline) { setRent(fixtureRent(useGame.getState().state ?? state)); return; }
+    api.maybe<{ rent?: ShopRent | null }>("GET", `/worlds/${wid}/shop/front`).then((f) => {
+      const r = f?.rent;
+      if (live.current && r && typeof r.per_day === "number") setRent(r);
+    }).catch(() => {});
+  }, [wid, offline]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // the books: read on demand, so a pile is valued by walking the buyers
   const [lanes, setLanes] = useState<Record<string, LaneLite>>({});
@@ -136,7 +150,7 @@ export function WorkshopProvider({ children }: { children: React.ReactNode }) {
     openLane(good, side);
   }, []);
 
-  const value = useMemo<W>(() => ({ state, wid, catalog, board, meal, going, lane, wantLanes, ops, reloadBoard, goMarket }),
-    [state, wid, catalog, board, meal, going, lane, wantLanes, ops, reloadBoard, goMarket]);
+  const value = useMemo<W>(() => ({ state, wid, catalog, board, meal, rent, going, lane, wantLanes, ops, reloadBoard, goMarket }),
+    [state, wid, catalog, board, meal, rent, going, lane, wantLanes, ops, reloadBoard, goMarket]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

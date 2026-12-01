@@ -6,7 +6,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { reducedMotion, sfx } from "../../../juice";
-import { Btn, Empty, Loading } from "../../../ui";
+import { Btn, Empty, Icon, Loading } from "../../../ui";
 import { game, onWorldEvent, useGame } from "../../store";
 import { PlaceScene } from "../PlaceScene";
 import { crierApi, emptyTally, errorLine, withShopNames } from "./api";
@@ -51,6 +51,10 @@ export function Crier() {
   /** nothing printed and nothing to print an extra from */
   const [bare, setBare] = useState(false);
   const names = useRef<Record<string, string>>({});
+  /** how many papers were waiting when the paper was opened (the server counts editions, not posts), and which of them this visit has turned to */
+  const waiting = useRef<number | null>(null);
+  if (waiting.current == null) waiting.current = Math.max(0, Number(useGame.getState().state?.badges?.crier_unread) || 0);
+  const [turned, setTurned] = useState<ReadonlySet<number>>(() => new Set());
   const top = useRef<HTMLDivElement>(null);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -62,6 +66,7 @@ export function Crier() {
       const next = day === latest ? await api.open(day) : await api.get(day);
       if (!live.current) return;
       setDir(how); setEd(withShopNames(next, names.current)); setErr(null); setFreshLede(false);
+      setTurned((t) => (t.has(day) ? t : new Set(t).add(day)));
       game().setParams({ day: String(day) });
     } catch (e) {
       if (live.current) setErr(errorLine(e));
@@ -187,6 +192,9 @@ export function Crier() {
     if (!ed) return <Loading label="Setting the type" />;
     const tallies = ed.stamps.by_item;
     const onGo = (place: string) => game().go(place);
+    // the papers that were waiting and that this visit has not turned to yet, newest first
+    const unread = new Set((covers ?? []).slice(0, waiting.current ?? 0).map((c) => c.day).filter((d) => d !== ed.day && !turned.has(d)));
+    const nextUnread = [...unread].sort((a, b) => b - a)[0];
     return (
       <>
         <div ref={top} className="a2-cr-top" />
@@ -200,6 +208,16 @@ export function Crier() {
             initial="enter" animate="center" exit="exit" transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}>
             <Masthead e={ed} />
             <Dateline e={ed} onFlip={flip} />
+            {nextUnread != null && !ed.special && (
+              <button type="button" className="a2-cr-unread" onClick={() => flip(nextUnread, nextUnread < ed.day ? 1 : -1)}>
+                <span className="a2-cr-unread__n a2-num" aria-hidden>{unread.size}</span>
+                <span className="a2-cr-unread__txt">
+                  <b>{unread.size === 1 ? "One paper you have not read" : `${unread.size} papers you have not read`}</b>
+                  <small>Read day {nextUnread} first</small>
+                </span>
+                <Icon.chevron size={18} />
+              </button>
+            )}
             <div className="a2-cr-front">
               <div className="a2-cr-main">
                 <Lead e={ed} tally={tallies.lead} onPress={press} busy={!!pending.lead} fresh={freshLede} />
@@ -221,7 +239,7 @@ export function Crier() {
             </div>
           </motion.div>
         </AnimatePresence>
-        {covers && <BackNumbers covers={covers} current={ed.day} onPick={(d) => flip(d, d < ed.day ? 1 : -1)} />}
+        {covers && <BackNumbers covers={covers} current={ed.day} unread={unread} onPick={(d) => flip(d, d < ed.day ? 1 : -1)} />}
       </>
     );
   })();

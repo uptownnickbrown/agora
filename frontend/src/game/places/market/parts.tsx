@@ -1,7 +1,8 @@
 /* Market Square: small shared pieces (faces, awnings, sparklines, the ruler). */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { haptic, sfx } from "../../../juice";
-import { cx } from "../../../ui";
+import { cx, Icon } from "../../../ui";
+import { game, useGame } from "../../store";
 import { portraitUrl } from "../../model";
 import { clamp } from "./logic";
 import type { Face, Side } from "./types";
@@ -229,5 +230,19 @@ export function Ruler({ value, onChange, lo, hi, px, label, zone, marks, wallLo,
       </div>
       <span className="a2-ruler__needle" />
     </div>
+  );
+}
+
+/* ───────── a cart of mine is on the clock at the Auction Ring ───────── */
+
+export function CartChip({ className }: { className?: string }) {
+  const open = useGame((s) => !!(s.state?.badges as { ring_cart_open?: boolean } | null | undefined)?.ring_cart_open);
+  if (!open) return null;
+  return (
+    <button type="button" className={cx("a2-cartchip", className)} onClick={() => { sfx.play("whoosh"); haptic("tap"); game().go("ring"); }}>
+      <img src="/assets/ui/bell.png" alt="" draggable={false} />
+      <span><b>Your cart is on the clock</b><small>The price is still moving at the Auction Ring</small></span>
+      <Icon.chevron size={18} />
+    </button>
   );
 }

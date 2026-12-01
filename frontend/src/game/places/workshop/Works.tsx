@@ -70,7 +70,7 @@ function Confirm({ open, onClose, good, title, sub, rows, verdict, verdictTone =
 type Pending = { kind: "upgrade" | "scrubber"; id: string } | { kind: "build"; def: CatFacility } | null;
 
 export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
-  const { state, catalog, going, lane, wantLanes, ops, goMarket } = useW();
+  const { state, catalog, going, lane, wantLanes, ops, goMarket, rent } = useW();
   const [drafts, setDrafts] = useState<Record<string, number>>({});
   const [ask, setAsk] = useState<Pending>(null);
   const [busyHire, setBusyHire] = useState<string | null>(null);
@@ -159,6 +159,39 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
           </span>
         </Paper>
       )}
+
+      {(owned.length > 0 || (rent?.per_day ?? 0) > 0) && (() => {
+        // what a night costs when everything runs: works pay upkeep and wages only on nights they run; the shop pays rent every open night
+        const rows = owned.map((f) => ({ f, def: defOf(f.kind) })).filter((x) => x.def).map(({ f, def }) => ({ f, n: nightFor(def!, f.tier, f.workers, state, catalog, going) }));
+        const running = rows.filter((r) => !r.n.idle);
+        const upkeep = running.reduce((n, r) => n + r.n.upkeep, 0);
+        const wages = running.reduce((n, r) => n + r.n.wages, 0);
+        const rentDue = rent?.per_day ?? 0;
+        const total = upkeep + wages + rentDue;
+        if (total <= 0) return null;
+        const days = total > 0 ? Math.floor(coins / total) : 0;
+        return (
+          <Paper tone="solid" pad="tight" className="a2-wk-bills" aria-label="What a night costs you">
+            <div className="a2-wk-bills__head">
+              <Art src="/assets/ui/icon_scale.png" />
+              <div className="a2-grow">
+                <h3 className="a2-h">What a night costs you</h3>
+                <p className="a2-small">Taken at the close, sales or no sales.</p>
+              </div>
+              <b className="a2-wk-bills__sum"><Price value={total} /></b>
+            </div>
+            <ul className="a2-wk-bills__list">
+              {upkeep > 0 && <li><span>Works upkeep<small>{running.length} {plural(running.length, "works", "works")} running tonight</small></span><Price value={upkeep} /></li>}
+              {wages > 0 && <li><span>Hired hands<small>{running.reduce((n, r) => n + r.f.workers, 0)} at {w} each</small></span><Price value={wages} /></li>}
+              {rentDue > 0 && <li><span>Shop rent<small>{rent?.starts ? `Starts ${rent.starts}` : "For keeping the shop open"}</small></span><Price value={rentDue} /></li>}
+            </ul>
+            {rows.length > running.length && (
+              <p className="a2-small a2-wk-bills__idle">{rows.length - running.length} {plural(rows.length - running.length, "works")} would sit idle tonight, and an idle works costs nothing.</p>
+            )}
+            <p className="a2-small a2-wk-bills__runway">{days >= 1 ? <>Your purse covers about <b>{days}</b> {plural(days, "night")} of this even if nothing sells.</> : <>That is more than your purse holds. Sell something before the close.</>}</p>
+          </Paper>
+        );
+      })()}
 
       {owned.length === 0 ? (
         <Paper className="a2-wk-nowork">
@@ -291,7 +324,7 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
                   {nextTier && week < upWeek && <span className="a2-small a2-wk-soon"><Icon.lock /> Tier {f.tier + 1} opens in week {upWeek}</span>}
                   {!nextTier && <Tag tone="gold">Top tier</Tag>}
                   {f.scrubber ? <Tag tone="sage">Scrubber fitted</Tag>
-                    : week >= scrubWeek ? <Btn variant="paper" size="sm" onClick={() => setAsk({ kind: "scrubber", id: f.id })}>Fit a scrubber <Price value={bal(catalog, "scrubber_cost", 250)} /></Btn> : null}
+                    : week >= scrubWeek ? <Btn variant="paper" size="sm" onClick={() => setAsk({ kind: "scrubber", id: f.id })}>Fit a scrubber <Price value={bal(catalog, "scrubber_cost", 600)} /></Btn> : null}
                 </div>
               </Paper>
             );
@@ -336,6 +369,7 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
       {/* ───── confirms ───── */}
       {ask?.kind === "build" && (() => {
         const d = ask.def; const cost = d.tiers[0].build_cost; const h = H(d, 1, 0); const pb = payback(cost, h.net);
+        const billsNow = owned.reduce((n, f) => { const fd = defOf(f.kind); return fd ? n + nightFor(fd, f.tier, f.workers, state, catalog, going).upkeep + f.workers * w : n; }, 0) + (rent?.per_day ?? 0);
         const feed = feedOf(d, h);
         const eats = h.feeds.map((x) => `${x.need} ${low(x.good)}`).join(" and ");
         return (
@@ -346,6 +380,7 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
                      { k: `${h.planned} ${low(d.output)}, sold to today's buyers`, v: <Price value={Math.round(h.sells)} /> },
                      ...(h.feeds.length ? [{ k: `${eats} to feed it`, v: <Price value={Math.round(h.feedCost)} />, tone: "down" as const }] : []),
                      { k: "Upkeep each night", v: <Price value={h.upkeep} />, tone: "down" as const },
+                     ...(billsNow > 0 ? [{ k: "Your nightly bills", v: <><Price value={billsNow} /> to <b><Price value={billsNow + h.upkeep} /></b></> }] : []),
                      { k: h.net >= 0 ? "Left each night" : "Lost each night", v: <Price value={Math.abs(Math.round(h.net))} />, tone: h.net >= 0 ? "up" as const : "down" as const },
                    ]}
                    verdict={pb == null
@@ -378,7 +413,7 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
       {ask?.kind === "scrubber" && (() => {
         const f = owned.find((x) => x.id === ask.id); const d = f && defOf(f.kind);
         if (!f || !d) return null;
-        const cost = bal(catalog, "scrubber_cost", 250);
+        const cost = bal(catalog, "scrubber_cost", 600);
         const out = nightFor(d, f.tier, f.workers, state, catalog, going).planned * d.smog_per_unit;
         return (
           <Confirm open onClose={() => setAsk(null)} good={d.output} title={`Fit a scrubber to the ${d.name}?`} sub="Keeps the town's air clearer"

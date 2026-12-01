@@ -14,6 +14,8 @@ export function Kitchen({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
   const { state, meal, ops, going, goMarket } = useW();
   const cap = state.effort_cap || 40;
   const effort = state.player.effort;
+  // the ledger is the server's: until it has answered, say so instead of guessing "2 left"
+  const known = meal != null;
   const per = meal?.meals_per_day ?? 2;
   const left = meal?.meals_left ?? per;
   const gain = meal?.effort_per_meal ?? 5;
@@ -59,11 +61,11 @@ export function Kitchen({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
         <div className="a2-wk-table__head">
           <div>
             <h3 className="a2-h">The kitchen table</h3>
-            <p>A loaf or a fish puts {gain} effort back. You can sit down {per} times a day.</p>
+            <p>A loaf or a fish puts {gain} effort back. You can sit down {per} times a day{known && left < per && left > 0 ? `, and you have had ${per - left} today` : ""}.</p>
           </div>
-          <div className="a2-wk-sittings" aria-label={`${left} of ${per} meals left today`}>
-            {Array.from({ length: per }, (_, i) => <i key={i} className={i < per - left ? "is-eaten" : ""} />)}
-            <span>{left} left</span>
+          <div className={cx("a2-wk-sittings", !known && "is-unknown")} aria-label={known ? `${left} of ${per} meals left today` : "Checking today's meals"}>
+            {Array.from({ length: per }, (_, i) => <i key={i} className={known && i < per - left ? "is-eaten" : ""} />)}
+            <span>{known ? (left === 0 ? "none left" : `${left} left`) : "checking"}</span>
           </div>
         </div>
 
@@ -71,7 +73,7 @@ export function Kitchen({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
           {FOODS.map((g) => {
             const have = state.inventory[g] || 0;
             const name = g === "bread" ? "Bread" : "Fish";
-            const can = have > 0 && left > 0 && !full && !busy;
+            const can = have > 0 && left > 0 && !full && !busy;   // unknown counts as open: the server refuses a third meal in plain words
             return (
               <div key={g} className={cx("a2-wk-platewrap", have === 0 && "is-none")}>
                 <button type="button" className={cx("a2-wk-plate", can && "is-can", biting === g && "is-biting")} disabled={!can}
@@ -85,7 +87,7 @@ export function Kitchen({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
                 <b>{name}</b>
                 <span className="a2-wk-plate__sub">
                   {have === 0 ? "None in the pack"
-                    : left === 0 ? "Full for today"
+                    : known && left === 0 ? "No more meals today"
                     : full ? "You are full of beans"
                     : "Tap to take a bite"}
                 </span>
@@ -113,7 +115,7 @@ export function Kitchen({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
         </div>
       </Paper>
 
-      {left === 0 && (
+      {known && left === 0 && (
         <Paper tone="solid" className="a2-wk-note">
           <Art src="/assets/pip/pip_asleep.png" />
           <p className="a2-body">That is both meals for today. The next sitting is tomorrow, and bakers will have fresh loaves by then.</p>

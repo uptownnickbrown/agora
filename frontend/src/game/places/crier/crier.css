@@ -359,3 +359,24 @@
   .a2 .a2-cr-stamp__art img { transition: none; }
   .a2 .a2-cr-back__card { transition: none; }
 }
+
+/* stage 4: stories about the Market Wars, the lighthouse fund, the best window and the Auction Ring */
+.a2 .a2-cr-item__frame { position: relative; margin: 0; }
+.a2 .a2-cr-item__frame .a2-cr-item__scene { display: block; }
+.a2 .a2-cr-item__orn { position: absolute; right: 8px; bottom: -6px; width: 64px; height: auto; filter: drop-shadow(0 2px 2px rgba(40, 24, 8, .4)); pointer-events: none; }
+.a2 .a2-cr-item[data-kind="wars"] .a2-cr-kick, .a2 .a2-cr-item[data-kind="project"] .a2-cr-kick, .a2 .a2-cr-item[data-kind="ring"] .a2-cr-kick, .a2 .a2-cr-item[data-kind="window"] .a2-cr-kick { display: inline-flex; align-items: center; gap: 5px; }
+/* papers you have not read yet */
+.a2 .a2-cr-unread {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; margin: 0 0 10px; padding: 6px 8px 6px 12px; text-align: left; cursor: pointer;
+  border-radius: 14px; border: 1.5px solid var(--gold-d); color: var(--ink); background: linear-gradient(#FBEBB8, #F5DC93);
+  box-shadow: 0 2px 0 rgba(150, 110, 30, .35), inset 0 1.5px 0 rgba(255, 255, 255, .55); transition: transform var(--t-press, .1s);
+}
+.a2 .a2-cr-unread:active { transform: translateY(2px); box-shadow: none; }
+.a2 .a2-cr-unread__n { flex: none; min-width: 30px; height: 30px; padding: 0 8px; display: grid; place-items: center; border-radius: 999px; background: var(--terra); color: #fff; font: 800 15px/1 var(--f-display); box-shadow: 0 2px 0 var(--terra-d); animation: a2-cr-pulse 2.4s ease-in-out infinite; }
+.a2 .a2-cr-unread__txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.a2 .a2-cr-unread__txt b { font: 700 15px/1.2 var(--f-display); }
+.a2 .a2-cr-unread__txt small { font: 500 13px/1.25 var(--f-ui); color: var(--ink2); }
+.a2 .a2-cr-unread > svg { flex: none; color: var(--gold-d); }
+.a2 .a2-cr-back__new { flex: none; align-self: center; padding: 3px 8px; border-radius: 999px; background: var(--terra); color: #fff; font: 800 13px/1 var(--f-ui); letter-spacing: .02em; box-shadow: 0 2px 0 var(--terra-d); }
+@keyframes a2-cr-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
+@media (prefers-reduced-motion: reduce) { .a2 .a2-cr-unread__n { animation: none; } }

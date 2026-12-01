@@ -12,10 +12,30 @@ export const wage = (c: Catalog | null) => bal(c, "worker_wage_per_day", 12);
 
 /* ───────── gathering ───────── */
 
+/** What the server says about one good's yield today (GET /state goods[].yield,
+    from services/yields.py): the exact multiplier `gather` will use, a sentence
+    that names the weather and when it lifts, and what 1, 5 and 10 effort bring. */
+export interface YieldTruth {
+  per_effort: number; weather: number; aptitude?: boolean;
+  note: string | null; until_day: number | null;
+  for_effort: Record<string, { plain: number; rolled_at_least: number; rolled_at_most: number; rolled_typical: number }>;
+}
+export function yieldTruth(state: GameState, good: string): YieldTruth | null {
+  const y = (state.goods.find((g) => g.id === good) as unknown as { yield?: Partial<YieldTruth> | null } | undefined)?.yield;
+  if (!y || typeof y.per_effort !== "number" || typeof y.weather !== "number") return null;
+  return {
+    per_effort: y.per_effort, weather: y.weather, aptitude: y.aptitude, note: typeof y.note === "string" ? y.note : null,
+    until_day: typeof y.until_day === "number" ? y.until_day : null, for_effort: y.for_effort && typeof y.for_effort === "object" ? y.for_effort : {},
+  };
+}
+
 /** Today's weather for one gatherable good, as the server applies it to
-    every swing (world.market_rules.yields[good].mult): 0.45 in a drought,
-    above 1 in a bumper season, 1 on an ordinary day. */
+    every swing: 0.45 in a drought, above 1 in a bumper season, 1 on an
+    ordinary day. Read from the server's own yield figure, else from the rule
+    it is made from (world.market_rules.yields[good].mult). */
 export function yieldMult(state: GameState, good: string): number {
+  const t = yieldTruth(state, good);
+  if (t) return Math.max(0, t.weather);
   const y = ((state.world as unknown as { market_rules?: { yields?: Record<string, { mult?: number } | null> } }).market_rules?.yields || {})[good];
   const m = y && typeof y.mult === "number" ? y.mult : 1;
   return Number.isFinite(m) ? Math.max(0, m) : 1;
@@ -38,8 +58,26 @@ export function yieldOf(state: GameState, c: Catalog | null, good: string): Yiel
   const specialty = isSpecialty(state, good);
   const skill = specialty ? bal(c, "aptitude_multiplier", 3) : bal(c, "gather_yield_per_effort", 1);
   const weather = yieldMult(state, good);
-  const per = skill * weather;
+  const truth = yieldTruth(state, good);
+  const per = truth ? truth.per_effort : skill * weather;
   return { skill, weather, per, sure: Math.floor(per + 1e-9), specialty };
+}
+
+/** Before a swing: what N effort will bring in, in the server's own numbers.
+    `plain` is what an unrolled gather returns; `typical` allows for the odd bumper. */
+export function forEffort(state: GameState, c: Catalog | null, good: string, effort: number): { plain: number; typical: number; low: number; high: number } {
+  const t = yieldTruth(state, good)?.for_effort?.[String(effort)];
+  if (t) return { plain: t.plain, typical: t.rolled_typical, low: t.rolled_at_least, high: t.rolled_at_most };
+  const per = yieldOf(state, c, good).per;
+  const whole = Math.floor(per + 1e-9);
+  const mult = bal(c, "gather_bumper_mult", 2);
+  return { plain: Math.round(effort * per), typical: Math.round(effort * per * (1 + (bal(c, "gather_bumper_chance_bp", 1000) / 10000) * (mult - 1))), low: effort * whole, high: effort * (whole + (per - whole > 1e-9 ? 1 : 0)) * mult };
+}
+
+/** The goods whose bad weather ended in the last two days (state.world.ended_conditions). */
+export function endedSpells(state: GameState): { kind: string; goods: string[]; ended_day: number }[] {
+  const raw = (state.world as unknown as { ended_conditions?: { kind?: string; goods?: string[]; ended_day?: number }[] }).ended_conditions;
+  return Array.isArray(raw) ? raw.filter((e) => e && typeof e.kind === "string").map((e) => ({ kind: String(e.kind), goods: Array.isArray(e.goods) ? e.goods : [], ended_day: Number(e.ended_day) || 0 })) : [];
 }
 
 /** Units one effort brings in today, on average (weather included). */

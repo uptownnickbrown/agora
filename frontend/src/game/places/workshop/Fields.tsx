@@ -14,7 +14,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion } from "motion/react";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../../juice";
 import { Art, Btn, cx, GoodIcon, Meter, Price } from "../../../ui";
-import { dec1, gatherables, plural, walkSell, yieldOf } from "./calc";
+import { dec1, endedSpells, forEffort, gatherables, plural, walkSell, yieldOf, yieldTruth } from "./calc";
 import type { Walk, Yield } from "./calc";
 import { useW } from "./data";
 import type { Tab } from "./types";
@@ -104,6 +104,14 @@ export function Fields({ pick, onTab }: { pick?: string | null; onTab: (t: Tab, 
   const goodName = state.goods.find((g) => g.id === good)?.name || good;
   const burstName = state.goods.find((g) => g.id === burstGood.current)?.name || burstGood.current;
   const dry = y.weather < 1;
+  // the truth before any effort is spent: the server's own sentence and its own numbers for a handful of swings
+  const truth = yieldTruth(state, good);
+  const lush = y.weather > 1;
+  const sample = effortNow >= 10 ? 10 : effortNow >= 5 ? 5 : 1;
+  const sampleNow = forEffort(state, catalog, good, sample);
+  const sampleUsual = sample * y.skill;
+  const lifted = !dry && !lush && endedSpells(state).some((e) => e.goods.includes(good) && state.world.day - e.ended_day <= 2);
+  const weatherNote = truth?.note ?? (dry ? `The dry spell has ${goodName.toLowerCase()} coming in at ${Math.round(y.weather * 100)}% of the usual.` : lush ? `A good season: ${goodName.toLowerCase()} is coming in at ${Math.round(y.weather * 100)}% of the usual.` : null);
 
   // the book for this good, so the haul is valued at what the buyers would really pay
   useEffect(() => { wantLanes([good]); }, [good, wantLanes]);
@@ -324,6 +332,7 @@ export function Fields({ pick, onTab }: { pick?: string | null; onTab: (t: Tab, 
             <button key={g.id} type="button" role="radio" aria-checked={g.id === good}
                     className={cx("a2-wk-pick", g.id === good && "is-on", gy.specialty && "is-spec", gy.weather < 1 && "is-dry")} onClick={() => choose(g.id)}>
               {(gy.specialty || gy.weather !== 1) && <i className="a2-wk-pick__x3">x{dec1(gy.per)}</i>}
+              {gy.weather !== 1 && <i className={cx("a2-wk-pick__wx", gy.weather < 1 ? "is-dry" : "is-lush")}>{Math.round(gy.weather * 100)}%</i>}
               <GoodIcon good={g.id} size={40} />
               <b>{g.name}</b>
               <span className="a2-wk-pick__per"><Price value={Math.round(gy.per * going(g.id))} /> an effort</span>
@@ -408,13 +417,25 @@ export function Fields({ pick, onTab }: { pick?: string | null; onTab: (t: Tab, 
                   )}
                 </motion.div>
               ) : (
-                <motion.div key="hint" className="a2-wk-hint" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                <motion.div key="hint" className={cx("a2-wk-hint", !out && (dry || lush || lifted) && "has-sky")} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                   <b>{out ? "Out of effort for now" : `Work the ${goodName.toLowerCase()}`}</b>
-                  <span className="a2-wk-hint__line">{out ? (packQty > 0 ? `${packQty.toLocaleString()} ${goodName.toLowerCase()} in the pack, ready to sell or to craft.` : "The field will be here at dawn.") : yieldLine(y)}</span>
-                  {!out && dry && (
-                    <span className="a2-wk-hint__pip"><Art src="/assets/pip/pip_concerned.png" />Same sweat, less {goodName.toLowerCase()}. That is a supply shock.</span>
+                  {(out || !(dry || lush)) && <span className="a2-wk-hint__line">{out ? (packQty > 0 ? `${packQty.toLocaleString()} ${goodName.toLowerCase()} in the pack, ready to sell or to craft.` : "The field will be here at dawn.") : yieldLine(y)}</span>}
+                  {!out && (dry || lush) && (
+                    <span className="a2-wk-hint__pip a2-wk-hint__sky">
+                      <Art src={dry ? "/assets/pip/pip_concerned.png" : "/assets/pip/pip_wink.png"} />
+                      <span>
+                        {weatherNote}
+                        <b>{sample === 1 ? "One effort" : `${sample} effort`} brings about {sampleNow.typical} {goodName.toLowerCase()}, not the usual {sampleUsual}.</b>
+                      </span>
+                    </span>
                   )}
-                  {!out && !dry && <span className="a2-wk-hint__more">Now and then a swing is a bumper and counts double.</span>}
+                  {!out && lifted && (
+                    <span className="a2-wk-hint__pip a2-wk-hint__sky is-lifted">
+                      <Art src="/assets/pip/pip_wink.png" />
+                      <span>The dry spell has lifted. <b>{goodName} comes in at full measure again: {sample === 1 ? "one effort" : `${sample} effort`} brings about {sampleNow.typical}.</b></span>
+                    </span>
+                  )}
+                  {!out && !dry && !lush && !lifted && <span className="a2-wk-hint__more">Now and then a swing is a bumper and counts double.</span>}
                 </motion.div>
               )}
             </AnimatePresence>

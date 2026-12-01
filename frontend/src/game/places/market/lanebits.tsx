@@ -1,6 +1,7 @@
 /* The lane's quieter pieces: Crown decrees as signage, the compact price
    chart, and the sheet for a stall or sign of your own. */
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { sfx } from "../../../juice";
 import { Btn, cx, GoodIcon, Icon, IconBtn, Paper, PriceTag, Sheet } from "../../../ui";
 import { chanceWord, clamp, count, counterparts, fmt, makePlan, nick, ord, queueSpot, rowKey, rulerSpan, unit } from "./logic";
 import { Ruler, RulerMark } from "./parts";
@@ -16,13 +17,41 @@ export function Decrees({ lane }: { lane: Lane }) {
   if (ceiling != null) signs.push({ icon: "icon_license", text: <>Crown price cap: no {name} may sell above <b>{ceiling}</b>.</> });
   if (floor != null) signs.push({ icon: "icon_license", text: <>Crown price floor: no {name} may sell below <b>{floor}</b>.</> });
   if (tax > 0) signs.push({ icon: "icon_tax", text: <>Crown tax: sellers give up <b>{tax}</b> on every {u}.</> });
-  if (subsidy > 0) signs.push({ icon: "icon_subsidy", text: <>Crown bonus: sellers get <b>{subsidy}</b> extra on every {u}.</> });
+  // the Crown pays makers when they gather or craft; it no longer tops up a sale (older servers still do)
+  const perMade = lane.subsidy_per_made ?? 0;
+  if (perMade > 0) signs.push({ icon: "icon_subsidy", text: <>Crown bonus: makers get <b>{perMade}</b> extra for every {u} they gather or craft.</> });
+  else if (subsidy > 0) signs.push({ icon: "icon_subsidy", text: <>Crown bonus: sellers get <b>{subsidy}</b> extra on every {u}.</> });
   if (!signs.length) return null;
   return (
     <div className="a2-lane__signs">
       {signs.map((s, i) => (
         <div key={i} className="a2-lane__sign"><img src={`/assets/ui/${s.icon}.png`} alt="" /><span>{s.text}</span></div>
       ))}
+    </div>
+  );
+}
+
+/* ───────── "leave my price": what the Auction Ring sent me here to do ───────── */
+
+export function StandHint({ lane, side, price, stand, onReset, onClose }: {
+  lane: Lane; side: Side; price: number | null; stand: { price: number; qty?: number }; onReset: () => void; onClose: () => void;
+}) {
+  const name = lane.name.toLowerCase();
+  const sell = side === "sell";
+  const going = lane.going;
+  const gap = going > 0 ? Math.round(((stand.price - going) / going) * 100) : 0;
+  const where = Math.abs(gap) < 3 ? `about the going ${going}` : sell ? (gap > 0 ? `${gap}% over the going ${going}, so it may wait` : `${-gap}% under the going ${going}, so it should go quickly`)
+    : (gap < 0 ? `${-gap}% under the going ${going}, so it may wait` : `${gap}% over the going ${going}, so a seller should come quickly`);
+  const moved = price != null && price !== stand.price;
+  return (
+    <div className="a2-lane__stand" role="note">
+      <img src="/assets/ui/bell.png" alt="" draggable={false} />
+      <span className="a2-lane__standtxt">
+        <b>{sell ? `Your price: a stall at ${stand.price}` : `Your price: a sign at ${stand.price}`}</b>
+        <small>{sell ? `Waits here for a buyer, ${where}.` : `Waits here for a seller, ${where}. Coppers are set aside.`}</small>
+      </span>
+      {moved && <button type="button" className="a2-lane__standbtn" onClick={() => { sfx.play("tap"); onReset(); }}>Back to {stand.price}</button>}
+      <button type="button" className="a2-lane__standx" aria-label="Dismiss this note" onClick={onClose}><Icon.close size={14} /></button>
     </div>
   );
 }

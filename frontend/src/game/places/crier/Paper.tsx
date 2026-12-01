@@ -9,8 +9,8 @@ import { reducedMotion } from "../../../juice";
 import { Art, Btn, cx, GoodIcon, Icon, Meter, Portrait } from "../../../ui";
 import { portraitUrl } from "../../model";
 import { InkMark, Stamps } from "./Stamps";
-import type { Arrival, Edition, House, HouseRow, Item, MerchantRow, PriceRow, StampId, Tally } from "./types";
-import { artUrl, bandName, fmt, harbourDrift, KICKER, KIND_ICON, leadArt } from "./words";
+import type { Arrival, Edition, House, HouseRow, Item, ItemKind, MerchantRow, PriceRow, StampId, Tally } from "./types";
+import { artUrl, bandName, fmt, harbourDrift, KICKER, KIND_GO, KIND_ICON, KIND_SCENE, leadArt } from "./words";
 
 type Press = (item: string, stamp: StampId, at: Element) => void;
 
@@ -116,28 +116,41 @@ export function Lead({ e, tally, onPress, busy, fresh }: { e: Edition; tally?: T
 function Face({ it }: { it: Item }) {
   if (it.who) return <Portrait name={it.who.name} src={portraitUrl(it.who.portrait)} size={46} />;
   if (it.good && it.kind !== "fishery") return <span className="a2-cr-item__good"><GoodIcon good={it.good} size={40} /></span>;
+  if (it.kind === "ring") return <Portrait name="Madam Gavel" src={portraitUrl("folk/auctioneer")} size={46} />;
   const icon = KIND_ICON[it.kind];
   return icon ? <span className="a2-cr-item__good"><Art src={icon} alt="" /></span> : <span className="a2-cr-item__good" />;
 }
 
+/** The stories that are about the town's big occasions wear a painting of their own. */
+const SCENIC: ItemKind[] = ["wars", "project", "window", "ring"];
+
 export function Story({ e, it, tally, onPress, busy, onGo }: { e: Edition; it: Item; tally?: Tally; onPress: Press; busy: boolean; onGo?: (place: string) => void }) {
   const art = artUrl(it.art);
+  // a painting the lead already wears is not hung twice on the same page
+  const scenic = SCENIC.includes(it.kind) && !(it.kind === "wars" && artUrl(e.lead.art) === KIND_SCENE.wars?.src) ? KIND_SCENE[it.kind] : undefined;
+  const cta = it.cta ?? KIND_GO[it.kind];
   return (
     <article className={cx("a2-cr-item", it.who?.player_id && e.arrivals?.[0]?.you && e.arrivals[0].player_id === it.who.player_id && "is-yours")} data-kind={it.kind}>
       <div className="a2-cr-item__top">
         <Face it={it} />
         <div className="a2-cr-item__txt">
-          <span className="a2-cr-kick">{KICKER[it.kind]}</span>
+          <span className="a2-cr-kick">{KICKER[it.kind]}{it.kind === "wars" && <Crest house={it.who?.house ?? null} size={16} />}</span>
           <h4>{it.headline}</h4>
         </div>
       </div>
+      {scenic && (
+        <figure className="a2-cr-item__frame">
+          <Art className="a2-cr-item__scene" src={art && it.kind !== "window" ? art : scenic.src} alt="" style={{ objectPosition: scenic.at }} />
+          {it.kind === "window" && <Art className="a2-cr-item__orn" src="/assets/shopkit/window_box.webp" alt="" />}
+        </figure>
+      )}
       {art && it.kind === "fishery" && <Art className="a2-cr-item__scene" src={art} alt="" />}
       <p>{it.text}</p>
       <div className="a2-cr-foot">
         <Stamps item={it.id} tally={tally} kinds={e.stamps.kinds} onStamp={onPress} busy={busy} />
         <InkMark stamp={tally?.mine ?? null} />
       </div>
-      {it.cta && onGo && <Btn size="sm" variant="paper" className="a2-cr-item__cta" onClick={() => onGo(it.cta!.go)}>{it.cta.label}<Icon.chevron size={14} /></Btn>}
+      {cta && onGo && <Btn size="sm" variant="paper" className="a2-cr-item__cta" onClick={() => onGo(cta.go)}>{cta.label}<Icon.chevron size={14} /></Btn>}
     </article>
   );
 }

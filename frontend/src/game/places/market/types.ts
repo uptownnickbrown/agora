@@ -35,6 +35,8 @@ export interface Lane {
   held: number;
   today: { volume: number; high: number | null; low: number | null; last: number | null };
   rules: LaneRules;
+  /** coppers the Crown pays per unit a maker gathers or crafts (paid at production, never on a sale) */
+  subsidy_per_made?: number;
   tags: string[];
   recent: { price: number; qty: number; secs_ago: number }[];
   history: { day: number; close: number | null; volume: number }[];

@@ -5,7 +5,7 @@
      /src/game/places/workshop/lab.html?scenario=tycoon&wk=works   one full-page harness
      <WorkshopLabSection />                                         the gallery section (drop into Lab.tsx)
 
-   scenario: fresh | mid | tycoon | spent | drought      wk: fields | bench | works | kitchen      eaten: 0 | 1 | 2 */
+   scenario: fresh | mid | tycoon | spent | drought | rains | bumper      wk: fields | bench | works | kitchen      eaten: 0 | 1 | 2 */
 import React, { useEffect, useState } from "react";
 import type { Me } from "../../../api";
 import { FxLayer } from "../../../juice";
@@ -51,6 +51,8 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "Fields, mid-course", q: "scenario=mid&wk=fields" },
   { label: "Fields in a dry spell", q: "scenario=drought&wk=fields" },
   { label: "Works in a dry spell", q: "scenario=drought&wk=works" },
+  { label: "The morning the drought broke", q: "scenario=rains&wk=fields" },
+  { label: "A bumper season", q: "scenario=bumper&wk=fields" },
   { label: "Bench, mid-course", q: "scenario=mid&wk=bench" },
   { label: "Works, mid-course", q: "scenario=mid&wk=works" },
   { label: "Works, a late-game town of works", q: "scenario=tycoon&wk=works" },

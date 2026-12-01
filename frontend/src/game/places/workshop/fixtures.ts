@@ -82,7 +82,7 @@ function mk(over: Parameters<typeof fixtureState>[0], inventory: Record<string, 
   return s;
 }
 
-export type WorkshopScenario = "fresh" | "mid" | "tycoon" | "spent" | "drought";
+export type WorkshopScenario = "fresh" | "mid" | "tycoon" | "spent" | "drought" | "rains" | "bumper";
 
 export const SCENARIOS: Record<WorkshopScenario, { label: string; week: number; state: () => GameState }> = {
   fresh: {
@@ -141,6 +141,28 @@ export const SCENARIOS: Record<WorkshopScenario, { label: string; week: number; 
       return s;
     },
   },
+  rains: {
+    label: "The morning the drought broke (week 4)", week: 4,
+    state: () => mk({
+      world: { week: 4, day: 26, smog: null, conditions: [] },
+      player: { coins: 1900, effort: 30, aptitude: "grain" },
+      goods: goodsFor(4, "grain"),
+      facilities: [], licenses: [],
+    }, { grain: 4, wood: 12 }),
+  },
+  bumper: {
+    label: "A bumper season for wool (week 3)", week: 3,
+    state: () => {
+      const s = mk({
+        world: { week: 3, day: 17, smog: null, conditions: [] },
+        player: { coins: 700, effort: 24, aptitude: "wool" },
+        goods: goodsFor(3, "wool"),
+        facilities: [], licenses: [],
+      }, { wool: 6, grain: 2 });
+      (s.world as unknown as { market_rules: unknown }).market_rules = { yields: { wool: { mult: 1.5, until: 20 } } };
+      return s;
+    },
+  },
   spent: {
     label: "Spent and skint (week 4)", week: 4,
     state: () => mk({
@@ -153,7 +175,36 @@ export const SCENARIOS: Record<WorkshopScenario, { label: string; week: number; 
   },
 };
 
+/** What the server's `state.goods[].yield` says (services/yields.py good_yield), worked out here for the fixtures. */
+function withYields(s: GameState): GameState {
+  const rules = ((s.world as unknown as { market_rules?: { yields?: Record<string, { mult?: number; until?: number } | null> } }).market_rules?.yields) || {};
+  const day = s.world.day;
+  s.goods = s.goods.map((g) => {
+    if (!g.gatherable) return g;
+    const r = rules[g.id];
+    const weather = r && typeof r.mult === "number" ? r.mult : 1;
+    const per = (g.aptitude ? 3 : 1) * weather;
+    const whole = Math.floor(per + 1e-9);
+    const name = g.name.toLowerCase();
+    const until = r?.until ?? null;
+    const note = weather < 1
+      ? `The drought has ${name} coming in at ${Math.round(weather * 100)}% of the usual.${until != null ? (until - 1 > day ? ` It lasts through day ${until - 1}.` : " It lifts at tonight's close.") : ""}`
+      : weather > 1 ? `A bumper season: ${name} is coming in at ${Math.round(weather * 100)}% of the usual.` : null;
+    const for_effort: Record<string, { plain: number; rolled_at_least: number; rolled_at_most: number; rolled_typical: number }> = {};
+    for (const n of [1, 5, 10]) for_effort[String(n)] = { plain: Math.round(n * per), rolled_at_least: n * whole, rolled_at_most: n * (whole + (per - whole > 1e-9 ? 1 : 0)) * 2, rolled_typical: Math.round(n * per * 1.1) };
+    return { ...g, yield: { good_id: g.id, name: g.name, per_effort: Math.round(per * 100) / 100, weather, aptitude: g.aptitude, note, until_day: weather !== 1 ? until : null, for_effort } } as typeof g;
+  });
+  return s;
+}
+
 export function scenarioState(k: WorkshopScenario): GameState {
-  const s = SCENARIOS[k].state();
+  const s = withYields(SCENARIOS[k].state());
+  if (k === "rains") (s.world as unknown as { ended_conditions: unknown }).ended_conditions = [{ kind: "drought", title: "The drought has broken.", goods: ["grain"], ended_day: 24 }];
   return { ...s, effort_cap: 40 };
+}
+
+/** GET /shop/front's rent block, for the Lab. */
+export function fixtureRent(state: GameState) {
+  const tier = state.cosmetics?.includes("front_grand") ? "front_grand" : state.cosmetics?.includes("front_fine") ? "front_fine" : "front_base";
+  return { per_day: { front_base: 10, front_fine: 35, front_grand: 80 }[tier], front: tier, starts: "when the shop first has goods on a shelf" };
 }

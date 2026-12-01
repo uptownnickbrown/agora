@@ -29,6 +29,8 @@ export interface MealStatus {
   meals_today: number; meals_left: number; meals_per_day: number; effort_per_meal: number;
   effort: number; effort_cap: number; goods: string[]; held: Record<string, number>;
 }
+/** The rent block of GET /shop/front: a fixed nightly cost by shopfront tier. */
+export interface ShopRent { per_day: number; front?: string; starts?: string }
 export interface GatherResult { gathered: number; good_id: string; effort_left: number; rolls: number[]; bumpers: number }
 export interface MealResult { good_id: string; effort_gained: number; effort: number; meals_today: number; meals_left: number }
 

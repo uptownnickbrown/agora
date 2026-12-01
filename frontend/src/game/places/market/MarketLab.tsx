@@ -52,7 +52,9 @@ export function MarketLabPage() {
         localStorage.removeItem(`a2_mk_overseen_${FIXTURE_WID}`);
       } else localStorage.removeItem(`a2_mk_spells_${FIXTURE_WID}`);
     } catch { /* private window */ }
-    primeLane(q.get("good"), side === "buy" || side === "sell" ? side : undefined, q.get("view") === "curves");
+    // ?stand=14&from=ring: the Auction Ring's "leave my price" (the price rides in the address, as the store writes it)
+    const stand = Number(q.get("stand")) || undefined;
+    primeLane(q.get("good"), side === "buy" || side === "sell" ? side : undefined, q.get("view") === "curves", stand ? { price: stand, qty: Number(q.get("qty")) || undefined, from: "ring" } : undefined);
     useGame.setState({
       wid: FIXTURE_WID, status: "ready", offline: true,
       state: {
@@ -61,6 +63,7 @@ export function MarketLabPage() {
         player: { ...base.player, coins: mock.coins() },
         inventory: mock.held(), open_orders: mock.orders(),
         goods: MOCK_GOODS.map((g) => ({ id: g.id, name: g.name, tier: g.tier, gatherable: g.tier === "raw", license_required: !!g.licence, aptitude: false })),
+        badges: q.get("cart") === "1" ? { ...(base.badges ?? {}), ring_cart_open: true } : base.badges,
         licenses: mock.setup.licensed ? MOCK_GOODS.filter((g) => g.licence).map((g) => g.id) : [],
       } as typeof base,
       signals: {
@@ -102,6 +105,9 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "Your sign was outbid", q: "scenario=mid&good=wool&side=buy&alive=0&beat=outbid&at=500" },
   { label: "The front stall sells out", q: "scenario=mid&good=bread&alive=0&beat=sellout" },
   { label: "Your own stall: tap it, or drag its tag", q: "scenario=late&good=tools&click=.a2-who.is-mine .a2-who__in" },
+  { label: "A cart of yours is on the clock", q: "scenario=mid&alive=0&cart=1" },
+  { label: "Leave my price: a sign for bread from the Ring", q: "scenario=mid&good=flour&side=buy&stand=88&qty=3&cart=1&alive=0" },
+  { label: "Leave my price: a stall for wool from the Ring", q: "scenario=mid&good=wool&side=sell&stand=11&qty=6&alive=0" },
   { label: "See the curves", q: "scenario=mid&good=bread&view=curves" },
   { label: "A price cap on bread", q: "scenario=late&good=bread" },
   { label: "Taxed tools, two stalls open", q: "scenario=late&good=tools" },

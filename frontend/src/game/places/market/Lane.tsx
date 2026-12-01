@@ -9,13 +9,13 @@ import { fx, haptic, reducedMotion, sfx } from "../../../juice";
 import { Btn, Coin, cx, Empty, GoodIcon, Icon, IconBtn, Loading, Paper, PriceTag, Tag, useIsDesktop } from "../../../ui";
 import { game, useGame } from "../../store";
 import type { MarketSource } from "./data";
-import { Decrees, OrderSheet, PriceChart, withoutOrder } from "./lanebits";
+import { Decrees, OrderSheet, PriceChart, StandHint, withoutOrder } from "./lanebits";
 import {
   ago, bestInstant, chanceWord, clamp, count, counterparts, fairQty, fmt, friendly, makePlan, ord, queueSpot, quip, rowKey,
   nick, rulerSpan, shortName, suppressedLine, TAGS, unit,
 } from "./logic";
 import type { Plan } from "./logic";
-import { Arrow, changeOf, FaceChip, Ruler, RulerMark } from "./parts";
+import { Arrow, CartChip, changeOf, FaceChip, Ruler, RulerMark } from "./parts";
 import { RowFlag, Say, Stage, StageView } from "./Stage";
 import type { Deal, Face, Lane, LaneRow, MyOrder, OrderResult, Side } from "./types";
 
@@ -142,7 +142,7 @@ function chatter(lane: Lane, n: number): { face: Face; from: Side; text: string 
 
 /* ───────── the lane ───────── */
 
-export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, gated, deals, onBack, reload, onChanged }: {
+export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, stand0, gated, deals, onBack, reload, onChanged, onStandSpent }: {
   src: MarketSource;
   good: string;
   /** shown while the lane loads */
@@ -153,9 +153,13 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
   curves0?: boolean;
   /** arrive with my own stall (or sign) on this side open for a change */
   mine0?: boolean;
+  /** the Auction Ring sent me here to leave my price: the sign (or stall) to set up, and how many */
+  stand0?: { price: number; qty?: number; from?: "ring" };
   /** selling this takes a Crown licence the player does not hold */
   gated?: boolean;
   deals: Deal[];
+  /** the standing-price hint is finished with (address bar tidy-up) */
+  onStandSpent?: () => void;
   onBack: () => void;
   reload: () => Promise<Lane | null>;
   /** something of mine changed: the board and the hub badges are stale */
@@ -169,10 +173,11 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
   const me: Face = useMemo(() => ({ name: merchant, kind: "player", portrait, mine: true }), [merchant, portrait]);
   const desk = useIsDesktop();
 
+  const [stand, setStand] = useState(stand0 ?? null);
   const [side, setSide] = useState<Side>(side0 ?? "sell");
   const [qty, setQty] = useState(1);
-  const [price, setPrice] = useState<number | null>(null);
-  const [touched, setTouched] = useState(false);
+  const [price, setPrice] = useState<number | null>(stand0?.price ?? null);
+  const [touched, setTouched] = useState(!!stand0);
   const [view, setView] = useState<StageView>(curves0 ? "curves" : "lane");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note | null>(null);
@@ -216,9 +221,15 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
     if (!ready || inited.current === good) return;
     inited.current = good;
     const s = side0 ?? (ready.held > 0 ? "sell" : "buy");
-    setSide(s); setQty(firstQty(ready, s));
+    setSide(s);
+    if (stand) {
+      // sent from the Ring: the price is the one on the bell, and the pile is what was left
+      const cap = s === "sell" ? Math.max(1, ready.held) : 40;
+      setQty(clamp(stand.qty ?? firstQty(ready, s), 1, cap));
+      setPrice(clamp(stand.price, rulerSpan(ready).lo, rulerSpan(ready).hi)); setTouched(true);
+    } else setQty(firstQty(ready, s));
   }, [ready, good]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (side0) { setSide(side0); setTouched(false); } }, [side0, good]);
+  useEffect(() => { if (side0) { setSide(side0); if (!stand0) setTouched(false); } }, [side0, good]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // sent here from "your stalls and signs": open that one, ready to move
   const mineDone = useRef(false);
@@ -435,8 +446,10 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
   }, [ready, side, span.lo, span.hi]);
 
   const clearNote = () => { if (note) setNote(null); };
+  const dropStand = () => { if (stand) { setStand(null); onStandSpent?.(); } };
   const pickSide = (s: Side) => {
     if (s === side) return;
+    if (stand && s !== (side0 ?? side)) dropStand();
     sfx.play("tap"); haptic("tap");
     setSide(s); setTouched(false); setQty(ready ? firstQty(ready, s) : 1); clearNote();
   };
@@ -607,6 +620,7 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
     setTouched(false);
     if (got > 0 || res.status === "open") setQty(firstQty(fresh ?? laneNow, p.side));
     onChanged();
+    dropStand();
     setDealKeys(new Set());
     setReceipt(null);
   };
@@ -847,6 +861,12 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
           </header>
 
           <Decrees lane={ready} />
+          {stand && !gated && (
+            <StandHint lane={ready} side={side} price={price} stand={stand}
+                       onReset={() => { setPrice(clamp(stand.price, span.lo, span.hi)); setTouched(true); clearNote(); }}
+                       onClose={dropStand} />
+          )}
+          {!stand && <CartChip className="a2-cartchip--lane" />}
 
           <div className="a2-lane__stagewrap" ref={stageWrap}>
             <Stage lane={ready} plan={gated && sell ? null : plan} view={view} me={me} deals={dealKeys} say={say} tapped={tapped} flags={flags}

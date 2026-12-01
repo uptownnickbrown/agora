@@ -17,7 +17,7 @@ function Thumb({ c }: { c: Cover }) {
   return <Art className="a2-cr-back__thumb" src={leadArt(c.kind, null)} alt="" />;
 }
 
-function Card({ c, here, onPick, i }: { c: Cover; here: boolean; onPick: (day: number) => void; i: number }) {
+function Card({ c, here, onPick, i, fresh }: { c: Cover; here: boolean; onPick: (day: number) => void; i: number; fresh?: boolean }) {
   return (
     <motion.button type="button" className={cx("a2-cr-back__card", here && "is-here")} aria-current={here ? "page" : undefined}
       style={{ "--tilt": `${i % 2 ? 0.7 : -0.6}deg`, zIndex: 20 - i } as React.CSSProperties}
@@ -25,22 +25,23 @@ function Card({ c, here, onPick, i }: { c: Cover; here: boolean; onPick: (day: n
       whileTap={{ scale: 0.985 }} onClick={() => onPick(c.day)}>
       <Thumb c={c} />
       <span className="a2-cr-back__txt"><small>{c.dateline}</small><b>{c.headline}</b></span>
+      {fresh && <span className="a2-cr-back__new">New</span>}
       {c.stamps > 0 && <span className="a2-cr-back__n a2-num" aria-label={`${c.stamps} stamps`}>{c.stamps}</span>}
     </motion.button>
   );
 }
 
-export function BackNumbers({ covers, current, onPick }: { covers: Cover[]; current: number; onPick: (day: number) => void }) {
+export function BackNumbers({ covers, current, onPick, unread }: { covers: Cover[]; current: number; onPick: (day: number) => void; unread?: ReadonlySet<number> }) {
   const [all, setAll] = useState(false);
   const rest = covers.filter((c) => c.day !== current);
   if (rest.length === 0) return null;
   const shown = all ? rest : rest.slice(0, PILE);
   return (
     <section className={cx("a2-cr-back", all && "is-all")} aria-label="Back numbers">
-      <h4 className="a2-cr-box__h">Back Numbers<small>flip through the week</small></h4>
+      <h4 className="a2-cr-box__h">Back Numbers<small>{unread && unread.size > 0 ? `${unread.size} you have not read` : "flip through the week"}</small></h4>
       <div className={cx("a2-cr-back__pile", all && "is-all")}>
         <AnimatePresence initial={false}>
-          {shown.map((c, i) => <Card key={c.day} c={c} here={false} onPick={onPick} i={i} />)}
+          {shown.map((c, i) => <Card key={c.day} c={c} here={false} onPick={onPick} i={i} fresh={unread?.has(c.day)} />)}
         </AnimatePresence>
       </div>
       {rest.length > PILE && (

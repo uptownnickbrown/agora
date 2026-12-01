@@ -52,25 +52,51 @@ export function sourceFor(wid: string | null, offline: boolean): MarketSource | 
 
 /* ───────── deep links: openLane("bread", "sell") from any screen ───────── */
 
-export interface MarketIntent { good: string | null; side?: Side; curves?: boolean }
+/** Where a lane opens. `price`, `qty` and `from` come from the Auction Ring's
+    "leave my price": the lane opens on that side with the price already set
+    and a line about the sign (or stall) that will wait there. */
+export interface MarketIntent { good: string | null; side?: Side; curves?: boolean; price?: number; qty?: number; from?: "ring" }
+export type LaneExtra = Pick<MarketIntent, "price" | "qty" | "from">;
 
-/** The lane named in the address bar's `?good=bread&side=sell` (the store keeps it across reloads). */
+const posInt = (v: unknown): number | undefined => { const n = Math.round(Number(v)); return Number.isFinite(n) && n > 0 ? n : undefined; };
+const extraOf = (p: Record<string, string | undefined> | null | undefined): LaneExtra => {
+  const out: LaneExtra = {};
+  const price = posInt(p?.price), qty = posInt(p?.qty);
+  if (price) out.price = price;
+  if (qty) out.qty = qty;
+  if (p?.from === "ring") out.from = "ring";
+  return out;
+};
+const extraParams = (x?: LaneExtra): Record<string, string> => {
+  const out: Record<string, string> = {};
+  if (x?.price) out.price = String(Math.round(x.price));
+  if (x?.qty) out.qty = String(Math.round(x.qty));
+  if (x?.from) out.from = x.from;
+  return out;
+};
+
+/** The lane named in the address bar's `?good=bread&side=sell&price=14&from=ring` (the store keeps it across reloads). */
 export function intentFromParams(p: Record<string, string> | null | undefined): MarketIntent | null {
   const good = p?.good;
   if (!good) return null;
-  return { good, side: p.side === "buy" || p.side === "sell" ? p.side : undefined, curves: p.view === "curves" || undefined };
+  return { good, side: p.side === "buy" || p.side === "sell" ? p.side : undefined, curves: p.view === "curves" || undefined, ...extraOf(p) };
+}
+/** The store primes a lane with only a good and a side; the standing price rides in the address, so put them together. */
+export function withParams(i: MarketIntent | null, p: Record<string, string> | null | undefined): MarketIntent | null {
+  if (!i || !i.good || i.price || p?.good !== i.good) return i;
+  return { ...i, ...extraOf(p) };
 }
 let pending: MarketIntent | null = null;
 const intentListeners = new Set<() => void>();
 
 /** Send the player to a good's lane (or to the board with `null`). */
-export function openLane(good: string | null, side?: Side) {
-  pending = { good, side };
+export function openLane(good: string | null, side?: Side, extra?: LaneExtra) {
+  pending = { good, side, ...extra };
   intentListeners.forEach((fn) => fn());
-  game().go("market", good ? { params: side ? { good, side } : { good } } : undefined);
+  game().go("market", good ? { params: { good, ...(side ? { side } : {}), ...extraParams(extra) } } : undefined);
 }
 /** Set where the Market opens next, without navigating (the Lab uses this). */
-export function primeLane(good: string | null, side?: Side, curves?: boolean) { pending = { good, side, curves }; }
+export function primeLane(good: string | null, side?: Side, curves?: boolean, extra?: LaneExtra) { pending = { good, side, curves, ...extra }; }
 /** Where the Market should open. Reading it is pure (React may render twice);
     `takeIntent` clears it once the screen has it. */
 export function peekIntent(): MarketIntent | null { return pending; }
@@ -84,10 +110,10 @@ export function onIntent(fn: () => void): () => void {
   return () => { intentListeners.delete(fn); };
 }
 /** Keep the lane in the address bar so a reload (or a pasted link) lands on it. */
-export function writeLaneUrl(good: string | null, side?: Side) {
+export function writeLaneUrl(good: string | null, side?: Side, extra?: LaneExtra) {
   const g = game();
   if (g.place !== "market") return;
-  const want: Record<string, string> = good ? (side ? { good, side } : { good }) : {};
+  const want: Record<string, string> = good ? { good, ...(side ? { side } : {}), ...extraParams(extra) } : {};
   const have = g.params ?? {};
   if (Object.keys(want).length === Object.keys(have).length && Object.entries(want).every(([k, v]) => have[k] === v)) return;
   g.setParams(want);
