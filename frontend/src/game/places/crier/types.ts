@@ -1,0 +1,126 @@
+/* The Crier's shapes, as CRIER_API.md describes them. Everything the screen
+   reads has passed through api.ts, so a field the server forgot is a default
+   here and never a crash there. */
+
+export type StampId = "cheer" | "laugh" | "gasp" | "clip";
+export const STAMP_IDS: StampId[] = ["cheer", "laugh", "gasp", "clip"];
+
+export type StampKind = { id: StampId; label: string; hint: string };
+
+export type Tally = { counts: Record<StampId, number>; total: number; mine: StampId | null };
+
+export type House = { id: string; key: string; name: string; short: string; color: string };
+
+export type Who = {
+  player_id: string;
+  name: string;
+  shop_name: string;
+  shop: string;
+  portrait: string | null;
+  rank: { id: string; name: string } | null;
+  house: House | null;
+};
+
+export type LeadKind = "beat" | "mover" | "quiet";
+
+export type Lead = {
+  kind: LeadKind;
+  headline: string;
+  lede: string;
+  body: string[];
+  /** an event painting slot ("events/festival") or null */
+  art: string | null;
+  good: string | null;
+  scripted: boolean;
+  polished: boolean;
+};
+
+export type ItemKind =
+  | "rush" | "sellout" | "rank" | "undercut" | "fishery" | "houses" | "mover" | "works" | "busy" | "plain";
+
+export type Item = {
+  id: string;
+  kind: ItemKind;
+  headline: string;
+  text: string;
+  who: Who | null;
+  good: string | null;
+  art: string | null;
+};
+
+export type PriceRow = {
+  good: string;
+  name: string;
+  tier: string;
+  close: number;
+  prev: number | null;
+  delta: number;
+  pct: number;
+  dir: "up" | "down" | "flat";
+  volume: number;
+  trail: number[];
+};
+
+export type MerchantRow = {
+  player_id: string;
+  name: string;
+  shop_name: string;
+  shop: string;
+  portrait: string | null;
+  rank: { id: string; name: string } | null;
+  house: House | null;
+  pos: number;
+  prev_pos: number | null;
+  move: number;
+  net_worth: number;
+  you: boolean;
+};
+
+export type HouseRow = House & { pos: number; prev_pos: number | null; net_worth: number };
+
+export type Teaser = { kind: string; title: string; detail: string; art: string | null; in_days: number };
+
+export type Fishery = { stock: number; capacity: number; pct: number; delta_pct: number };
+
+export type Edition = {
+  day: number;
+  week: number;
+  no: number;
+  dateline: string;
+  masthead: { title: string; motto: string; price_line: string };
+  lead: Lead;
+  items: Item[];
+  prices: PriceRow[];
+  fishery: Fishery | null;
+  standings: { merchants: MerchantRow[]; of: number; houses: HouseRow[]; you: { pos: number; of: number; net_worth: number } | null };
+  teaser: Teaser | null;
+  stamps: { kinds: StampKind[]; by_item: Record<string, Tally> };
+  nav: { prev: number | null; next: number | null; latest: number };
+  polished: boolean;
+};
+
+export type Cover = {
+  day: number;
+  no: number;
+  week: number;
+  dateline: string;
+  headline: string;
+  lede: string;
+  kind: LeadKind;
+  art: string | null;
+  good: string | null;
+  items: number;
+  stamps: number;
+};
+
+export type CoverList = { latest: number | null; covers: Cover[]; kinds: StampKind[] };
+
+export type StampResult = { day: number; item: string; stamp: StampId | null; removed: boolean } & Tally;
+
+export type CrierApi = {
+  list: (limit: number) => Promise<CoverList>;
+  get: (day: number) => Promise<Edition>;
+  /** the reader opened it: stored if back-dated, polish may start */
+  open: (day: number) => Promise<Edition>;
+  stamp: (day: number, item: string, stamp: StampId) => Promise<StampResult>;
+};

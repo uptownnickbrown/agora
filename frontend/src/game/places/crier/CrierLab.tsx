@@ -1,0 +1,79 @@
+/* The Crier in the Lab: the front page on eight real editions, with an
+   in-memory press so stamps can be pressed and pages flipped with no backend.
+
+     /src/game/places/crier/lab.html?day=24                 one full-page harness
+     <CrierLabSection />                                    the gallery block (drop into Lab.tsx)
+
+   day=17..24 (24 is the newest, a Festival announced for tomorrow)
+   variant=quiet      a quiet-day lead (no mover, no scripted beat)
+   variant=empty      a first morning: the press has nothing to print yet
+   variant=polish     the optional rewrite of the lead lands six seconds after opening
+   slow=800           every call takes this many ms (see the waiting state)
+   unseen=1           nothing stamped yet by anyone (lead stamps cleared)                       */
+import React, { useEffect, useState } from "react";
+import type { Me } from "../../../api";
+import { FxLayer } from "../../../juice";
+import { Eyebrow } from "../../../ui";
+import { FIXTURE_WID, fixtureSignals, fixtureState } from "../../fixtures";
+import { GameShell, useA2Ground } from "../../Game";
+import { PLACES } from "../../places";
+import { useGame } from "../../store";
+import { Crier } from "./Crier";
+import { FIXTURE_LATEST, resetMockCrier } from "./fixtures";
+import "../../../styles/base.css";
+import "../../game.css";
+
+const ME: Me = { user_id: "fixture-user", email: "maya@agora-u.edu", display_name: "Maya Okafor", is_instructor: false, is_admin: false, worlds: [] };
+export const CRIER_LAB_URL = "/src/game/places/crier/lab.html";
+
+export function CrierLabPage() {
+  const [views, setViews] = useState<React.ComponentProps<typeof GameShell>["views"] | null>(null);
+  useA2Ground(true);
+  useEffect(() => {
+    const q = new URLSearchParams(location.search);
+    const variant = q.get("variant");
+    resetMockCrier({ empty: variant === "empty", quiet: variant === "quiet", polish: variant === "polish", slow: Number(q.get("slow")) || 0 });
+    const day = Number(q.get("day")) || FIXTURE_LATEST;
+    useGame.setState({
+      wid: FIXTURE_WID, status: "ready", offline: true, state: fixtureState(),
+      signals: { ...fixtureSignals, loadedAt: Date.now() }, place: "crier", from: null, crierSeenDay: 22, moments: [],
+      params: day === FIXTURE_LATEST ? {} : { day: String(day) },
+      refresh: async () => useGame.getState().state,
+      refreshSignals: async () => {},
+      checkDawn: async () => false,
+    } as any);
+    setViews({ ...Object.fromEntries(PLACES.map((p) => [p.id, () => null])), crier: Crier } as any);
+  }, []);
+  if (!views) return null;
+  return <><GameShell me={ME} onLeave={() => { location.href = "/?lab"; }} views={views} /><FxLayer /></>;
+}
+
+const SHOTS: { label: string; q: string }[] = [
+  { label: "The newest edition: a mover leads, a Festival is announced", q: "day=24" },
+  { label: "A scripted beat with its painting (a charter offered)", q: "day=23" },
+  { label: "A price mover leads (bread up)", q: "day=22" },
+  { label: "A decree leads, a rank-up below", q: "day=20" },
+  { label: "A drought, the pond in the news", q: "day=18" },
+  { label: "A quiet day", q: "day=24&variant=quiet" },
+  { label: "The first morning, nothing printed", q: "variant=empty" },
+  { label: "The optional rewrite lands (wait six seconds)", q: "variant=polish" },
+];
+
+/** A gallery block for Lab.tsx: phone-sized frames of each state. */
+export function CrierLabSection() {
+  return (
+    <div className="a2-lab__frames">
+      {SHOTS.map((s) => (
+        <figure key={s.q} className="a2-lab__frame">
+          <div style={{ width: 390 * 0.8, height: 844 * 0.8 }}>
+            <iframe src={`${CRIER_LAB_URL}?${s.q}`} title={s.label} width={390} height={844} loading="lazy" style={{ transform: "scale(.8)", transformOrigin: "0 0", border: 0 }} />
+          </div>
+          <figcaption><Eyebrow>{s.label}</Eyebrow> <a href={`${CRIER_LAB_URL}?${s.q}`} target="_blank" rel="noreferrer">open</a></figcaption>
+        </figure>
+      ))}
+    </div>
+  );
+}
+
+/** The name the NOTES entry uses. */
+export const CrierLab = CrierLabSection;

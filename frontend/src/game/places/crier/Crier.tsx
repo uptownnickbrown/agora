@@ -1,0 +1,181 @@
+/* The Crier: the town paper. Opens on the newest edition (or the one named in
+   the address: #/{wid}/crier?day=22), marks it read, lets you stamp stories
+   and flip back through the week. */
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { reducedMotion, sfx } from "../../../juice";
+import { Btn, Empty, Loading } from "../../../ui";
+import { game, useGame } from "../../store";
+import { PlaceScene } from "../PlaceScene";
+import { crierApi, emptyTally, errorLine } from "./api";
+import { BackNumbers } from "./BackNumbers";
+import { Dateline, Lead, Masthead, Pond, PriceTable, Standings, Story, Tomorrow } from "./Paper";
+import { stampFeel } from "./Stamps";
+import type { Cover, Edition, StampId } from "./types";
+import "./crier.css";
+
+const POLISH_WAIT_MS = 6000;
+
+export function Crier() {
+  const dayParam = useGame((s) => s.params.day);
+  const [covers, setCovers] = useState<Cover[] | null>(null);
+  const [ed, setEd] = useState<Edition | null>(null);
+  const [dir, setDir] = useState<1 | -1>(1);
+  const [err, setErr] = useState<string | null>(null);
+  const [pending, setPending] = useState<Record<string, boolean>>({});
+  const [freshLede, setFreshLede] = useState(false);
+  const top = useRef<HTMLDivElement>(null);
+  const live = useRef(true);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+
+  const show = useCallback(async (day: number, latest: number | null, how: 1 | -1) => {
+    try {
+      const api = crierApi();
+      // Only the newest edition is "opened" (stored, and eligible for the polish); back numbers are plain reads.
+      const next = day === latest ? await api.open(day) : await api.get(day);
+      if (!live.current) return;
+      setDir(how); setEd(next); setErr(null); setFreshLede(false);
+      game().setParams({ day: String(day) });
+    } catch (e) {
+      if (live.current) setErr(errorLine(e));
+    }
+  }, []);
+
+  const load = useCallback(async () => {
+    setErr(null);
+    try {
+      const list = await crierApi().list(14);
+      if (!live.current) return;
+      setCovers(list.covers);
+      if (list.latest == null) return;
+      const want = Number(dayParam);
+      const day = list.covers.some((c) => c.day === want) ? want : list.latest;
+      await show(day, list.latest, 1);
+      // Opening the paper is reading it: clear the badge.
+      game().markCrierRead();
+      void game().refreshSignals(true);
+    } catch (e) {
+      if (live.current) setErr(errorLine(e));
+    }
+  }, [dayParam, show]);
+
+  useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+
+  // The optional rewrite of the lead lands a few seconds after opening: look once, quietly.
+  const latest = covers?.[0]?.day ?? null;
+  useEffect(() => {
+    if (!ed || ed.polished || ed.day !== latest) return;
+    const t = window.setTimeout(async () => {
+      try {
+        const again = await crierApi().get(ed.day);
+        if (live.current && again.polished) {
+          setEd((cur) => (cur && cur.day === again.day ? { ...cur, lead: again.lead, polished: true } : cur));
+          setFreshLede(true);
+        }
+      } catch { /* the template stays */ }
+    }, POLISH_WAIT_MS);
+    return () => window.clearTimeout(t);
+  }, [ed?.day, ed?.polished, latest]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const flip = useCallback((day: number, how: 1 | -1) => {
+    sfx.play("page");
+    void show(day, latest, how).then(() => top.current?.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" }));
+  }, [show, latest]);
+
+  // Arrow keys turn the page on a keyboard.
+  useEffect(() => {
+    if (!ed) return;
+    const onKey = (k: KeyboardEvent) => {
+      const el = document.activeElement as HTMLElement | null;
+      if (el && /input|textarea|select/i.test(el.tagName)) return;
+      if (k.key === "ArrowLeft" && ed.nav.prev != null) flip(ed.nav.prev, 1);
+      if (k.key === "ArrowRight" && ed.nav.next != null) flip(ed.nav.next, -1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [ed, flip]);
+
+  const press = useCallback(async (item: string, stamp: StampId, at: Element) => {
+    if (!ed || pending[item]) return;
+    const day = ed.day;
+    const before = ed.stamps.by_item[item] ?? emptyTally();
+    const lifting = before.mine === stamp;
+    stampFeel(at, stamp, lifting);
+    // Ink first, the server confirms: the mark lands at once and the counts follow.
+    const guess = { counts: { ...before.counts }, total: before.total, mine: lifting ? null : stamp } as typeof before;
+    if (before.mine) guess.counts[before.mine] = Math.max(0, guess.counts[before.mine] - 1);
+    if (!lifting) guess.counts[stamp] += 1;
+    guess.total = Object.values(guess.counts).reduce((n, v) => n + v, 0);
+    const put = (t: typeof before) => setEd((cur) => (cur && cur.day === day ? { ...cur, stamps: { ...cur.stamps, by_item: { ...cur.stamps.by_item, [item]: t } } } : cur));
+    put(guess);
+    setPending((p) => ({ ...p, [item]: true }));
+    try {
+      const r = await crierApi().stamp(day, item, stamp);
+      if (live.current) put({ counts: r.counts, total: r.total, mine: r.mine });
+    } catch (e) {
+      if (live.current) { put(before); game().notify(errorLine(e), true); }
+    } finally {
+      if (live.current) setPending((p) => ({ ...p, [item]: false }));
+    }
+  }, [ed, pending]);
+
+  const body = (() => {
+    if (err && !ed) {
+      return (
+        <Empty art="/assets/pip/pip_astonished.png" title="The press jammed" action={<Btn variant="gold" onClick={() => void load()}>Try again</Btn>}>
+          {err}
+        </Empty>
+      );
+    }
+    if (covers && covers.length === 0) {
+      return (
+        <Empty art="/assets/pip/pip_idle.png" title="The press is warming up" action={<Btn variant="gold" onClick={() => game().go("town")}>Back to town</Btn>}>
+          The first edition is printed when the day closes. Come back tomorrow morning and the ink will be dry.
+        </Empty>
+      );
+    }
+    if (!ed) return <Loading label="Setting the type" />;
+    const tallies = ed.stamps.by_item;
+    return (
+      <>
+        <div ref={top} className="a2-cr-top" />
+        <AnimatePresence mode="wait" initial={false} custom={dir}>
+          <motion.div key={ed.day} className="a2-cr-sheet" custom={dir}
+            variants={{
+              enter: (d: number) => ({ opacity: 0, x: reducedMotion() ? 0 : d * -36, rotate: reducedMotion() ? 0 : d * -1.2 }),
+              center: { opacity: 1, x: 0, rotate: 0 },
+              exit: (d: number) => ({ opacity: 0, x: reducedMotion() ? 0 : d * 44, rotate: reducedMotion() ? 0 : d * 1.6 }),
+            }}
+            initial="enter" animate="center" exit="exit" transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}>
+            <Masthead e={ed} />
+            <Dateline e={ed} onFlip={flip} />
+            <div className="a2-cr-front">
+              <div className="a2-cr-main">
+                <Lead e={ed} tally={tallies.lead} onPress={press} busy={!!pending.lead} fresh={freshLede} />
+                <div className="a2-cr-side a2-cr-side--wide"><Pond e={ed} /><Tomorrow e={ed} /></div>
+              </div>
+              <div className="a2-cr-col">
+                {ed.items.map((it) => <Story key={it.id} e={ed} it={it} tally={tallies[it.id]} onPress={press} busy={!!pending[it.id]} />)}
+              </div>
+            </div>
+            <div className="a2-cr-lower">
+              <PriceTable rows={ed.prices} lead={ed.lead.kind === "mover" ? ed.lead.good : null} />
+              <Standings e={ed} />
+              <div className="a2-cr-side a2-cr-side--narrow">
+                <Pond e={ed} />
+                <Tomorrow e={ed} />
+              </div>
+            </div>
+          </motion.div>
+        </AnimatePresence>
+        {covers && <BackNumbers covers={covers} current={ed.day} onPick={(d) => flip(d, d < ed.day ? 1 : -1)} />}
+      </>
+    );
+  })();
+
+  return (
+    <PlaceScene place="crier" className="a2-cr" sub="Fresh ink, a little gossip, all the prices.">
+      {body}
+    </PlaceScene>
+  );
+}
