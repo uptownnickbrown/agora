@@ -37,6 +37,19 @@ export interface ForecastToday {
   called_renown: number;
   /** how the class is leaning, once you have sealed (empty until the server sends it) */
   split: SplitRow[];
+  /** one sentence on the figure the call is judged on ("the day's price is the average of its trades...") */
+  how: string | null;
+}
+
+/** The week's allowance of feathers, spread over the week's calls (null on a server without one). */
+export interface Pouch {
+  week: number | null;
+  allowance: number;
+  /** spent this week, today's call included */
+  spent: number;
+  left: number;
+  /** the most today's call may carry (today's own stake does not count against it) */
+  max_today: number;
 }
 
 export interface SplitRow { id: string; label: string; pct: number; count: number | null }
@@ -65,6 +78,8 @@ export interface ForecastYesterday {
   because_score: number | null;
   /** the market did not trade, so there is nothing to mark */
   void: boolean;
+  /** the figure the outcome was judged on, in plain words (from the explanation or context.how) */
+  figure: string | null;
 }
 
 /** One resolved call from the student's own record. */
@@ -76,6 +91,8 @@ export interface Forecast {
   streak: number;
   /** right calls in a row */
   right_streak: number;
+  /** this week's feathers; null on a server that does not ration them */
+  pouch: Pouch | null;
 }
 
 /* ───────── checks ───────── */
@@ -103,6 +120,9 @@ export interface CheckQuestion {
   skills: string[];
   lo_ids: string[];
   generated: boolean;
+  /** what the server wants back for a choice: the displayed position ("pos", since the hardening pass) or the
+      bank's original index ("bank", older servers). Read from choice_ids: the identity means positions. */
+  contract?: "pos" | "bank";
 }
 
 /** GET /tutor/check either deals a question or says there is nothing to ask. */
@@ -126,14 +146,39 @@ export interface CheckResult {
   mastery: CheckMastery | null;
   /** false when the answer was marked but the ledger did not move */
   counted: boolean;
-  /** why not: the same question again today, or one resting after a miss */
-  not_counted: "same_day" | "cooldown" | null;
+  /** why not: the same question again today, one resting after a miss, or a reply that leaves the mark as it was */
+  not_counted: "same_day" | "cooldown" | "settled" | null;
+  /** Pip's note on the exact option picked, when it was wrong (null when right or when the server has none) */
+  why_wrong: string | null;
+  /** the feedback with the why_wrong note taken off the front, so the two can be shown apart */
+  explain: string;
+  /** the response carried a grade (a refine that lost a race, or a clarifying question, may not) */
+  graded: boolean;
+  /** the server is new enough to hear an appeal on a wrong pick */
+  appealable: boolean;
+}
+
+/** Pip's answer to "my answer holds up" on a wrong multiple-choice pick. */
+export interface AppealResult {
+  /** true: Pip agrees it is defensible; false: it does not hold; null: no live tutor, logged for the instructor */
+  upheld: boolean | null;
+  score: number | null;
+  feedback: string;
+  picked: string | null;
+  counted: boolean;
+  effort_gained: number;
+  appeals_left: number | null;
 }
 
 /** What the card needs to run a question; the Roost and the Shop each supply their own. */
 export interface CheckDriver {
-  submit: (answer: { choice?: number; text?: string }) => Promise<CheckResult>;
+  /** `choice` is the choice id (choice_ids[pos]); `pos` the displayed position tapped */
+  submit: (answer: { choice?: number; pos?: number; text?: string }) => Promise<CheckResult>;
   refine?: (text: string) => Promise<CheckResult>;
+  /** a second go after a wrong pick (never counted). Without it the card marks the retry itself from correct_id. */
+  retry?: (answer: { choice: number; pos: number }) => Promise<CheckResult>;
+  /** "my answer holds up": the reasoning goes through the refine loop */
+  appeal?: (text: string) => Promise<AppealResult>;
 }
 
 /* ───────── the ledger ───────── */
@@ -168,8 +213,9 @@ export interface PipApi {
   /** the student's resolved calls, newest first (empty on a server with no record) */
   pastCalls(): Promise<ForecastPast[]>;
   deal(lo?: string | null): Promise<CheckDeal>;
-  answer(q: CheckQuestion, a: { choice?: number; text?: string }): Promise<CheckResult>;
+  answer(q: CheckQuestion, a: { choice?: number; pos?: number; text?: string }): Promise<CheckResult>;
   refine(q: CheckQuestion, text: string): Promise<CheckResult>;
+  appeal(q: CheckQuestion, text: string): Promise<AppealResult>;
   mastery(): Promise<Skill[]>;
   history(): Promise<ChatMsg[]>;
   chat(message: string): Promise<ChatReply>;

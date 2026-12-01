@@ -54,6 +54,28 @@ export const LINES = {
     "A fair guess, and a common one. Here is the catch.",
     "Missed, but usefully. This is the one most people trip on.",
   ],
+  /** a wrong pick with a note on it: he points at the exact slip, the answer still hidden */
+  mistake: [
+    "Ah. I know exactly why that one tempts. Read my note, then have another go.",
+    "Close to a good idea, but it trips on one thing. Look under your answer.",
+    "Most people fall into that one. Here is the trap, and the way out.",
+  ],
+  secondRight: [
+    "There it is. A second go that sticks is worth having.",
+    "Yes. You found it once you saw the trap.",
+  ],
+  secondWrong: [
+    "Not that one either. Here is the whole picture.",
+    "Still not it. Let me lay it out properly.",
+  ],
+  appealUp: [
+    "Fair point, well argued. I have changed my mind about you.",
+    "You have convinced me. That reading holds up.",
+  ],
+  appealDown: [
+    "A good try, and I read every word. It does not quite hold.",
+    "I see the argument. Here is where it slips.",
+  ],
   nearly: [
     "Most of the way there. One more sentence would nail it.",
     "Good bones. Tighten the reasoning and it is yours.",

@@ -10,8 +10,8 @@ import { untilClose } from "../../pip/api";
 import { Chat } from "../../pip/Chat";
 import { suggestPrompts, usePipData } from "../../pip/data";
 import { LINES, pickLine, pipReact, usePipMood } from "../../pip/mood";
-import { CapCount, FeatherRow, PipFigure, PipSays, WaxSeal } from "../../pip/parts";
-import { plumeOf } from "../../pip/plume";
+import { CapCount, FeatherRow, PipFigure, PipSays, PouchMeter, WaxSeal } from "../../pip/parts";
+import { capIsLossy, plumeOf } from "../../pip/plume";
 import type { RoostView } from "../../pip/PipSheet";
 import type { Skill } from "../../pip/types";
 import { CallIt, revealWaiting } from "./CallIt";
@@ -41,7 +41,9 @@ function Desk({ current, rail, onOpen, onAsk }: { current: RoostView; rail?: boo
   const top = useMemo(() => (skills ?? []).filter((s) => s.band !== "unseen").sort((a, b) => (b.pct ?? 0) - (a.pct ?? 0)).slice(0, 3), [skills]);
   const prompts = useMemo(() => suggestPrompts(state, forecast), [state, forecast]);
   const past = usePipData((s) => s.past);
-  const plume = useMemo(() => (past && past.length ? plumeOf(past) : null), [past]);
+  const lossy = capIsLossy(forecast);
+  const plume = useMemo(() => (past && past.length ? plumeOf(past, lossy) : null), [past, lossy]);
+  const pouch = forecast?.pouch ?? null;
   const press = () => { sfx.play("tap"); haptic("tap"); };
 
   return (
@@ -72,6 +74,12 @@ function Desk({ current, rail, onOpen, onAsk }: { current: RoostView; rail?: boo
             <span className="a2-desk__cap">
               <CapCount n={plume.feathers} label={null} />
               <span><b>{plume.title}</b>{plume.next && plume.next.need > 0 ? `, ${plume.next.need} ${plume.next.need === 1 ? "feather" : "feathers"} from ${plume.next.title}` : ", top of the roost"}</span>
+            </span>
+          )}
+          {pouch && today && !waiting && (
+            <span className="a2-desk__pouch">
+              <PouchMeter allowance={pouch.allowance} used={Math.max(0, pouch.spent - (today.mine?.confidence ?? 0))} stake={today.mine?.confidence ?? 0}
+                          caption={<><b className="a2-num">{pouch.left}</b> of {pouch.allowance} feathers left this week</>} />
             </span>
           )}
         </button>

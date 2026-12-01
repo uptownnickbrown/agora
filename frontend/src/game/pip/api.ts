@@ -5,8 +5,8 @@
 import { api } from "../../api";
 import { game } from "../store";
 import type {
-  Band, ChatMsg, ChatReply, CheckDeal, CheckMastery, CheckQuestion, CheckResult, EvidenceRow, Forecast, ForecastFact,
-  ForecastMine, ForecastOption, ForecastPast, ForecastReason, ForecastStake, ForecastToday, ForecastYesterday, PipApi, Skill, SplitRow,
+  AppealResult, Band, ChatMsg, ChatReply, CheckDeal, CheckMastery, CheckQuestion, CheckResult, EvidenceRow, Forecast, ForecastFact,
+  ForecastMine, ForecastOption, ForecastPast, ForecastReason, ForecastStake, ForecastToday, ForecastYesterday, PipApi, Pouch, Skill, SplitRow,
 } from "./types";
 
 const num = (v: unknown, d = 0): number => (typeof v === "number" && isFinite(v) ? v : typeof v === "string" && v.trim() !== "" && isFinite(+v) ? +v : d);
@@ -49,7 +49,7 @@ const FACT_LABELS: Record<string, string> = {
 const COIN_KEYS = /close|going|price|above|below|higher|lower|upper|ceiling|floor|now|baseline|^base$|^hi$|^lo$/;
 const BASE_LABEL: Record<string, string> = { close: "Yesterday's close", volume: "Sold yesterday", total_volume: "Traded yesterday", stock: "Fish in the harbour", smog: "Haze this morning" };
 const SERIES_KEYS = ["series", "history", "closes", "prices", "recent", "spark"];
-const SKIP_KEYS = new Set(["good", "good_id", "good_name", "unit", "kind", "template", "catalyst", "event", "note", "headline", "stakes", "rewards", "skill", "lo", "lo_id", "lo_short", "thresholds", "up_at", "down_at", "condition", "metric"]);
+const SKIP_KEYS = new Set(["good", "good_id", "good_name", "unit", "kind", "template", "catalyst", "event", "note", "headline", "stakes", "rewards", "skill", "lo", "lo_id", "lo_short", "thresholds", "up_at", "down_at", "condition", "metric", "how"]);
 
 function normContext(ctx: any, metric?: string): { facts: ForecastFact[]; series: number[]; catalyst: string | null } {
   const facts: ForecastFact[] = [];
@@ -67,7 +67,9 @@ function normContext(ctx: any, metric?: string): { facts: ForecastFact[]; series
     for (const k of SERIES_KEYS) if (Array.isArray(ctx[k]) && !series.length) series = ctx[k].map((p: any) => num(typeof p === "object" ? p?.close ?? p?.price ?? p?.v : p)).filter((n: number) => n > 0);
     catalyst = str(ctx.catalyst ?? ctx.event ?? ctx.headline ?? ctx.note, "") || null;
     const coppers = ctx.unit == null || ctx.unit === "coppers";
-    if (typeof ctx.base === "number") facts.push({ label: BASE_LABEL[metric ?? "close"] ?? FACT_LABELS.base, value: str(ctx.base), coin: coppers && (metric ?? "close") === "close" });
+    // a server that judges on the day's average price says so in `how`; the base is then yesterday's price, not its last print
+    const baseLabel = ctx.how && (metric ?? "close") === "close" ? "Yesterday's price" : BASE_LABEL[metric ?? "close"] ?? FACT_LABELS.base;
+    if (typeof ctx.base === "number") facts.push({ label: baseLabel, value: str(ctx.base), coin: coppers && (metric ?? "close") === "close" });
     const th = ctx.thresholds;
     if (th && typeof th === "object") {
       if (th.higher ?? th.hi ?? th.upper) facts.push({ label: FACT_LABELS.higher_above, value: str(th.higher ?? th.hi ?? th.upper), coin: true });
@@ -153,7 +155,28 @@ function normToday(t: any): ForecastToday | null {
     skill: str(t.lo?.short ?? t.skill ?? t.lo_short ?? c.skill ?? c.lo_short, "") || null,
     wrong: normWrong(t.rewards ?? t.stakes), called_renown: num(t.rewards?.called?.renown ?? t.rewards?.called),
     split: normSplit(t.class_split ?? t.split, normOptions(t.options)),
+    how: str(c.how ?? t.how, "") || null,
   };
+}
+
+/** The week's feathers (`today.feathers`), or null on a server that does not ration them. */
+export function normPouch(v: any): Pouch | null {
+  if (!v || typeof v !== "object") return null;
+  const allowance = num(v.allowance ?? v.week_allowance ?? v.total, 0);
+  if (allowance <= 0) return null;
+  const spent = Math.max(0, Math.min(allowance, num(v.spent, 0)));
+  const left = Math.max(0, Math.min(allowance, num(v.left, allowance - spent)));
+  return { week: numOrNull(v.week), allowance, spent, left, max_today: Math.max(1, Math.min(3, num(v.max_today ?? v.max, 3))) };
+}
+
+/** "Grain settled at 9 for the day (the average of the day's trades by units, held inside the town's price band;
+    yesterday 8). The price rose. ..." -> the headline, the figure it was judged on, and the rest of the note. */
+function splitExplanation(raw: string): { head: string | null; figure: string | null; rest: string } {
+  const m = raw.match(/^([^.(]*?\d[^.(]*?)\s*\(([^)]*)\)\.\s*/);
+  if (!m) return { head: null, figure: null, rest: raw };
+  const bits = m[2].split(/;\s*/).map((b) => b.trim()).filter(Boolean);
+  const figure = bits.filter((b) => !/^(yesterday|this morning|the day before)\b/i.test(b)).join("; ") || null;
+  return { head: m[1].trim() || null, figure, rest: raw.slice(m[0].length).trim() };
 }
 
 function normYesterday(y: any): ForecastYesterday | null {
@@ -162,7 +185,11 @@ function normYesterday(y: any): ForecastYesterday | null {
   const oc = y.outcome;
   const outcome = oc == null ? null : typeof oc === "object" ? str(oc.option ?? oc.pick ?? oc.id, "") || null : str(oc);
   const n = typeof oc === "object" && oc ? oc.actual : null;
-  const actual = typeof n === "number" ? actualLine(str(y.metric, "close"), str(y.good_name, ""), n)
+  const ex = splitExplanation(str(y.explanation ?? y.why, ""));
+  const how = str(y.context?.how ?? y.how, "") || null;
+  // the server's own headline names the figure ("settled at 9 for the day"); an older one says "closed at"
+  const actual = ex.head && typeof n === "number" && ex.head.includes(String(n)) ? ex.head
+    : typeof n === "number" ? actualLine(str(y.metric, "close"), str(y.good_name, ""), n, !!how)
     : str(y.actual ?? y.result ?? (typeof oc === "object" ? oc?.text ?? oc?.actual ?? oc?.value : null), "") || null;
   const mine = normMine(y.mine);
   const rw = y.reward;
@@ -177,7 +204,8 @@ function normYesterday(y: any): ForecastYesterday | null {
     reward: typeof rw === "number" ? { renown: rw, coins: 0 } : { renown: num(rw?.renown), coins: num(rw?.coins ?? rw?.coppers) },
     split: normSplit(y.class_split ?? y.split, options),
     // the server opens its note by restating the number; the card already shows it
-    explanation: str(y.explanation ?? y.why, "").replace(/^[^.]*\((yesterday|this morning) [\d,]+\)\.\s*/, ""),
+    explanation: ex.head ? ex.rest : ex.rest.replace(/^[^.]*\((yesterday|this morning) [\d,]+\)\.\s*/, ""),
+    figure: ex.figure && /average|band|weighted|clamp|trades/i.test(ex.figure) ? ex.figure : how,
     reason_ok: mine?.reason == null ? null : rw?.reason_note === "sound" ? true : rw?.reason_note === "tempting" || rw?.reason_note === "partial" ? false
       : boolOrNull(y.reason_ok ?? y.reason_correct ?? y.reason_sound ?? rs.ok ?? rs.sound ?? rs.correct ?? chosen?.sound) ?? (reasonScore != null ? reasonScore >= 60 : null),
     reason_partial: rw?.reason_note === "partial",
@@ -188,8 +216,8 @@ function normYesterday(y: any): ForecastYesterday | null {
   };
 }
 
-function actualLine(metric: string, name: string, n: number): string {
-  if (metric === "close") return `${name || "It"} closed at ${n}`;
+function actualLine(metric: string, name: string, n: number, settled = false): string {
+  if (metric === "close") return settled ? `${name || "It"} settled at ${n} for the day` : `${name || "It"} closed at ${n}`;
   if (metric === "volume") return `${n} ${name.toLowerCase() || "units"} changed hands`;
   if (metric === "total_volume") return `${n} units changed hands`;
   if (metric === "stock") return `${n} fish left in the harbour`;
@@ -208,17 +236,24 @@ export function normForecast(raw: any): Forecast | null {
   const today = normToday(raw.today), yesterday = normYesterday(raw.yesterday);
   if (!today && !yesterday && raw.streak == null) return null;
   const st = raw.streak;
-  return { today, yesterday, streak: num(typeof st === "object" ? st?.days ?? st?.current : st), right_streak: num(typeof st === "object" ? st?.right : 0) };
+  return {
+    today, yesterday, streak: num(typeof st === "object" ? st?.days ?? st?.current : st), right_streak: num(typeof st === "object" ? st?.right : 0),
+    pouch: normPouch(raw.today?.feathers ?? raw.feathers),
+  };
 }
 
 /* ───────── checks ───────── */
 
 export function normQuestion(c: any): CheckQuestion {
   const choices = arr<string>(c?.choices).map((x) => str(x));
-  const ids = arr(c?.choice_ids).map((x) => num(x));
+  const raw = arr(c?.choice_ids).map((x) => num(x));
+  const ids = raw.length === choices.length ? raw : choices.map((_, i) => i);
   return {
     id: str(c?.question_id ?? c?.id), kind: c?.kind === "free" || (!choices.length && c?.kind !== "mcq") ? "free" : "mcq",
-    prompt: str(c?.prompt), choices, choice_ids: ids.length === choices.length ? ids : choices.map((_, i) => i),
+    prompt: str(c?.prompt), choices, choice_ids: ids,
+    // since the hardening pass the server sends 0..n-1 and wants the position tapped; a shuffled list is an older
+    // server that wants the bank's own index back
+    contract: ids.every((x, i) => x === i) ? "pos" : "bank",
     diagram: c?.diagram && typeof c.diagram === "object" ? c.diagram : null,
     context: str(c?.context, "") || null,
     skills: arr(c?.shorts ?? c?.lo_shorts ?? c?.skills).map((s) => str(s)).filter(Boolean),
@@ -245,10 +280,22 @@ function normMastery(m: any): CheckMastery | null {
   return { before: pct(one.before ?? one.pct_before), after: pct(one.after ?? one.pct ?? one.pct_after), band: band(one.band ?? one.band_after), band_before: band(one.band_before), short: str(one.short, "") || null };
 }
 
-export function normResult(o: any): CheckResult {
+/** Take Pip's note on the picked option off the front of the feedback ("Not quite. <note> The answer: ..."). */
+export function stripNote(feedback: string, note: string | null): string {
+  if (!note) return feedback;
+  const at = feedback.indexOf(note);
+  if (at < 0 || at > 24) return feedback;
+  return feedback.slice(at + note.length).trim();
+}
+
+/** A check result, read into the question's own id space (choice_ids) whichever contract the server speaks:
+    `correct_pos` and `class_split.options[].pos` are displayed positions on every server, so they win. */
+export function normResult(o: any, q?: CheckQuestion | null): CheckResult {
   const sp = o?.class_split ?? o?.split;
+  const ids = q?.choice_ids ?? null;
+  const atPos = (p: unknown): number | null => { const n = numOrNull(p); return ids && n != null && Number.isInteger(n) && n >= 0 && n < ids.length ? ids[n] : null; };
   let split: { id: number; pct: number }[] = [];
-  if (sp && !Array.isArray(sp) && Array.isArray(sp.options)) split = sp.options.map((r: any, i: number) => ({ id: num(r?.choice_id ?? r?.id, i), pct: num(r?.pct) }));
+  if (sp && !Array.isArray(sp) && Array.isArray(sp.options)) split = sp.options.map((r: any, i: number) => ({ id: atPos(r?.pos) ?? num(r?.choice_id ?? r?.id, i), pct: num(r?.pct) }));
   else if (Array.isArray(sp)) split = sp.map((r, i) => (typeof r === "number" ? { id: i, pct: r } : { id: num(r?.id ?? r?.choice ?? r?.index, i), pct: num(r?.pct ?? r?.share) }));
   else if (sp && typeof sp === "object") {
     const src = sp.pct && typeof sp.pct === "object" ? sp.pct : sp.counts && typeof sp.counts === "object" ? sp.counts : sp;
@@ -257,13 +304,29 @@ export function normResult(o: any): CheckResult {
   }
   if (split.length && split.every((r) => r.pct <= 1) && split.some((r) => r.pct > 0 && r.pct < 1)) split = split.map((r) => ({ id: r.id, pct: r.pct * 100 }));
   split = split.map((r) => ({ id: r.id, pct: Math.round(r.pct) }));
+  // a quoted option that ends in its own full stop gets a second one from the server's template
+  const feedback = str(o?.feedback ?? o?.explanation, "").replace(/([.!?])(["”])\./g, "$1$2");
+  const why = typeof o?.why_wrong === "string" && o.why_wrong.trim() ? o.why_wrong.trim() : null;
+  const counted = o?.counted !== false && !o?.repeat && !o?.cooldown;
+  const reason = str(o?.not_counted_reason, "");
   return {
-    correct: !!o?.correct, score: numOrNull(o?.score), feedback: str(o?.feedback ?? o?.explanation, ""),
-    correct_id: numOrNull(o?.correct_choice ?? o?.correct_index ?? o?.correct_id ?? o?.answer_index),
+    correct: !!o?.correct, score: numOrNull(o?.score), feedback,
+    correct_id: atPos(o?.correct_pos) ?? numOrNull(o?.correct_choice ?? o?.correct_index ?? o?.correct_id ?? o?.answer_index),
     effort_gained: num(o?.effort_gained), renown_gained: num(o?.renown_gained ?? o?.renown),
     rounds_left: num(o?.rounds_left), split: split.some((r) => r.pct > 0) ? split : [],
-    mastery: normMastery(o?.mastery), counted: o?.counted !== false && !o?.repeat && !o?.cooldown,
-    not_counted: o?.counted === false ? (o?.not_counted_reason === "cooldown" ? "cooldown" : "same_day") : null,
+    mastery: normMastery(o?.mastery), counted,
+    not_counted: counted ? null : reason === "cooldown" ? "cooldown" : reason === "same_day" || o?.repeat ? "same_day" : "settled",
+    why_wrong: o?.correct ? null : why, explain: stripNote(feedback, why),
+    graded: typeof o?.correct === "boolean" || numOrNull(o?.score) != null,
+    // `why_wrong` (even null) marks a server that hears appeals; only a wrong, counted pick can be appealed
+    appealable: !!o && typeof o === "object" && "why_wrong" in o && o.correct === false && counted && (q?.kind ?? "mcq") === "mcq",
+  };
+}
+
+export function normAppeal(o: any): AppealResult {
+  return {
+    upheld: boolOrNull(o?.upheld), score: numOrNull(o?.score), feedback: str(o?.feedback ?? o?.reply, ""),
+    picked: str(o?.picked, "") || null, counted: !!o?.counted, effort_gained: num(o?.effort_gained), appeals_left: numOrNull(o?.appeals_left),
   };
 }
 
@@ -305,9 +368,12 @@ function live(wid: string): PipApi {
     async pastCalls() { return normPast(await api.maybe("GET", `${base}/forecast/history?limit=60`)); },
     async deal(lo) { return normDeal(await api.get(`${base}/tutor/check${lo ? `?lo=${encodeURIComponent(lo)}` : ""}`)); },
     async answer(q, a) {
-      return normResult(await api.post(`${base}/tutor/check`, { question_id: q.id, answer: q.kind === "mcq" ? String(a.choice ?? "") : a.text ?? "" }));
+      // a hardened server wants the position tapped; an older one the bank index it sent in choice_ids
+      const pick = q.contract === "bank" ? a.choice ?? (a.pos != null ? q.choice_ids[a.pos] : null) : a.pos ?? (a.choice != null ? Math.max(0, q.choice_ids.indexOf(a.choice)) : null);
+      return normResult(await api.post(`${base}/tutor/check`, { question_id: q.id, answer: q.kind === "mcq" ? String(pick ?? "") : a.text ?? "" }), q);
     },
-    async refine(q, text) { return normResult(await api.post(`${base}/tutor/check/refine`, { question_id: q.id, answer: text })); },
+    async refine(q, text) { return normResult(await api.post(`${base}/tutor/check/refine`, { question_id: q.id, answer: text }), q); },
+    async appeal(q, text) { return normAppeal(await api.post(`${base}/tutor/check/refine`, { question_id: q.id, answer: text })); },
     async mastery() { return normSkills(await api.get(`${base}/tutor/mastery`)); },
     async history() {
       const h = await api.maybe("GET", `${base}/tutor/history`);
@@ -322,7 +388,7 @@ function live(wid: string): PipApi {
 }
 
 const noWorld = () => Promise.reject(new Error("Pip is between towns. Give it a moment."));
-const nowhere: PipApi = { forecast: noWorld, call: noWorld, pastCalls: noWorld, deal: noWorld, answer: noWorld, refine: noWorld, mastery: noWorld, history: noWorld, chat: noWorld };
+const nowhere: PipApi = { forecast: noWorld, call: noWorld, pastCalls: noWorld, deal: noWorld, answer: noWorld, refine: noWorld, appeal: noWorld, mastery: noWorld, history: noWorld, chat: noWorld };
 
 let mock: PipApi | null = null;
 /** Lab and tests: answer every call from memory. Pass null to go back to the network. */
@@ -347,6 +413,8 @@ export function untilClose(s: number | null | undefined): string | null {
   const m = Math.round(s / 60);
   if (m < 5) return "a few minutes";
   if (m < 90) return `${m} min`;
-  const h = Math.floor(m / 60), r = Math.round((m % 60) / 5) * 5;
+  // round to five minutes first, so 6h 58m reads "7h" rather than "6h 60m"
+  const m5 = Math.round(m / 5) * 5;
+  const h = Math.floor(m5 / 60), r = m5 % 60;
   return r ? `${h}h ${r}m` : `${h}h`;
 }

@@ -6,7 +6,9 @@
      <RoostLabSection />                                        the gallery block (drop into Lab.tsx)
 
    view: desk | call | letter | ledger | chat | sheet (the nav sheet over the town)
-   life=fresh|mid|late   called=1 (today's call already sealed)   y=right|wrong|sat|bold|none (yesterday)
+   life=fresh|mid|late   called=1 (today's call already sealed)   y=right|wrong|sat|bold|thin|none (yesterday)
+   stage=4|3 (which server: 4 = positions, why_wrong, appeals, the week's feathers; 3 = the old contract)
+   pouch=fresh|mid|low (the week's feathers before today's call)   appeal=judge|offline
    seen=1 (yesterday's reveal already opened)   noforecast=1 (a server with no forecasts)
    letter=mcq|diagram|free   answered=1 (today's letter done)   lo=<id> (practice on one skill)
    chat=empty|history|spent|down   delay=N (ms per call) */
@@ -45,6 +47,7 @@ export function RoostLabPage() {
     setMockPip(createMockPip({
       life, called: q.get("called") === "1", yesterday: (q.get("y") as any) ?? (life === "fresh" ? "none" : "right"), noForecast: q.get("noforecast") === "1",
       letter: (q.get("letter") as any) ?? "mcq", chat: (q.get("chat") as any) ?? "empty", delay: Number(q.get("delay")) || undefined,
+      stage: q.get("stage") === "3" ? 3 : 4, pouch: (q.get("pouch") as any) ?? undefined, appeal: q.get("appeal") === "offline" ? "offline" : "judge",
     }));
     const state = fixtureState({ player: { coins: L.coins, renown: L.renown, shop_name: "The Woolly Ledger", portrait: "avatars/a07" }, world: { day: L.day, week: L.week, secs_to_close: 18_720 }, check_available: q.get("answered") !== "1" } as any);
     (state.player as any).rank = undefined;
@@ -80,11 +83,17 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "Call It: right against the crowd", q: "view=call&y=bold" },
   { label: "Call It: yesterday, sat it out", q: "view=call&y=sat" },
   { label: "Call It: a server with no forecasts", q: "view=call&noforecast=1" },
+  { label: "Call It: the week's pouch running low (play the stake)", q: "view=call&y=none&pouch=low" },
+  { label: "Call It: a thin day, judged on the day's average", q: "view=call&y=thin" },
+  { label: "Call It on an older server (no pouch, the cap can lose)", q: "view=call&y=wrong&stage=3" },
   { label: "Today's letter: sealed, from someone in town (break it)", q: "view=letter" },
   { label: "Today's letter: a diagram question", q: "view=letter&letter=diagram" },
   { label: "Today's letter: a written answer and the refine loop", q: "view=letter&letter=free" },
   { label: "Today's letter: answered, the week's post and the pile", q: "view=letter&answered=1" },
   { label: "Practice on one skill", q: "view=letter&lo=ch3-shortage-surplus" },
+  { label: "Practice: pick B for Pip's note, have another go, then make your case", q: "view=letter&lo=ch5-total-revenue" },
+  { label: "Practice with nobody at Pip's desk (the appeal is filed)", q: "view=letter&lo=ch5-total-revenue&appeal=offline" },
+  { label: "Today's letter on an older server (old contract, no notes)", q: "view=letter&stage=3" },
   { label: "The Ledger of Seals, mid-course (the forecasting record is under the book)", q: "view=ledger" },
   { label: "The Ledger, a first morning", q: "view=ledger&life=fresh" },
   { label: "The Ledger, week seven", q: "view=ledger&life=late" },

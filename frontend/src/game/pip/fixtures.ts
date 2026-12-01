@@ -12,7 +12,7 @@ const OPTIONS = (up: string, same: string, down: string) => [
 
 export const fixtureToday = {
   id: "fc-day-25", day: 25, template: "festival_bread", kicker: "Festival tomorrow", good_id: "bread", good_name: "Bread", metric: "close", unit: "coppers",
-  prompt: "The Lantern Festival opens tomorrow. Bread closed at 132 yesterday. Where will it close today?",
+  prompt: "The Lantern Festival opens tomorrow. Bread settled at 132 yesterday. Where will it settle today?",
   options: OPTIONS("139 coppers or more", "126 to 138 coppers", "125 coppers or less"),
   reasons: [
     { id: "r1", text: "Festival crowds want more bread at every price, and ovens cannot double overnight." },
@@ -20,7 +20,10 @@ export const fixtureToday = {
     { id: "r3", text: "Bread rose three days running, so it is due to come back down." },
     { id: "r4", text: "Visitors bring their own food, so fewer loaves get bought in town." },
   ],
-  context: { series: [118, 121, 119, 124, 127, 131, 132], condition: null, base: 132, up_at: 139, down_at: 125, unit: "coppers" },
+  context: {
+    series: [118, 121, 119, 124, 127, 131, 132], condition: null, base: 132, up_at: 139, down_at: 125, unit: "coppers",
+    how: "A day's price is the average of the day's trades, weighted by units and held inside the town's price band, so one odd trade cannot decide it.",
+  },
   lo: { id: "ch3-shift-vs-movement", short: "Shift vs. movement" },
   state: "open", closes_in_s: 18_720,
   mine: null as null | { pick: string; confidence: number; reason: string; because: string | null },
@@ -42,8 +45,18 @@ const yesterdayBase = {
   context: { series: [17, 18, 18, 19, 20, 21, 21], condition: { kind: "drought", title: "Drought!", art: "events/drought" }, base: 21, up_at: 24, down_at: 18, unit: "coppers" },
   state: "resolved", outcome: { option: "up", label: "Higher", actual: 29, base: 21, void: false },
   class_split: { n: 23, options: [{ id: "up", label: "Higher", n: 14, pct: 61, mine: false }, { id: "same", label: "About the same", n: 6, pct: 26, mine: false }, { id: "down", label: "Lower", n: 3, pct: 13, mine: false }] },
-  explanation: "Grain closed at 29 (yesterday 21). The price rose. A drought is a shift of supply to the left: less grain at every price, so buyers who still wanted it bid the price up.",
+  explanation: "Grain settled at 29 for the day (the average of the day's trades by units, held inside the town's price band; yesterday 21). The price rose. A drought is a shift of supply to the left: less grain at every price, so buyers who still wanted it bid the price up.",
 };
+
+/** The same day as an older server tells it: the last print, no figure named. */
+export const oldExplanation = "Grain closed at 29 (yesterday 21). The price rose. A drought is a shift of supply to the left: less grain at every price, so buyers who still wanted it bid the price up.";
+
+/** The week's feathers as `today.feathers` carries them, before today's call is counted. */
+export const fixturePouch = {
+  fresh: { week: 4, allowance: 12, spent: 0 },
+  mid: { week: 4, allowance: 12, spent: 5 },
+  low: { week: 4, allowance: 12, spent: 11 },
+} as const;
 
 export const fixtureYesterday = {
   right: { ...yesterdayBase, mine: { pick: "up", confidence: 2, reason: "r4", because: "Fewer sacks, same hungry millers." }, correct: true, reward: { coins: 10, renown: 10, reason_score: 100, reason_note: "sound", because_score: 85, streak: 3, right_streak: 3 } },
@@ -54,6 +67,13 @@ export const fixtureYesterday = {
     ...yesterdayBase, mine: { pick: "up", confidence: 3, reason: "r4", because: null }, correct: true,
     class_split: { n: 23, options: [{ id: "up", label: "Higher", n: 4, pct: 17, mine: true }, { id: "same", label: "About the same", n: 6, pct: 26, mine: false }, { id: "down", label: "Lower", n: 13, pct: 57, mine: false }] },
     reward: { coins: 18, renown: 14, reason_score: 100, reason_note: "sound", because_score: null, streak: 3, right_streak: 3 },
+  },
+  /** a thin day: one sale set the price, and the textbook reasoning lost to the tape */
+  thin: {
+    ...yesterdayBase, outcome: { option: "same", label: "About the same", actual: 21, base: 21, void: false },
+    mine: { pick: "up", confidence: 2, reason: "r4", because: null }, correct: false,
+    reward: { coins: 0, renown: 3, reason_score: 100, reason_note: "sound", because_score: null, streak: 3, right_streak: 0 },
+    explanation: "Grain settled at 21 for the day (the average of the day's trades by units, held inside the town's price band; yesterday 21). Only 1 unit changed hands, so one keen buyer or seller set the day's price. The shift may be real; the sample was tiny. The textbook reasoning pointed to \"higher\" and the tape went the other way. One quiet day does not make the reasoning wrong.",
   },
 };
 
@@ -72,15 +92,22 @@ export const fixtureQuestions = {
     context: "Yesterday you tagged bread at 150 and sold 4 loaves. The day before, at 130, you sold 7.",
     prompt: "You raised your bread tag from 130 to 150 and your takings fell from 910 to 600. What does that tell you about your customers?",
     choices: [
-      "They are price sensitive here: the higher tag lost more in sales than it gained per loaf.",
       "They barely notice price, so the tag should go higher still.",
       "Nothing. Takings always fall when a price rises.",
+      "They are price sensitive here: the higher tag lost them more sales than it gained.",
       "Supply shifted left, so fewer loaves were available.",
     ],
-    choice_ids: [2, 0, 3, 1],
+    /** an older server sends the bank's own indices, shuffled; a hardened one sends 0..n-1 (mock.ts picks) */
+    choice_ids: [0, 3, 2, 1],
     _answer: 2,
     _why: "Price went up and total takings went down, so demand in that range is **elastic**: buyers walked faster than the tag climbed. Between 130 and 150 the lower tag earns more.",
     _split: { 0: 22, 1: 9, 2: 57, 3: 12 },
+    /** Pip's note on each wrong option, by the bank's own index */
+    _why_wrong: {
+      0: "If they barely noticed the price, nearly as many would have bought at 150 and your takings would have gone up. They went down, so the extra 20 a loaf cost you more customers than it was worth.",
+      3: "A higher price can lift takings or sink them, depending on how many buyers walk away. If only a few leave, the dearer loaf earns more. So a fall is telling you something about these particular customers.",
+      1: "Nothing changed on your side of the counter: you had the loaves to sell. This is buyers answering a price you chose, a move along their demand, so look at how many of them stayed.",
+    } as Record<number, string>,
   },
   diagram: {
     question_id: "w3-ceiling-diagram", kind: "mcq", lo_ids: ["ch3-price-ceiling"], shorts: ["Price controls"], bloom: "Analyze", generated: true, diagram: ceiling, context: null,
@@ -90,6 +117,11 @@ export const fixtureQuestions = {
     _answer: 0,
     _why: "Below the price where the curves cross, buyers want more (70) than sellers bring (30). The gap of **40** is the shortage, and somebody goes home without bread.",
     _split: { 0: 48, 1: 27, 2: 15, 3: 10 },
+    _why_wrong: {
+      1: "A surplus is what a price floor makes, with the price held above where the curves cross. This cap sits below that point, so check which curve reaches further at 30.",
+      2: "A cap above E would change nothing. At 30 it sits below E, so the market cannot get there. Read off what buyers want and what bakers bring at 30.",
+      3: "The cap is the most anyone may charge, so the price cannot climb past 30. The pressure that would push it up turns into a queue at the counter instead.",
+    } as Record<number, string>,
   },
   free: {
     question_id: "w1-trade-free", kind: "free", lo_ids: ["ch2-comparative-advantage"], shorts: ["Comparative advantage"], bloom: "Analyze", generated: false, diagram: null, context: null, choices: [],

@@ -2,10 +2,12 @@
    market AND how well they know what they know. It is worked out from the
    student's resolved calls (GET /forecast/history), so it is the same on every
    device and nothing here is stored. A right call puts the feathers you staked
-   in your cap. A wrong hunch costs nothing, a wrong "fairly sure" costs one,
-   a wrong "certain" costs three: saying Certain only pays when you are right
-   about two times in three. It is game-only pride; it never touches a grade,
-   the purse or renown. */
+   in your cap. With the week's pouch (a server that sends today.feathers) the
+   stake is already spent whether right or wrong, so the cap only ever grows.
+   On an older server with no pouch, a wrong "fairly sure" costs one and a
+   wrong "certain" three, so Certain only pays when you are right about two
+   times in three. It is game-only pride; it never touches a grade, the purse
+   or renown. */
 import type { ForecastPast } from "./types";
 
 /** Feathers lost on a wrong call at 1, 2 and 3 feathers. */
@@ -27,7 +29,24 @@ export interface Plume {
 
 const TITLES: [number, string][] = [[0, "Fledgling"], [5, "Sharp eye"], [12, "Weather-wise"], [24, "Oracle of the Roost"]];
 
-export function plumeOf(past: ForecastPast[] | null | undefined): Plume {
+/** A forecast that has loaded without a pouch is an older server, where the cap is the price of confidence. */
+export const capIsLossy = (f: { pouch: unknown } | null | undefined) => !!f && !f.pouch;
+
+/** Pip's word when feathers come out of the pouch: scarcity first, then the record. */
+export function pouchTease(n: number, left: number, p: Plume | null): string {
+  const after = left - n;
+  if (n === 3 && after <= 2) return after <= 0 ? "Three feathers, and that empties the pouch for the week. Only if you are very sure." : `Three of your ${left}. That leaves ${after} for the rest of the week.`;
+  const rec = p ? calibTease(n, p) : null;
+  if (rec) return rec;
+  if (n === 1) return "One feather. The rest stay in the pouch for a call you are surer of.";
+  if (n === 2) return `Two in, ${after} left for the rest of the week.`;
+  return "Three feathers. Bold, and the pouch can bear it this week.";
+}
+
+/** With the week's pouch (a server that rations feathers) a wrong call has already spent its feathers, so the cap
+    never loses any: it holds every feather that came home on a right call. Without one (an older server) the cap
+    is the only price of confidence, and a wrong call takes FEATHER_LOSS back out. */
+export function plumeOf(past: ForecastPast[] | null | undefined, lossy = false): Plume {
   const calib: [Calib, Calib, Calib] = [{ said: 0, right: 0 }, { said: 0, right: 0 }, { said: 0, right: 0 }];
   let feathers = 0;
   const rows = [...(past ?? [])].sort((a, b) => a.day - b.day);
@@ -35,7 +54,7 @@ export function plumeOf(past: ForecastPast[] | null | undefined): Plume {
     const n = featherGain(r.confidence);
     calib[n - 1].said += 1;
     if (r.correct) { calib[n - 1].right += 1; feathers += n; }
-    else feathers = Math.max(0, feathers - featherLoss(n));
+    else if (lossy) feathers = Math.max(0, feathers - featherLoss(n));
   }
   let at = 0;
   for (let i = 0; i < TITLES.length; i++) if (feathers >= TITLES[i][0]) at = i;

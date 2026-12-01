@@ -10,7 +10,7 @@ import { useGame } from "../../store";
 import { usePipData } from "../../pip/data";
 import { pipReact } from "../../pip/mood";
 import { BAND_WORD, CapCount, featherWord, WaxSeal } from "../../pip/parts";
-import { plumeOf } from "../../pip/plume";
+import { capIsLossy, plumeOf } from "../../pip/plume";
 import type { Band, EvidenceRow, Skill } from "../../pip/types";
 
 const NEXT: Record<Band, string> = {
@@ -83,8 +83,9 @@ function SkillSheet({ skill, locked, onClose, onPractice }: { skill: Skill | nul
 /** The forecaster's record: feathers in the cap, and how often each level of "sure" turned out right. */
 function Forecaster() {
   const past = usePipData((s) => s.past);
+  const lossy = usePipData((s) => capIsLossy(s.forecast));
   useEffect(() => { void usePipData.getState().loadPast(); }, []);
-  const plume = useMemo(() => (past && past.length ? plumeOf(past) : null), [past]);
+  const plume = useMemo(() => (past && past.length ? plumeOf(past, lossy) : null), [past, lossy]);
   if (!plume) return null;
   const cert = plume.calib[2], rate = cert.said ? cert.right / cert.said : null;
   const verdict = rate == null ? "You have never said Certain. Cautious, or modest?"

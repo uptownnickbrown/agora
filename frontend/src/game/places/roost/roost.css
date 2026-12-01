@@ -400,3 +400,10 @@
   .a2-desk__news .a2-seal, .a2-env.is-sealed .a2-env__sealed, .a2-desk__tile.is-open .a2-desk__letter, .a2-call__wax.is-dropping .a2-seal, .a2-call__sealer, .a2-call__opt.is-on .a2-call__arrow, .a2-post__slot .a2-post__face { animation: none !important; }
   .a2-callrail__step i { transition: none; }
 }
+
+/* ───────── stage 4: the figure a call is judged on, the week's pouch ───────── */
+.a2-call__how { margin: -4px 0 0; padding: 0 4px; font: 600 13px/1.4 var(--f-ui); color: var(--ink3); }
+.a2-callrev__truth .a2-callrev__figure { margin-top: 4px; font: 600 13px/1.35 var(--f-ui); color: var(--ink3); }
+.a2-desk__pouch { display: block; margin: 0 -4px -4px; }
+.a2-desk__pouch .a2-pouch { padding: 6px 10px; }
+.a2-pouch--sealed { justify-content: space-between; }

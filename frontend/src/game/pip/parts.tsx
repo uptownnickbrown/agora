@@ -112,24 +112,54 @@ export function FeatherFan({ n, size = 40, on = true, className }: { n: number; 
 
 /** One to three feathers of confidence. Big targets, a flutter on each. Each shows what a right call pays and,
     when `risk` is given, how many feathers a wrong one takes back out of your cap. */
-export function Feathers({ value, onChange, stakes, risk, disabled }: {
-  value: number | null; onChange: (n: number) => void; stakes?: { renown: number; coins: number }[]; risk?: readonly number[]; disabled?: boolean;
+export function Feathers({ value, onChange, stakes, risk, max, disabled }: {
+  value: number | null; onChange: (n: number) => void; stakes?: { renown: number; coins: number }[]; risk?: readonly number[];
+  /** the most today's call may carry from the week's pouch; stakes above it are greyed */
+  max?: number | null; disabled?: boolean;
 }) {
   return (
     <div className="a2-feathers" role="radiogroup" aria-label="How sure are you">
       {[1, 2, 3].map((n) => {
         const st = stakes?.[n - 1], lose = risk?.[n - 1];
+        const shut = max != null && n > max;
         return (
-          <button key={n} type="button" role="radio" aria-checked={value === n} disabled={disabled}
-                  className={cx("a2-feathers__btn", value === n && "is-on", value != null && value !== n && "is-off")}
-                  onPointerDown={() => { sfx.play("tick"); haptic("tick"); }} onClick={() => onChange(n)}>
+          <button key={n} type="button" role="radio" aria-checked={value === n} disabled={disabled || shut} aria-disabled={shut || undefined}
+                  className={cx("a2-feathers__btn", value === n && "is-on", value != null && value !== n && "is-off", shut && "is-shut")}
+                  onPointerDown={() => { if (!shut) { sfx.play("tick"); haptic("tick"); } }} onClick={() => { if (!shut) onChange(n); }}>
             <span className="a2-feathers__fan"><FeatherFan n={n} size={46} on={value === n} /></span>
             <b>{FEATHER_WORDS[n - 1]}</b>
-            {st && (st.renown > 0 || st.coins > 0) && <small className="a2-feathers__win">{st.renown > 0 ? `+${st.renown} renown` : `+${st.coins}`}</small>}
-            {lose != null && <small className={cx("a2-feathers__risk", lose === 0 && "is-safe")}>{lose === 0 ? "safe if wrong" : `risks ${lose}`}{lose > 0 && <FeatherFan n={1} size={15} />}</small>}
+            {shut ? <small className="a2-feathers__shut">Pouch too light</small>
+              : st && (st.renown > 0 || st.coins > 0) && <small className="a2-feathers__win">{st.renown > 0 ? `+${st.renown} renown` : `+${st.coins}`}</small>}
+            {!shut && lose != null && <small className={cx("a2-feathers__risk", lose === 0 && "is-safe")}>{lose === 0 ? "safe if wrong" : `risks ${lose}`}{lose > 0 && <FeatherFan n={1} size={15} />}</small>}
+            {!shut && max != null && <small className="a2-feathers__cost">uses {n} from the pouch</small>}
           </button>
         );
       })}
+    </div>
+  );
+}
+
+/** The week's pouch as a row of painted feathers: spent on earlier calls, riding on today's, still free. */
+export function PouchMeter({ allowance, used, stake, className, caption }: {
+  allowance: number;
+  /** spent on the week's other calls */
+  used: number;
+  /** on today's call (picked or sealed) */
+  stake: number;
+  className?: string;
+  caption?: React.ReactNode;
+}) {
+  const n = Math.max(1, Math.min(21, allowance));
+  const left = Math.max(0, allowance - used - stake);
+  return (
+    <div className={cx("a2-pouch", className)}>
+      <span className="a2-pouch__row" role="img" aria-label={`${left} of ${allowance} feathers left this week${stake ? `, ${stake} on today's call` : ""}`}>
+        {Array.from({ length: n }, (_, i) => {
+          const kind = i < used ? "is-spent" : i < used + stake ? "is-stake" : "is-left";
+          return <img key={i} className={cx("a2-pouch__f", kind)} src="/assets/ui/feather_1.png" alt="" draggable={false} style={{ transitionDelay: `${(i - used) * 30}ms` }} />;
+        })}
+      </span>
+      <span className="a2-pouch__cap">{caption ?? <><b className="a2-num">{left}</b> of {allowance} left this week</>}</span>
     </div>
   );
 }

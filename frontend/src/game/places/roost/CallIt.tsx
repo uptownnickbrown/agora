@@ -4,9 +4,11 @@
    did to the feathers in your cap. (2) Today: one question, three big sides.
    (3) Why: one of four reasons, each a card to tap. (4) Stake it: feathers for
    how sure you are, what rides on it, and the wax stamp.
-   A wrong call never costs coppers or marks. It does cost feathers: a hunch
-   risks none, "fairly sure" one, "certain" three (pip/plume.ts), so the
-   confidence pick is a real choice. */
+   A wrong call never costs coppers or marks. Confidence is paid in feathers
+   from the week's pouch (today.feathers: a dozen to spread over the week's
+   calls), so saying Certain on Monday means saying less on Friday. Feathers
+   on a right call come home to your cap. On an older server with no pouch,
+   a wrong call takes feathers back out of the cap instead (pip/plume.ts). */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../../juice";
@@ -16,9 +18,9 @@ import { useGame } from "../../store";
 import { pipApi, untilClose } from "../../pip/api";
 import { usePipData } from "../../pip/data";
 import { LINES, pickLine, pipReact } from "../../pip/mood";
-import { CapCount, FeatherFan, FeatherRow, Feathers, featherWord, Md, PipFace, Spark, SplitBars, Stamp, WaxSeal } from "../../pip/parts";
-import { calibLine, calibTease, FEATHER_LOSS, featherLoss, Plume, plumeOf } from "../../pip/plume";
-import type { Forecast, ForecastOption, ForecastToday, ForecastYesterday } from "../../pip/types";
+import { CapCount, FeatherFan, FeatherRow, Feathers, featherWord, Md, PipFace, PouchMeter, Spark, SplitBars, Stamp, WaxSeal } from "../../pip/parts";
+import { calibLine, calibTease, capIsLossy, FEATHER_LOSS, featherLoss, Plume, plumeOf, pouchTease } from "../../pip/plume";
+import type { Forecast, ForecastOption, ForecastToday, ForecastYesterday, Pouch } from "../../pip/types";
 
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -60,10 +62,10 @@ function Rail({ at, steps }: { at: number; steps: { label: string; on?: boolean;
 
 /* ───────── what rides on the call ───────── */
 
-function Rides({ t, conf }: { t: ForecastToday; conf: number }) {
+function Rides({ t, conf, lossy }: { t: ForecastToday; conf: number; lossy: boolean }) {
   const st = t.stakes[conf - 1] ?? null;
   const wrong = t.wrong.length === 3 ? t.wrong[conf - 1] : null;
-  const loss = featherLoss(conf);
+  const loss = lossy ? featherLoss(conf) : 0;
   return (
     <div className="a2-rides" aria-live="polite">
       <div className="a2-rides__box is-right">
@@ -71,12 +73,12 @@ function Rides({ t, conf }: { t: ForecastToday; conf: number }) {
         <span className="a2-rides__row">
           {st ? <><b>+{st.renown} renown</b>{st.coins > 0 && <Price value={`+${st.coins}`} />}</> : <b>Renown and coppers</b>}
         </span>
-        <span className="a2-rides__feather"><FeatherFan n={1} size={18} />+{conf} in your cap</span>
+        <span className="a2-rides__feather"><FeatherFan n={1} size={18} />{conf} home to your cap</span>
       </div>
-      <div className={cx("a2-rides__box is-wrong", loss === 0 && "is-safe")}>
+      <div className={cx("a2-rides__box is-wrong", (loss === 0 || !lossy) && "is-safe")}>
         <span className="a2-rides__cap">If you are wrong</span>
         <span className="a2-rides__row"><b>{wrong == null ? "No coppers lost" : wrong > 0 ? `+${wrong} renown` : wrong < 0 ? `${wrong} renown` : "No renown"}</b></span>
-        <span className="a2-rides__feather"><FeatherFan n={1} size={18} />{loss === 0 ? "Cap untouched" : `${loss} out of your cap`}</span>
+        <span className="a2-rides__feather"><FeatherFan n={1} size={18} />{!lossy ? "Only the feathers are spent" : loss === 0 ? "Cap untouched" : `${loss} out of your cap`}</span>
       </div>
     </div>
   );
@@ -119,7 +121,7 @@ function crowdLine(y: ForecastYesterday): { line: string; against: boolean } | n
   return { line: `${truth}% of the class called it.${mine != null ? ` ${mine}% went your way.` : ""}`, against: false };
 }
 
-function Reveal({ y, rightStreak, plume, next }: { y: ForecastYesterday; rightStreak: number; plume: Plume | null; next?: { label: string; go: () => void } }) {
+function Reveal({ y, rightStreak, plume, lossy, next }: { y: ForecastYesterday; rightStreak: number; plume: Plume | null; lossy: boolean; next?: { label: string; go: () => void } }) {
   const player = useGame((s) => s.state?.player);
   const today = useGame((s) => s.state?.world.day ?? null);
   const pid = player?.id ?? "me";
@@ -136,7 +138,7 @@ function Reveal({ y, rightStreak, plume, next }: { y: ForecastYesterday; rightSt
   const truth = y.options.find((o) => o.id === y.outcome) ?? null;
   const crowd = useMemo(() => crowdLine(y), [y]);
   // what this call did to the cap (the tally already includes it)
-  const delta = mine && !y.void && y.correct != null ? (y.correct ? mine.confidence : -featherLoss(mine.confidence)) : 0;
+  const delta = mine && !y.void && y.correct != null ? (y.correct ? mine.confidence : lossy ? -featherLoss(mine.confidence) : 0) : 0;
   const capNow = plume?.feathers ?? null;
   const [cap, setCap] = useState<number | null>(capNow);
   useEffect(() => { setCap(capNow); }, [capNow]);
@@ -174,7 +176,8 @@ function Reveal({ y, rightStreak, plume, next }: { y: ForecastYesterday; rightSt
         if (at && y.reward.coins > 0) fx.coins({ from: at, amount: y.reward.coins });
       } else if (mine) {
         sfx.play("sad");
-        pipReact("concerned", delta < 0 ? `${plural(-delta, "feather")} out of your cap. ${mine.confidence === 3 ? "Certain is an expensive word." : "It happens to the best of us."}` : pickLine(LINES.missedIt, day), 5600);
+        pipReact("concerned", delta < 0 ? `${plural(-delta, "feather")} out of your cap. ${mine.confidence === 3 ? "Certain is an expensive word." : "It happens to the best of us."}`
+          : !lossy && mine.confidence === 3 ? "Three feathers gone on that one. Certain is an expensive word." : pickLine(LINES.missedIt, day), 5600);
       } else {
         pipReact("pointing", "You sat that one out. Today's is right there.", 4200);
       }
@@ -221,6 +224,7 @@ function Reveal({ y, rightStreak, plume, next }: { y: ForecastYesterday; rightSt
             <span>What happened</span>
             <b>{y.void ? "No fair result" : y.actual ?? truth?.label ?? "The bell rang"}</b>
             {y.void ? <em>Too little traded to call it either way. Nothing is marked.</em> : truth && y.actual && <em>{truth.label}{truth.detail ? `: ${truth.detail}` : ""}</em>}
+            {!y.void && y.figure && <small className="a2-callrev__figure">{/^[a-z]/.test(y.figure) ? `Judged on ${y.figure}.` : y.figure}</small>}
           </div>
           {minePick && (
             <div className="a2-callrev__mine">
@@ -249,9 +253,9 @@ function Reveal({ y, rightStreak, plume, next }: { y: ForecastYesterday; rightSt
               {y.because_score != null && <> Your own line earned {y.because_score} of 100.</>}
             </p>
           )}
-          {(cap != null && mine) || (rightStreak > 1 && y.correct) ? (
+          {(cap != null && mine && (lossy || y.correct)) || (rightStreak > 1 && y.correct) ? (
             <div className="a2-callrev__tally">
-              {cap != null && mine && <span className="a2-cap"><FeatherFan n={cap >= 12 ? 3 : cap >= 5 ? 2 : 1} size={22} /><b className="a2-num"><RollNumber value={cap} /></b><span>in your cap{plume?.next && plume.next.need > 0 ? `, ${plume.next.need} more to ${plume.next.title}` : ""}</span></span>}
+              {cap != null && mine && (lossy || y.correct) && <span className="a2-cap"><FeatherFan n={cap >= 12 ? 3 : cap >= 5 ? 2 : 1} size={22} /><b className="a2-num"><RollNumber value={cap} /></b><span>in your cap{plume?.next && plume.next.need > 0 ? `, ${plume.next.need} more to ${plume.next.title}` : ""}</span></span>}
               {rightStreak > 1 && y.correct && <span className="a2-callrev__streak">{rightStreak} right in a row</span>}
             </div>
           ) : null}
@@ -265,8 +269,9 @@ function Reveal({ y, rightStreak, plume, next }: { y: ForecastYesterday; rightSt
 /* ───────── today's question and the stake ───────── */
 
 function Facts({ t }: { t: ForecastToday }) {
-  if (!(t.facts.length > 0 || t.series.length > 1)) return null;
+  if (!(t.facts.length > 0 || t.series.length > 1)) return t.how ? <p className="a2-call__how">{t.how}</p> : null;
   return (
+    <>
     <div className="a2-call__facts">
       {t.good_id && <GoodIcon good={t.good_id} size={40} className="a2-call__good" />}
       <div className="a2-call__factlist">
@@ -276,6 +281,8 @@ function Facts({ t }: { t: ForecastToday }) {
       </div>
       {t.series.length > 1 && <span className="a2-call__spark"><small>Last {t.series.length} days</small><Spark series={t.series} width={104} height={38} /></span>}
     </div>
+    {t.how && <p className="a2-call__how">{t.how}</p>}
+    </>
   );
 }
 
@@ -284,7 +291,9 @@ function CallRoom({ forecast, onDone }: { forecast: Forecast; onDone?: () => voi
   const player = useGame((s) => s.state?.player);
   const worldDay = useGame((s) => s.state?.world.day ?? null);
   const past = usePipData((s) => s.past);
-  const plume = useMemo(() => (past ? plumeOf(past) : null), [past]);
+  const lossy = capIsLossy(forecast);
+  const pouch: Pouch | null = forecast.pouch;
+  const plume = useMemo(() => (past ? plumeOf(past, lossy) : null), [past, lossy]);
   const [beat, setBeat] = useState<Beat>(() => (revealWaiting(y, player?.id, worldDay) || !t ? "reveal" : t.mine ? "sealed" : "pick"));
   const [pick, setPick] = useState<string | null>(t?.mine?.pick ?? null);
   const [conf, setConf] = useState<number | null>(t?.mine?.confidence ?? null);
@@ -316,6 +325,8 @@ function CallRoom({ forecast, onDone }: { forecast: Forecast; onDone?: () => voi
   const picked = t?.options.find((o) => o.id === pick) ?? null;
   const sealed = !!t?.mine;
   const editing = sealed && beat !== "sealed";
+  // the week's other calls: `spent` counts today's sealed stake, which a revision gives back first
+  const otherUsed = pouch ? Math.max(0, pouch.spent - (t?.mine?.confidence ?? 0)) : 0;
 
   async function seal() {
     if (!t || !ready || busy) return;
@@ -364,7 +375,7 @@ function CallRoom({ forecast, onDone }: { forecast: Forecast; onDone?: () => voi
   let body: React.ReactNode;
   if (beat === "reveal") {
     body = y
-      ? <Reveal key={`y${y.day}`} y={y} rightStreak={forecast.right_streak} plume={plume}
+      ? <Reveal key={`y${y.day}`} y={y} rightStreak={forecast.right_streak} plume={plume} lossy={lossy}
                 next={t ? { label: t.mine ? "See today's call" : "On to today's call", go: () => go(t.mine ? "sealed" : "pick") } : onDone ? { label: "Back to the desk", go: onDone } : undefined} />
       : <div className="a2-call a2-call--empty"><PipFace size={56} pose="ledger" /><p>No call was made yesterday, so there is nothing to open. Today's is waiting.</p>{t && <Btn variant="gold" onClick={() => go(t.mine ? "sealed" : "pick")}>Today's call</Btn>}</div>;
   } else if (!t) {
@@ -447,11 +458,21 @@ function CallRoom({ forecast, onDone }: { forecast: Forecast; onDone?: () => voi
 
         <div className="a2-call__qrow">
           <h4 className="a2-call__q">How sure are you?</h4>
-          {plume && <CapCount n={plume.feathers} />}
+          {plume && !pouch && <CapCount n={plume.feathers} />}
         </div>
-        <Feathers value={conf} stakes={t.stakes} risk={FEATHER_LOSS}
-                  onChange={(n) => { setConf(n); pipReact(n === 3 ? "astonished" : "talking", (plume && calibTease(n, plume)) ?? LINES.feathers[n - 1], 4200); }} />
-        {conf != null ? <Rides t={t} conf={conf} /> : <p className="a2-call__hint">Right, and the feathers go in your cap. Wrong, and Certain takes three back out.</p>}
+        {pouch && (
+          <PouchMeter allowance={pouch.allowance} used={otherUsed} stake={conf ?? 0}
+                      caption={conf != null
+                        ? <><b className="a2-num">{Math.max(0, pouch.allowance - otherUsed - conf)}</b> left for the rest of the week</>
+                        : <><b className="a2-num">{Math.max(0, pouch.allowance - otherUsed)}</b> of {pouch.allowance} feathers left this week</>} />
+        )}
+        <Feathers value={conf} stakes={t.stakes} risk={lossy ? FEATHER_LOSS : undefined} max={pouch ? pouch.max_today : null}
+                  onChange={(n) => {
+                    setConf(n);
+                    pipReact(n === 3 ? "astonished" : "talking", pouch ? pouchTease(n, pouch.allowance - otherUsed, plume) : (plume && calibTease(n, plume)) ?? LINES.feathers[n - 1], 4200);
+                  }} />
+        {conf != null ? <Rides t={t} conf={conf} lossy={lossy} />
+          : <p className="a2-call__hint">{pouch ? "Feathers come out of this week's pouch, right or wrong. A right call brings them home to your cap, with renown to match." : "Right, and the feathers go in your cap. Wrong, and Certain takes three back out."}</p>}
 
         {ownLine && (
           <label className="a2-call__because">
@@ -468,13 +489,13 @@ function CallRoom({ forecast, onDone }: { forecast: Forecast; onDone?: () => voi
         </div>
         <div className="a2-call__under">
           {!ownLine && <button type="button" className="a2-call__addline" onClick={() => setOwnLine(true)}><Icon.plus /> Add a line of your own</button>}
-          <p className="a2-call__fine">Feathers are for pride. A wrong call never costs coppers or marks.</p>
+          <p className="a2-call__fine">{pouch ? "A wrong call never costs coppers or marks. Only the feathers on it." : "Feathers are for pride. A wrong call never costs coppers or marks."}</p>
         </div>
       </div>
     );
   } else {
     const reasonText = t.reasons.find((r) => r.id === reason)?.text ?? null;
-    const n = conf ?? 1, loss = featherLoss(n);
+    const n = conf ?? 1, loss = lossy ? featherLoss(n) : 0;
     const record = plume ? calibLine(n, plume) : null;
     body = (
       <div className="a2-call a2-call--sealed">
@@ -495,14 +516,22 @@ function CallRoom({ forecast, onDone }: { forecast: Forecast; onDone?: () => voi
             {justSealed && !still && <img className="a2-call__sealer" src="/assets/ui/sealer.png" alt="" />}
           </div>
         </div>
-        <Rides t={t} conf={n} />
+        <Rides t={t} conf={n} lossy={lossy} />
+        {pouch && (
+          <PouchMeter className="a2-pouch--sealed" allowance={pouch.allowance} used={otherUsed} stake={n}
+                      caption={<>{plural(n, "feather")} on this call, <b className="a2-num">{Math.max(0, pouch.allowance - otherUsed - n)}</b> left for the week</>} />
+        )}
         {t.split.length > 0
           ? <SplitBars rows={t.split} mine={pick} caption="How the class is leaning" me={player ? <Portrait name={player.merchant} src={portraitUrl(player.portrait)} size={26} /> : undefined} />
           : <p className="a2-call__dawn">The answer and the class split arrive with the dawn report.</p>}
         {plume && (
           <p className="a2-call__capline">
             <CapCount n={plume.feathers} label={null} />
-            <span>Your cap holds {plural(plume.feathers, "feather")}. Dawn makes it <b>{plume.feathers + n}</b>{loss > 0 ? <> or <b>{Math.max(0, plume.feathers - loss)}</b></> : " or leaves it be"}.{record ? ` ${record}` : ""}</span>
+            <span>
+              {pouch ? <>Your cap holds {plural(plume.feathers, "feather")}. Right at dawn, and it holds <b>{plume.feathers + n}</b>.</>
+                : <>Your cap holds {plural(plume.feathers, "feather")}. Dawn makes it <b>{plume.feathers + n}</b>{loss > 0 ? <> or <b>{Math.max(0, plume.feathers - loss)}</b></> : " or leaves it be"}.</>}
+              {record ? ` ${record}` : ""}
+            </span>
           </p>
         )}
         {reasonText && <p className="a2-call__quote"><span>Your reason</span>{reasonText}</p>}
