@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from ..deps import DB, CurrentPlayer, WorldDep
 from ..services import rush as rush_svc
 from ..services import shopfront, shopkit
+from ..services import shops as shops_svc
 
 router = APIRouter(tags=["shop"])
 
@@ -22,6 +23,19 @@ router = APIRouter(tags=["shop"])
 @router.get("/worlds/{world_id}/shop/front")
 async def shop_front(db: DB, world: WorldDep, player: CurrentPlayer):
     return await shopfront.front_view(db, world, player)
+
+
+@router.get("/worlds/{world_id}/shop/pays")
+async def shop_pays(db: DB, world: WorldDep, player: CurrentPlayer):
+    """Does the shop pay? The Market's instant price against the tag most
+    walk-ins can pay, per good, and what recent rushes really took."""
+    return await shops_svc.pays_view(db, world, player)
+
+
+@router.get("/worlds/{world_id}/shop/regulars")
+async def shop_regulars(db: DB, world: WorldDep, player: CurrentPlayer):
+    return {"regulars": await rush_svc.regulars_view(db, player, limit=24),
+            "tokens": await rush_svc.bell_tokens(db, player, world)}
 
 
 # -- the Rush ----------------------------------------------------------------------------
@@ -36,6 +50,11 @@ class ActIn(BaseModel):
     i: int
     action: str = Field(max_length=16)
     tag: TagIn | None = None
+    price: int | None = None          # action "push": the price named (default: the nudge)
+
+
+class StartIn(BaseModel):
+    use_token: bool = False           # ring a bell token when the free rushes are used
 
 
 class SessionIn(BaseModel):
@@ -48,8 +67,9 @@ class AnswerIn(BaseModel):
 
 
 @router.post("/worlds/{world_id}/shop/rush")
-async def rush_start(db: DB, world: WorldDep, player: CurrentPlayer):
-    return await rush_svc.start(db, world, player)
+async def rush_start(db: DB, world: WorldDep, player: CurrentPlayer,
+                     body: StartIn | None = None):
+    return await rush_svc.start(db, world, player, use_token=bool(body and body.use_token))
 
 
 @router.get("/worlds/{world_id}/shop/rush/{session_id}")
@@ -60,7 +80,8 @@ async def rush_view(session_id: str, db: DB, world: WorldDep, player: CurrentPla
 @router.post("/worlds/{world_id}/shop/rush/act")
 async def rush_act(body: ActIn, db: DB, world: WorldDep, player: CurrentPlayer):
     tag = body.tag.model_dump() if body.tag else None
-    return await rush_svc.act(db, world, player, body.session_id, body.i, body.action, tag)
+    return await rush_svc.act(db, world, player, body.session_id, body.i, body.action, tag,
+                              price=body.price)
 
 
 @router.post("/worlds/{world_id}/shop/rush/finish")

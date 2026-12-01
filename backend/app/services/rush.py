@@ -8,28 +8,54 @@ second clock is theatre plus a server cap; budgets are revealed only when the
 rush ends, as a demand curve, followed by ONE question built from the numbers
 (services/rush_questions) that is recorded as mastery evidence.
 
+Stage 4 makes every customer a decision. A customer who can pay the tag can
+be rung up, PUSHED for a named higher price (it lands only inside the hidden
+budget; a miss costs the streak, and a touchy customer walks) or offered TWO
+FOR A LITTLE LESS. Each customer carries TELLS, small visible cues about the
+purse and the temper, and the people treated fairly come back on later days
+as REGULARS who remember. A merchant's first rush is a tutored GRAND OPENING
+with a second rush free straight after; beyond the day's free rushes, extra
+ones are rung with BELL TOKENS that the rest of the town hands out.
+
+Nothing hidden reaches the client before the reveal: not a budget, not a
+temper, and never whether a push would land. Push prices come from the tag
+alone.
+
 Layout of the state kept on `RushSession`:
   customers  the dealt queue, hidden budgets included
-  current    the opening on the counter: {i, tag, kind, offer, rival, mood, line}
+  current    the opening on the counter: {i, tag, kind, offer, rival, mood, line, ...}
   results    one row per customer met (bought | walked | bare)
+  context    going prices, rivals, the Market's instant price, grand / token flags
 """
 from __future__ import annotations
 
+import hashlib
 import math
 import random
 import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import template as T
-from ..models import Player, RushSession, ShopListing, World
+from ..models import (
+    DailyErrand,
+    Player,
+    RushSession,
+    ShopBell,
+    ShopListing,
+    ShopRegular,
+    Streak,
+    World,
+)
 from . import renown as renown_svc
 from . import rushfolk, shopkit
 from . import rush_questions as rq
 from .common import GameError, adjust_coins, emit
-from .shops import going_map, ref_of
+from .shops import edge_pct, going_map, market_quotes, ref_of
+from .worlds import seed_root
 
 BASE_DURATION_S = 60
 GRACE_S = 8
@@ -39,7 +65,28 @@ RENOWN_PER_STAR = 3
 RENOWN_COMPLETE = 2          # a rush with at least one sale
 RENOWN_DAILY_CAP = 24
 STEAL_BELOW = 0.75           # tag under this share of the budget: "that is a steal"
+STEAL_GUSH_P = 0.08          # chance a customer with no such room still says "that cheap?"
 SESSION_CAP_PER_DAY = {"default": 1, "trader": 2}
+
+# Bell tokens: each rings one rush beyond the day's free ones. A merchant can
+# hold only a few and ring only a couple a day, so they are a treat the rest
+# of the town feeds and never a faucet.
+BELL_TOKEN_CAP = 3
+BELL_TOKENS_PER_DAY = 2
+BELL_KEYS_KEPT = 60
+BELL_CHEST_DAYS = 3          # an opened chest's token waits this long at the shop door
+BELL_STREAK_FIRST = 3        # login-streak milestones: day 3, then every 7th day
+BELL_STREAK_EVERY = 7
+GRAND_OPENING_RUSHES = 2     # the day of a merchant's first rush: one more, free
+
+# Regulars: who comes back, how often, and what being liked is worth.
+REGULAR_RETURNS = 2          # from the book, per rush (the doormat adds one)
+REGULAR_RETURN_P = {1: 0.55, 2: 0.75, 3: 0.90}
+WARY_RETURN_P = 0.35
+REGULAR_BONUS = 0.04         # purse bonus per point of standing
+WARY_PURSE = 0.95
+FOND_TIP_PCT = 5             # a fond regular (standing 2+) rounds the bill up
+STANDING_MIN, STANDING_MAX = -2, 3
 
 
 def _now() -> datetime:
@@ -51,6 +98,7 @@ def _aware(dt: datetime) -> datetime:
 
 
 def rush_limit(player: Player) -> int:
+    """Free rushes on an ordinary day."""
     rank = renown_svc.rank_of(int(player.renown or 0))
     if shopkit.rank_index(rank.id) >= shopkit.rank_index("trader"):
         return SESSION_CAP_PER_DAY["trader"]
@@ -58,7 +106,130 @@ def rush_limit(player: Player) -> int:
 
 
 def _seed_root(world: World) -> str:
-    return str((world.config or {}).get("rng_seed", world.id))
+    # The world's server-side secret (services/worlds.py), never a public id:
+    # the queue and every hidden budget are dealt from it.
+    return seed_root(world)
+
+
+def session_seed(world: World, player: Player, ordinal: int) -> str:
+    """The seed one rush is dealt from. A digest, not the raw string, because
+    it is stored on the session row: the world's secret itself never is."""
+    raw = f"rush:{_seed_root(world)}:{player.id}:{world.world_day}:{ordinal}"
+    return "rush:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:40]
+
+
+# -- bell tokens -----------------------------------------------------------------------
+
+async def _bell(db: AsyncSession, player: Player, *, lock: bool = False,
+                create: bool = False) -> ShopBell | None:
+    q = select(ShopBell).where(ShopBell.player_id == player.id)
+    if lock:
+        q = q.with_for_update()
+    row = await db.scalar(q)
+    if row is None and create:
+        row = ShopBell(player_id=player.id, world_id=player.world_id, tokens=0, earned=0,
+                       spent=0, keys=[])
+        try:
+            async with db.begin_nested():
+                db.add(row)
+                await db.flush()
+        except IntegrityError:          # another request made the rope first
+            row = await db.scalar(q)
+    return row
+
+
+def streak_milestone(count: int) -> int | None:
+    """The latest login-streak milestone a streak of `count` days has passed:
+    day 3, then every 7th day."""
+    count = int(count or 0)
+    if count >= BELL_STREAK_EVERY:
+        return count - count % BELL_STREAK_EVERY
+    return BELL_STREAK_FIRST if count >= BELL_STREAK_FIRST else None
+
+
+async def _waiting(db: AsyncSession, world: World, player: Player,
+                   row: ShopBell | None) -> list[tuple[str, str]]:
+    """Tokens the town has earned this merchant that are not on the rope yet,
+    as (key, reason): an errands chest opened in the last few days, and the
+    latest login-streak milestone of a live streak. A pure read.
+
+    The chest and the streak may also call `grant_bell_token` themselves, with
+    these same keys (`chest:<day>`, `streak:<days>`); a key pays once whichever
+    side gets there first, so the rush never depends on that wiring."""
+    keys = set(row.keys or []) if row else set()
+    out: list[tuple[str, str]] = []
+    days = (await db.scalars(
+        select(DailyErrand.world_day).where(
+            DailyErrand.world_id == world.id, DailyErrand.player_id == player.id,
+            DailyErrand.chest_claimed.is_(True),
+            DailyErrand.world_day > world.world_day - BELL_CHEST_DAYS)
+        .order_by(DailyErrand.world_day))).all()
+    out += [(f"chest:{d}", "chest") for d in days if f"chest:{d}" not in keys]
+    streak = (await db.execute(
+        select(Streak.count, Streak.last_day).where(
+            Streak.player_id == player.id, Streak.kind == "login"))).first()
+    if streak and int(streak.last_day or 0) >= world.world_day - 1:
+        mark = streak_milestone(streak.count)
+        if mark and f"streak:{mark}" not in keys:
+            out.append((f"streak:{mark}", "streak"))
+    return out
+
+
+async def bell_tokens(db: AsyncSession, player: Player, world: World | None = None) -> dict:
+    """{"held", "cap", "per_day"}: a pure read of the merchant's bell rope.
+    With `world`, `held` counts the tokens waiting at the shop door too (the
+    next rush start puts them on the rope), and `waiting` names why."""
+    row = await _bell(db, player)
+    held = int(row.tokens) if row else 0
+    out = {"held": held, "cap": BELL_TOKEN_CAP, "per_day": BELL_TOKENS_PER_DAY}
+    if world is not None and not player.is_npc:
+        waiting = await _waiting(db, world, player, row)
+        fit = waiting[:max(0, BELL_TOKEN_CAP - held)]
+        out["held"] = held + len(fit)
+        out["waiting"] = [reason for _key, reason in fit]
+    return out
+
+
+async def collect_waiting(db: AsyncSession, world: World, player: Player) -> list[dict]:
+    """Put the tokens waiting at the door on the rope. Call under the acting
+    player's lock (the rush start does). Each is keyed, so nothing pays twice."""
+    grants = []
+    for key, reason in await _waiting(db, world, player, await _bell(db, player)):
+        grants.append(await grant_bell_token(db, world, player, reason, key=key))
+    return grants
+
+
+async def grant_bell_token(db: AsyncSession, world: World, player: Player, reason: str,
+                           key: str | None = None, n: int = 1) -> dict:
+    """Hand a merchant `n` bell tokens (each rings one extra rush). THE entry
+    point for the systems that feed the rush: the errands chest, a streak
+    milestone, a rank-up, the dev kit.
+
+    Call it inside the acting player's own locked request (or the close).
+    `key` makes a grant idempotent: the same key never pays twice. Held
+    tokens are capped at BELL_TOKEN_CAP, so the answer may be `granted: 0,
+    capped: True`; the caller decides what to say about a full rope.
+    Returns {"granted", "tokens", "cap", "capped", "reason"}."""
+    n = max(0, min(int(n), BELL_TOKEN_CAP))
+    if player.is_npc or n <= 0:
+        return {"granted": 0, "tokens": 0, "cap": BELL_TOKEN_CAP, "capped": False,
+                "reason": reason}
+    row = await _bell(db, player, lock=True, create=True)
+    keys = list(row.keys or [])
+    if key is not None and key in keys:
+        return {"granted": 0, "tokens": int(row.tokens), "cap": BELL_TOKEN_CAP,
+                "capped": False, "reason": reason, "repeat": True}
+    granted = max(0, min(n, BELL_TOKEN_CAP - int(row.tokens)))
+    if key is not None:
+        row.keys = (keys + [key])[-BELL_KEYS_KEPT:]
+    if granted > 0:
+        row.tokens = int(row.tokens) + granted
+        row.earned = int(row.earned) + granted
+        await emit(db, world, "bell_token",
+                   {"reason": str(reason)[:24], "granted": granted, "tokens": int(row.tokens),
+                    "key": key}, actor=player.id)
+    return {"granted": granted, "tokens": int(row.tokens), "cap": BELL_TOKEN_CAP,
+            "capped": granted < n, "reason": reason}
 
 
 # -- reads -------------------------------------------------------------------------------
@@ -69,6 +240,37 @@ async def _today(db: AsyncSession, world: World, player: Player) -> list[RushSes
             RushSession.world_id == world.id, RushSession.player_id == player.id,
             RushSession.world_day == world.world_day)
         .order_by(RushSession.ordinal))).all())
+
+
+async def _first_rush_day(db: AsyncSession, world: World, player: Player) -> int | None:
+    return await db.scalar(
+        select(func.min(RushSession.world_day)).where(
+            RushSession.world_id == world.id, RushSession.player_id == player.id))
+
+
+def _allowance(player: Player, today: list[RushSession], first_day: int | None,
+               world_day: int, held: int) -> dict:
+    """How many rushes are left today, free and by token."""
+    base = rush_limit(player)
+    grand = first_day is None                       # the next rush is the grand opening
+    opening_day = grand or first_day == world_day
+    free = max(base, GRAND_OPENING_RUSHES) if opening_day else base
+    token_used = sum(1 for s in today if (s.context or {}).get("token"))
+    free_left = max(0, free - (len(today) - token_used))
+    can_token = held > 0 and token_used < BELL_TOKENS_PER_DAY
+    return {"base": base, "free": free, "free_left": free_left, "grand": grand,
+            "opening_day": opening_day, "token_used": token_used, "can_token": can_token,
+            "held": held}
+
+
+def _no_rush_reason(a: dict) -> str:
+    if a["token_used"] >= BELL_TOKENS_PER_DAY:
+        return ("You have had your rush for today and rung two bell tokens. "
+                "The rope rests until tomorrow.")
+    if a["free"] == 1:
+        return ("You have had your rush for today. Tomorrow brings fresh faces, and a bell "
+                "token from the errands chest rings an extra one.")
+    return "You have had both rushes for today. A bell token rings an extra one."
 
 
 async def listings_of(db: AsyncSession, world: World, player: Player) -> list[ShopListing]:
@@ -113,40 +315,117 @@ def _expired(s: RushSession, now: datetime | None = None) -> bool:
 
 
 def _last_summary(s: RushSession) -> dict:
+    reveal = s.reveal or {}
     return {"session_id": str(s.id), "revenue": s.revenue, "units": s.units,
             "stars": s.stars, "best_streak": s.best_streak, "renown": s.renown,
+            "walked": s.walked, "tips": s.tips,
+            "grand_opening": bool((s.context or {}).get("grand")),
+            "edge_pct": (reveal.get("market") or {}).get("edge_pct"),
             "answered": s.answer_choice is not None}
+
+
+# -- regulars: the book ------------------------------------------------------------------
+
+async def _book(db: AsyncSession, player: Player) -> list[ShopRegular]:
+    return list((await db.scalars(
+        select(ShopRegular).where(ShopRegular.player_id == player.id)
+        .order_by(ShopRegular.standing.desc(), ShopRegular.visits.desc(),
+                  ShopRegular.persona_id))).all())
+
+
+def _regular_brief(row: ShopRegular) -> dict:
+    persona = T.FOLK.get(row.persona_id)
+    return {"persona": row.persona_id, "name": persona.name if persona else row.persona_id,
+            "portrait": persona.portrait if persona else None,
+            "visits": int(row.visits), "units": int(row.units),
+            "standing": rushfolk.standing_word(int(row.standing)),
+            "last_day": int(row.last_day), "last_good": row.last_good,
+            "note": rushfolk.MEMORY_NOTE.get(row.last_note or "", "")}
+
+
+async def regulars_view(db: AsyncSession, player: Player, limit: int = 8) -> list[dict]:
+    """The shop's regulars, fondest first: a pure read for the shop screen."""
+    return [_regular_brief(r) for r in (await _book(db, player))[:limit]]
 
 
 async def status(db: AsyncSession, world: World, player: Player,
                  listings: list[ShopListing]) -> dict:
-    """The `rush` block of GET /shop/front."""
+    """The `rush` block of GET /shop/front. A pure read."""
     today = await _today(db, world, player)
-    limit = rush_limit(player)
+    first_day = await _first_rush_day(db, world, player)
+    rope = await bell_tokens(db, player, world)
+    held = rope["held"]
+    a = _allowance(player, today, first_day, world.world_day, held)
     open_s = next((s for s in today if s.status == "open"), None)
     finished = [s for s in today if s.status == "finished"]
     stocked = sum(l.qty for l in listings)
     reason = None
-    if open_s is None and len(today) >= limit:
-        reason = ("You have had your rush for today. Tomorrow brings fresh faces."
-                  if limit == 1 else "You have had both rushes for today.")
-    elif open_s is None and stocked <= 0:
-        reason = "Your shelves are bare. Stock a good and set its tag, then open the shop."
+    needs_token = False
+    if open_s is None:
+        if a["free_left"] <= 0 and not a["can_token"]:
+            reason = _no_rush_reason(a)
+        elif stocked <= 0:
+            reason = "Your shelves are bare. Stock a good and set its tag, then open the shop."
+        elif a["free_left"] <= 0:
+            needs_token = True
     return {"available": reason is None, "reason": reason, "used_today": len(today),
-            "limit": limit, "open_session_id": str(open_s.id) if open_s else None,
-            "last": _last_summary(finished[-1]) if finished else None}
+            "limit": a["free"], "free_left": a["free_left"], "needs_token": needs_token,
+            "tokens": {"held": held, "cap": BELL_TOKEN_CAP, "per_day": BELL_TOKENS_PER_DAY,
+                       "used_today": a["token_used"], "can_use": a["can_token"],
+                       "waiting": rope.get("waiting", [])},
+            "grand_opening": a["grand"],
+            "encore": bool(today and a["free_left"] > 0),
+            "open_session_id": str(open_s.id) if open_s else None,
+            "open_remaining_s": (round(max(0.0, open_s.duration_s - _elapsed(open_s)), 2)
+                                 if open_s else None),
+            "last": _last_summary(finished[-1]) if finished else None,
+            "regulars": await regulars_view(db, player)}
 
 
 # -- dealing ---------------------------------------------------------------------------
 
+def _returnees(rng: random.Random, book: list[dict], perks: dict) -> list[dict]:
+    """Which regulars from the book come by today."""
+    known = [b for b in book if rushfolk.PERSONA_TYPE.get(b["persona"]) not in (None, "caravan")
+             and not b.get("today")]
+    warm = sorted((b for b in known if b["standing"] >= 1),
+                  key=lambda b: (-b["standing"], -b["visits"], b["persona"]))
+    slots = REGULAR_RETURNS + int(perks.get("regulars", 0))
+    back: list[dict] = []
+    for b in warm:
+        if len(back) >= slots:
+            break
+        if rng.random() < REGULAR_RETURN_P[min(3, int(b["standing"]))]:
+            back.append(b)
+    wary = sorted((b for b in known if b["standing"] < 0), key=lambda b: b["persona"])
+    if wary and rng.random() < WARY_RETURN_P:
+        back.append(rng.choice(wary))
+    return back
+
+
+def _regular_purse(standing: int) -> float:
+    """What being known does to a purse: the fond bring a little more, the
+    soured a little less."""
+    return 1.0 + REGULAR_BONUS * standing if standing > 0 else WARY_PURSE
+
+
 def _deal(rng: random.Random, world_ctx: dict, stock: dict[str, int], perks: dict,
-          rivals: dict[str, dict]) -> list[dict]:
-    """The queue: typed, named, with a hidden budget each."""
+          rivals: dict[str, dict], book: list[dict] | None = None,
+          grand: dict | None = None) -> list[dict]:
+    """The queue: typed, named, with a hidden budget each.
+
+    `book` is the shop's regulars as [{persona, visits, standing, note,
+    last_good, today}] (`today`: already came by today). Some of the warm ones
+    return on top of the day's walk-ins, and anyone else in the book who
+    happens to walk in is recognised too. A face appears once in a rush while
+    there are faces left. `grand` ({"tags": {good: tag}}) marks a grand
+    opening: no caravans, and the first three customers are friendly ones the
+    tutorial can lean on."""
     goods = sorted(g for g, q in stock.items() if q > 0)
     demand_w = {g: T.flow_spec(g).demand_q ** 0.6 for g in goods}
     total = min(CUSTOMER_CAP, BASE_CUSTOMERS + int(perks["walk_ins"]) + int(perks["flush"])
                 + int(perks["regulars"]) + int(perks["caravan"]))
-    caravans = int(perks["caravan"]) + (1 if rng.random() < 0.5 else 0)
+    caravans = int(perks["caravan"]) + (1 if rng.random() < 0.5 and not grand else 0)
     types: list[tuple[str, bool]] = ([("flush", False)] * int(perks["flush"])
                                      + [("caravan", False)] * caravans
                                      + [("regular", True)] * int(perks["regulars"]))
@@ -161,51 +440,174 @@ def _deal(rng: random.Random, world_ctx: dict, stock: dict[str, int], perks: dic
             if j is not None:
                 types[0], types[j] = types[j], types[0]
             break
+    if grand and total >= 3:
+        # The first three are friendly: a regular, a big spender, a regular.
+        # They are MOVED to the front when they were dealt; otherwise an
+        # ordinary walk-in gives up the place. A customer the kit paid for (the
+        # cart's caravan, the lantern's big spender) is never written over.
+        rest = list(types)
+        for want in ("regular", "flush", "regular"):
+            j = next((m for m, (u, ret) in enumerate(rest) if u == want and not ret), None)
+            if j is None:
+                j = next((m for m, (u, ret) in enumerate(rest)
+                          if u in ("thrifty", "shopper", "regular") and not ret), None)
+            if j is None:
+                j = next((m for m, (u, _r) in enumerate(rest) if u != "caravan"), 0)
+            rest.pop(j)
+        types = [("regular", False), ("flush", False), ("regular", False)] + rest
+    back = _returnees(rng, book or [], perks) if book and not grand else []
+    taken = {b["persona"] for b in back}
+    known = {b["persona"]: b for b in (book or [])}
+    seen_today = {b["persona"] for b in (book or []) if b.get("today")}
     used: set[str] = set()
     out: list[dict] = []
-    for i, (typ, returning) in enumerate(types):
+    # One face, one visit: when a kind of customer has run out of people, the
+    # extra walk-in is someone of another kind instead of the same face again.
+    room = {t: len(set(rushfolk.personas_of(t)) - taken) for t in rushfolk.TYPES}
+    for k, (t, ret) in enumerate(types):
+        if room[t] > 0:
+            room[t] -= 1
+            continue
+        spare = [u for u in rushfolk.TYPE_WEIGHTS if room[u] > 0]
+        if not spare:
+            continue                          # more customers than townsfolk: repeats it is
+        u = rng.choices(spare, weights=[rushfolk.TYPE_WEIGHTS[x] for x in spare])[0]
+        types[k] = (u, ret and u == "regular")
+        room[u] -= 1
+
+    def pick(typ: str, good: str):
+        pool = rushfolk.personas_of(typ)
+        likes = [p for p in pool if p in T.GOOD_BUYERS.get(good, ())]
+        # prefer someone who has not been in today; never the same face twice
+        # in one rush unless the town has run out of faces
+        for avoid in (used | taken | seen_today, used | taken):
+            fresh = ([p for p in (likes or pool) if p not in avoid]
+                     or [p for p in pool if p not in avoid])
+            if fresh:
+                return T.FOLK[rng.choice(fresh)]
+        return T.FOLK[rng.choice(likes or pool)]
+
+    def customer(typ: str, returning: bool, persona_id: str | None = None,
+                 want: str | None = None, bonus: float | None = None) -> dict:
         if typ == "caravan":
             weights_g = [stock[g] for g in goods]
         else:
             weights_g = [demand_w[g] for g in goods]
-        good = rng.choices(goods, weights=weights_g)[0]
-        persona = rushfolk.pick_persona(rng, typ, good, used)
-        used.add(persona.id)
-        if len(used) >= len(rushfolk.personas_of(typ)):
-            used.clear()
+        good = want if want in goods else rng.choices(goods, weights=weights_g)[0]
+        memory = None
+        if persona_id is None:
+            persona = pick(typ, good)
+            used.add(persona.id)
+            b = known.get(persona.id)
+            if (b and not b.get("today") and int(b["standing"]) != 0 and typ != "caravan"
+                    and not grand):
+                # Someone the shop knows, walking in by chance: they remember too.
+                memory = b
+                returning = True
+                bonus = _regular_purse(int(b["standing"]))
+        else:
+            persona = T.FOLK[persona_id]
         qty = {"flush": 2, "caravan": rng.randint(3, 5)}.get(typ, 1)
         qty = max(1, min(qty, stock[good]))
         mood = rushfolk.mood_of(world_ctx["conditions"], good)
         ref = ref_of(world_ctx, good)
-        budget = rushfolk.draw_budget(rng, ref, good, typ, mood, bonus=1.08 if returning else 1.0)
+        if bonus is None:
+            bonus = 1.08 if returning else 1.0
+        budget = rushfolk.draw_budget(rng, ref, good, typ, mood, bonus=bonus)
         lo, hi = rushfolk.LOWBALL[typ]
         s_lo, s_hi = rushfolk.STRETCH[typ]
         haggler = rng.random() < rushfolk.HAGGLE_P[typ] and persona.id not in rushfolk.NO_HAGGLE
         base_pat = {"regular": (9, 14), "thrifty": (12, 18), "flush": (8, 11),
                     "shopper": (10, 14), "caravan": (14, 20)}[typ]
-        out.append({
-            "i": i, "persona": persona.id, "name": persona.name, "portrait": persona.portrait,
+        c = {
+            "i": len(out), "persona": persona.id, "name": persona.name,
+            "portrait": persona.portrait,
             "type": typ, "returning": returning, "good_id": good, "qty": qty,
             "budget": budget, "haggle": haggler, "lowball": round(rng.uniform(lo, hi), 3),
             "stretch": round(rng.uniform(s_lo, s_hi), 3), "stick": round(rng.uniform(0.0, 0.06), 3),
             "patience_s": rng.randint(*base_pat) + int(perks["patience"]),
             "rival": rivals.get(good) if typ == "shopper" else None,
-        })
+        }
+        # Stage 4: how they take a push, what a second unit is worth to them,
+        # and whether "two for a little less" is worth offering.
+        s2_lo, s2_hi = rushfolk.SECOND_UNIT[typ]
+        c["touchy"] = rng.random() < rushfolk.TOUCHY_P[typ]
+        c["second"] = round(rng.uniform(s2_lo, s2_hi), 3)
+        c["upsell"] = qty == 1 and rng.random() < rushfolk.UPSELL_P[typ]
+        c["regular"] = None
+        if memory is not None:
+            c["touchy"] = int(memory["standing"]) < 0
+            c["regular"] = {"visits": int(memory["visits"]), "standing": int(memory["standing"]),
+                            "note": memory.get("note")}
+        return c
+
+    for typ, returning in types:
+        out.append(customer(typ, returning))
+    if grand:
+        for k, script in enumerate(("ring", "push", "upsell")[:len(out)]):
+            c = out[k]
+            ref = ref_of(world_ctx, c["good_id"])
+            tag = int((grand.get("tags") or {}).get(c["good_id"]) or ref)
+            # Friendly means "can pay a sensible tag with room to spare", never
+            # "will pay anything": a silly tag still sends them away.
+            fair_top = int(math.ceil(ref * rushfolk.RETAIL_PREMIUM * 1.15))
+            lift = (1.10, 1.45, 1.22)[k]
+            c["budget"] = max(int(c["budget"]), int(math.ceil(min(tag, fair_top) * lift)))
+            c["touchy"] = False
+            c["haggle"] = True
+            c["plain"] = True                 # their tells are honest
+            c["script"] = script
+            if script == "upsell":
+                c["upsell"] = c["qty"] == 1
+                c["second"] = 0.98
+    for b in back:
+        if len(out) >= CUSTOMER_CAP:
+            break
+        typ = rushfolk.PERSONA_TYPE[b["persona"]]
+        standing = int(b["standing"])
+        c = customer(typ, True, persona_id=b["persona"], want=b.get("last_good"),
+                     bonus=_regular_purse(standing))
+        c["touchy"] = standing < 0
+        c["regular"] = {"visits": int(b["visits"]), "standing": standing,
+                        "note": b.get("note")}
+        out.insert(rng.randint(1, len(out)), c)
+    for i, c in enumerate(out):
+        c["i"] = i
     return out
 
 
 # -- the opening: decided against the tag on the counter -------------------------------
 
+def _cap(c: dict) -> int:
+    """The most this customer will pay HERE: the purse, or for someone who
+    shops around, what the cheaper shop asks plus a little loyalty."""
+    budget = int(c["budget"])
+    rival = c.get("rival")
+    if c["type"] == "shopper" and rival:
+        return min(budget, int(math.floor(rival["price"] * (1 + c["stick"]))))
+    return budget
+
+
+def _cap_at(c: dict, tag: int) -> int:
+    """The most this customer will pay here WITH THIS TAG SHOWING. The same as
+    `_cap` for everyone but the exact-change folk (Little Pim was sent with
+    exactly the price on the tag): for them a tag the purse covers is the
+    whole purse. So a push on them never lands, and the reveal card says the
+    same thing the counter did."""
+    cap = _cap(c)
+    if c.get("persona") in rushfolk.EXACT_CHANGE and int(tag) <= cap:
+        return int(tag)
+    return cap
+
+
 def opening_for(c: dict, tag: int) -> dict:
     """{"kind", "offer", "rival", "mood"} for customer `c` meeting tag `tag`."""
     budget = int(c["budget"])
-    cap = budget
+    cap = _cap(c)
     rival = c.get("rival")
-    if c["type"] == "shopper" and rival:
-        cap = min(budget, int(math.floor(rival["price"] * (1 + c["stick"]))))
     if tag <= cap:
         return {"kind": "buy", "offer": None, "rival": None,
-                "mood": "steal" if tag <= STEAL_BELOW * cap else None}
+                "mood": "steal" if tag <= STEAL_BELOW * _cap_at(c, tag) else None}
     if c["type"] == "shopper" and rival:
         if rival["price"] < tag and rival["price"] <= budget:
             return {"kind": "rival", "offer": None,
@@ -218,8 +620,15 @@ def opening_for(c: dict, tag: int) -> dict:
     return {"kind": "walk", "offer": None, "rival": None, "mood": None}
 
 
-ACTIONS = {"buy": ["ring", "next"], "offer": ["take", "halfway", "firm", "next"],
+ACTIONS = {"buy": ["ring", "push", "next"], "offer": ["take", "halfway", "firm", "next"],
            "rival": ["match", "halfway", "firm", "next"], "walk": ["next"]}
+
+
+def _actions(cur: dict) -> list[str]:
+    acts = list(ACTIONS[cur["kind"]])
+    if cur["kind"] == "buy" and cur.get("upsell"):
+        acts.insert(2, "upsell")
+    return acts
 
 
 def _line(session: RushSession, c: dict, key: str, **fmt) -> str:
@@ -228,20 +637,115 @@ def _line(session: RushSession, c: dict, key: str, **fmt) -> str:
                              qty=c["qty"], **fmt)
 
 
-def _make_current(session: RushSession, c: dict, tag: int) -> dict:
+def _tells(session: RushSession, c: dict, op: dict, tag: int) -> list[dict]:
+    """The visible cues for this opening. Coarse and noisy on purpose; the
+    numbers behind them stay on the server."""
+    seed = f"{session.seed}:{c['i']}"
+    honest = bool(c.get("plain"))
+    out: list[dict] = []
+    reg = c.get("regular")
+    if reg:
+        word = rushfolk.standing_word(int(reg["standing"]))
+        note = rushfolk.MEMORY_NOTE.get(reg.get("note") or "", "")
+        out.append({"id": f"regular_{word}", "about": "memory",
+                    "text": (f"Visit {int(reg['visits']) + 1}. Last time: {note}" if note
+                             else f"Visit {int(reg['visits']) + 1}.")})
+    kind = op["kind"]
+    if kind == "buy":
+        out.append(rushfolk.purse_tell(c["type"], c["persona"],
+                                       rushfolk.room_bucket(tag, _cap(c)), seed, honest))
+        temper = rushfolk.temper_tell(c["type"], bool(c.get("touchy")), seed, honest)
+        if temper:
+            out.append(temper)
+    elif kind in ("offer", "rival"):
+        cap = _cap(c) if kind == "rival" else int(c["budget"])
+        low = int(op["offer"]) if kind == "offer" else int(op["rival"]["price"])
+        if tag <= cap * (1 + c["stretch"]):
+            bucket = "firm"
+        elif int(math.ceil((tag + low) / 2)) <= cap:
+            bucket = "middle"
+        else:
+            bucket = "floor"
+        out.append(rushfolk.haggle_tell(c["type"], bucket, seed, honest))
+    return out
+
+
+def _coach(session: RushSession, c: dict, op: dict, tag: int) -> str | None:
+    """Pip's line for this customer, on a grand opening only."""
+    if not (session.context or {}).get("grand"):
+        return None
+    kind = op["kind"]
+    script = c.get("script")
+    if script:
+        if kind != "buy":
+            return rushfolk.COACH["steep"]
+        if script == "upsell" and not c.get("upsell"):
+            return rushfolk.COACH["buy"]
+        return rushfolk.COACH[script]
+    seen = {r.get("kind") for r in (session.results or [])}
+    if kind in ("offer", "rival", "walk") and kind not in seen:
+        return rushfolk.COACH[kind]
+    return None
+
+
+def _shown_mood(session: RushSession, c: dict, op: dict) -> str | None:
+    """The mood the customer lets show. "That cheap?" is a tell like the
+    others: some bargain-finders keep a straight face and some gushers say it
+    at any price, so the line hints at room and never promises a push lands.
+    The tutored grand opening ("plain" customers) shows the true mood."""
+    mood = op.get("mood")
+    if op["kind"] != "buy" or c.get("plain"):
+        return mood
+    rng = random.Random(f"{session.seed}:{c['i']}:mood")
+    u = rng.random()
+    if mood == "steal":
+        return mood if u <= rushfolk.READ_P[c["type"]] else None
+    return "steal" if u < STEAL_GUSH_P else mood
+
+
+def _make_current(session: RushSession, c: dict, tag: int, shelf_qty: int | None = None) -> dict:
     op = opening_for(c, tag)
+    op["shown_mood"] = _shown_mood(session, c, op)
     kind = op["kind"]
     fmt = {"tag": tag, "offer": op["offer"] or "",
            "rival": (op["rival"] or {}).get("name", ""),
            "rival_price": (op["rival"] or {}).get("price", "")}
-    key = {"buy": "open_steal" if op["mood"] == "steal" else "open_buy", "offer": "open_offer",
+    key = {"buy": "open_steal" if op["shown_mood"] == "steal" else "open_buy", "offer": "open_offer",
            "rival": "open_rival", "walk": "open_walk"}[kind]
+    reg = c.get("regular")
+    if reg and kind == "buy":
+        key = "memory_" + {"new": "warm"}.get(rushfolk.standing_word(int(reg["standing"])),
+                                              rushfolk.standing_word(int(reg["standing"])))
     line = _line(session, c, key, **fmt)
-    return {"i": c["i"], "tag": tag, **op, "line": line}
+    cur = {"i": c["i"], "tag": tag, **op, "line": line}
+    if kind == "buy":
+        cur["push"] = rushfolk.push_prices(tag)          # from the tag alone
+        each = rushfolk.upsell_price(tag)
+        if (c.get("upsell") and int(c["qty"]) == 1 and each is not None
+                and (shelf_qty is None or shelf_qty >= 2)):
+            cur["upsell"] = {"qty": 2, "price": each, "total": 2 * each}
+    cur["tells"] = _tells(session, c, op, tag)
+    cur["coach"] = _coach(session, c, op, tag)
+    return cur
+
+
+def _public_regular(c: dict) -> dict | None:
+    reg = c.get("regular")
+    if not reg:
+        return None
+    return {"visits": int(reg["visits"]),
+            "standing": rushfolk.standing_word(int(reg["standing"])),
+            "note": rushfolk.MEMORY_NOTE.get(reg.get("note") or "", "")}
 
 
 def _public(session: RushSession, c: dict, cur: dict) -> dict:
-    opening = {"kind": cur["kind"], "line": cur["line"], "mood": cur.get("mood")}
+    # The shown mood, never the true one (that would say whether a push lands).
+    opening = {"kind": cur["kind"], "line": cur["line"],
+               "mood": cur.get("shown_mood", cur.get("mood"))}
+    if cur["kind"] == "buy":
+        opening["push"] = cur.get("push") or rushfolk.push_prices(cur["tag"])
+        if cur.get("upsell"):
+            opening["upsell"] = cur["upsell"]
     if cur["kind"] == "offer":
         opening["offer"] = cur["offer"]
         opening["halfway"] = int(math.ceil((cur["tag"] + cur["offer"]) / 2))
@@ -250,8 +754,10 @@ def _public(session: RushSession, c: dict, cur: dict) -> dict:
         opening["halfway"] = int(math.ceil((cur["tag"] + cur["rival"]["price"]) / 2))
     return {"i": c["i"], "name": c["name"], "portrait": c["portrait"], "type": c["type"],
             "type_label": rushfolk.TYPE_LABEL[c["type"]], "returning": c["returning"],
+            "regular": _public_regular(c),
             "good_id": c["good_id"], "qty": c["qty"], "patience_s": c["patience_s"],
-            "tag": cur["tag"], "opening": opening, "actions": ACTIONS[cur["kind"]]}
+            "tag": cur["tag"], "opening": opening, "tells": cur.get("tells") or [],
+            "coach": cur.get("coach"), "actions": _actions(cur)}
 
 
 def _tag_of(listings: dict[str, ShopListing], good_id: str) -> int:
@@ -288,22 +794,29 @@ def _advance(session: RushSession, listings: dict[str, ShopListing], start: int)
     if j >= len(customers):
         session.current = None
         return None
-    session.current = _make_current(session, customers[j], _tag_of(listings, customers[j]["good_id"]))
+    good = customers[j]["good_id"]
+    session.current = _make_current(session, customers[j], _tag_of(listings, good),
+                                    int(listings[good].qty))
     return session.current
 
 
 def _start_payload(session: RushSession, listings: list[ShopListing], resumed: bool) -> dict:
     cur = session.current
     customer = _public(session, session.customers[session.idx], cur) if cur else None
+    ctx = session.context or {}
+    grand = bool(ctx.get("grand"))
     return {"session_id": str(session.id), "resumed": resumed, "duration_s": session.duration_s,
             "customers_total": len(session.customers),
             "elapsed_s": max(0, int(_elapsed(session))), "perks": session.perks,
+            "grand_opening": grand, "token_spent": bool(ctx.get("token")),
+            "coach": rushfolk.COACH["welcome"] if grand else None,
             **_progress(session, listings), "customer": customer}
 
 
 # -- start -----------------------------------------------------------------------------
 
-async def start(db: AsyncSession, world: World, player: Player) -> dict:
+async def start(db: AsyncSession, world: World, player: Player,
+                use_token: bool = False) -> dict:
     now = _now()
     today = await _today(db, world, player)
     open_s = next((s for s in today if s.status == "open"), None)
@@ -316,15 +829,24 @@ async def start(db: AsyncSession, world: World, player: Player) -> dict:
         # second call, so a refusal there can never undo this close.
         reveal = await finish(db, world, player, open_s, "bell")
         return {"done": True, "reason": "bell", "session_id": str(open_s.id), "reveal": reveal}
-    limit = rush_limit(player)
-    if len(today) >= limit:
-        raise GameError("You have had your rush for today. Tomorrow brings fresh faces."
-                        if limit == 1 else "You have had both rushes for today.")
+    first_day = await _first_rush_day(db, world, player)
+    await collect_waiting(db, world, player)       # the chest's and the streak's tokens
+    bell = await _bell(db, player, lock=True)
+    a = _allowance(player, today, first_day, world.world_day, int(bell.tokens) if bell else 0)
+    if a["free_left"] <= 0 and not a["can_token"]:
+        raise GameError(_no_rush_reason(a))
     stock = {l.good_id: l.qty for l in listings_list if l.qty > 0}
     if not stock:
         raise GameError("Your shelves are bare. Stock a good and set its tag, then open the shop.")
+    spend_token = a["free_left"] <= 0
+    if spend_token and not use_token:
+        raise GameError("You have had your free rush for today. Ring a bell token to open "
+                        f"again: you hold {a['held']}.")
     dress = await shopkit.dressing(db, player)
-    perks = dress["perks"]
+    from . import project as project_svc       # late: project imports renown
+
+    # A lit lighthouse sends every shop in town two more walk-ins (finale).
+    perks = project_svc.with_town_perks(world, dress["perks"])
     goings = await going_map(db, world)
     from .dawn import conditions
 
@@ -337,12 +859,22 @@ async def start(db: AsyncSession, world: World, player: Player) -> dict:
         if cm and cm["price"] < going:
             rivals[g] = {"name": cm["name"], "price": int(cm["price"])}
         else:
-            rivals[g] = {"name": "the market stalls", "price": int(going)}
+            rivals[g] = {"name": "the Market", "price": int(going)}
     ordinal = len(today) + 1
-    seed = f"rush:{_seed_root(world)}:{player.id}:{world.world_day}:{ordinal}"
+    seed = session_seed(world, player, ordinal)
     rng = random.Random(seed)
-    customers = _deal(rng, ctx, stock, perks, rivals)
+    book = [{"persona": r.persona_id, "visits": int(r.visits), "standing": int(r.standing),
+             "note": r.last_note, "last_good": r.last_good,
+             "today": int(r.last_day) >= world.world_day}
+            for r in await _book(db, player)]
+    tags = {l.good_id: int(l.price) for l in listings_list if l.qty > 0}
+    customers = _deal(rng, ctx, stock, perks, rivals, book=book,
+                      grand={"tags": tags} if a["grand"] else None)
     duration = BASE_DURATION_S + int(perks["duration"])
+    quotes = await market_quotes(db, world, player, stock)
+    if spend_token:
+        bell.tokens = int(bell.tokens) - 1
+        bell.spent = int(bell.spent) + 1
     session = RushSession(
         world_id=world.id, player_id=player.id, world_day=world.world_day, ordinal=ordinal,
         status="open", started_at=now, duration_s=duration, seed=seed, perks=perks,
@@ -350,7 +882,10 @@ async def start(db: AsyncSession, world: World, player: Player) -> dict:
         tag_log=[{"i": -1, "good_id": l.good_id, "price": int(l.price)}
                  for l in listings_list if l.qty > 0],
         context={"going": {g: ref_of(ctx, g) for g in stock}, "rivals": rivals,
-                 "conditions": [c["kind"] for c in ctx["conditions"]]},
+                 "conditions": [c["kind"] for c in ctx["conditions"]],
+                 "market": {g: {"unit": q["unit"], "best": q["best"], "filled": q["filled"]}
+                            for g, q in quotes.items()},
+                 "grand": bool(a["grand"]), "token": bool(spend_token)},
         idx=0, streak=0, best_streak=0, stars=0, revenue=0, units=0, walked=0, tips=0,
         renown=0)
     db.add(session)
@@ -360,11 +895,14 @@ async def start(db: AsyncSession, world: World, player: Player) -> dict:
     player.last_active_day = world.world_day
     await emit(db, world, "rush_started",
                {"session": str(session.id), "customers": len(customers),
-                "duration_s": duration}, actor=player.id)
+                "duration_s": duration, "grand": bool(a["grand"]), "token": bool(spend_token)},
+               actor=player.id)
     if session.current is None:                      # nothing servable (cannot happen with stock)
         await finish(db, world, player, session, "no_more")
         raise GameError("Nobody came by this time. Try again with something on the shelves.")
-    return _start_payload(session, listings_list, False)
+    out = _start_payload(session, listings_list, False)
+    out["tokens"] = {"held": int(bell.tokens) if bell else 0, "cap": BELL_TOKEN_CAP}
+    return out
 
 
 async def get_session(db: AsyncSession, world: World, player: Player,
@@ -396,18 +934,32 @@ async def view(db: AsyncSession, world: World, player: Player,
 
 # -- act -------------------------------------------------------------------------------
 
-def _resolve(c: dict, cur: dict, action: str, perks: dict) -> dict:
-    """What the action does to this customer: {sold, unit, mood}."""
+def _resolve(c: dict, cur: dict, action: str, perks: dict, price: int | None = None) -> dict:
+    """What the action does to this customer: {sold, unit, mood} plus, for a
+    push or an upsell, how it went."""
     tag, kind = cur["tag"], cur["kind"]
     budget = int(c["budget"])
     stretch = c["stretch"] + perks["stretch_pct"] / 100.0
     rival = cur.get("rival")
-    cap = budget
-    if c["type"] == "shopper" and c.get("rival"):
-        cap = min(budget, int(math.floor(c["rival"]["price"] * (1 + c["stick"]))))
+    cap = _cap(c)
     if action == "next":
         return {"sold": False, "unit": 0, "mood": "walk"}
     if kind == "buy":
+        if action == "push":
+            ask = int(price if price is not None else (cur.get("push") or {}).get("nudge", tag + 1))
+            if ask <= _cap_at(c, tag):
+                return {"sold": True, "unit": ask, "mood": "happy", "push": "landed", "ask": ask}
+            if c.get("touchy"):
+                return {"sold": False, "unit": 0, "mood": "walk", "push": "walked", "ask": ask}
+            return {"sold": True, "unit": tag, "mood": "grumble", "push": "missed", "ask": ask}
+        if action == "upsell":
+            each = int(cur["upsell"]["price"])
+            # The second unit costs them (2 x each - tag) more than buying one
+            # at the tag; they take the pair only if it is worth that to them.
+            if (c.get("persona") not in rushfolk.EXACT_CHANGE
+                    and cap * float(c.get("second", 0.7)) >= 2 * each - tag):
+                return {"sold": True, "unit": each, "mood": "happy", "upsell": "took", "qty": 2}
+            return {"sold": True, "unit": tag, "mood": "happy", "upsell": "declined"}
         return {"sold": True, "unit": tag, "mood": "steal" if cur.get("mood") == "steal" else "happy"}
     if kind == "offer":
         offer = int(cur["offer"])
@@ -433,7 +985,7 @@ def _resolve(c: dict, cur: dict, action: str, perks: dict) -> dict:
 
 
 async def act(db: AsyncSession, world: World, player: Player, session_id: str, i: int,
-              action: str, tag: dict | None = None) -> dict:
+              action: str, tag: dict | None = None, price: int | None = None) -> dict:
     s = await get_session(db, world, player, session_id, lock=True)
     if s.status != "open":
         raise GameError("This rush is already over.")
@@ -448,62 +1000,98 @@ async def act(db: AsyncSession, world: World, player: Player, session_id: str, i
     if cur is None or int(i) != int(cur["i"]) or int(i) != s.idx:
         raise GameError("That customer has already moved on.")
     c = s.customers[s.idx]
-    if action not in ACTIONS[cur["kind"]]:
+    if action not in _actions(cur):
         raise GameError("That is not an option with this customer.")
+    ask = None
+    if action == "push":
+        limits = cur.get("push") or rushfolk.push_prices(cur["tag"])
+        ask = limits["nudge"] if price is None else price
+        if (not isinstance(ask, int) or isinstance(ask, bool)
+                or not cur["tag"] < ask <= limits["max"]):
+            raise GameError(f"Name a price between {cur['tag'] + 1} and {limits['max']} coppers.")
     perks = s.perks
-    out = _resolve(c, cur, action, perks)
+    out = _resolve(c, cur, action, perks, ask)
     listing = by_good[c["good_id"]]
-    qty = min(c["qty"], listing.qty) if out["sold"] else 0
+    want = int(out.get("qty") or c["qty"])
+    if out.get("upsell") == "took" and listing.qty < 2:
+        # Only one left after all (a classmate bought from the shelf meanwhile):
+        # one unit, at the tag, and no hard feelings.
+        out = {"sold": True, "unit": cur["tag"], "mood": "happy", "upsell": "declined"}
+        want = 1
+    qty = min(want, listing.qty) if out["sold"] else 0
     unit = int(out["unit"])
     coins = unit * qty
     tip = 0
     star = False
+    pushed = out.get("push")
+    upsold = out.get("upsell")
+    reg = c.get("regular") or {}
     if out["sold"] and qty > 0:
-        if out["mood"] in ("happy", "steal") and perks["tip_pct"] > 0:
-            tip = max(1, int(round(coins * perks["tip_pct"] / 100.0)))
+        if out["mood"] in ("happy", "steal") and pushed is None:
+            tip_pct = min(int(T.RETAIL["tip_pct_cap"]) + FOND_TIP_PCT,
+                          int(perks["tip_pct"])
+                          + (FOND_TIP_PCT if int(reg.get("standing") or 0) >= 2 else 0))
+            if tip_pct > 0:
+                tip = max(1, int(round(coins * tip_pct / 100.0)))
         listing.qty -= qty
         listing.sold_total += qty
         adjust_coins(player, coins + tip)
         s.revenue += coins
         s.tips += tip
         s.units += qty
-        s.streak += 1
-        s.best_streak = max(s.best_streak, s.streak)
-        start_at = int(perks["streak_start"])
-        if s.streak >= start_at and (s.streak - start_at) % 2 == 0:
-            s.stars += 1
-            star = True
-        await emit(db, world, "shop_sale",
-                   {"good": c["good_id"], "qty": qty, "price": unit, "via": "rush", "tip": tip},
-                   actor=player.id)
-        line = _line(s, c, {"steal": "sold_steal", "happy": "sold_happy",
-                            "grumble": "sold_grumble"}[out["mood"]],
-                     paid=unit, tag=cur["tag"])
+        if pushed == "missed":
+            s.streak = 0                    # they paid the tag, but the mood is gone
+        else:
+            s.streak += 1
+            s.best_streak = max(s.best_streak, s.streak)
+            start_at = int(perks["streak_start"])
+            if s.streak >= start_at and (s.streak - start_at) % 2 == 0:
+                s.stars += 1
+                star = True
+        sale = {"good": c["good_id"], "qty": qty, "price": unit, "via": "rush", "tip": tip}
+        if pushed:
+            sale["push"] = pushed
+        if upsold == "took":
+            sale["upsell"] = True
+        await emit(db, world, "shop_sale", sale, actor=player.id)
+        if pushed:
+            key = "push_landed" if pushed == "landed" else "push_missed"
+        elif upsold:
+            key = "upsell_took" if upsold == "took" else "upsell_declined"
+        else:
+            key = {"steal": "sold_steal", "happy": "sold_happy",
+                   "grumble": "sold_grumble"}[out["mood"]]
+        line = _line(s, c, key, paid=unit, tag=cur["tag"], ask=ask or "", each=unit)
         outcome = "bought"
     else:
         out = {"sold": False, "unit": 0, "mood": "walk"}
         s.streak = 0
         s.walked += 1
         rv = cur.get("rival") or c.get("rival") or {}
-        line = _line(s, c, "walked", rival=rv.get("name", "the market stalls"),
-                     rival_price=rv.get("price", ""), tag=cur["tag"])
+        line = _line(s, c, "push_walked" if pushed == "walked" else "walked",
+                     rival=rv.get("name", "the Market"),
+                     rival_price=rv.get("price", ""), tag=cur["tag"], ask=ask or "")
         outcome = "walked"
     s.results = list(s.results) + [{
         "i": c["i"], "good_id": c["good_id"], "qty": qty if outcome == "bought" else c["qty"],
         "outcome": outcome, "paid": coins, "unit": unit if outcome == "bought" else 0,
         "action": action, "kind": cur["kind"], "tag": cur["tag"],
-        "rival": cur.get("rival"), "tip": tip}]
+        "rival": cur.get("rival"), "tip": tip, "mood": out["mood"],
+        "ask": ask, "push": pushed, "upsell": upsold,
+        "upsell_offered": bool(cur.get("upsell")),
+        "tells": [t["text"] for t in cur.get("tells") or []]}]
     # a new tag applies from the next customer on
     if tag:
         gid = str(tag.get("good_id") or "")
-        price = tag.get("price")
+        new_price = tag.get("price")
         if gid not in by_good:
             raise GameError("You are not selling that.")
-        if not isinstance(price, int) or isinstance(price, bool) or price <= 0 or price > 1_000_000:
+        if (not isinstance(new_price, int) or isinstance(new_price, bool) or new_price <= 0
+                or new_price > 1_000_000):
             raise GameError("That tag is out of range.")
-        if price != by_good[gid].price:
-            by_good[gid].price = price
-            s.tag_log = list(s.tag_log) + [{"i": c["i"], "good_id": gid, "price": price}]
+        if new_price != by_good[gid].price:
+            by_good[gid].price = new_price
+            s.tag_log = list(s.tag_log) + [{"i": c["i"], "good_id": gid, "price": new_price}]
     player.last_active_day = world.world_day
     nxt = _advance(s, by_good, s.idx + 1)
     done, reason = False, None
@@ -511,9 +1099,13 @@ async def act(db: AsyncSession, world: World, player: Player, session_id: str, i
         done, reason = True, "sold_out"
     elif nxt is None:
         done, reason = True, "no_more"
-    result = {"sold": outcome == "bought" and qty > 0, "qty": qty if outcome == "bought" else 0,
+    sold = outcome == "bought" and qty > 0
+    result = {"sold": sold, "qty": qty if outcome == "bought" else 0,
               "price": unit if outcome == "bought" else 0, "coins": coins, "mood": out["mood"],
-              "line": line, "tip": tip, "star": star}
+              "line": line, "tip": tip, "star": star,
+              "push": pushed, "asked": ask,
+              "extra": (unit - int(cur["tag"])) * qty if pushed == "landed" else 0,
+              "upsell": upsold, "streak_broken": pushed in ("missed", "walked")}
     body = {"result": result, **_progress(s, listing_rows, now),
             "customer": None if done else _public(s, s.customers[s.idx], s.current),
             "done": done, "reason": reason}
@@ -525,15 +1117,23 @@ async def act(db: AsyncSession, world: World, player: Player, session_id: str, i
 # -- finish and reveal -----------------------------------------------------------------
 
 def _facts(session: RushSession, final_tags: dict[str, int], stock_end: dict[str, int],
-           equipped: list[tuple]) -> dict:
+           equipped: list[tuple], reason: str | None = None) -> dict:
     by_i = {c["i"]: c for c in session.customers}
     met = []
     for r in session.results:
         c = by_i[r["i"]]
+        # `budget` is what they would pay HERE (a shopper-around's is held
+        # down by the cheaper shop), so every claim about "who could pay"
+        # agrees with what happened at the counter.
         met.append({"i": c["i"], "name": c["name"], "type": c["type"], "good_id": c["good_id"],
-                    "qty": c["qty"], "budget": c["budget"], "outcome": r["outcome"],
+                    "qty": c["qty"],
+                    "budget": _cap_at(c, r["tag"]) if r["kind"] == "buy" else _cap(c),
+                    "purse": int(c["budget"]),
+                    "outcome": r["outcome"], "sold_qty": r["qty"] if r["outcome"] == "bought" else 0,
                     "paid": r["paid"], "action": r["action"], "kind": r["kind"],
-                    "tag": r["tag"], "rival": r.get("rival")})
+                    "tag": r["tag"], "rival": r.get("rival"),
+                    "ask": r.get("ask"), "push": r.get("push"), "upsell": r.get("upsell"),
+                    "second": c.get("second"), "returning": bool(c.get("returning"))})
     tags: dict[str, list[int]] = {}
     for e in session.tag_log:
         tags.setdefault(e["good_id"], []).append(e["price"])
@@ -543,20 +1143,149 @@ def _facts(session: RushSession, final_tags: dict[str, int], stock_end: dict[str
     return {"customers": met, "stock_start": session.stock_start, "stock_end": stock_end,
             "tags": tags, "going": session.context.get("going", {}),
             "names": {g: T.GOODS[g].name for g in T.GOODS}, "perks": session.perks,
-            "equipped": equipped}
+            "equipped": equipped, "reason": reason,
+            "unmet": max(0, len(session.customers) - len(session.results))}
 
 
-def _curves(facts: dict, final_tags: dict[str, int]) -> dict:
+def _curves(facts: dict, final_tags: dict[str, int], market: dict | None = None) -> dict:
     curves: dict = {}
     for good in sorted({c["good_id"] for c in facts["customers"]}):
         met = [c for c in facts["customers"] if c["good_id"] == good]
         stock = facts["stock_start"].get(good, 0)
         price, revenue = rq.sweet_spot(met, stock)
         budgets = sorted((c["budget"] for c in met), reverse=True)
+        units = sum(c["sold_qty"] for c in met)
+        took = sum(c["paid"] for c in met)
         curves[good] = {"budgets": budgets, "your_tag": final_tags.get(good),
                         "sweet_spot": {"price": price, "revenue": revenue},
-                        "your_revenue": sum(c["paid"] for c in met)}
+                        # reading customers one by one can beat the best single tag
+                        "beat_single_tag": bool(revenue and took > revenue),
+                        "your_revenue": took, "your_units": units,
+                        "your_unit": int(round(took / units)) if units else None,
+                        "going": (facts.get("going") or {}).get(good),
+                        "market_unit": ((market or {}).get(good) or {}).get("unit") or None}
     return curves
+
+
+def _treatment(r: dict, known: bool) -> tuple[str, int] | None:
+    """(note, change in standing) for how one customer was treated, or None
+    when a stranger leaves no trace."""
+    if r["outcome"] == "bought":
+        if r.get("push") == "landed":
+            return "pushed", 0
+        if r.get("push") == "missed":
+            return "soured", -1
+        if r.get("upsell") == "took":
+            return "pair", 1
+        if r.get("action") in ("take", "halfway", "firm", "match"):
+            return "haggled", 0
+        return ("treat" if r.get("mood") == "steal" else "fair"), 1
+    if r["outcome"] == "walked":
+        if r.get("push") == "walked":
+            return "stormed", -2
+        if not known:
+            return None
+        if r.get("action") == "next" and r.get("kind") == "buy":
+            return "snubbed", -1
+        return "too_dear", -1
+    # A regular who finds the shelf bare remembers it, but does not hold it
+    # against the shop.
+    return ("bare", 0) if known else None
+
+
+async def _remember(db: AsyncSession, world: World, player: Player, s: RushSession) -> list[dict]:
+    """Write this rush into the shop's book of regulars. Returns the people
+    whose feelings about the shop changed, for the reveal."""
+    rows = {r.persona_id: r for r in await _book(db, player)}
+    by_i = {c["i"]: c for c in s.customers}
+    before: dict[str, int | None] = {}
+    visited: set[str] = set()
+    for r in s.results:
+        c = by_i[r["i"]]
+        pid = c["persona"]
+        if rushfolk.PERSONA_TYPE.get(pid) in (None, "caravan"):
+            continue
+        row = rows.get(pid)
+        how = _treatment(r, row is not None)
+        if how is None:
+            continue
+        note, delta = how
+        if note == "too_dear" and (row is None or int(row.standing or 0) <= 0):
+            delta = 0                       # a dear tag cools the fond; it sours nobody
+        if row is None:
+            row = ShopRegular(world_id=world.id, player_id=player.id, persona_id=pid, visits=0,
+                              units=0, spent=0, standing=0, last_day=world.world_day)
+            db.add(row)
+            rows[pid] = row
+            before.setdefault(pid, None)
+        else:
+            before.setdefault(pid, int(row.standing))
+        row.standing = max(STANDING_MIN, min(STANDING_MAX, int(row.standing or 0) + delta))
+        if pid not in visited:
+            row.visits = int(row.visits or 0) + 1
+            visited.add(pid)
+        if r["outcome"] == "bought":
+            row.units = int(row.units or 0) + int(r["qty"])
+            row.spent = int(row.spent or 0) + int(r["paid"])
+        row.last_day = world.world_day
+        row.last_good = r["good_id"]
+        row.last_note = note
+    await db.flush()
+    changed = []
+    for pid, was in before.items():
+        row = rows[pid]
+        word = rushfolk.standing_word(int(row.standing))
+        was_word = None if was is None else rushfolk.standing_word(was)
+        if was is None and int(row.standing) == 0:
+            continue                         # met, bought, no strong feelings yet
+        if was_word == word and was is not None:
+            continue
+        changed.append({**_regular_brief(row), "was": was_word,
+                        "change": ("new" if was is None else
+                                   "up" if int(row.standing) > was else "down")})
+    return changed
+
+
+def _tally(s: RushSession, facts: dict) -> dict:
+    """Push and upsell totals, and the surplus the buyers kept."""
+    pushes = {"tried": 0, "landed": 0, "missed": 0, "walked": 0, "extra": 0}
+    upsells = {"offered": 0, "tried": 0, "took": 0}
+    for r in s.results:
+        if r.get("push"):
+            pushes["tried"] += 1
+            pushes[r["push"]] += 1
+            if r["push"] == "landed":
+                pushes["extra"] += (int(r["unit"]) - int(r["tag"])) * int(r["qty"])
+        if r.get("upsell_offered"):
+            upsells["offered"] += 1
+        if r.get("upsell"):
+            upsells["tried"] += 1
+            upsells["took"] += int(r["upsell"] == "took")
+    kept = 0
+    for c in facts["customers"]:
+        if c["outcome"] == "bought" and c["sold_qty"] > 0:
+            unit = c["paid"] // max(1, c["sold_qty"])
+            kept += max(0, c["budget"] - unit)       # on the first unit: the purse we know
+    return {"pushes": pushes, "upsells": upsells, "surplus_left": kept}
+
+
+def _market_compare(s: RushSession, facts: dict) -> dict:
+    """What the Market's waiting buyers would have paid for the units this
+    rush sold, at the price they were bidding when the bell rang."""
+    market = (s.context or {}).get("market") or {}
+    would = 0
+    priced_units = priced_revenue = 0
+    for c in facts["customers"]:
+        q = market.get(c["good_id"]) or {}
+        unit = int(q.get("unit") or 0)
+        if c["sold_qty"] > 0 and unit > 0:
+            would += unit * c["sold_qty"]
+            priced_units += c["sold_qty"]
+            priced_revenue += c["paid"]
+    if would <= 0:
+        return {"would_pay": 0, "took": 0, "units": 0, "edge": None, "edge_pct": None}
+    return {"would_pay": would, "took": priced_revenue, "units": priced_units,
+            "edge": priced_revenue - would, "edge_pct": edge_pct(priced_revenue, would)}
 
 
 async def finish(db: AsyncSession, world: World, player: Player, s: RushSession,
@@ -571,8 +1300,7 @@ async def finish(db: AsyncSession, world: World, player: Player, s: RushSession,
     equipped = [(shopkit.PIECES[p]["name"], shopkit.PIECES[p]["perk"]["kind"],
                  shopkit.PIECES[p]["perk"]["value"]) for p in shopkit.equipped_ids(owned)]
     # Customers not reached are not part of the story: they never came in.
-    seen = {r["i"] for r in s.results}
-    facts = _facts(s, final_tags, stock_end, equipped)
+    facts = _facts(s, final_tags, stock_end, equipped, reason)
     # Renown: stars pay, bounded per day.
     prior = int(await db.scalar(
         select(func.coalesce(func.sum(RushSession.renown), 0)).where(
@@ -580,7 +1308,20 @@ async def finish(db: AsyncSession, world: World, player: Player, s: RushSession,
             RushSession.world_day == world.world_day, RushSession.id != s.id)) or 0)
     want = s.stars * RENOWN_PER_STAR + (RENOWN_COMPLETE if s.units > 0 else 0)
     gained = max(0, min(want, RENOWN_DAILY_CAP - prior))
+    held_before = (await bell_tokens(db, player))["held"]
     award = await renown_svc.award(db, world, player, gained, "rush")
+    bell_token = None
+    if award.get("rank_up"):
+        # A new rank rings the bell once more. The key keeps it to one token
+        # whether the renown service has already granted this milestone
+        # (services/renown.py does, with the same key) or not.
+        await grant_bell_token(db, world, player, "rank_up",
+                               key=f"rank:{award['rank_up']['to']['id']}")
+        await db.flush()
+        held_now = (await bell_tokens(db, player))["held"]
+        if held_now > held_before:
+            bell_token = {"granted": held_now - held_before, "tokens": held_now,
+                          "cap": BELL_TOKEN_CAP, "reason": "rank_up"}
     s.renown = gained
     s.status = "finished"
     s.finished_at = _now()
@@ -594,33 +1335,59 @@ async def finish(db: AsyncSession, world: World, player: Player, s: RushSession,
         await emit(db, world, "shop_walkout",
                    {"good": good, "qty": n, "price": final_tags.get(good, 0), "via": "rush"},
                    actor=player.id)
+    regulars = await _remember(db, world, player, s)
     prev = await db.scalar(
         select(RushSession).where(
             RushSession.world_id == world.id, RushSession.player_id == player.id,
             RushSession.id != s.id, RushSession.question.is_not(None))
         .order_by(RushSession.created_at.desc()).limit(1))
     avoid = (prev.question or {}).get("shape") if prev is not None else None
-    question = None
-    if len(seen) >= 4:
-        question = rq.build_question(facts, s.seed, str(s.id)[:8], avoid=avoid)
+    # The generator checks its own inputs and returns None when this rush
+    # cannot honestly illustrate anything (services/rush_questions.py).
+    question = rq.build_question(facts, s.seed, str(s.id)[:8], avoid=avoid)
     s.question = question
     by_i = {c["i"]: c for c in s.customers}
+    tally = _tally(s, facts)
+    market = _market_compare(s, facts)
+    grand = bool((s.context or {}).get("grand"))
+    today = await _today(db, world, player)
+    first_day = await _first_rush_day(db, world, player)
+    held = (await bell_tokens(db, player))["held"]
+    a = _allowance(player, today, first_day, world.world_day, held)
+    cust_rows = []
+    for r, f in zip(s.results, facts["customers"]):
+        c = by_i[r["i"]]
+        unit = (r["paid"] // max(1, r["qty"])) if r["outcome"] == "bought" and r["qty"] else 0
+        cust_rows.append({
+            "i": r["i"], "name": c["name"], "portrait": c["portrait"], "type": c["type"],
+            "good_id": r["good_id"], "qty": c["qty"], "budget": f["budget"],
+            "outcome": r["outcome"], "paid": r["paid"],
+            "sold_qty": f["sold_qty"], "unit": unit,
+            "room": (f["budget"] - unit) if r["outcome"] == "bought" else None,
+            "ask": r.get("ask"), "push": r.get("push"), "upsell": r.get("upsell"),
+            "returning": bool(c.get("returning")), "touchy": bool(c.get("touchy")),
+            "tells": r.get("tells") or []})
     s.reveal = {
         "session_id": str(s.id), "revenue": s.revenue, "units": s.units, "walked": s.walked,
         "stars": s.stars, "best_streak": s.best_streak, "tips": s.tips, "reason": reason,
         "renown": {"gained": gained, "total": award["renown"], "rank": award["rank"],
                    "rank_up": award["rank_up"]},
-        "customers": [{"i": r["i"], "name": by_i[r["i"]]["name"],
-                       "portrait": by_i[r["i"]]["portrait"], "type": by_i[r["i"]]["type"],
-                       "good_id": r["good_id"], "qty": by_i[r["i"]]["qty"],
-                       "budget": by_i[r["i"]]["budget"], "outcome": r["outcome"],
-                       "paid": r["paid"]} for r in s.results],
-        "curves": _curves(facts, final_tags),
+        "customers": cust_rows,
+        "curves": _curves(facts, final_tags, (s.context or {}).get("market")),
+        "pushes": tally["pushes"], "upsells": tally["upsells"],
+        "surplus_left": tally["surplus_left"],
+        "market": market,
+        "regulars": regulars,
+        "grand_opening": grand,
+        "encore": bool(a["free_left"] > 0),
+        "bell_token": bell_token,
+        "unmet": facts["unmet"],
     }
     await emit(db, world, "rush_finished",
                {"session": str(s.id), "revenue": s.revenue, "units": s.units, "stars": s.stars,
                 "best_streak": s.best_streak, "tips": s.tips, "renown": gained,
-                "reason": reason}, actor=player.id)
+                "reason": reason, "pushes": tally["pushes"]["landed"], "grand": grand},
+               actor=player.id)
     player.last_active_day = world.world_day
     return public_reveal(s)
 
@@ -633,11 +1400,29 @@ def public_question(s: RushSession) -> dict | None:
             "choices": q["choices"], "context": q["context"]}
 
 
+def _marked(q: dict, choice: int) -> dict:
+    """What Pip says about a pick: the key, the explanation, and the note on
+    the option they tapped (BANK_API `why_wrong`: null when right, and null
+    on a question stored before the notes existed)."""
+    correct = choice == q["answer"]
+    notes = q.get("why_wrong") or []
+    why = None if correct else ((notes[choice] if 0 <= choice < len(notes) else "") or None)
+    feedback = q["explanation"]
+    if not correct:
+        right = q["choices"][q["answer"]]
+        feedback = ("Not quite. " + (why + " " if why else "")
+                    + f'The answer: "{right}". ' + q["explanation"])
+    return {"correct": correct, "correct_index": q["answer"], "explanation": q["explanation"],
+            "why_wrong": why, "feedback": feedback}
+
+
 def public_reveal(s: RushSession) -> dict:
     out = dict(s.reveal or {})
     out["question"] = public_question(s)
-    out["answered"] = (None if s.answer_choice is None else
-                       {"choice": s.answer_choice, "correct": bool(s.answer_correct)})
+    # Once answered, the key and Pip's note ride along, so a reveal reopened on
+    # another device can show them. Never before: the answer is one-shot.
+    out["answered"] = (None if s.answer_choice is None or not s.question else
+                       {"choice": s.answer_choice, **_marked(s.question, int(s.answer_choice))})
     return out
 
 
@@ -663,11 +1448,78 @@ async def answer(db: AsyncSession, world: World, player: Player, session_id: str
         raise GameError("You have already answered this one.")
     if not isinstance(choice, int) or isinstance(choice, bool) or not 0 <= choice < len(q["choices"]):
         raise GameError("Pick one of the choices.")
-    correct = choice == q["answer"]
+    marked = _marked(q, choice)
+    correct = marked["correct"]
     s.answer_choice = choice
     s.answer_correct = correct
     mastery = await record_evidence(db, world, player, q["lo_id"], 100 if correct else 0,
                                     "shop_rush", q["id"])
     player.last_active_day = world.world_day
-    return {"correct": correct, "correct_index": q["answer"], "explanation": q["explanation"],
-            "lo_id": q["lo_id"], "mastery": mastery}
+    return {**marked, "lo_id": q["lo_id"], "mastery": mastery}
+
+
+# -- what Pip knows about the last rush --------------------------------------------------
+
+def describe_reveal(s: RushSession, today: int | None = None) -> dict:
+    """The last rush as Pip may talk about it: only numbers that are on the
+    reveal card, so chat can never contradict it. Finished sessions only (an
+    open rush's budgets are still hidden, from Pip too)."""
+    reveal = s.reveal or {}
+    names = {g: T.GOODS[g].name.lower() for g in T.GOODS}
+    when = f"day {s.world_day}" + (", today" if today is not None and s.world_day == today else "")
+    bits = [f"Last rush ({when}): {s.revenue} coppers from {s.units} units"
+            + (f" plus {s.tips} in tips" if s.tips else "")
+            + f", {s.stars} stars, {s.walked} walked out."]
+    goods = []
+    for good, cv in sorted((reveal.get("curves") or {}).items()):
+        sweet = cv.get("sweet_spot") or {}
+        row = {"good_id": good, "tag": cv.get("your_tag"), "took": cv.get("your_revenue"),
+               "customers": len(cv.get("budgets") or []),
+               "best_tag": sweet.get("price"), "best_take": sweet.get("revenue"),
+               "beat_single_tag": bool(cv.get("beat_single_tag"))}
+        goods.append(row)
+        if row["customers"] and row["tag"]:
+            line = (f"{names.get(good, good).capitalize()}: tagged {row['tag']}, took "
+                    f"{row['took']} from {row['customers']} customers met.")
+            if row["best_tag"] and row["best_take"]:
+                if row["beat_single_tag"]:
+                    line += (f" The card says the best single tag for those customers was "
+                             f"{row['best_tag']}, for {row['best_take']}: by pushing, matching "
+                             "and haggling customer by customer the shop took more than any "
+                             "one tag could.")
+                elif row["best_tag"] == row["tag"]:
+                    line += " The card says that tag was the best single tag for those customers."
+                else:
+                    line += (f" The card says one tag of {row['best_tag']} for everyone would "
+                             f"have taken {row['best_take']} from the same customers.")
+            bits.append(line)
+    pushes = reveal.get("pushes") or {}
+    if pushes.get("tried"):
+        bits.append(f"Pushes: {pushes['tried']} tried, {pushes['landed']} landed for "
+                    f"{pushes['extra']} extra coppers, {pushes['missed']} missed, "
+                    f"{pushes['walked']} walked out over it.")
+    ups = reveal.get("upsells") or {}
+    if ups.get("tried"):
+        bits.append(f"Two-for-less offers: {ups['tried']} made, {ups['took']} taken.")
+    market = reveal.get("market") or {}
+    if market.get("would_pay"):
+        bits.append(f"The Market would have paid {market['would_pay']} for the units sold "
+                    f"(the shop took {market['took']}).")
+    q = s.question or {}
+    if q:
+        state = ("not answered yet" if s.answer_choice is None else
+                 "answered correctly" if s.answer_correct else "answered wrongly")
+        bits.append(f"Pip's question after it was about {q.get('lo_id')}: {state}.")
+    return {"day": s.world_day, "revenue": s.revenue, "units": s.units, "stars": s.stars,
+            "walked": s.walked, "tips": s.tips, "goods": goods,
+            "pushes": pushes or None, "market": market or None, "text": " ".join(bits)}
+
+
+async def pip_summary(db: AsyncSession, world: World, player: Player) -> dict | None:
+    """The newest FINISHED rush, described for Pip's context (a pure read)."""
+    s = await db.scalar(
+        select(RushSession).where(RushSession.world_id == world.id,
+                                  RushSession.player_id == player.id,
+                                  RushSession.status == "finished")
+        .order_by(RushSession.world_day.desc(), RushSession.ordinal.desc()).limit(1))
+    return describe_reveal(s, world.world_day) if s is not None else None

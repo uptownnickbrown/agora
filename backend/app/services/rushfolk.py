@@ -24,7 +24,16 @@ TYPE_LABEL = {"regular": "Regular", "thrifty": "Penny-pincher", "flush": "Big sp
 # Share of each day's walk-ins by type (caravans are dealt separately, see rush.py).
 TYPE_WEIGHTS = {"regular": 46, "thrifty": 22, "flush": 12, "shopper": 20}
 
-RETAIL_PREMIUM = 1.12     # a shop sells a little above the wholesale going price
+# The crowd that comes in for a rush pays a clear retail premium over the
+# Market's going price: at a tag of about 1.2x going, six walk-ins in ten can
+# pay it, so the units a rush sells fetch about a fifth more than the same
+# units sold instantly at the Market (STAGE4 F, "the shop must pay"). The
+# overnight shoppers are the bargain hunters who are left: they keep the old,
+# thinner premium, and so does the Shop Row band (services/shops.py).
+# One source for both numbers: template.RETAIL (balance v3).
+RETAIL_PREMIUM = float(T.RETAIL["premium"])
+OVERNIGHT_PREMIUM = float(T.RETAIL["overnight_premium"])
+SENSIBLE_SHARE = 0.60     # the suggested tag: the dearest most walk-ins can pay
 TYPE_MEDIAN = {"regular": 1.00, "thrifty": 0.83, "flush": 1.25, "shopper": 0.97,
                "caravan": 1.06}
 TYPE_SIGMA = {"regular": 1.0, "thrifty": 0.55, "flush": 0.9, "shopper": 0.9,
@@ -104,31 +113,65 @@ def mood_of(conditions: list[dict] | None, good_id: str) -> dict:
     return {"crowd": crowd, "flush": flush, "kinds": kinds}
 
 
-def budget_median(ref: float, typ: str, mood: dict | None = None) -> float:
+def budget_median(ref: float, typ: str, mood: dict | None = None,
+                  premium: float | None = None) -> float:
     mood = mood or {"crowd": 1.0, "flush": 1.0}
-    m = ref * RETAIL_PREMIUM * TYPE_MEDIAN[typ] * mood["crowd"]
+    m = ref * (RETAIL_PREMIUM if premium is None else premium) * TYPE_MEDIAN[typ] * mood["crowd"]
     if typ == "flush":
         m *= mood["flush"] / mood["crowd"] if mood["crowd"] else 1.0
     return m
 
 
 def draw_budget(rng: random.Random, ref: float, good_id: str, typ: str,
-                mood: dict | None = None, bonus: float = 1.0) -> int:
+                mood: dict | None = None, bonus: float = 1.0,
+                premium: float | None = None) -> int:
     """One customer's per-unit budget in whole coppers (at least 1)."""
     sigma = sigma_for(good_id) * TYPE_SIGMA[typ]
-    b = budget_median(ref, typ, mood) * bonus * math.exp(rng.gauss(0.0, sigma))
+    b = budget_median(ref, typ, mood, premium) * bonus * math.exp(rng.gauss(0.0, sigma))
     return max(1, int(round(b)))
 
 
 def draw_shopper_budget(rng: random.Random, ref: float, good_id: str,
                         mood: dict | None = None) -> int:
-    """An overnight shopper: the same crowd as the rush, minus caravans."""
+    """An overnight shopper: the rush's crowd minus caravans, on the thinner
+    overnight premium (the keen ones came by during the day)."""
     typ = rng.choices(list(TYPE_WEIGHTS), weights=list(TYPE_WEIGHTS.values()))[0]
-    return draw_budget(rng, ref, good_id, typ, mood)
+    return draw_budget(rng, ref, good_id, typ, mood, premium=OVERNIGHT_PREMIUM)
+
+
+def _cdf(z: float) -> float:
+    return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
+
+
+def share_who_can_pay(price: float, ref: float, good_id: str, mood: dict | None = None) -> float:
+    """Of the ordinary walk-ins (regulars, penny-pinchers, big spenders), the
+    share whose budget reaches `price`. Shoppers-around are left out: they
+    follow the cheapest tag in town whatever their purse says."""
+    if price <= 0 or ref <= 0:
+        return 1.0
+    total = got = 0.0
+    for typ in ("regular", "thrifty", "flush"):
+        w = TYPE_WEIGHTS[typ]
+        sigma = sigma_for(good_id) * TYPE_SIGMA[typ]
+        total += w
+        got += w * _cdf(math.log(budget_median(ref, typ, mood) / price) / sigma)
+    return got / total
+
+
+def sensible_tag(ref: float, good_id: str, mood: dict | None = None) -> int:
+    """The tag the shop screen suggests: the dearest whole-copper price that
+    about six ordinary walk-ins in ten can still pay. Always at least the
+    going price, so the shop never suggests selling under the Market."""
+    ref = max(1.0, float(ref))
+    p = max(1, int(math.ceil(ref)))
+    top = int(math.ceil(ref * 3)) + 1
+    while p + 1 <= top and share_who_can_pay(p + 1, ref, good_id, mood) >= SENSIBLE_SHARE:
+        p += 1
+    return p
 
 
 # -- lines ---------------------------------------------------------------------------
-# Placeholders: {name} {good} {qty} {tag} {offer} {rival} {rival_price} {paid}.
+# Placeholders: {name} {good} {qty} {tag} {offer} {rival} {rival_price} {paid} {ask} {each}.
 # Plain, warm and a little silly; no jargon, no em-dash chains.
 
 OPEN_BUY = {
@@ -142,7 +185,7 @@ OPEN_BUY = {
               "Do not wrap it, I shall carry it proudly. The {good}, please.",
               "Money is for spending. Ring me up."],
     "shopper": ["I looked around, and yours is the one. {good}, please.",
-                "You are cheaper than the market stalls. I noticed.",
+                "You are cheaper than the Market. I noticed.",
                 "Good tag. I did ask three other shops, you know."],
     "caravan": ["The caravan needs {qty} {good}. Name your price... ah, that one will do.",
                 "We are on the road by noon. {qty} {good}, and no dawdling.",
@@ -237,7 +280,223 @@ PERSONA_LINES = {
 }
 
 
-def _bank(bank: dict, typ: str) -> list[str]:
+# -- pushing, upselling and memory -----------------------------------------------------
+# {ask} is the price the shopkeeper named, {tag} the tag, {each} the two-for price.
+
+PUSH_LANDED = {
+    "regular": ["{ask}? Oh, go on then.", "A touch more than the tag says. Fine, it is worth it."],
+    "thrifty": ["{ask}... I will allow it. Once.", "You saw me hesitate and asked anyway. {ask} it is."],
+    "flush": ["{ask}? Of course. I was not counting.", "Add it on. I like a shopkeeper with nerve."],
+    "shopper": ["{ask}. Still better than the walk across town.", "Cheeky. But yes, {ask}."],
+    "caravan": ["{ask} each. You know your worth. Done.", "The wagons can carry {ask}. Load it."],
+}
+PUSH_MISSED = {
+    "regular": ["{ask}? The tag says {tag}, and {tag} is what you get.",
+                "No, no. {tag}, like it says. And I will remember that."],
+    "thrifty": ["{ask}?! I can read, you know. {tag}. Not a copper more.",
+                "The tag says {tag}. I will pay {tag}, and I will sulk about it."],
+    "flush": ["Ha. No. The tag will do nicely.", "I pay the tag, friend. I am rich, not silly."],
+    "shopper": ["{ask}? I saw the tag. {tag}, or I walk.", "Nice try. {tag}."],
+    "caravan": ["We read tags for a living. {tag} each.", "{tag}, as posted. Do not test the caravan."],
+}
+PUSH_WALKED = {
+    "regular": ["{ask}? When the tag says {tag}? Good day to you.",
+                "I do not shop where the price climbs while I stand here."],
+    "thrifty": ["{ask}?! The cheek. I am leaving, and I am telling the neighbours.",
+                "Well! I have never. Good DAY."],
+    "flush": ["I dislike being sized up. Good day.", "No. And I had such a nice purse for you."],
+    "shopper": ["That settles it. Off to {rival}.", "And there it is. I will buy elsewhere."],
+    "caravan": ["The caravan does not get squeezed. We ride on.", "Wrong wagon to try that on. Farewell."],
+}
+UPSELL_TOOK = {
+    "regular": ["Two at {each}? You have talked me into it.", "Go on, I will take the pair."],
+    "thrifty": ["Two for less each? Now THAT is my kind of sum.", "A discount! I will take both and gloat."],
+    "flush": ["Two? Make it two. I shall give one away.", "The pair, yes. Wrap neither."],
+    "shopper": ["Two at {each} beats anyone in town. Both, please.", "That is a proper offer. Two."],
+    "caravan": ["More at a better price. That is how the caravan likes it."],
+}
+UPSELL_DECLINED = {
+    "regular": ["Just the one, thanks. One is plenty.", "Kind of you, but one will do me."],
+    "thrifty": ["Two? I can barely justify one. Just the one.", "One. A second would only tempt me."],
+    "flush": ["One is all I can carry today. Just the one.", "Tempting, but no. The one."],
+    "shopper": ["One will do. I only came for the one.", "No need. Just the one, at the tag."],
+    "caravan": ["We have what we came for."],
+}
+MEMORY_FOND = ["Back again! You have always been fair with me.",
+               "My favourite shop. You never try anything clever.",
+               "I told my sister about this place. Same as ever, please."]
+MEMORY_WARM = ["You were fair with me last time, so here I am again.",
+               "I came back. Last time was a square deal.",
+               "Me again. The price was honest, so the walk is worth it."]
+MEMORY_WARY = ["I remember last time. You asked for more than the tag.",
+               "Back, against my better judgement. The tag is the price today, yes?",
+               "I nearly went elsewhere after last time. Let us see."]
+MEMORY_NOTE = {
+    "fair": "You rang them up at the tag.",
+    "treat": "They got a bargain and knew it.",
+    "pushed": "They paid a little over the tag.",
+    "soured": "You asked for more than they had.",
+    "stormed": "They walked out over a push.",
+    "haggled": "You settled after a haggle.",
+    "snubbed": "You sent them away.",
+    "too_dear": "Your tag was over their purse.",
+    "bare": "They found the shelf bare.",
+    "pair": "They took two for a little less.",
+}
+
+# How a customer feels about a failed push: the touchy ones walk out, the
+# rest pay the tag and grumble. Dealt per customer, hinted by a temper tell.
+TOUCHY_P = {"regular": 0.20, "thrifty": 0.55, "flush": 0.10, "shopper": 0.60, "caravan": 0.35}
+# What a second unit is worth to them, as a share of the first (it is always
+# worth less: that is the whole lesson of "two for a little less").
+SECOND_UNIT = {"regular": (0.50, 0.95), "thrifty": (0.35, 0.80), "flush": (0.70, 1.00),
+               "shopper": (0.45, 0.90), "caravan": (0.80, 1.00)}
+UPSELL_P = {"regular": 0.40, "thrifty": 0.30, "flush": 0.45, "shopper": 0.30, "caravan": 0.0}
+UPSELL_CUT = 0.10            # "two for a little less": this much off each
+PUSH_NUDGE, PUSH_BOLD, PUSH_MAX = 0.06, 0.18, 0.50
+
+# -- tells -----------------------------------------------------------------------------
+# A tell is a small visible cue: what the customer is doing with their purse
+# (how much room there is above the tag) and how they hold themselves (whether
+# a failed push would send them out of the door). Tells are honest most of the
+# time, one step off now and then, and sometimes there is nothing to read, so
+# reading the room is a skill and never a readout of the hidden budget.
+
+ROOM_STEPS = (0.05, 0.15, 0.35)          # tight | some | plenty | deep
+ROOM_NAMES = ("tight", "some", "plenty", "deep")
+PURSE_TELLS = {
+    "tight": [("counting_coins", "Counts the coppers out one at a time."),
+              ("fist_of_coins", "Has the exact coins ready in one fist."),
+              ("purse_clutched", "Holds the purse shut with both hands.")],
+    "some": [("weighing_purse", "Weighs the purse in one hand, thinking."),
+             ("second_look", "Looks at the tag, then at the purse, then at the tag.")],
+    "plenty": [("jingling_purse", "The purse jingles with every step."),
+               ("eyes_wandering", "Is already eyeing what else you have."),
+               ("purse_open", "Has the purse open before you say a word.")],
+    "deep": [("fat_purse", "A fat purse, worn where everyone can see it."),
+             ("no_glance", "Did not so much as glance at the tag."),
+             ("coins_spilling", "Coins spill onto the counter. They do not pick them all up.")],
+    "blank": [("poker_face", "Gives nothing away."),
+              ("hands_hidden", "Hands behind the back, purse out of sight.")],
+}
+PURSE_TELLS_BY_TYPE = {
+    ("thrifty", "tight"): [("counting_coins", "Counts the coins twice, lips moving."),
+                           ("purse_knot", "Unpicks a knot in a very small purse.")],
+    ("flush", "plenty"): [("jingling_purse", "Jingles a festival purse and beams at everything.")],
+    ("flush", "deep"): [("fat_purse", "A purse the size of a loaf, and a servant to carry it.")],
+    ("caravan", "plenty"): [("ledger_out", "Has a ledger out and a pencil that is not worried.")],
+    ("caravan", "tight"): [("ledger_frown", "Frowns at a ledger with very little left on the page.")],
+}
+HAGGLE_TELLS = {
+    # how close an over-budget customer is to paying what you ask
+    "firm": [("still_reaching", "Still has a hand on the goods."),
+             ("has_not_left", "Talks about leaving. Has not moved an inch.")],
+    "middle": [("half_reaching", "Half reaching for the purse already."),
+               ("chewing_lip", "Chews a lip, doing sums.")],
+    "floor": [("arms_folded", "Arms folded. That offer is close to all they have."),
+              ("purse_away", "Has put the purse away while they wait.")],
+    "blank": [("poker_face", "Gives nothing away.")],
+}
+TEMPER_TELLS = {
+    True: [("foot_tapping", "Taps a foot. In no mood for games."),
+           ("one_eye_on_door", "Keeps one eye on the door."),
+           ("chin_up", "Chin up, daring you to try something.")],
+    False: [("easy_smile", "Easy smile. In no hurry at all."),
+            ("leaning_on_counter", "Leans on the counter for a chat."),
+            ("humming", "Hums a tune while they wait.")],
+}
+READ_P = {"regular": 0.78, "thrifty": 0.84, "flush": 0.78, "shopper": 0.70, "caravan": 0.55}
+OFF_BY_ONE_P = 0.12
+TEMPER_SHOWN_P = 0.75
+
+
+def room_bucket(tag: int, cap: int) -> str:
+    """How far the customer's limit sits above the tag, as one of four words."""
+    room = (cap - tag) / max(1, tag)
+    for name, step in zip(ROOM_NAMES, ROOM_STEPS):
+        if room < step:
+            return name
+    return ROOM_NAMES[-1]
+
+
+def purse_tell(typ: str, persona_id: str, bucket: str, seed: str,
+               honest: bool = False) -> dict:
+    """The purse cue for a true `bucket`, with the noise described above
+    (`honest` switches the noise off: the tutored grand opening)."""
+    rng = random.Random(f"{seed}:purse")
+    u = 0.0 if honest else rng.random()
+    shown = bucket
+    if persona_id in EXACT_CHANGE:
+        shown = "tight"                     # a child's fistful of coppers never lies
+    elif u > READ_P[typ] + OFF_BY_ONE_P:
+        shown = "blank"
+    elif u > READ_P[typ] and bucket in ROOM_NAMES:
+        k = ROOM_NAMES.index(bucket)
+        near = [j for j in (k - 1, k + 1) if 0 <= j < len(ROOM_NAMES)]
+        shown = ROOM_NAMES[rng.choice(near)]
+    pool = PURSE_TELLS_BY_TYPE.get((typ, shown)) or PURSE_TELLS[shown]
+    if (typ, shown) in PURSE_TELLS_BY_TYPE and rng.random() < 0.4:
+        pool = PURSE_TELLS[shown]
+    cue, text = rng.choice(pool)
+    return {"id": cue, "about": "purse", "text": text}
+
+
+def haggle_tell(typ: str, bucket: str, seed: str, honest: bool = False) -> dict:
+    rng = random.Random(f"{seed}:haggle")
+    shown = bucket if honest or rng.random() <= READ_P[typ] else "blank"
+    cue, text = rng.choice(HAGGLE_TELLS[shown])
+    return {"id": cue, "about": "purse", "text": text}
+
+
+def temper_tell(typ: str, touchy: bool, seed: str, honest: bool = False) -> dict | None:
+    rng = random.Random(f"{seed}:temper")
+    if not honest and rng.random() > TEMPER_SHOWN_P:
+        return None
+    cue, text = rng.choice(TEMPER_TELLS[bool(touchy)])
+    return {"id": cue, "about": "temper", "text": text}
+
+
+def push_prices(tag: int) -> dict:
+    """The prices a shopkeeper can name above the tag. From the tag alone:
+    nothing here may depend on the customer."""
+    tag = max(1, int(tag))
+    nudge = max(tag + 1, int(math.ceil(tag * (1 + PUSH_NUDGE))))
+    bold = max(nudge + 1, int(math.ceil(tag * (1 + PUSH_BOLD))))
+    top = max(bold, int(math.floor(tag * (1 + PUSH_MAX))))
+    return {"nudge": nudge, "bold": bold, "max": top}
+
+
+def upsell_price(tag: int) -> int | None:
+    """Per-unit price of "two for a little less", or None when the tag is too
+    small to shave a whole copper off."""
+    each = int(math.floor(int(tag) * (1 - UPSELL_CUT)))
+    return each if 1 <= each < int(tag) else None
+
+
+def standing_word(standing: int) -> str:
+    return "fond" if standing >= 2 else "warm" if standing == 1 else "wary" if standing < 0 else "new"
+
+
+# -- Pip at your elbow: the grand opening ------------------------------------------------
+COACH = {
+    "welcome": "Your grand opening! I will stand at your elbow for this one. Watch their hands, not just their words.",
+    "ring": "Easy one to start. Your tag is inside their purse, so ring it up.",
+    "push": "See that purse? There is room in it. Try asking for a little more than the tag.",
+    "upsell": "This one might take two if you shave the price. More sold, a little less on each.",
+    "offer": "Your tag is over their purse, so they are haggling. Meeting halfway is the safe middle.",
+    "rival": "They have seen it cheaper elsewhere. Match the price to keep the sale, or let them go.",
+    "walk": "Too dear for this one, and that is fine. You can nudge the tag for the next customer.",
+    "steep": "That tag is well above what the town pays. Bring it down a step and watch who stays.",
+    "buy": "Ring it up, or read the purse and ask for a little more. Your call, every time.",
+}
+
+
+_SENTENCE_START = __import__("re").compile(r"(^|[.!?] )([a-z])")
+
+
+def _bank(bank, typ: str) -> list[str]:
+    if isinstance(bank, list):
+        return bank
     return bank.get(typ) or bank.get("regular") or ["..."]
 
 
@@ -246,20 +505,26 @@ def line_for(key: str, typ: str, persona_id: str, seed: str, **fmt) -> str:
     polls; two customers in one rush draw independently."""
     banks = {"open_buy": OPEN_BUY, "open_steal": OPEN_STEAL, "open_offer": OPEN_OFFER,
              "open_rival": OPEN_RIVAL, "open_walk": OPEN_WALK, "sold_happy": SOLD_HAPPY,
-             "sold_steal": SOLD_STEAL, "sold_grumble": SOLD_GRUMBLE, "walked": WALKED}
+             "sold_steal": SOLD_STEAL, "sold_grumble": SOLD_GRUMBLE, "walked": WALKED,
+             "push_landed": PUSH_LANDED, "push_missed": PUSH_MISSED, "push_walked": PUSH_WALKED,
+             "upsell_took": UPSELL_TOOK, "upsell_declined": UPSELL_DECLINED,
+             "memory_fond": MEMORY_FOND, "memory_warm": MEMORY_WARM,
+             "memory_wary": MEMORY_WARY}
     rng = random.Random(f"{seed}:{key}")
     own = PERSONA_LINES.get((persona_id, key))
     pool = list(own or []) + _bank(banks[key], typ) * (1 if own is None else 0)
     if own and rng.random() < 0.45:
         pool = _bank(banks[key], typ)       # personas keep some of their own voice
     text = rng.choice(pool)
-    fmt.setdefault("rival", "the market stalls")
-    for k in ("rival_price", "tag", "offer", "paid"):
+    fmt.setdefault("rival", "the Market")
+    for k in ("rival_price", "tag", "offer", "paid", "ask", "each"):
         fmt.setdefault(k, "")
     try:
-        return text.format(**fmt)
+        text = text.format(**fmt)
     except (KeyError, IndexError):
         return text
+    # a name dropped in at the start of a sentence still gets its capital
+    return _SENTENCE_START.sub(lambda m: m.group(1) + m.group(2).upper(), text)
 
 
 def good_word(good_id: str) -> str:
