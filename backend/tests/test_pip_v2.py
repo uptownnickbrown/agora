@@ -28,7 +28,7 @@ from app.services import forecast as fc
 from app.services import worlds as worlds_svc
 from app.services.close import run_daily_close
 from app.services.common import GameError
-from tests.conftest import hdr
+from tests.conftest import hdr, pos_of
 
 pytestmark = pytest.mark.anyio
 
@@ -279,7 +279,10 @@ async def test_resolution_pays_through_the_ledger_and_writes_evidence(game):
 
     end, events = await _with_db(game, after)
     # the right caller is paid coppers (confidence 3) and renown; nobody loses anything
-    assert end[0][0] - start[0][0] == fc.COINS_RIGHT[3]
+    # (balance v3: the base 50 for three feathers grows with the week, x1.5 in
+    # the fixture's week 2, so a right call is worth noticing when it is earned)
+    assert end[0][0] - start[0][0] == fc.coins_right(2, 3) == 75
+    assert fc.COINS_RIGHT[3] == T.REWARDS["forecast_right"][3] == 50
     assert end[0][1] - start[0][1] >= fc.RENOWN_RIGHT[3] + fc.RENOWN_CALLED
     for i in range(3):
         assert end[i][0] >= start[i][0] and end[i][1] >= start[i][1]
@@ -401,7 +404,10 @@ async def test_the_close_runs_the_hooks(game):
 
 # -- checks ---------------------------------------------------------------------------------------
 
-async def test_choices_shuffle_per_student_and_keep_the_original_index(game):
+async def test_choices_shuffle_per_student_and_answer_by_position(game):
+    """The payload is the bank's choices in this student's own order. The answer
+    goes back as the POSITION tapped; `choice_ids` is always 0..n-1, so nothing
+    in the payload says which bank index (and so which answer) is which."""
     client, wid = game["client"], game["world_id"]
     seen = {}
     first_pos = 0
@@ -414,11 +420,10 @@ async def test_choices_shuffle_per_student_and_keep_the_original_index(game):
             if q["kind"] != "mcq":
                 continue
             bank = QUESTIONS[q["question_id"]]
-            assert sorted(q["choice_ids"]) == list(range(len(bank.choices)))
-            for n, j in enumerate(q["choice_ids"]):
-                assert q["choices"][n] == tutor_svc._plain(bank.choices[j])
-            seen.setdefault(q["question_id"], set()).add(tuple(q["choice_ids"]))
-            first_pos += q["choice_ids"][0] == bank.answer
+            assert q["choice_ids"] == list(range(len(bank.choices)))
+            assert sorted(q["choices"]) == sorted(tutor_svc._plain(c) for c in bank.choices)
+            seen.setdefault(q["question_id"], set()).add(tuple(q["choices"]))
+            first_pos += q["choices"][0] == tutor_svc._plain(bank.choices[bank.answer])
             total += 1
     assert total >= 8
     assert first_pos / total < 0.55           # v1 had the right answer first 78% of the time
@@ -426,14 +431,16 @@ async def test_choices_shuffle_per_student_and_keep_the_original_index(game):
     tok = game["students"][0]["token"]
     a = (await client.get(f"/worlds/{wid}/tutor/check?lo=ch3-shift-vs-movement", headers=hdr(tok))).json()
     b = (await client.get(f"/worlds/{wid}/tutor/check?lo=ch3-shift-vs-movement", headers=hdr(tok))).json()
-    assert a["choice_ids"] == b["choice_ids"]
-    # answering with the ORIGINAL index of the right option is correct, whatever the order
+    assert a["choices"] == b["choices"] and a["choice_ids"] == b["choice_ids"]
+    # answering with the POSITION of the right option is correct, whatever the order
     bank = QUESTIONS[a["question_id"]]
+    right = pos_of(a)
     r = await client.post(f"/worlds/{wid}/tutor/check", headers=hdr(tok),
-                          json={"question_id": a["question_id"], "answer": str(bank.answer)})
+                          json={"question_id": a["question_id"], "answer": right})
     out = r.json()
     assert out["correct"] and out["counted"]
-    assert out["correct_choice"] == bank.answer and a["choice_ids"][out["correct_pos"]] == bank.answer
+    assert out["correct_pos"] == int(right) and out["correct_choice"] == out["correct_pos"]
+    assert a["choices"][out["correct_pos"]] == tutor_svc._plain(bank.choices[bank.answer])
     # an option number outside the question is an error, not a wrong answer
     r = await client.post(f"/worlds/{wid}/tutor/check", headers=hdr(tok),
                           json={"question_id": a["question_id"], "answer": "9"})
@@ -445,7 +452,8 @@ async def test_wrong_answer_cools_down_and_same_day_repeats_earn_nothing(game):
     tok = game["students"][0]["token"]
     q = (await client.get(f"/worlds/{wid}/tutor/check?lo=ch3-shift-vs-movement", headers=hdr(tok))).json()
     bank = QUESTIONS[q["question_id"]]
-    wrong = str((bank.answer + 1) % len(bank.choices))
+    wrong = pos_of(q, (bank.answer + 1) % len(bank.choices))
+    right = pos_of(q)
     r = (await client.post(f"/worlds/{wid}/tutor/check", headers=hdr(tok),
                            json={"question_id": q["question_id"], "answer": wrong})).json()
     assert r["correct"] is False and r["counted"] is True
@@ -461,7 +469,7 @@ async def test_wrong_answer_cools_down_and_same_day_repeats_earn_nothing(game):
     before = await _with_db(game, attempts)
     # trying it again right away (right this time) shows the answer but moves nothing
     r = (await client.post(f"/worlds/{wid}/tutor/check", headers=hdr(tok),
-                           json={"question_id": q["question_id"], "answer": str(bank.answer)})).json()
+                           json={"question_id": q["question_id"], "answer": right})).json()
     assert r["counted"] is False and r["not_counted_reason"] == "same_day" and r["effort_gained"] == 0
     assert await _with_db(game, attempts) == before
     # it is not served again for a while, not even by practice
@@ -471,18 +479,18 @@ async def test_wrong_answer_cools_down_and_same_day_repeats_earn_nothing(game):
         assert again["question_id"] != q["question_id"]
         await client.post(f"/worlds/{wid}/tutor/check", headers=hdr(tok),
                           json={"question_id": again["question_id"],
-                                "answer": str(QUESTIONS[again["question_id"]].answer)})
+                                "answer": pos_of(again) if again["kind"] == "mcq" else "a shift"})
 
     async def next_day(db, world):
         world.world_day += 1
 
     await _with_db(game, next_day)
     r = (await client.post(f"/worlds/{wid}/tutor/check", headers=hdr(tok),
-                           json={"question_id": q["question_id"], "answer": str(bank.answer)})).json()
+                           json={"question_id": q["question_id"], "answer": right})).json()
     assert r["counted"] is False and r["not_counted_reason"] == "cooldown"
     await _with_db(game, next_day)
     r = (await client.post(f"/worlds/{wid}/tutor/check", headers=hdr(tok),
-                           json={"question_id": q["question_id"], "answer": str(bank.answer)})).json()
+                           json={"question_id": q["question_id"], "answer": right})).json()
     assert r["counted"] is True and r["correct"] is True
 
 
@@ -491,11 +499,18 @@ async def test_class_split_after_answering(game):
     qid = "w2-diag-demand-shift"
     bank = QUESTIONS[qid]
     outs = []
+    async def shown_at(i: int, bank_index: int) -> str:
+        # the position student `i` sees that option at (their own shuffle)
+        async def get(db, world):
+            return tutor_svc.display_pos(world, game["students"][i]["player_id"], qid,
+                                         len(bank.choices), bank_index)
+        return str(await _with_db(game, get))
+
     for i in range(3):
         tok = game["students"][i]["token"]
         ans = bank.answer if i < 2 else (bank.answer + 1) % 4
         r = await client.post(f"/worlds/{wid}/tutor/check", headers=hdr(tok),
-                              json={"question_id": qid, "answer": str(ans)})
+                              json={"question_id": qid, "answer": await shown_at(i, ans)})
         assert r.status_code == 200, r.text
         outs.append(r.json())
     assert outs[0]["class_split"] is None and outs[1]["class_split"] is None   # fewer than three
@@ -525,7 +540,7 @@ async def test_daily_letter_is_stable_answered_once_and_clears_the_badge(game):
     state = (await client.get(f"/worlds/{wid}/state", headers=hdr(tok))).json()
     assert state["check_available"] is True
     q = QUESTIONS[a["question_id"]]
-    ans = str(q.answer) if q.kind == "mcq" else " ".join(q.keywords)
+    ans = pos_of(a) if q.kind == "mcq" else " ".join(q.keywords)
     r = await client.post(f"/worlds/{wid}/tutor/check", headers=hdr(tok),
                           json={"question_id": a["question_id"], "answer": ans})
     assert r.status_code == 200
@@ -620,7 +635,11 @@ def test_the_persona_and_guide_follow_the_house_rules():
         assert f"{r.name} {r.floor}" in g or (r.floor == 0 and "Peddler 0" in g)
     assert f"{rush_svc.RENOWN_PER_STAR} renown" in g and str(rush_svc.RENOWN_DAILY_CAP) in g
     assert f"{shopkit.FRONTS['front_fine']['price']} coppers" in g
-    assert "2,500" in g and shopkit.FRONTS["front_grand"]["price"] == 2500
+    # balance v3: the Grand Front is 7,500 (was 2,500), and the guide says so
+    assert "7,500" in g and shopkit.FRONTS["front_grand"]["price"] == 7500
+    assert f"{renown_svc.PRESTIGE_STEP} renown earns a prestige star" in g
+    for fid in ("front_base", "front_fine", "front_grand"):
+        assert f"{T.SHOP_RENT[fid]} " in g
     assert shopkit.RANK_SLOTS["peddler"] == 2 and shopkit.RANK_SLOTS["magnate"] == 8
     # it describes what the game does, not what the course script will do next
     for beat in ("Lantern Festival", "drought", "Bread Decree", "soot levy"):

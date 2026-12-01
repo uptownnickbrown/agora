@@ -48,7 +48,7 @@ async def test_presets_catalog(game):
     assert ranks == ["peddler", "hawker", "shopkeeper", "magnate"]
     for p in out["presets"]:
         assert p["label"] and p["blurb"] and 1 <= p["min_week"] <= 7
-    assert out["scenes"] == ["festival", "drought", "smog", "tournament", "clear"]
+    assert out["scenes"] == ["festival", "drought", "smog", "tournament", "finale", "clear"]
     assert "awning_striped" in out["cosmetics"] and "peacock" in out["cosmetics"]
     assert "first_trade" in out["achievements"]
     assert any(a.startswith("trophy:") for a in out["achievements"])
@@ -244,7 +244,7 @@ async def test_preset_tycoon_and_a_night_of_it(game):
     assert out["week"] == 6 and out["licenses"] == ["glowdye"]
     state = await _state(game, alice)
     me = state["player"]
-    assert me["coins"] == 9500 and me["effort"] == 40
+    assert me["coins"] == 6000 and me["effort"] == 40     # balance v3 (was 9,500)
     assert me["renown"] == 3200 and me["rank"]["id"] == "magnate"
     assert me["rank"]["next_at"] is None and me["rank"]["slots"] == 8
     assert me["shop_name"] == "The Gilded Ledger"
@@ -294,7 +294,7 @@ async def test_preset_tycoon_and_a_night_of_it(game):
     produced = {p["facility"] for p in d["works"]["produced"]}
     assert {"farm", "mill", "bakery"} <= produced and d["works"]["upkeep"] > 0
     assert d["till"]["total"] > 0 and len(d["till"]["sales"]) >= 3
-    assert d["worth"]["now"] > 9500 and d["standing"]["pos"] == 1
+    assert d["worth"]["now"] > 6000 and d["standing"]["pos"] == 1
     assert (await _state(game, alice))["dawn"]["pending"]
 
 

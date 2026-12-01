@@ -221,28 +221,41 @@ async def test_haggle_accept_and_close(game):
     r = await client.get(f"/worlds/{wid}/haggle", headers=hdr(alice["token"]))
     assert r.status_code == 200, r.text
     deal = r.json()
-    assert deal["state"] == "open" and deal["offers_left"] == 3
+    # caravan v2 (stage 4 C), a deliberate contract change: five exchanges, not three
+    # offers, and the visitor concedes toward the limit instead of snapping to it
+    assert deal["state"] == "open" and deal["offers_left"] == 5
     assert deal["reservation"] is None  # hidden while the deal is open
     assert deal["side"] == "npc_buys"  # alice holds her aptitude endowment
     session = await _todays_haggle(game, alice["player_id"])
     state0 = (await client.get(f"/worlds/{wid}/state", headers=hdr(alice["token"]))).json()
-    # a greedy quote gets rejected, burning one offer
+    # a greedy quote gets rejected, burning one exchange
     r = await client.post(f"/worlds/{wid}/haggle/offer", headers=hdr(alice["token"]),
                           json={"price": session.reservation * 3})
     out = r.json()
-    assert out["result"] == "rejected" and out["offers_left"] == 2 and out["flavor"]
-    # quoting their exact ceiling closes the deal at that price
-    r = await client.post(f"/worlds/{wid}/haggle/offer", headers=hdr(alice["token"]),
-                          json={"price": session.reservation})
-    out = r.json()
-    assert out["result"] == "accepted" and out["reservation"] == session.reservation
-    assert out["left_on_table"] == 0
+    assert out["result"] == "rejected" and out["offers_left"] == 4 and out["flavor"]
+    assert out["hint"] == "far"
+    # asking their exact ceiling tempts them toward it; take their word when it runs out
+    while out["result"] == "rejected" and not out["final"]:
+        r = await client.post(f"/worlds/{wid}/haggle/offer", headers=hdr(alice["token"]),
+                              json={"price": session.reservation})
+        out = r.json()
+        assert r.status_code == 200, out
+    if out["result"] != "accepted":
+        assert out["final"] and out["mood"] in ("tempted", "conceding")
+        r = await client.post(f"/worlds/{wid}/haggle/accept", headers=hdr(alice["token"]))
+        out = r.json()
+        out["price"] = out["reveal"]["price"]
+        out["left_on_table"] = out["reveal"]["left_on_table"]
+    assert out["state"] == "accepted" and out["reservation"] == session.reservation
+    price = out["price"]
+    assert 0 < price <= session.reservation
+    assert out["left_on_table"] == (session.reservation - price) * session.qty
     state1 = (await client.get(f"/worlds/{wid}/state", headers=hdr(alice["token"]))).json()
-    assert state1["player"]["coins"] - state0["player"]["coins"] == \
-        session.reservation * session.qty
+    assert state1["player"]["coins"] - state0["player"]["coins"] == price * session.qty
     assert state0["inventory"][session.good_id] - \
         state1["inventory"].get(session.good_id, 0) == session.qty
-    assert any(a["id"] == "silver_tongue" for a in state1["achievements"])
+    got_badge = any(a["id"] == "silver_tongue" for a in state1["achievements"])
+    assert got_badge == (out["reveal"]["verdict"] == "silver_tongue")
     r = await client.post(f"/worlds/{wid}/haggle/offer", headers=hdr(alice["token"]),
                           json={"price": 10})
     assert r.status_code == 400  # one visitor a day
@@ -273,8 +286,9 @@ async def test_daily_bonus_streak(game):
     # first visit of the next day: the streak chest opens
     state = (await client.get(f"/worlds/{wid}/state", headers=hdr(alice["token"]))).json()
     bonus = state["daily_bonus"]
-    assert bonus and bonus["streak"] == 2 and bonus["coins"] == 11
-    assert state["player"]["coins"] == coins0 + 11
+    # balance v3: (10 + 5 a day of streak) at the week-2 scale of 1.5 = 30
+    assert bonus and bonus["streak"] == 2 and bonus["coins"] == 30
+    assert state["player"]["coins"] == coins0 + 30
     # only once per day
     state = (await client.get(f"/worlds/{wid}/state", headers=hdr(alice["token"]))).json()
     assert state["daily_bonus"] is None
@@ -457,6 +471,17 @@ async def test_boutique_coin_sink(game):
     alice = game["students"][0]
     r = await client.get(f"/worlds/{wid}/boutique", headers=hdr(alice["token"]))
     assert "awning_striped" in r.json()
+    # balance v3: the Striped Awning is 280 (most of a week-1 day), so the 200
+    # a merchant starts with does not buy it; refused, and nothing is taken
+    r = await client.post(f"/worlds/{wid}/boutique/buy", headers=hdr(alice["token"]),
+                          json={"cosmetic_id": "awning_striped"})
+    assert r.status_code == 400 and "not enough coins" in r.json()["detail"]
+    import uuid as _uuid
+
+    from app.models import Player
+    async with game["session_factory"]() as db:
+        (await db.get(Player, _uuid.UUID(alice["player_id"]))).coins = 400
+        await db.commit()
     r = await client.post(f"/worlds/{wid}/boutique/buy", headers=hdr(alice["token"]),
                           json={"cosmetic_id": "awning_striped"})
     assert r.json()["coins"] == 120
@@ -506,12 +531,14 @@ async def test_puzzle_ignores_legacy_number_guesses(game):
     assert r.status_code == 200 and r.json()["result"] == "correct"
 
 
-def _bank_answer(question_id: str) -> str:
-    """A correct answer for any bank question (keyword fallback grades free text)."""
+def _bank_answer(check: dict) -> str:
+    """A correct answer for any served bank question: the displayed POSITION of
+    the right option (keyword fallback grades free text)."""
     from app.pedagogy.bank import QUESTIONS
+    from tests.conftest import pos_of
 
-    q = QUESTIONS[question_id]
-    return str(q.answer) if q.kind == "mcq" else " ".join(q.keywords)
+    q = QUESTIONS[check["question_id"]]
+    return pos_of(check) if q.kind == "mcq" else " ".join(q.keywords)
 
 
 async def test_practice_targets_objective_and_never_runs_dry(game):
@@ -525,7 +552,7 @@ async def test_practice_targets_objective_and_never_runs_dry(game):
         assert "ch3-equilibrium" in q["lo_ids"]
         r = await client.post(f"/worlds/{wid}/tutor/check", headers=hdr(alice["token"]),
                               json={"question_id": q["question_id"],
-                                    "answer": _bank_answer(q["question_id"])})
+                                    "answer": _bank_answer(q)})
         assert r.status_code == 200
     # mastery is now visible to the student, scored and attempted
     r = await client.get(f"/worlds/{wid}/tutor/mastery", headers=hdr(alice["token"]))
@@ -560,14 +587,14 @@ async def test_first_correct_check_of_day_pays_effort(game):
     q = r.json()
     out = (await client.post(f"/worlds/{wid}/tutor/check", headers=hdr(bob["token"]),
                              json={"question_id": q["question_id"],
-                                   "answer": _bank_answer(q["question_id"])})).json()
+                                   "answer": _bank_answer(q)})).json()
     assert out["correct"] and out["effort_gained"] == 2
     r = await client.get(f"/worlds/{wid}/tutor/check?lo=ch3-shortage-surplus",
                          headers=hdr(bob["token"]))
     q2 = r.json()
     out2 = (await client.post(f"/worlds/{wid}/tutor/check", headers=hdr(bob["token"]),
                               json={"question_id": q2["question_id"],
-                                    "answer": _bank_answer(q2["question_id"])})).json()
+                                    "answer": _bank_answer(q2)})).json()
     assert out2["correct"] and out2["effort_gained"] == 0
     state = (await client.get(f"/worlds/{wid}/state", headers=hdr(bob["token"]))).json()
     assert state["player"]["effort"] == min(40, effort0 + 2)
@@ -606,13 +633,18 @@ async def test_generated_question_grading(game):
                 answer=0, explanation="Supply meets demand and both sides agree.")
             db.add(row)
         qid = f"gen:{row.id}"
+        # answers go in as the POSITION the student sees: where Alice's own
+        # shuffle shows the right option (index 0 of the stored row)
+        from app.pedagogy import tutor as tutor_svc
+
+        right = str(tutor_svc.display_pos(world, alice["player_id"], qid, 4, 0))
     # someone else's generated question is not answerable
     r = await client.post(f"/worlds/{wid}/tutor/check", headers=hdr(bob["token"]),
                           json={"question_id": qid, "answer": "0"})
     assert r.status_code == 400
     # the owner answers it and mastery moves
     r = await client.post(f"/worlds/{wid}/tutor/check", headers=hdr(alice["token"]),
-                          json={"question_id": qid, "answer": "0"})
+                          json={"question_id": qid, "answer": right})
     out = r.json()
     assert out["correct"] and "Supply meets demand" in out["feedback"]
     r = await client.get(f"/worlds/{wid}/tutor/mastery", headers=hdr(alice["token"]))

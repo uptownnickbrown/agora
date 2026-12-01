@@ -202,7 +202,16 @@ def test_every_works_earns_its_keep_at_anchor_and_can_lose_money_in_a_slump():
                 for t in range(fdef.max_tier)]
         assert all(n > 0 for n in nets), (fdef.id, nets)
         assert nets == sorted(nets), "a bigger works earns more"
-        assert fdef.build_cost[0] / nets[0] <= 3, "tier 1 pays back within days at anchor"
+        # balance v3 (was "<= 3 days", which let everybody own everything by
+        # week 3): tier 1 is a real decision that pays back inside a week at
+        # anchor, and each bigger tier is a longer bet than the one before.
+        # The Crown's works is priced by its licence, not by anchor.
+        if fdef.id != "dyeworks":
+            assert 4 <= fdef.build_cost[0] / nets[0] <= 7, (fdef.id, "tier 1 payback")
+            steps = [fdef.build_cost[t] / (nets[t] - nets[t - 1])
+                     for t in range(1, fdef.max_tier)]
+            assert all(7 <= s <= 17 for s in steps), (fdef.id, steps)
+            assert steps == sorted(steps), (fdef.id, steps)
         if recipe:   # processors and finishers: a 40% price slump puts them under water
             slump = fdef.output_per_day[0] * (price * 0.6 - unit_inputs) - fdef.upkeep[0]
             assert slump < nets[0] * 0.4, (fdef.id, slump)

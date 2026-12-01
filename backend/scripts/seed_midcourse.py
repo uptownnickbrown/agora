@@ -59,7 +59,9 @@ async def bot_tutor_check(db, world, bot: Bot) -> None:
         return
     q = QUESTIONS[check["question_id"]]
     answer = _mcq_answer(bot, q, CHECK_SKILL.get(bot.persona, 0.7))
-    await answer_check(db, world, player, q.id, str(answer))
+    # Bots hold the bank, so they name the bank index itself (students send
+    # the position they tapped; the shuffle between the two is server-side).
+    await answer_check(db, world, player, q.id, str(answer), bank_index=True)
 
 
 async def bot_forecast(db, world, bot: Bot) -> None:
@@ -110,7 +112,7 @@ async def practice_sweep(db, world, bot: Bot) -> None:
         n = 2 + (1 if bot.rng.random() < 0.5 else 0)
         for q in bot.rng.sample(pool, min(len(pool), n)):
             await answer_check(db, world, player, q.id,
-                               str(_mcq_answer(bot, q, p)))
+                               str(_mcq_answer(bot, q, p)), bank_index=True)
 
 # Use the app's normalized URL, not the raw env var: prod sets
 # AGORA_DATABASE_URL as `postgresql://…` (no driver), which SQLAlchemy would
@@ -120,6 +122,12 @@ from app.config import get_settings  # noqa: E402
 
 DB_URL = get_settings().database_url
 PASSWORD = "agora-qa"
+
+
+# How hard each seeded student plays, by seat (tests/bots.Bot.engagement).
+# The two tycoons (seats 3 and 5) stay regular so the licence auction is bid.
+ENGAGEMENT = ("top", "engaged", "engaged", "engaged", "casual", "top",
+              "engaged", "casual", "engaged", "casual", "engaged", "top")
 
 
 async def main(days: int, suffix: str, demo: bool = False,
@@ -167,8 +175,13 @@ async def main(days: int, suffix: str, demo: bool = False,
                 player = await worlds_svc.join_world(db, u, join_code)
                 # shopkeeper: the v2 shop life (stocked shelves, a daily rush,
                 # kit bought from the till) so Shop Row is a street, not a list.
+                # ... and a real class's spread of effort (balance v3): three
+                # who never miss a day, six regulars and three who drift in and
+                # out, all spending from the purse like students, so the purses
+                # on the board run from hundreds to a few thousand.
                 bots.append(Bot(player_id=player.id, persona=persona,
-                                shopkeeper=True, rng=random.Random(i * 7)))
+                                shopkeeper=True, rng=random.Random(i * 7),
+                                engagement=ENGAGEMENT[i % len(ENGAGEMENT)]))
             tycoons = [b for b in bots if b.persona == "tycoon"]
             tycoons[0].auction = "glowdye-1"
             tycoons[1].auction = "glowdye-2"

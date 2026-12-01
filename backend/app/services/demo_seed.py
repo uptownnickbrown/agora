@@ -171,15 +171,28 @@ async def furnish_visitor(db: AsyncSession, world: World, player: Player) -> Non
         f"visitor:{player.merchant_name}:{rng.random()}", taken)
     player.portrait = rng.choice(profile_svc.PORTRAITS)
     # The three achievements above already paid their renown; the rest is the
-    # errands a steady merchant would have ticked off since week 1.
-    await renown_svc.award(db, world, player,
-                           round(world.world_day * rng.uniform(16, 24)),
-                           "demo_furnish")
+    # errands a steady merchant would have ticked off since week 1 (balance
+    # v3: an engaged student earns 14 to 20 renown a day, which makes the
+    # week-4 visitor a Shopkeeper with Trader in sight).
+    # The draw stays inside the rank the middle of the range lands in, with
+    # room for the forecast renown furnished below (integrate4: at the top of
+    # the range a week-4 visitor tipped into Trader about one time in six).
+    have = int(player.renown or 0)
+    mid_rank = renown_svc.rank_of(have + round(world.world_day * 17))
+    above = [r.floor for r in renown_svc.RANKS if r.floor > mid_rank.floor]
+    draw = round(world.world_day * rng.uniform(14, 20))
+    if above:
+        draw = max(0, min(draw, above[0] - 40 - have))
+    await renown_svc.award(db, world, player, draw, "demo_furnish")
 
-    # -- the shop kit a merchant of that rank would have hung by now -----------
+    # -- the shop kit a merchant of that rank could have PAID FOR by now --------
+    # (balance v3: about 150 coppers a day into the shop; a keen shopkeeper a
+    # little more. At day 25 that is the Fine Front and a full window of
+    # mid-ladder pieces, with the showpieces and the Grand Front still ahead.)
     from . import shopkit
 
-    await shopkit.outfit(db, world, player, front=shopkit.best_front_for(player), rng=rng)
+    await shopkit.outfit(db, world, player, rng=rng,
+                         budget=shopkit.seed_budget(world.world_day, rng.uniform(1.0, 1.3)))
 
     # -- a purse in the thick of the class, so there are rivals either side ----
     await _match_the_class(db, world, player, rng)
@@ -266,10 +279,18 @@ async def _furnish_new_places(db: AsyncSession, world: World, player: Player,
 
     # Every edition read but this morning's: one unread paper on the step.
     try:
-        player.crier_read_count = max(0, await dawn_svc.crier_posts(db, world) - 1)
+        from . import crier as crier_svc
+
+        player.crier_read_count = max(0, await crier_svc.editions_count(db, world) - 1)
     except Exception:  # noqa: BLE001
         pass
     await db.flush()
+
+
+# The most the furnishing puts in a visitor's purse: about three days of
+# mid-course income, so one tempting piece is in reach today and the next
+# front or tier is a week of play away.
+VISITOR_PURSE_CAP = 2000
 
 
 async def _match_the_class(db: AsyncSession, world: World, player: Player,
@@ -291,8 +312,31 @@ async def _match_the_class(db: AsyncSession, world: World, player: Player,
         return
     target = round(class_worths[len(class_worths) // 2] * rng.uniform(0.9, 1.02))
     mine = await stats_svc.net_worth(db, world, player)
-    if target > mine:
-        player.coins += target - mine
+    gap = target - mine
+    if gap <= 0:
+        return
+    # Balance v3: net worth counts the business at cost, and by mid-course most
+    # of a merchant's worth IS the business. So the gap is closed the way a
+    # student would have closed it, with bigger works, and only the remainder
+    # goes in the purse, which stays a believable mid-course purse (the visitor
+    # must still have things to save for, or the demo teaches that money is
+    # free). A visitor a little short of the median is fine.
+    works = {f.kind: f for f in (await db.scalars(select(Facility).where(
+        Facility.world_id == world.id, Facility.player_id == player.id))).all()}
+    producer, processor = FACILITY_PLAN.get(player.aptitude_good or "wool",
+                                            ("pasture", "loom"))
+    for kind in (producer, processor, processor):
+        fac = works.get(kind)
+        fdef = T.FACILITIES.get(kind)
+        if fac is None or fdef is None or fac.tier >= fdef.max_tier:
+            continue
+        cost = fdef.build_cost[fac.tier]
+        if gap < cost + VISITOR_PURSE_CAP // 4:
+            continue
+        fac.tier += 1
+        gap -= cost
+    room = max(0, VISITOR_PURSE_CAP - int(player.coins or 0))
+    player.coins += min(gap, room)
 
 
 async def _taken_shop_names(db: AsyncSession, world: World) -> set[str]:
@@ -384,10 +428,20 @@ async def dress_classmates(db: AsyncSession, world: World) -> int:
         await renown_svc.award(db, world, p, deserved - int(p.renown or 0), "seed")
         # ... and the kit that rank would have hung by now (some doors fuller
         # than others; anything the merchant bought for themselves is kept).
+        # A merchant who has bought any kit with their own coppers (the
+        # seeded class does: tests/bots.spend_like_a_student) keeps exactly
+        # what they paid for. The rest are dressed to what the days played so
+        # far could have paid for (balance v3), keener shops fuller.
         from . import shopkit
 
-        front = shopkit.best_front_for(p) if rng.random() < 0.7 else None
-        await shopkit.outfit(db, world, p, front=front, rng=rng,
+        mine = await shopkit.owned_rows(db, p)
+        if any(cid in shopkit.FRONTS or (cid in shopkit.PIECES
+                                         and not shopkit.PIECES[cid]["earned_by"])
+               for cid in mine):
+            continue
+        keen = rng.choice((0.4, 0.7, 1.0, 1.0, 1.3, 1.6))
+        await shopkit.outfit(db, world, p, rng=rng,
+                             budget=max(300, shopkit.seed_budget(world.world_day, keen)),
                              fill=rng.choice((0.5, 0.75, 1.0, 1.0)))
     return len(bare)
 

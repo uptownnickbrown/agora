@@ -23,7 +23,6 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import template as T
-from ..config import get_settings
 from ..models import (
     CrierPost,
     DbOrder,
@@ -61,7 +60,12 @@ MAX_NAMES = 3
 
 
 def dev_enabled() -> bool:
-    return get_settings().env in ("dev", "test")
+    """Whether to tell the shell to draw the dev drawer: the playtest kit's
+    own switch (config.dev_tools_enabled), so the drawer never appears on a
+    server where every /dev route would answer 404."""
+    from ..config import dev_tools_enabled
+
+    return dev_tools_enabled()
 
 
 # -- the clock -----------------------------------------------------------------
@@ -94,6 +98,9 @@ def secs_to_close(world: World, now: datetime | None = None) -> int | None:
 
 _ART_RULES: tuple[tuple[re.Pattern, str], ...] = tuple(
     (re.compile(pattern), slot) for pattern, slot in (
+        # First: a Market Wars headline names houses ("House Lantern leads"),
+        # and must not be painted as the Lantern Festival.
+        (r"tournament|market wars|\bwars?\b", "events/market_wars"),
         (r"festival|lantern", "events/festival"),
         (r"drought|withers|blight", "events/drought"),
         (r"decree|ceiling|crown.*(price|bread)|repeal", "events/decree"),
@@ -102,7 +109,6 @@ _ART_RULES: tuple[tuple[re.Pattern, str], ...] = tuple(
         (r"licen[sc]e|auction", "events/auction"),
         (r"smog|gray skies|soot|levy", "events/gray_skies"),
         (r"fishery|quota|fish", "events/fishery_collapse"),
-        (r"tournament|market wars|\bwars?\b", "events/market_wars"),
     )
 )
 _FESTIVAL_RE = re.compile(r"festival|lantern|revel|feast|\bfair\b", re.I)
@@ -174,8 +180,11 @@ async def crier_posts(db: AsyncSession, world: World) -> int:
 
 
 async def crier_unread(db: AsyncSession, world: World, player: Player) -> int:
-    """Posts printed since this player last opened the paper."""
-    return max(0, await crier_posts(db, world) - int(player.crier_read_count or 0))
+    """Editions printed since this player last opened the paper (one paper is
+    one unread thing, however many items it carries)."""
+    from . import crier as crier_svc   # late: crier imports this module
+
+    return await crier_svc.unread(db, world, player)
 
 
 # -- active conditions and the town repaint ---------------------------------------
@@ -298,6 +307,14 @@ async def conditions(db: AsyncSession, world: World) -> list[dict]:
                     "until_day": None, "art": "events/gray_skies",
                     "level": world.smog,
                     "title": "Gray skies hang over the district"})
+    # The town project, once lit (services/project.py writes the perks into
+    # World.config at the lighting, so this costs no query).
+    town = (world.config or {}).get("town_perks") or {}
+    if town.get("source") == "lighthouse":
+        out.append({"kind": "lighthouse", "goods": [], "since_day": None,
+                    "until_day": None, "art": None,
+                    "effort": int(town.get("effort") or 0),
+                    "title": "The lighthouse is lit"})
     return out
 
 
@@ -392,8 +409,31 @@ async def teaser(db: AsyncSession, world: World) -> dict | None:
             candidates.append((nights, 3, {
                 "kind": "tournament", "day": e.world_day, "in_days": nights,
                 "title": f"The Market Wars end {_tonight(nights)}",
-                "detail": "House against house. Every copper counts.",
+                "detail": "Renown, rush stars, errands, forecasts and fish put back "
+                          "all score for your house. Coppers do not.",
                 "art": "events/market_wars"}))
+
+    # The town project (services/project.py): public from its announcement.
+    from . import project as project_svc
+
+    proj = await project_svc.current(db, world)
+    if proj is not None and proj.state == "open" and today <= proj.deadline_day:
+        nights = proj.deadline_day - today
+        left = max(0, proj.target - proj.raised)
+        candidates.append((nights, 3, {
+            "kind": "project", "day": proj.deadline_day, "in_days": nights,
+            "title": f"The lighthouse fund closes {_tonight(nights)}",
+            "detail": f"{left} coppers still to find. Everyone gets the light, "
+                      "whoever pays for it.",
+            "art": None}))
+    elif proj is not None and proj.state == "funded":
+        light_day = int((proj.params or {}).get("light_day") or today)
+        nights = max(0, light_day - today)
+        candidates.append((nights, 3, {
+            "kind": "project", "day": light_day, "in_days": nights,
+            "title": f"The lighthouse will be lit {_tonight(nights)}",
+            "detail": "The fund is full. The light will shine on every shop alike.",
+            "art": None}))
 
     if (world.config or {}).get("pacing") == "calendar" and world.current_week < 7 \
             and world.state in LIVE_STATES:
@@ -414,6 +454,41 @@ async def teaser(db: AsyncSession, world: World) -> dict | None:
     return candidates[0][2]
 
 
+async def ended_conditions(db: AsyncSession, world: World) -> list[dict]:
+    """Supply and demand shocks that ended in the last two days, newest first:
+    {"kind","title","goods","ended_day"}. `conditions` lists only what is in
+    force now, so a client that wants to say "the rains are back" reads this
+    (additive; it never feeds the variant or any trigger). A pure read."""
+    today = world.world_day
+    shocks = (await db.scalars(
+        select(Intervention).where(
+            Intervention.world_id == world.id,
+            Intervention.kind.in_(("demand_shock", "supply_shock")),
+            Intervention.world_day >= today - 30)
+        .order_by(Intervention.world_day.desc(), Intervention.created_at.desc()))).all()
+    out: list[dict] = []
+    for iv in shocks:
+        params = iv.params or {}
+        try:
+            days = int(params.get("days", 3))
+        except (TypeError, ValueError):
+            days = 3
+        ended = iv.world_day + days            # the first day the shock is no longer in force
+        if not 0 <= today - ended <= 1 or days <= 0:
+            continue
+        copy = iv.crier_copy or ""
+        if iv.kind == "demand_shock":
+            goods = list(params.get("goods") or [params.get("good")])
+            hot = float(params.get("price_mult", 1.5) or 1.0) >= 1.0
+            kind = "festival" if hot and _FESTIVAL_RE.search(copy) else "boom" if hot else "slump"
+        else:
+            goods = [params.get("good")]
+            kind = "drought" if float(params.get("qty_mult", 0.5) or 1.0) < 1.0 else "glut"
+        out.append({"kind": kind, "title": _short_copy(copy),
+                    "goods": [g for g in goods if g], "ended_day": ended})
+    return out
+
+
 async def world_extras(db: AsyncSession, world: World) -> dict:
     """The world block additions for /state."""
     active = await conditions(db, world)
@@ -423,6 +498,7 @@ async def world_extras(db: AsyncSession, world: World) -> dict:
         "variant": variant_of(active),
         "headline": await headline(db, world),
         "conditions": active,
+        "ended_conditions": await ended_conditions(db, world),
     }
 
 
@@ -535,11 +611,19 @@ def _idle_row(kind: str, reason: str) -> dict:
 
 async def _till(db: AsyncSession, world: World, player: Player, day: int) -> dict:
     sales, walked, saw_walkout = [], 0, False
+    rush = {"total": 0, "units": 0, "tips": 0}
     for kind, p in await _events(db, world, player, day,
                                  ("shop_sale", *_WALKOUT_KINDS)):
         if kind == "shop_sale":
             qty, price = int(p.get("qty") or 0), int(p.get("price") or 0)
-            if qty > 0:
+            if p.get("via") == "rush":
+                # Rush money was banked on the spot, yesterday, and the player
+                # watched it land: the morning till is what sold AFTER they
+                # left, so it never counts the same coppers twice.
+                rush["total"] += qty * price
+                rush["units"] += qty
+                rush["tips"] += int(p.get("tip") or 0)
+            elif qty > 0:
                 sales.append({"good": p.get("good"), "qty": qty, "price": price,
                               "coins": qty * price})
             if "turned_away" in p:
@@ -549,9 +633,15 @@ async def _till(db: AsyncSession, world: World, player: Player, day: int) -> dic
             saw_walkout = True
             walked += int(p.get("qty") or 1)
     rows = _merge(sales, ("good", "price"))
+    from .shopfront import rent_line   # late: shopfront imports the rush
+
     return {"sales": rows, "total": sum(r["coins"] for r in rows),
             "units": sum(r["qty"] for r in rows),
-            "walked": walked if saw_walkout else None}
+            "walked": walked if saw_walkout else None,
+            # already in the purse before the close (shown for the record only)
+            "rush": rush,
+            # the fixed cost of the shop, taken at the close (None: no rent that night)
+            "rent": await rent_line(db, world, player, day)}
 
 
 async def _works(db: AsyncSession, world: World, player: Player, day: int,
@@ -881,7 +971,8 @@ def _empty_report(world: World) -> dict:
     return {
         "day": None, "week": world.current_week, "today": world.world_day,
         "latest": True, "seen": True,
-        "till": {"sales": [], "total": 0, "units": 0, "walked": None},
+        "till": {"sales": [], "total": 0, "units": 0, "walked": None,
+                 "rush": {"total": 0, "units": 0, "tips": 0}, "rent": None},
         "works": {"produced": [], "upkeep": 0, "idle": []},
         "stalls": {"sold": [], "more": 0, "returned": [], "refunded": 0,
                    "total": 0, "units": 0},
@@ -895,6 +986,7 @@ def _empty_report(world: World) -> dict:
                    "rank_up": None},
         "streak": None, "teaser": None, "errands": None, "effort": None,
         "forecast": None, "edition": None, "call": None, "harbour": None,
+        "tournament": None, "project": None,
     }
 
 
@@ -989,4 +1081,21 @@ async def report(db: AsyncSession, world: World, player: Player,
         "errands": errands_block,
         "effort": ({"now": player.effort, "cap": T.BALANCE["effort_cap"],
                     "per_day": T.BALANCE["effort_per_day"]} if is_latest else None),
+        # The finale: the Market Wars race and the town project, each None on
+        # a day they did not touch (services/tournament.py, services/project.py).
+        "tournament": await _finale_block("tournament", db, world, player, day),
+        "project": await _finale_block("project", db, world, player, day),
     }
+
+
+async def _finale_block(which: str, db: AsyncSession, world: World, player: Player,
+                        day: int) -> dict | None:
+    """A finale card for the dawn report. Late imports: both services import
+    the profile and renown modules this one does."""
+    if which == "tournament":
+        from . import tournament as tournament_svc
+
+        return await tournament_svc.dawn_block(db, world, player, day)
+    from . import project as project_svc
+
+    return await project_svc.dawn_block(db, world, player, day)

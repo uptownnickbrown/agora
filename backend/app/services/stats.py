@@ -1,10 +1,15 @@
 """Analytics projections: net worth, Gini, participation, standings, leaderboards.
 
-Net worth is what a merchant could walk away with: coins, plus goods in the
-pack, plus what is tied up in the game (coins escrowed in open bids, goods
-resting in open stalls and on shop shelves), minus any Guild loan. Counting
-the tied-up part matters: without it, opening a stall or stocking a shop
-dropped you down the standings, which punished exactly the play we want.
+Net worth is what a merchant has built: coins, plus goods in the pack, plus
+what is tied up in the game (coins escrowed in open bids, goods resting in
+open stalls and on shop shelves), plus the business itself AT COST (the
+shopfront, the kit bought for it, every works at what its tiers cost to build,
+a fitted scrubber), minus any Guild loan. Counting the tied-up part and the
+business matters: without it, opening a stall, stocking a shop, dressing it or
+building a mill dropped you down the standings, which punished exactly the
+play we want (balance v3: spending on the shop is never a step down the board).
+Earned pieces carry no price and add nothing; rent and upkeep are running
+costs and are simply gone.
 
 Everything here is read-only except `record_day_stats`, which the daily close
 calls once per day.
@@ -21,10 +26,12 @@ from ..models import (
     DbOrder,
     DbTrade,
     EconEvent,
+    Facility,
     FishingCatch,
     GuildLoan,
     Inventory,
     Player,
+    PlayerCosmetic,
     PlayerDayStat,
     PriceSnapshot,
     ShopListing,
@@ -39,6 +46,7 @@ PARTICIPATION_KINDS = {
     "puzzle_solved", "puzzle_failed", "merchant_completed", "facility_built",
     "facility_upgraded", "check_answered", "tutor_chat", "license_bid",
     "compact_created", "compact_joined", "rush_finished", "forecast_called",
+    "ring_deal",   # a unit grabbed from a cart or sold to a caller at the Auction Ring
 }
 PARTICIPATION_DAILY_CAP = 12  # diminishing returns on raw action spam
 
@@ -83,6 +91,25 @@ def _price(prices: dict[str, int], good_id: str) -> int:
 
 
 # -- net worth -------------------------------------------------------------------
+
+def works_cost(kind: str, tier: int, scrubber: bool = False) -> int:
+    """What a works cost to bring to `tier` (every tier's build price) plus
+    its scrubber: its line in net worth."""
+    fdef = T.FACILITIES.get(kind)
+    if fdef is None:
+        return 0
+    tier = max(0, min(int(tier or 0), len(fdef.build_cost)))
+    return sum(fdef.build_cost[:tier]) + (T.BALANCE["scrubber_cost"] if scrubber else 0)
+
+
+def business_cost(cosmetic_ids, works) -> int:
+    """The shop (front + bought kit, at list price) and the works (at build
+    cost). `works` is an iterable of (kind, tier, scrubber)."""
+    from . import shopkit   # late: shopkit imports fun, which imports half the town
+
+    return shopkit.list_price(cosmetic_ids) + sum(
+        works_cost(kind, tier, scrubber) for kind, tier, scrubber in works)
+
 
 async def world_net_worths(db: AsyncSession, world: World,
                            prices: dict[str, int] | None = None
@@ -132,6 +159,24 @@ async def world_net_worths(db: AsyncSession, world: World,
     ).all():
         if pid in worth:
             worth[pid] -= int(owed or 0)
+    # The business at cost: buying a front, a piece of kit or a works moves
+    # coppers from one line of net worth to another, never off the board.
+    kit: dict[uuid.UUID, list[str]] = {}
+    for pid, cid in (
+        await db.execute(select(PlayerCosmetic.player_id, PlayerCosmetic.cosmetic_id)
+                         .where(PlayerCosmetic.world_id == world.id))
+    ).all():
+        kit.setdefault(pid, []).append(cid)
+    works: dict[uuid.UUID, list[tuple]] = {}
+    for pid, kind, tier, scrubber in (
+        await db.execute(select(Facility.player_id, Facility.kind, Facility.tier,
+                                Facility.scrubber)
+                         .where(Facility.world_id == world.id))
+    ).all():
+        works.setdefault(pid, []).append((kind, tier, scrubber))
+    for pid in worth:
+        if pid in kit or pid in works:
+            worth[pid] += business_cost(kit.get(pid, ()), works.get(pid, ()))
     return worth
 
 
@@ -171,7 +216,11 @@ async def net_worth(db: AsyncSession, world: World, player: Player,
             GuildLoan.world_id == world.id, GuildLoan.player_id == player.id,
             GuildLoan.outstanding > 0)
     )
-    return total - int(owed or 0)
+    kit = (await db.scalars(select(PlayerCosmetic.cosmetic_id).where(
+        PlayerCosmetic.player_id == player.id))).all()
+    works = (await db.execute(select(Facility.kind, Facility.tier, Facility.scrubber).where(
+        Facility.world_id == world.id, Facility.player_id == player.id))).all()
+    return total - int(owed or 0) + business_cost(kit, works)
 
 
 def gini_bp(values: list[int]) -> int:

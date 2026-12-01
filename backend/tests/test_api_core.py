@@ -120,11 +120,20 @@ async def test_facility_production_at_close(game):
     client = game["client"]
     wid = game["world_id"]
     alice, prof = game["students"][0], game["instructor"]
+    # balance v3: a tier-1 farm is 450 coppers (about six days of its own net),
+    # more than the 200 a merchant starts with, so the test saves up first.
+    import uuid as _uuid
+
+    from app.models import Player
+    async with game["session_factory"]() as db:
+        (await db.get(Player, _uuid.UUID(alice["player_id"]))).coins = 600
+        await db.commit()
     r = await client.post(f"/worlds/{wid}/facilities", headers=hdr(alice["token"]),
                           json={"kind": "farm"})
     assert r.status_code == 200, r.text
     state = (await client.get(f"/worlds/{wid}/state", headers=hdr(alice["token"]))).json()
     coins_before = state["player"]["coins"]
+    assert coins_before == 600 - T.FACILITIES["farm"].build_cost[0] == 150
     grain_before = state["inventory"].get("grain", 0)
 
     r = await client.post(f"/worlds/{wid}/instructor/close-day", headers=hdr(prof["token"]))

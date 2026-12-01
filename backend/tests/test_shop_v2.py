@@ -143,7 +143,9 @@ async def test_front_is_pure_and_complete(game):
     sh = front["shelves"][0]
     assert sh["good_id"] == "bread" and sh["qty"] == 20 and sh["going"]
     assert sh["yesterday"] == {"sold": 0, "walked": 0, "price": None}
-    assert front["rush"]["available"] and front["rush"]["limit"] == 1
+    # a merchant's first day is the grand opening: the rush, and one more straight after
+    assert front["rush"]["available"] and front["rush"]["limit"] == 2
+    assert front["rush"]["grand_opening"] and front["rush"]["free_left"] == 2
     assert front["owner"]["rank"]["id"] == "peddler"
     assert set(front["perks"]) >= {"walk_ins", "patience", "duration", "tip_pct", "streak_start",
                                    "overnight_pct", "charm"}
@@ -214,20 +216,45 @@ async def test_rush_lifecycle_and_ledger(game):
     assert sum(e.payload["qty"] for e in sold) == reveal["units"]
 
 
+async def _opening_day_done(game, who):
+    """Play out a merchant's first day (the grand opening and its encore) and
+    close it, so the next day is an ordinary one."""
+    for _ in range(2):
+        s = await _post(game, who, "shop/rush")
+        await _post(game, who, "shop/rush/finish", {"session_id": s["session_id"]})
+
+
 async def test_one_rush_a_day_two_for_a_trader(game):
+    # Stage 4: the day of a merchant's FIRST rush gives two (the grand opening
+    # and one straight after). From then on it is one a day, two from Trader.
     alice, bob = game["students"][:2]
     for who in (alice, bob):
-        await _stock(game, who, price=150)
+        await _stock(game, who, price=150, qty=40)
     await _grant(game, bob, renown=700)
+    for who in (alice, bob):
+        await _opening_day_done(game, who)
+        r = await _post(game, who, "shop/rush", expect=400)
+        assert "rush" in r["detail"].lower()
+        front = await _get(game, who, "shop/front")
+        assert front["rush"]["limit"] == 2 and front["rush"]["used_today"] == 2
+    r = await game["client"].post(f"/worlds/{game['world_id']}/instructor/close-day",
+                                  headers=hdr(game["instructor"]["token"]))
+    assert r.status_code == 200, r.text
     for who, limit in ((alice, 1), (bob, 2)):
+        await _stock(game, who, price=150, qty=40)
         for n in range(limit):
             s = await _post(game, who, "shop/rush")
+            assert not s["grand_opening"]
             await _post(game, who, "shop/rush/finish", {"session_id": s["session_id"]})
         r = await _post(game, who, "shop/rush", expect=400)
         assert "rush" in r["detail"].lower()
         front = await _get(game, who, "shop/front")
         assert front["rush"]["limit"] == limit and front["rush"]["used_today"] == limit
-        assert not front["rush"]["available"] and front["rush"]["last"]["session_id"]
+        assert front["rush"]["free_left"] == 0 and front["rush"]["last"]["session_id"]
+        # no free rush is left; only a bell token (bob's rank-up paid one) opens the shop again
+        held = front["rush"]["tokens"]["held"]
+        assert front["rush"]["available"] == (held > 0) == front["rush"]["needs_token"]
+    assert (await _get(game, alice, "shop/front"))["rush"]["tokens"]["held"] == 0
 
 
 async def test_each_action_against_known_budgets(game):
@@ -355,7 +382,12 @@ async def test_an_expired_open_session_is_closed_by_the_next_start(game, monkeyp
     assert r["reveal"]["session_id"] == s["session_id"]
     row = await _session_row(game, s["session_id"])
     assert row.status == "finished"
-    again = await _post(game, alice, "shop/rush", expect=400)   # limit 1, the old one is spent
+    # the old one is spent; on a first day one more is free (the encore), then no more
+    encore = await _post(game, alice, "shop/rush")
+    assert encore["session_id"] != s["session_id"] and not encore["grand_opening"]
+    monkeypatch.setattr(rush_svc, "_now", real)
+    await _post(game, alice, "shop/rush/finish", {"session_id": encore["session_id"]})
+    again = await _post(game, alice, "shop/rush", expect=400)
     assert "rush" in again["detail"].lower()
 
 
@@ -411,14 +443,18 @@ def test_budgets_are_fair_at_the_going_price():
         ok = sum(rushfolk.draw_budget(rng, ref, good, typ, mood) >= ref * mult for _ in range(n))
         return ok / n
 
-    assert share("regular", 1.0) > 0.55                       # at the going price most regulars buy
-    assert share("thrifty", 1.0) < 0.5
-    assert share("thrifty", 1.10) < 0.25                      # ten percent over loses the thrifty
-    assert share("regular", 1.10) > share("thrifty", 1.10)
+    # Stage 4: the rush crowd pays a clear retail premium over the Market's going
+    # price (rushfolk.RETAIL_PREMIUM), so the shop beats an instant sale there.
+    assert share("regular", 1.0) > 0.75                       # at the going price nearly all regulars buy
+    assert share("regular", 1.2) > 0.55                       # a fifth over, most still do
+    assert share("thrifty", 1.2) < 0.5                        # the penny-pinchers mostly do not
+    assert share("thrifty", 1.35) < 0.25                      # and a third over loses them
+    assert share("regular", 1.2) > share("thrifty", 1.2)
+    assert share("regular", 1.8) < 0.3                        # nobody's purse is bottomless
     festival = rushfolk.mood_of([{"kind": "festival", "goods": ["bread"]}], "bread")
     assert share("flush", 1.4, mood=festival) > share("flush", 1.4) + 0.1   # tourists overpay
     # the spread follows elasticity: medicine forgives a high tag, tapestries do not
-    assert share("regular", 1.3, "medicine") > share("regular", 1.3, "tapestries")
+    assert share("regular", 1.8, "medicine") > share("regular", 1.8, "tapestries")
 
 
 # -- dressing ---------------------------------------------------------------------------
@@ -431,10 +467,12 @@ async def test_kit_buy_equip_slots_and_swaps(game):
     assert {"awning_striped", "sign_gilt", "fountain_small", "peacock", "hat_wayfarer"} <= ids
     assert kit["slots"] == {"open": 2, "used": 0}
     bought = await _post(game, alice, "shop/kit/buy", {"id": "awning_striped"})
-    assert bought["auto_equipped"] and bought["coins"] == 200 + 5000 - 80
+    # balance v3 price ladder: the Striped Awning is 280 (was 80)
+    assert bought["auto_equipped"] and bought["coins"] == 200 + 5000 - 280
     again = await _post(game, alice, "shop/kit/buy", {"id": "awning_striped"}, expect=400)
     assert "own" in again["detail"]
-    locked = await _post(game, alice, "shop/kit/buy", {"id": "cat"}, expect=400)
+    # coppers are the gate now: only the showpieces ask for a rank (the cat does not)
+    locked = await _post(game, alice, "shop/kit/buy", {"id": "sign_gilt"}, expect=400)
     assert "Hawker" in locked["detail"]
     earned = await _post(game, alice, "shop/kit/buy", {"id": "hat_wayfarer"}, expect=400)
     assert "earned" in earned["detail"].lower()
@@ -459,24 +497,34 @@ async def test_kit_buy_equip_slots_and_swaps(game):
 async def test_shopfront_tiers_are_gated_coin_sinks(game):
     alice = game["students"][0]
     await _grant(game, alice, coins=10_000)
+    # balance v3: the fronts are priced as milestones (1,800 and 7,500, were 600
+    # and 2,000) and gated a rank earlier (Hawker and Shopkeeper, were Shopkeeper
+    # and Merchant), so the thing in the way is saving for them.
     gate = await _post(game, alice, "shop/front", {"id": "front_fine"}, expect=400)
-    assert "Shopkeeper" in gate["detail"]
-    await _grant(game, alice, renown=300)
+    assert "Hawker" in gate["detail"]
+    await _grant(game, alice, renown=100)
     coins = (await _player(game, alice))["coins"]
     out = await _post(game, alice, "shop/front", {"id": "front_fine"})
-    assert out["front"] == "front_fine" and out["coins"] == coins - 600
-    assert out["slots"]["open"] == 4 + 1                      # Shopkeeper 4, fine front +1
-    assert (await _get(game, alice, "shop/front"))["front"] == "front_fine"
+    assert out["front"] == "front_fine" and out["coins"] == coins - 1800
+    assert out["slots"]["open"] == 3 + 1                      # Hawker 3, fine front +1
+    front = await _get(game, alice, "shop/front")
+    assert front["front"] == "front_fine"
+    assert front["rent"]["per_day"] == T.SHOP_RENT["front_fine"] == 35
     dup = await _post(game, alice, "shop/front", {"id": "front_fine"}, expect=400)
     assert "already" in dup["detail"]
     far = await _post(game, alice, "shop/front", {"id": "front_grand"}, expect=400)
-    assert "Merchant" in far["detail"]
+    assert "Shopkeeper" in far["detail"]
+    await _grant(game, alice, renown=200)
+    out = await _post(game, alice, "shop/front", {"id": "front_grand"})
+    assert out["front"] == "front_grand" and out["coins"] == coins - 1800 - 7500
+    assert out["slots"]["open"] == 4 + 2                      # Shopkeeper 4, grand front +2
 
 
 async def test_old_boutique_ids_still_work_and_appear_in_the_kit(game):
     alice = game["students"][0]
     r = await game["client"].get(_url(game, "boutique"), headers=hdr(alice["token"]))
     assert {"awning_striped", "sign_gilt", "fountain_small", "peacock"} <= set(r.json())
+    await _grant(game, alice, coins=200)          # balance v3: 280, more than the starting 200
     r = await game["client"].post(_url(game, "boutique/buy"), headers=hdr(alice["token"]),
                                   json={"cosmetic_id": "awning_striped"})
     assert r.json()["coins"] == 120
@@ -484,14 +532,14 @@ async def test_old_boutique_ids_still_work_and_appear_in_the_kit(game):
     piece = next(p for p in kit["pieces"] if p["id"] == "awning_striped")
     assert piece["owned"] and piece["equipped"]
     assert [p["price"] for p in kit["pieces"] if p["id"] in ("sign_gilt", "fountain_small",
-                                                            "peacock")] == [150, 400, 900]
+                                                            "peacock")] == [1400, 3000, 4200]
     assert len(await _events(game, "cosmetic_bought", alice)) == 1
     assert len(await _events(game, "kit_bought", alice)) == 1
 
 
 async def test_perks_change_the_customers_dealt(game):
     alice = game["students"][0]
-    await _grant(game, alice, coins=3000, renown=300)
+    await _grant(game, alice, coins=8000, renown=300)     # balance v3 prices: 7,160 in all
     await _stock(game, alice, price=150)
     for pid in ("awning_gold", "sign_gilt", "lantern", "cart"):
         await _post(game, alice, "shop/kit/buy", {"id": pid})
@@ -512,11 +560,13 @@ async def test_perks_change_the_customers_dealt(game):
 
 async def test_tips_and_streak_stars_follow_the_perks(game):
     alice = game["students"][0]
-    await _grant(game, alice, coins=2000)
+    await _grant(game, alice, coins=6000)
     await _stock(game, alice, price=100, qty=30)
+    # balance v3: the peacock is the late-game showpiece (4,200, Trader); the
+    # bunting is 640 and asks for no rank
+    await _post(game, alice, "shop/kit/buy", {"id": "peacock"}, expect=400)   # needs Trader
+    await _grant(game, alice, renown=600)
     await _post(game, alice, "shop/kit/buy", {"id": "peacock"})        # tips 15%
-    await _post(game, alice, "shop/kit/buy", {"id": "bunting"}, expect=400)   # needs Hawker
-    await _grant(game, alice, renown=100)
     await _post(game, alice, "shop/kit/buy", {"id": "bunting"})        # stars from 2 sales
     sid = (await _post(game, alice, "shop/rush"))["session_id"]
     base = dict(good_id="bread", qty=1, type="regular", haggle=False, lowball=0.8,
@@ -730,7 +780,12 @@ async def test_the_question_is_asked_answered_and_recorded_as_evidence(game):
     ev = [e.payload for e in await _events(game, "evidence_recorded", alice)]
     assert ev[0]["source"] == "shop_rush" and ev[0]["lo_id"] == q["lo_id"]
     again = await _post(game, alice, "shop/rush/finish", {"session_id": sid})
-    assert again["answered"] == {"choice": wrong, "correct": False}
+    # stage 4 (rushdepth): once answered, the key and Pip's note ride along, so
+    # a reveal reopened on another device can show them
+    assert again["answered"] == {"choice": wrong, "correct": False, "correct_index": key,
+                                 "explanation": out["explanation"], "why_wrong": out["why_wrong"],
+                                 "feedback": out["feedback"]}
+    assert again["answered"]["why_wrong"] and "explanation" not in again["question"]
 
 
 async def test_a_correct_answer_raises_mastery(game):

@@ -97,31 +97,48 @@ class FacilityDef:
     output: str
     unlock_week: int
     # per tier (index 0 = tier 1): build/upgrade cost, daily output, daily upkeep
-    build_cost: tuple[int, ...] = (120, 360, 900)
+    build_cost: tuple[int, ...] = (400, 1000, 1900)
     output_per_day: tuple[int, ...] = (4, 10, 18)
     upkeep: tuple[int, ...] = (4, 14, 32)
     max_tier: int = 3
     smog_per_unit: int = 1  # emissions per output unit (Week 6)
 
 
-# Cost classes (economy v2). A works automates the effort of its recipe: a
+# Cost classes (balance v3). A works automates the effort of its recipe: a
 # tier-1 mill is 8 effort a day of milling you no longer do by hand. Upkeep is
 # sized at roughly a third of the value a works adds at anchor prices, so a
 # price slump can push a works below its running cost (the week-4 shut-down
-# decision is real), and build cost is a few days of its net at anchor.
-#   class      build              output/day      upkeep/day
-#   field      120 / 360 / 900    12 / 30 / 54    12 / 36 / 80     (aptitude raws)
-#   dig        120 / 360 / 900     4 / 10 / 18    12 / 36 / 80     (herbs, ore)
-#   processor  300 / 900 / 2200    4 / 10 / 18    60 / 150 / 270
-#   finisher   400 / 1200 / 3000   4 / 10 / 18   100 / 250 / 450
-#   advanced   500 / 1500 / 3600   4 / 10 / 18   130 / 320 / 580
-#   crown      900 / 2700 / 6000   4 / 10 / 18   300 / 750 / 1350  (licensed)
-_FIELD = dict(output_per_day=(12, 30, 54), upkeep=(12, 36, 80))
-_DIG = dict(upkeep=(12, 36, 80))
-_PROCESSOR = dict(build_cost=(300, 900, 2200), upkeep=(60, 150, 270))
-_FINISHER = dict(build_cost=(400, 1200, 3000), upkeep=(100, 250, 450))
-_ADVANCED = dict(build_cost=(500, 1500, 3600), upkeep=(130, 320, 580))
-_CROWN = dict(build_cost=(900, 2700, 6000), upkeep=(300, 750, 1350))
+# decision is real).
+#
+# BUILD COSTS are set from the measured income curve (sim/income.py: about 350
+# coppers a day in week 1, 600-650 from week 2). Economy v2 priced a works at
+# a day or two of its own profit, so everybody owned everything by week 3 and
+# the purse had nowhere to go. Now each tier is a real decision with an honest
+# payback AT ANCHOR PRICES (a flooded market pays back slower, which is the
+# lesson): tier 1 in about 6 days, the step to tier 2 in about 10, the step to
+# tier 3 in about 14, so tier 3 bought in week 5 only just earns its keep by
+# the end of term.
+#   class      build (tier 1 / 2 / 3)   net a day at anchor    payback (days)
+#   field       450 / 1100 / 2100        84 / 204 / 352        5.4 /  9.2 / 14.2
+#   dig         400 / 1000 / 1900        76 / 184 / 316        5.3 /  9.3 / 14.4
+#   processor   900 / 2300 / 4400       156 / 390 / 702        5.8 /  9.8 / 14.1
+#   finisher   1300 / 3300 / 6200       220 / 550 / 990        5.9 / 10.0 / 14.1
+#   advanced   1800 / 4400 / 8400       300 / 740 / 1340       6.0 / 10.0 / 14.0
+#   crown      3600 / 8000 / 14000      (glowdye: the licence sets the price)
+# Output per day and upkeep are unchanged from economy v2.
+#   class      output/day      upkeep/day
+#   field      12 / 30 / 54    12 / 36 / 80     (aptitude raws)
+#   dig         4 / 10 / 18    12 / 36 / 80     (herbs, ore)
+#   processor   4 / 10 / 18    60 / 150 / 270
+#   finisher    4 / 10 / 18   100 / 250 / 450
+#   advanced    4 / 10 / 18   130 / 320 / 580
+#   crown       4 / 10 / 18   300 / 750 / 1350  (licensed)
+_FIELD = dict(build_cost=(450, 1100, 2100), output_per_day=(12, 30, 54), upkeep=(12, 36, 80))
+_DIG = dict(build_cost=(400, 1000, 1900), upkeep=(12, 36, 80))
+_PROCESSOR = dict(build_cost=(900, 2300, 4400), upkeep=(60, 150, 270))
+_FINISHER = dict(build_cost=(1300, 3300, 6200), upkeep=(100, 250, 450))
+_ADVANCED = dict(build_cost=(1800, 4400, 8400), upkeep=(130, 320, 580))
+_CROWN = dict(build_cost=(3600, 8000, 14000), upkeep=(300, 750, 1350))
 
 FACILITIES: dict[str, FacilityDef] = {
     f.id: f
@@ -155,7 +172,7 @@ BALANCE = {
     "order_max_ttl_days": 2,
     "worker_wage_per_day": 12,
     "worker_output_exponent": 0.6,  # diminishing marginal returns (Week 4)
-    "scrubber_cost": 250,
+    "scrubber_cost": 600,               # about a day of income: the soot levy makes it pay
     "scrubber_emission_mult": 0.25,
     "smog_decay_per_day": 10,
     "smog_efficiency_threshold": 200,   # above this, facility output degrades
@@ -178,6 +195,59 @@ BALANCE = {
 }
 
 MEAL_GOODS = ("bread", "fish")
+
+# -- BALANCE V3: money must matter ---------------------------------------------------
+# Everything below is sized against the income curve sim/income.py measures on
+# the real service layer (a class that stocks shops, runs the rush and sells
+# overnight): a day of play earns about 350 coppers in week 1 and 600-650 from
+# week 2 (a top student 800-900). S/design/BALANCE.md has the tables.
+
+# The shop (agreed with rushdepth, NOTES 15:25). `premium` is the median RUSH
+# walk-in's budget over the going price in the lane: at the old 1.12 the
+# revenue-best tag took about 0.87x the going price a unit, so the Market paid
+# more, instantly; at 1.40 a tag of 1.2x going sells about nine units in ten,
+# a fifth more per unit than the lane, for the minute the rush takes. The
+# overnight shoppers are the bargain hunters who are left: they and the Shop
+# Row band keep the thin `overnight_premium`. Tips come from the kit only
+# today (olive tree, peacock, gilded rod) and never pass `tip_pct_cap`;
+# `tip_pct_base` is what a kit-less tip would be if the rush ever pays one
+# (it does not yet: the number is here so it is set against the curve).
+RETAIL = {"premium": 1.40, "overnight_premium": 1.12, "tip_pct_base": 4, "tip_pct_cap": 25}
+
+# Rent: a small FIXED cost by shopfront tier, charged at each close whether or
+# not the shop sold anything (the fixed-cost lesson, shown at dawn). A grander
+# front brings more walk-ins and more dressing spots and costs more to keep.
+# About 2%, 5% and 12% of a mid-course day's income. Rent starts the day a
+# shop first has goods on a shelf; a shop that is shuttered (its keeper away
+# for RENT_GRACE_DAYS) owes nothing; and rent never takes the purse below zero.
+SHOP_RENT = {"front_base": 10, "front_fine": 35, "front_grand": 80}
+RENT_GRACE_DAYS = 2
+
+# Rewards scale with the week so a chest in week 6 is worth opening: income
+# roughly doubles between week 1 and mid-course and prices climb with it.
+REWARD_SCALE_PCT = {1: 100, 2: 150, 3: 175, 4: 200, 5: 200, 6: 200, 7: 250}
+REWARDS = {
+    # Errands chest: a coin crate, before the week scale. Week 1: 30-90
+    # (a tenth to a quarter of a day); week 4: 60-180.
+    "chest_coins": (30, 90),
+    # Call It: coins for a right call by feathers staked, before the week scale.
+    "forecast_right": {1: 15, 2: 30, 3: 50},
+    # Coming back every day: base + step x streak, capped, then scaled.
+    # A two-week streak in week 4 pays 80 a day, about an eighth of the day.
+    "streak_base": 10, "streak_step": 5, "streak_cap": 40,
+}
+
+
+def reward_scale(week: int) -> float:
+    """How much bigger a base reward is in `week` (1.0 in week 1)."""
+    week = max(1, min(int(week or 1), max(REWARD_SCALE_PCT)))
+    return REWARD_SCALE_PCT[week] / 100.0
+
+
+def scaled(amount: int, week: int, step: int = 5) -> int:
+    """A base reward at this week's scale, rounded to a tidy `step` (never
+    below one step, so a reward is never zero)."""
+    return max(step, int(round(amount * reward_scale(week) / step)) * step)
 
 # A supply shock on a gatherable good is a drought for EVERYONE: the class's
 # own gathering (and its fields) yield this multiple while it lasts, unless
@@ -414,4 +484,25 @@ def standard_script(n_students: int) -> list[dict]:
          "params": {"headline": "THE MARKET WARS BEGIN — four days, every system, team glory."}},
         {"world_day": day(7, 5), "kind": "tournament_end",
          "params": {"headline": "The Market Wars conclude! The Crier tallies the spoils."}},
+        # Weeks 5-7 — the town project (services/project.py): a voluntary
+        # public good. The fund opens the morning after the announcement; the
+        # close of the deadline day decides it (an unfunded project refunds
+        # every gift); a funded lighthouse is lit as week seven opens and its
+        # effect lasts the rest of term. `per_head` (coppers per enrolled
+        # merchant) sets the target; `harbour_pct`, `effort` and `walk_ins`
+        # size the effect (defaults in services/project.DEFAULTS).
+        # per_head 400 (balance v3; was 200, a third of a day): about two
+        # thirds of an engaged student's week-5 day each, or a third of the
+        # class giving two days apiece. The lamp is worth roughly 1,300
+        # coppers to every merchant over the days left (three effort each
+        # dawn, two walk-ins a rush), so it is worth building and worth
+        # letting somebody else pay for: the free-rider problem, with real
+        # money in it. Sized so a class that half pulls together funds it
+        # near the deadline (an unfunded project refunds, and sinks nothing).
+        {"world_day": day(5, 2), "kind": "project_announce",
+         "params": {"key": "lighthouse", "per_head": 400,
+                    "deadline_day": day(6, 5), "light_day": day(6, 7),
+                    "headline": "The town means to build a lighthouse"}},
+        {"world_day": day(6, 5), "kind": "project_deadline", "params": {}},
+        {"world_day": day(6, 7), "kind": "project_light", "params": {}},
     ]

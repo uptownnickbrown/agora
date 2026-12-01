@@ -44,6 +44,7 @@ from ..models import (
     Streak,
     World,
 )
+from ..models import FishingCatch, Forecast, ForecastPick
 from ..pedagogy.bank import LEARNING_OBJECTIVES
 from . import fun as fun_svc
 from . import profile as profile_svc
@@ -103,9 +104,13 @@ async def grant(db: AsyncSession, world: World, player: Player, *,
                 coins: int = 0, effort: int = 0, renown: int = 0,
                 goods: dict[str, int] | None = None,
                 cosmetics: list[str] | None = None,
-                achievements: list[str] | None = None) -> dict:
+                achievements: list[str] | None = None,
+                catch_species: int = 0, forecast_days: int = 0) -> dict:
     """Add to (or, with negatives, take from) the acting player. Balances
-    floor at zero rather than erroring: this is a tester's tool."""
+    floor at zero rather than erroring: this is a tester's tool.
+    `catch_species` adds that many species the player has not caught to the
+    Docks book; `forecast_days` fills that many past days of Call It history
+    the player has not called (followups)."""
     goods = goods or {}
     cosmetics = cosmetics or []
     achievements = achievements or []
@@ -164,11 +169,20 @@ async def grant(db: AsyncSession, world: World, player: Player, *,
                                   cosmetic_id=cosmetic_id))
             owned.add(cosmetic_id)
     await db.flush()
+    extra: dict = {}
+    if catch_species > 0:
+        extra["catch_book"] = await add_catch_species(db, world, player, int(catch_species))
+    if forecast_days > 0:
+        extra["forecast_history"] = await seed_forecast_history(
+            db, world, player, {"days": min(30, int(forecast_days)), "skill": 0.6},
+            random.Random(f"grant-hist:{player.merchant_name}:{world.world_day}"),
+            keep_streaks=True)
     await emit(db, world, "dev_grant",
                {"coins": coins, "effort": effort, "renown": renown, "goods": goods,
-                "cosmetics": cosmetics, "achievements": achievements},
+                "cosmetics": cosmetics, "achievements": achievements,
+                "catch_species": catch_species, "forecast_days": forecast_days},
                actor=player.id)
-    return {
+    return {**extra, **{
         "coins": player.coins, "effort": player.effort,
         "renown": int(player.renown or 0),
         "rank": renown_svc.rank_view(player.renown or 0), "rank_up": rank_up,
@@ -179,7 +193,7 @@ async def grant(db: AsyncSession, world: World, player: Player, *,
             select(PlayerAchievement.achievement_id).where(
                 PlayerAchievement.player_id == player.id))).all()),
         "unknown_cosmetics": unknown,
-    }
+    }}
 
 
 # -- presets -----------------------------------------------------------------------
@@ -216,6 +230,9 @@ PRESETS: dict[str, dict] = {
         "streaks": {"login": (3, 3), "puzzle": (2, 2)},
         "mastery": "early",
         "shop_name": "The Lucky Sheaf", "portrait": "avatars/a05", "license": False,
+        # followups: the Docks' catch book and Pip's Roost history of a merchant this far in
+        "catch_book": {"species": 3, "released": 1, "trophies": 0},
+        "forecast_history": {"days": 3, "skill": 0.5},
     },
     "shopkeeper": {
         "label": "Shopkeeper",
@@ -238,6 +255,8 @@ PRESETS: dict[str, dict] = {
         "streaks": {"login": (9, 12), "puzzle": (7, 9)},
         "mastery": "mid",
         "shop_name": "Thimble & Thread", "portrait": "avatars/a09", "license": False,
+        "catch_book": {"species": 6, "released": 3, "trophies": 1},
+        "forecast_history": {"days": 8, "skill": 0.65},
     },
     "tycoon": {
         "label": "Tycoon",
@@ -245,7 +264,10 @@ PRESETS: dict[str, dict] = {
                  "pantry across every tier, every piece of shop dressing, every "
                  "trophy, a Crown licence. Magnate rank.",
         "min_week": 6,
-        "coins": 9500, "effort": 40, "renown": 3200,
+        # balance v3: the richest purse in a seeded week 6 is 6-8 thousand (the
+        # wealth is in the works and the kit); 3,200 renown is Magnate with one
+        # prestige star, so the Trophy Shelf is on the wall.
+        "coins": 6000, "effort": 40, "renown": 3200,
         "goods": {"raw": 60, "processed": 40, "finished": 24, "fish": 12, "bread": 14,
                   "garments": 10, "herbs": 20, "ore": 18, "medicine": 8, "iron": 10,
                   "tapestries": 6, "tools": 8, "glowdye": 5, "lumber": 12,
@@ -265,8 +287,158 @@ PRESETS: dict[str, dict] = {
         "streaks": {"login": (21, 30), "puzzle": (14, 19)},
         "mastery": "late",
         "shop_name": "The Gilded Ledger", "portrait": "avatars/a12", "license": True,
+        # every species in the book, every trophy, a fortnight of calls
+        "catch_book": {"species": "*", "released": 12, "trophies": "*"},
+        "forecast_history": {"days": 14, "skill": 0.8},
     },
 }
+
+
+# -- the catch book and the forecast history (followups) ---------------------------------------
+
+async def add_catch_species(db: AsyncSession, world: World, player: Player, n: int) -> dict:
+    """Add up to `n` species the player has not yet caught to the Docks book."""
+    seen: set[str] = set()
+    for fish in (await db.scalars(select(FishingCatch.fish).where(
+            FishingCatch.player_id == player.id))).all():
+        seen |= {f.get("species_id") for f in (fish or [])}
+    rng = random.Random(f"grant-book:{player.merchant_name}:{len(seen)}")
+    return await seed_catch_book(db, world, player, {"species": n, "released": 0, "trophies": 0},
+                                 rng, exclude=seen) or {"species": 0}
+
+
+async def seed_catch_book(db: AsyncSession, world: World, player: Player, spec: dict | None,
+                          rng: random.Random, exclude: set[str] | frozenset = frozenset()
+                          ) -> dict | None:
+    """Fill the player's Docks book: `species` different fish (`"*"` = the whole
+    case) over outings spread across the days so far, some of them let go, and
+    `trophies` trophy-weight fish (`"*"` = every trophy). Existing catches are
+    cleared by the caller. Rows only: no fish enter any pack."""
+    if not spec:
+        return None
+    species = [sp for sp in fun_svc.SPECIES if sp["id"] not in exclude]
+    rng.shuffle(species)
+    want = len(species) if spec.get("species") == "*" else int(spec.get("species") or 0)
+    species = species[:max(0, min(want, len(species)))]
+    trophies = [n for _, n in fun_svc.TROPHIES]
+    if spec.get("trophies") != "*":
+        trophies = trophies[:int(spec.get("trophies") or 0)]
+    to_release = int(spec.get("released") or 0)
+    last = max(0, world.world_day - 1)
+    rows: list[FishingCatch] = []
+    for i, sp in enumerate(species):
+        water = "deep" if sp["odds"]["deep"] > sp["odds"]["shallows"] else "shallows"
+        lo, hi = sp["range"]
+        trophy = trophies.pop(0) if trophies and i >= len(species) - 3 else None
+        weight = rng.randint(lo // 10, hi // 10) * 10
+        if trophy:
+            weight = max(weight, hi)
+        # Releases are spread over the outings (a catch can hold several fish of
+        # the one species), so the preset's release count is true even when it
+        # is larger than the number of species.
+        left_after = len(species) - i
+        let_go = min(to_release, -(-to_release // left_after)) if to_release > 0 else 0
+        fish = [fun_svc.fish_row(sp, weight, trophy)]
+        fish += [fun_svc.fish_row(sp, max(lo, weight - 10 * k)) for k in range(1, let_go)]
+        for f in fish[:let_go]:
+            f["released"] = True
+        to_release -= let_go
+        rows.append(FishingCatch(
+            world_id=world.id, player_id=player.id, world_day=max(0, last - (i % max(1, last + 1))),
+            fish_qty=len(fish), weight=weight, trophy=trophy, water=water, fish=fish,
+            released_qty=let_go))
+    for row in rows:
+        db.add(row)
+    await db.flush()
+    return {"species": len(species), "released": sum(r.released_qty for r in rows),
+            "trophies": [r.trophy for r in rows if r.trophy]}
+
+
+async def seed_forecast_history(db: AsyncSession, world: World, player: Player,
+                                spec: dict | None, rng: random.Random,
+                                keep_streaks: bool = False) -> dict | None:
+    """Give the player a record at Pip's Roost: calls on the last `days` closed
+    days, right about `skill` of the time, a sound reason most of the time, and
+    the call and right-call streaks that go with it. Days with no question get
+    a made-up resolved one (quiet-day shape, real thresholds), so a young dev
+    world still has a ledger. Only the log is written: no coppers or renown
+    move (the preset sets those)."""
+    if not spec:
+        return None
+    from types import SimpleNamespace
+
+    from . import forecast as fc
+
+    today = world.world_day
+    days = [d for d in range(max(0, today - int(spec["days"])), today)]
+    if not days:
+        return {"calls": 0, "right": 0, "days": []}
+    skill = float(spec.get("skill") or 0.5)
+    goods = [g for g in T.GOODS.values() if g.unlock_week <= world.current_week and g.gatherable] \
+        or list(T.GOODS.values())[:3]
+    tpl = fc.BY_KEY["quiet_close"]
+    made = right = 0
+    streak = right_streak = best = best_right = 0
+    for d in days:
+        row = await db.scalar(select(Forecast).where(Forecast.world_id == world.id,
+                                                     Forecast.world_day == d))
+        if row is None:
+            g = goods[d % len(goods)]
+            base = max(6, g.anchor + rng.randint(-2, 2))
+            series = [max(2, base + rng.randint(-2, 2)) for _ in range(5)] + [base]
+            facts = SimpleNamespace(
+                day=d, week=min(7, d // T.DAYS_PER_WEEK + 1), total_volume=20, smog=0,
+                fish_stock=300, fish_cap=480, quota=None,
+                goods={g.id: SimpleNamespace(id=g.id, close=base, volume=9, series=series,
+                                             move=0.0)})
+            built = fc.build_spec(facts, tpl, {"good": g.id}, random.Random(f"dev-hist:{d}"))
+            actual = rng.choice([built["down_at"], base, built["up_at"], base + 1])
+            opt = fc.option_for(actual, built["up_at"], built["down_at"])
+            labels = {o["id"]: o["label"] for o in built["options"]}
+            row = Forecast(
+                world_id=world.id, world_day=d, template=built["template"], lo_id=built["lo_id"],
+                good_id=g.id, state="resolved", spec=built,
+                outcome={"option": opt, "label": labels[opt], "actual": actual, "base": base,
+                         "explanation": f"{fc._actual_line(built, actual)} {built['explain'][opt]}"})
+            db.add(row)
+            await db.flush()
+        out = row.outcome or {}
+        if row.state != "resolved" or not out.get("option"):
+            continue
+        if await db.scalar(select(ForecastPick.id).where(
+                ForecastPick.forecast_id == row.id, ForecastPick.player_id == player.id)):
+            continue                      # already called: leave it be
+        key = row.spec.get("key") or {}
+        correct = rng.random() < skill
+        wrong = [o for o in ("up", "same", "down") if o != out["option"]]
+        pick = out["option"] if correct else rng.choice(wrong)
+        sound = sorted((cid for cid, k in key.items() if k.get("supports") == pick),
+                       key=lambda cid: (-key[cid].get("score", 0), cid))
+        any_chip = sorted(key)
+        chip = sound[0] if sound and rng.random() < 0.7 else rng.choice(any_chip)
+        confidence = rng.choice([1, 2, 2, 3])
+        made += 1
+        streak += 1
+        right_streak = right_streak + 1 if correct else 0
+        best, best_right = max(best, streak), max(best_right, right_streak)
+        score = fc.reason_score(row.spec, chip, pick)
+        db.add(ForecastPick(
+            world_id=world.id, forecast_id=row.id, player_id=player.id, world_day=d,
+            pick=pick, confidence=confidence, reason=chip, because=None, revisions=0,
+            correct=correct,
+            reward={"coins": fc.COINS_RIGHT[confidence] if correct else 0,
+                    "renown": fc.RENOWN_CALLED + (fc.RENOWN_RIGHT[confidence] if correct else 0),
+                    "reason_score": score,
+                    "reason_note": "sound" if score >= 80 else "partial" if score >= 40
+                    else "tempting",
+                    "because_score": None, "streak": streak, "right_streak": right_streak}))
+        right += 1 if correct else 0
+    for kind, count, top in (() if keep_streaks else
+                             (("forecast", streak, best), ("fc_right", right_streak, best_right))):
+        db.add(Streak(world_id=world.id, player_id=player.id, kind=kind, count=count,
+                      best=top, last_day=days[-1]))
+    await db.flush()
+    return {"calls": made, "right": right, "days": days}
 
 
 def presets_catalog() -> list[dict]:
@@ -437,6 +609,15 @@ async def apply_preset(db: AsyncSession, world: World, player: Player, name: str
         db.add(Streak(world_id=world.id, player_id=player.id, kind=kind,
                       count=count, best=best, last_day=world.world_day))
 
+    # -- the Docks' catch book and Pip's Roost history (followups) ---------------------------------
+    await db.execute(delete(FishingCatch).where(FishingCatch.world_id == world.id,
+                                                FishingCatch.player_id == player.id))
+    await db.execute(delete(ForecastPick).where(ForecastPick.world_id == world.id,
+                                                ForecastPick.player_id == player.id,
+                                                ForecastPick.world_day < world.world_day))
+    book = await seed_catch_book(db, world, player, preset.get("catch_book"), rng)
+    history = await seed_forecast_history(db, world, player, preset.get("forecast_history"), rng)
+
     # -- what the Study remembers -----------------------------------------------------------------
     mastery = _mastery_profile(preset["mastery"], world.current_week, rng)
     for lo_id, pct in mastery.items():
@@ -478,6 +659,7 @@ async def apply_preset(db: AsyncSession, world: World, player: Player, name: str
         "licenses": licensed,
         "streaks": {k: v[0] for k, v in (preset["streaks"] or {}).items()},
         "mastery_objectives": len(mastery),
+        "catch_book": book, "forecast_history": history,
     }
 
 
@@ -490,7 +672,7 @@ async def apply_preset(db: AsyncSession, world: World, player: Player, name: str
 CLASS_KEY = "class_bots"
 CLASS_PLAYED_KEY = "class_played"      # {"day": world_day, "rounds": sittings done}
 _BOT_FIELDS = ("persona", "facility_plan", "has_license", "auction", "in_cartel",
-               "defector")
+               "defector", "engagement")
 
 
 def class_roster_of(bots) -> list[dict]:
@@ -689,7 +871,7 @@ async def set_week_to(db: AsyncSession, world: World, week: int) -> dict:
             "day": world.world_day}
 
 
-SCENES = ("festival", "drought", "smog", "tournament", "clear")
+SCENES = ("festival", "drought", "smog", "tournament", "finale", "clear")
 
 
 async def scene(db: AsyncSession, world: World, variant: str) -> dict:
@@ -722,6 +904,19 @@ async def scene(db: AsyncSession, world: World, variant: str) -> dict:
         db.add(CrierPost(world_id=world.id, world_day=world.world_day, kind="event",
                          title="The Market Wars begin!",
                          body="Four days. Every system. House against house."))
+    elif variant == "finale":
+        # The last weeks of term in one tap: week five or later (the lighthouse
+        # fund is open from week five), the town project announced and the
+        # Market Wars begun, both through their own services so the Guild
+        # Hall, the Crier and the dawn report have the real thing to show.
+        if world.current_week < 5:
+            await set_week_to(db, world, 5)
+        from . import project as project_svc
+        from . import tournament as tournament_svc
+
+        await project_svc.announce(db, world)
+        if world.state != "tournament":
+            await tournament_svc.start(db, world)
     else:
         # clear: end the shocks, lift the smog, stand the tournament down.
         shocks = (

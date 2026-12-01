@@ -299,19 +299,25 @@ def test_shop_name_rules():
 
 def test_rank_ladder_math():
     floors = [(r.name, r.floor) for r in renown_svc.RANKS]
-    assert floors == [("Peddler", 0), ("Hawker", 100), ("Shopkeeper", 300),
-                      ("Trader", 700), ("Merchant", 1500), ("Magnate", 3000)]
-    for renown, name in [(0, "Peddler"), (99, "Peddler"), (100, "Hawker"),
-                         (299, "Hawker"), (300, "Shopkeeper"), (699, "Shopkeeper"),
-                         (700, "Trader"), (1499, "Trader"), (1500, "Merchant"),
-                         (2999, "Merchant"), (3000, "Magnate"), (10**6, "Magnate")]:
+    # balance v3: floors calibrated to a seven-week term (Magnate around week 6
+    # for a strong player; the v2 ladder topped out at 3000, past the end of term)
+    assert floors == [("Peddler", 0), ("Hawker", 80), ("Shopkeeper", 250),
+                      ("Trader", 600), ("Merchant", 1200), ("Magnate", 2400)]
+    for renown, name in [(0, "Peddler"), (79, "Peddler"), (80, "Hawker"),
+                         (249, "Hawker"), (250, "Shopkeeper"), (599, "Shopkeeper"),
+                         (600, "Trader"), (1199, "Trader"), (1200, "Merchant"),
+                         (2399, "Merchant"), (2400, "Magnate"), (10**6, "Magnate")]:
         assert renown_svc.rank_of(renown).name == name, renown
-    mid = renown_svc.rank_view(200)
-    assert mid == {"id": "hawker", "name": "Hawker", "index": 1, "floor": 100,
-                   "next_at": 300, "next": "Shopkeeper", "to_next": 100,
-                   "progress": 0.5, "slots": 3}
+    mid = renown_svc.rank_view(165)
+    assert mid == {"id": "hawker", "name": "Hawker", "index": 1, "floor": 80,
+                   "next_at": 250, "next": "Shopkeeper", "to_next": 85,
+                   "progress": 0.5, "slots": 3, "prestige": None}
     top = renown_svc.rank_view(5000)
     assert top["id"] == "magnate" and top["next_at"] is None and top["progress"] == 1.0
+    # ... and renown keeps meaning something past the top rank: prestige stars
+    assert top["prestige"]["stars"] == (5000 - 2400) // renown_svc.PRESTIGE_STEP == 4
+    assert top["prestige"]["to_next"] == 2400 + 5 * renown_svc.PRESTIGE_STEP - 5000
+    assert renown_svc.rank_view(2400)["prestige"]["stars"] == 0
     assert renown_svc.rank_view(0)["progress"] == 0.0
     assert renown_svc.rank_view(-50)["id"] == "peddler"
     slots = [r.slots for r in renown_svc.RANKS]
@@ -346,7 +352,7 @@ async def test_renown_award_logs_and_ranks_up(game):
     assert events == 2
     me = (await _state(game, game["students"][0]))["player"]
     assert me["renown"] == 120 and me["rank"]["id"] == "hawker"
-    assert me["rank"]["progress"] == 0.1 and me["rank"]["next_at"] == 300
+    assert me["rank"]["progress"] == round(40 / 170, 4) and me["rank"]["next_at"] == 250
 
 
 async def test_achievement_pays_renown_once(game):
@@ -575,7 +581,8 @@ async def test_chest_needs_all_three_and_opens_exactly_once(game):
     for c in out["crates"]:
         assert c["label"]
         if c["kind"] == "coins":
-            assert 20 <= c["amount"] <= 80 and c["amount"] % 5 == 0
+            # balance v3: 30-90 at the week-1 scale, x1.5 in the fixture's week 2
+            assert T.scaled(30, 2) <= c["amount"] <= T.scaled(90, 2) and c["amount"] % 5 == 0
     # The claim collected the three errands (10 + 15 + 20) and the full-set bonus.
     assert [c["kind"] for c in out["collected"]] == ["crier", "sell", "gather"]
     reward = out["reward"]
@@ -624,7 +631,11 @@ async def test_chest_contents_are_fixed_before_the_choice(game):
         for c in dealt:
             kinds.add(c["kind"])
             if c["kind"] == "coins":
-                assert 20 <= c["amount"] <= 80
+                # balance v3: 30-90 before the week's scale (x1.5 in week 2)
+                lo, hi = T.REWARDS["chest_coins"]
+                assert T.scaled(lo, world.current_week) <= c["amount"] \
+                    <= T.scaled(hi, world.current_week)
+                assert c["amount"] % 5 == 0
             elif c["kind"] == "effort":
                 assert c["amount"] == 5
             else:
@@ -672,7 +683,7 @@ async def test_state_keeps_old_keys_and_adds_the_game_layer(game):
     assert world["headline"]["kind"] == "news"       # the welcome edition
     assert me["renown"] == 0
     assert set(me["rank"]) >= {"id", "name", "floor", "next_at", "progress"}
-    assert me["rank"]["id"] == "peddler" and me["rank"]["next_at"] == 100
+    assert me["rank"]["id"] == "peddler" and me["rank"]["next_at"] == 80
     assert set(me["house"]) >= {"id", "name", "color"}
     assert isinstance(me["net_worth"], int) and me["net_worth"] >= me["coins"]
     assert me["standing"]["of"] == 3 and 1 <= me["standing"]["pos"] <= 3
@@ -978,7 +989,8 @@ async def test_dawn_report_after_a_real_day(game):
     client, wid = game["client"], game["world_id"]
     alice, bob = game["students"][0], game["students"][1]
     h = hdr(alice["token"])
-    await _grant(game, alice, coins=600, goods={"grain": 40})
+    # balance v3: a farm (450) and a bakery (1300) are real money now
+    await _grant(game, alice, coins=2200, goods={"grain": 40})
 
     # A day's work: a farm that will run, a bakery with nothing to bake, a
     # stocked shelf, a sale to Bob, a stall priced too high to sell, a trophy.
@@ -1174,9 +1186,10 @@ async def test_leaderboards_mark_you_and_carry_identity(game):
         assert set(row) == {"pos", "player_id", "merchant", "shop_name", "portrait",
                             "rank", "house", "you", "net_worth"}
         assert row["portrait"] in profile_svc.PORTRAITS
-        assert set(row["rank"]) == {"id", "name"} and row["house"]["color"].startswith("#")
+        assert set(row["rank"]) == {"id", "name", "stars"}       # stars: prestige, 0 below Magnate
+        assert row["house"]["color"].startswith("#")
     assert wealth[0]["shop_name"] == "Wool & Whistle" and wealth[0]["portrait"] == "avatars/a09"
-    assert wealth[0]["rank"] == {"id": "shopkeeper", "name": "Shopkeeper"}
+    assert wealth[0]["rank"] == {"id": "shopkeeper", "name": "Shopkeeper", "stars": 0}
     assert wealth[1]["shop_name"] == "Student's"
 
     renown = boards["renown"]
@@ -1267,8 +1280,9 @@ async def test_demo_visitor_has_an_identity_a_rank_and_a_dawn(client, session_fa
     assert me["profile_set"] == {"shop_name": True, "portrait": True}
     assert me["shop_name"] in profile_svc.SHOP_NAME_BANK
     assert me["portrait"] in profile_svc.PORTRAITS
-    # 25 days of errands at 16-24 a day plus three achievements: a Shopkeeper.
-    assert 25 * 16 + 90 <= me["renown"] <= 25 * 24 + 90
+    # 25 days of errands at 14-20 a day plus three achievements: a Shopkeeper
+    # (balance v3 floors: 250, with Trader at 600 in sight).
+    assert 25 * 14 + 90 <= me["renown"] <= 25 * 20 + 90
     assert me["rank"]["id"] == "shopkeeper"
     assert state["dawn"] == {"day": 24, "pending": True}
 

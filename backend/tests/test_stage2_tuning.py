@@ -112,8 +112,12 @@ async def test_outfit_follows_the_real_slot_rules(game):
             again = await shopkit.outfit(db, world, p, rng=random.Random(2))
             assert again["equipped"] == out["equipped"]
             # A Shopkeeper with the Fine Front: five slots, one piece to a slot.
+            # (balance v3: rank alone now lets a Shopkeeper buy the Grand Front;
+            # what the seeds hang is what the days played could have paid for.)
             p.renown = 520
-            assert shopkit.best_front_for(p) == "front_fine"
+            assert shopkit.best_front_for(p) == "front_grand"
+            assert shopkit.best_front_for(p, budget=shopkit.seed_budget(25)) == "front_fine"
+            assert shopkit.best_front_for(p, budget=shopkit.seed_budget(5)) == "front_base"
             out = await shopkit.outfit(db, world, p, front="front_fine",
                                        rng=random.Random(3))
             assert out["front"] == "front_fine" and out["slots"] == {"open": 5, "used": 5}

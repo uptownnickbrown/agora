@@ -3,10 +3,19 @@
 Order: scheduled beats fire -> orders expire -> official prices snapshot ->
 facilities produce -> shops sell -> commons step -> effort regen -> loans ->
 achievements -> detectors -> stats -> the Crier writes it all up -> next day.
+
+Locking (services/locking.py): the close takes the world's EXCLUSIVE gate
+before it reads anything, re-reads the world row under it, and locks and
+re-reads every human player. Requests in flight finish first, new ones queue
+holding nothing, so every step settles from committed rows nobody else can
+change: no escrow refunded twice, no balance or effort overwritten, and no
+deadlock with a student's request (the close used to lose those and skip the
+day).
 """
 from __future__ import annotations
 
-from datetime import date
+import logging
+from datetime import datetime, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,8 +33,8 @@ from ..models import (
     World,
 )
 from . import forecast as forecast_svc
-from . import interventions
-from .common import adjust_coins, emit
+from . import interventions, locking
+from .common import GameError, adjust_coins, emit
 from .crier import build_edition_safe
 from .detectors import run_detectors
 from .fun import award, fishery_regen
@@ -38,31 +47,96 @@ from .stats import record_day_stats
 from .worlds import advance_week
 
 
+log = logging.getLogger("agora.close")
+
+
+def close_stamp(now: datetime | None = None) -> str:
+    """Today's value for `config.last_close_date`: the UTC calendar date.
+
+    UTC, never the host's local date. The nightly job runs at 04:59 UTC and
+    again at 05:04 and 05:14 as a safety net, and it tells "already closed
+    tonight" from "due" by this stamp. On a worker whose TZ is, say,
+    America/New_York those runs straddle local midnight: a local-date stamp
+    would differ between them and the safety net would close every world a
+    second time, every night. (services/dawn.next_close_at already compares
+    the stamp against the UTC date.)"""
+    return (now or datetime.now(timezone.utc)).date().isoformat()
+
+
+async def enter_close(db: AsyncSession, world: World) -> list[Player]:
+    """The close's locks, in the one safe order: the world's exclusive gate
+    (before any row), the world row re-read FOR NO KEY UPDATE (the caller's
+    copy was loaded unlocked; this also serializes against the pulse and the
+    digest sweep without blocking anyone's foreign-key inserts), then every
+    human player, locked in id order and re-read. Returns the players; keep
+    the list alive for the length of the close, so the session keeps handing
+    the same fresh objects to every step.
+
+    The close must be the FIRST thing in its transaction to take the gate. A
+    caller that already holds it SHARED (a plain student route, or any code
+    that took the shared gate for its own sake) would upgrade here, and two
+    upgraders deadlock: that is refused outright instead of logged, so a future
+    caller cannot reintroduce the deadlock. Callers take the gate exclusively
+    first (the worker, `deps.require_instructor`, the dev kit's /dev/ routes)
+    or take nothing and let this take it."""
+    if locking.held_gate(db, world.id) == locking.SHARED:
+        raise RuntimeError(
+            "run_daily_close was called under the world's SHARED gate: take it exclusively "
+            "first (locking.world_gate(db, world.id, exclusive=True)) or call it with no gate")
+    await locking.enter_world(db, world, exclusive=True, lock_row=True)
+    return await locking.lock_world_humans(db, world)
+
+
 async def run_daily_close(db: AsyncSession, world: World) -> dict:
+    humans = await enter_close(db, world)   # noqa: F841 - held for the whole close
     report: dict = {"world_day": world.world_day}
     closing_week = world.current_week
     # Stamp the real-world date so the nightly worker can tell "already closed
     # today" from "due" — without it, a manual close on the same day as the
     # cron double-advances the world. (Dict reassigned: JSON change tracking.)
     world.config = {**(world.config or {}),
-                    "last_close_date": date.today().isoformat()}
+                    "last_close_date": close_stamp()}
 
     await _fire_scheduled(db, world)
+    # Carts still on the clock at the Auction Ring finish (inside their own
+    # savepoint) before the day's orders expire.
+    from . import ring as ring_svc
+
+    await ring_svc.settle_for_close(db, world)
+    # Again after the beats: a beat that failed was rolled back to its
+    # savepoint, which expires the players it had touched.
+    humans = await locking.lock_world_humans(db, world)   # noqa: F841
     unfilled = await expire_orders(db, world)
     await snapshot_day(db, world, unfilled)
     production = await run_daily_production(db, world)
     retail = await run_retail_demand(db, world)
+    from .shopfront import charge_rent   # balance v3: the fixed cost of a shop
+    rent = await charge_rent(db, world)
     if world.current_week >= 1:
         fishery_regen(world)
     await regen_effort(db, world)
     await forecast_svc.resolve_today(db, world)
     await _accrue_loans(db, world)
     await _achievement_sweep(db, world)
+    from . import cheers as cheers_svc   # followups: the best window on the Row, paid at the close
+
+    async with db.begin_nested():
+        await cheers_svc.settle(db, world)
+    # The finale, each in its own savepoint (neither can stop the close): the
+    # town project settles and pays its dawn effect now that effort has
+    # regenerated, and the Market Wars tally the day now that its forecasts,
+    # errands and achievements are in.
+    from . import project as project_svc
+    from . import tournament as tournament_svc
+
+    await project_svc.close_hook_safe(db, world)
+    await tournament_svc.close_hook_safe(db, world)
     moments = await run_detectors(db, world)
     day_stats = await record_day_stats(db, world)
     await _write_market_report(db, world, day_stats)
 
     report.update({"produced": production["produced"], "retail_sold": retail,
+                   "rent_paid": rent["paid"],
                    "moments": len(moments), **day_stats})
 
     world.world_day += 1
@@ -92,49 +166,73 @@ async def _fire_scheduled(db: AsyncSession, world: World) -> None:
     ).all()
     for ev in due:
         ev.executed = True
-        params = ev.params or {}
-        headline = params.pop("headline", None)
-        if ev.kind == "announce":
-            db.add(CrierPost(world_id=world.id, world_day=world.world_day, kind="news",
-                             title=params.get("title", "News"),
-                             body=params.get("body", "")))
-        elif ev.kind == "license_auction_open":
-            await interventions.execute(db, world, "license_auction", {
-                "good": params["good"], "auction_id": params["auction_id"],
-                "licenses": params["licenses"],
-                "close_day_offset": params.get("close_day_offset", 2),
-            }, headline=headline)
-        elif ev.kind == "license_auction_close":
-            winners = await close_auction(db, world, params["good"],
-                                          params["auction_id"], params["licenses"])
-            names = ", ".join(w["merchant"] for w in winners) or "no one (no valid bids!)"
-            db.add(CrierPost(world_id=world.id, world_day=world.world_day, kind="news",
-                             title=f"The {params['good']} licenses are awarded!",
-                             body=f"By sealed bid, the Crown licenses: {names}."))
-            for w in winners:
-                pass
-        elif ev.kind == "tournament_start":
-            world.state = "tournament"
-            db.add(CrierPost(world_id=world.id, world_day=world.world_day, kind="event",
-                             title=headline or "The Market Wars begin!",
-                             body="Four days. Every system. House against house."))
-            await emit(db, world, "tournament_start", {})
-        elif ev.kind == "tournament_end":
-            from .stats import leaderboards
+        # One bad beat (an unknown kind, a parameter the handler rejects) must
+        # not roll back the whole day, every night, forever: each beat runs in
+        # its own savepoint, and a failure is logged and skipped for good.
+        try:
+            async with db.begin_nested():
+                await _fire_one(db, world, ev)
+        except GameError as exc:
+            log.error("scheduled beat %s (day %s) refused for world %s: %s",
+                      ev.kind, ev.world_day, world.id, exc)
+            await db.refresh(world)   # the rolled-back savepoint expired it
+        except Exception:  # noqa: BLE001 - the day goes on
+            log.exception("scheduled beat %s (day %s) failed for world %s",
+                          ev.kind, ev.world_day, world.id)
+            await db.refresh(world)
 
-            boards = await leaderboards(db, world)
-            houses = boards["houses"]
-            champion = houses[0]["house"] if houses else "nobody"
-            world.state = "active"
-            db.add(CrierPost(world_id=world.id, world_day=world.world_day, kind="event",
-                             title=f"The Market Wars conclude — {champion} triumphant!",
-                             body="\n".join(f"{h['house']}: {h['net_worth']} coppers"
-                                            for h in houses)))
-            await emit(db, world, "tournament_end", {"champion": champion})
-        else:
-            # interventions catalog kinds (supply_shock, price_ceiling, ...)
-            kind = {"repeal_ceiling": "repeal_ceiling"}.get(ev.kind, ev.kind)
-            await interventions.execute(db, world, kind, params, headline=headline)
+
+async def _fire_one(db: AsyncSession, world: World, ev: ScheduledEvent) -> None:
+    params = dict(ev.params or {})
+    headline = params.pop("headline", None)
+    if ev.kind == "announce":
+        db.add(CrierPost(world_id=world.id, world_day=world.world_day, kind="news",
+                         title=params.get("title", "News"),
+                         body=params.get("body", "")))
+    elif ev.kind == "license_auction_open":
+        await interventions.execute(db, world, "license_auction", {
+            "good": params["good"], "auction_id": params["auction_id"],
+            "licenses": params["licenses"],
+            "close_day_offset": params.get("close_day_offset", 2),
+        }, headline=headline)
+    elif ev.kind == "license_auction_close":
+        winners = await close_auction(db, world, params["good"],
+                                      params["auction_id"], params["licenses"])
+        names = ", ".join(w["merchant"] for w in winners) or "no one (no valid bids!)"
+        db.add(CrierPost(world_id=world.id, world_day=world.world_day, kind="news",
+                         title=f"The {params['good']} licenses are awarded!",
+                         body=f"By sealed bid, the Crown licenses: {names}."))
+        for w in winners:
+            pass
+    elif ev.kind == "tournament_start":
+        # The Market Wars (services/tournament.py): the schedule, the dealt
+        # objectives and the house sizes ride in the event's payload.
+        from . import tournament as tournament_svc
+
+        await tournament_svc.start(db, world, headline=headline)
+    elif ev.kind == "tournament_end":
+        # Only rings the bell: this beat fires before the last day has
+        # settled. `tournament_svc.close_hook_safe` (below, in the close)
+        # tallies the day, names the champion and hands out the prizes.
+        from . import tournament as tournament_svc
+
+        await tournament_svc.mark_end(db, world, headline=headline)
+    elif ev.kind == "project_announce":
+        from . import project as project_svc
+
+        await project_svc.announce(db, world, params, headline=headline)
+    elif ev.kind == "project_deadline":
+        from . import project as project_svc
+
+        await project_svc.deadline(db, world)
+    elif ev.kind == "project_light":
+        from . import project as project_svc
+
+        await project_svc.light(db, world)
+    else:
+        # interventions catalog kinds (supply_shock, price_ceiling, ...)
+        kind = {"repeal_ceiling": "repeal_ceiling"}.get(ev.kind, ev.kind)
+        await interventions.execute(db, world, kind, params, headline=headline)
 
 
 async def _accrue_loans(db: AsyncSession, world: World) -> None:
@@ -146,6 +244,7 @@ async def _accrue_loans(db: AsyncSession, world: World) -> None:
     for loan in loans:
         interest = max(1, loan.outstanding * loan.rate_bp_per_day // 10_000)
         loan.outstanding += interest
+        # locked and fresh since enter_close (the borrower is a human player)
         player = await db.get(Player, loan.player_id)
         # gentle auto-repay: 20% of coins above a cushion
         cushion = 60
@@ -203,6 +302,10 @@ async def _achievement_sweep(db: AsyncSession, world: World) -> None:
             inv = await get_inventory(db, world.id, p.id, "bread")
             if inv.qty > 0:
                 await award(db, world, p, "survived_drought")
+        from . import honours as honours_svc   # followups: the two honours nothing awarded
+
+        for honour in await honours_svc.sweep_extra(db, world, p):
+            await award(db, world, p, honour)
 
 
 async def _write_market_report(db: AsyncSession, world: World, day_stats: dict) -> None:
