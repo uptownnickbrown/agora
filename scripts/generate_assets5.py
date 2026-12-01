@@ -595,7 +595,7 @@ UI_B = OBJECTS.format(n="FOUR", cols=4, rows=1, ref=REF_DECOR) + (
     "shape and one ribbon. Each seal is a thick blob of sealing wax with a "
     "soft irregular edge, pressed in the middle with the same simple "
     "wheat-sheaf stamp, seen straight-on: "
-    "(1) a seal of bronze-brown wax; (2) a seal of pale silver-grey wax; "
+    "(1) a seal of bronze-brown wax; (2) a seal of pale silver-grey wax, with the wheat-sheaf clearly and deeply pressed and shaded so it is as visible as on the others; "
     "(3) a seal of rich gold wax with a tiny sparkle. "
     "(4) a short forked ribbon rosette in terracotta red, with no seal on it. "
     "No words, letters or numerals. "
@@ -757,13 +757,64 @@ _job("ui_a", UI_A + CHROMA, aspect="4:3", refs=[ref_decor], kind="sheet", max_si
      rows=[["ui/crate_1", "ui/crate_2", "ui/crate_3"],
            ["ui/chest_open", "ui/plaque_hub", "ui/tag"]])
 _job("ui_b", UI_B + CHROMA, aspect="16:9", refs=[ref_decor], kind="sheet", max_side=320,
-     rows=[["ui/seal_bronze", "ui/seal_silver", "ui/seal_gold", "ui/ribbon"]])
+     rows=[["ui/seal_bronze", "ui/seal_silver", "ui/seal_gold", "ui/ribbon"], [None] * 4])
 _job("fish", FISH + CHROMA, aspect="16:9", refs=[ref_trophies], kind="sheet", max_side=512,
      rows=[["fish/copper_minnow", "fish/reedgill", "fish/marketday_perch", "fish/ledger_carp"],
            ["fish/saltharbor_bream", "fish/moonlit_pike", "fish/audit_eel", "fish/dowager_flounder"]])
 _job("fx", FX + CHROMA, aspect="16:9", refs=[ref_decor], kind="sheet", max_side=320,
      rows=[["fx/bobber", "fx/splash", "fish/old_boot", "fish/seaweed"],
            ["fx/sparkle", "fx/puff", "fx/coin_pile", "fx/star"]])
+# Wave 3 additions: screens built after the first registry.
+UI_C = OBJECTS.format(n="EIGHT", cols=4, rows=2, ref=REF_DECOR) + (
+    "Top row, left to right: four round rubber-stamp ink impressions, each a "
+    "thin double ring border around ONE bold simple emblem, printed in a "
+    "single colour of slightly uneven ink with a faintly worn, speckled "
+    "edge, on NO paper (just the ink): "
+    "(1) a laurel wreath in deep green ink; (2) a single gold coin in "
+    "ochre-brown ink; (3) a leaping fish in deep blue ink; (4) a hanging "
+    "lantern in terracotta-red ink. No words, letters or numerals. "
+    "Bottom row, left to right: "
+    "(5) a single grey-white pigeon feather lying at a slight angle; "
+    "(6) two pigeon feathers fanned out from one point; "
+    "(7) three pigeon feathers fanned out from one point; "
+    "(8) a small round brass sundial on a short stone pedestal, its "
+    "triangular gnomon casting a short shadow across an engraved dial with "
+    "only tick marks and no numerals. "
+)
+UI_D = OBJECTS.format(n="FOUR", cols=2, rows=2, ref=REF_DECOR) + (
+    "Top row: (1) a folded cream parchment letter sealed with a red "
+    "wax seal pressed with a wheat-sheaf, tied with a thin string, seen "
+    "from above at a slight tilt; (2) the same letter opened flat, the "
+    "parchment curling a little at the corners, the page completely blank "
+    "(no writing, no lines). Bottom row: (3) a wooden-handled brass wax-seal stamp "
+    "tool, seen at three-quarters, its round brass face showing a wheat-"
+    "sheaf relief; (4) an empty round cream ceramic dinner plate with a "
+    "thin terracotta rim stripe, seen from slightly above. "
+    "No words, letters or numerals. "
+)
+_job("ui_c", UI_C + CHROMA, aspect="16:9", refs=[ref_decor], kind="sheet", max_side=384,
+     rows=[["ui/stamp_laurel", "ui/stamp_coin", "ui/stamp_fish", "ui/stamp_lantern"],
+           ["ui/feather_1", "ui/feather_2", "ui/feather_3", "ui/sundial"]])
+_job("ui_d", UI_D + CHROMA, aspect="4:3", refs=[ref_decor], kind="sheet", max_side=384,
+     rows=[["ui/letter_sealed", "ui/letter_open"], ["ui/sealer", "ui/plate"]])
+
+FX_B = OBJECTS.format(n="EIGHT", cols=4, rows=2, ref=REF_DECOR) + (
+    "Top row, left to right: three flat top-down fish silhouettes as seen "
+    "swimming under water, each filled with one flat dark blue-green ink "
+    "colour with no outline and no detail, the same fish shape in three "
+    "sizes: (1) small, (2) medium, (3) large; then (4) a single white "
+    "ripple ring, a thin broken oval line. "
+    "Bottom row, left to right: five tiny celebration confetti pieces, "
+    "each a small curled paper streamer or square paper scrap, in "
+    "terracotta red, forest green, gold, sky blue and cream white "
+    "respectively, drawn as separate small flat shapes with a soft ink outline. "
+    "(That is eight cells: the last bottom cell is a small gold paper "
+    "star.) "
+)
+_job("fx_b", FX_B + CHROMA, aspect="16:9", refs=[ref_decor], kind="sheet", max_side=256,
+     rows=[["fx/fish_shadow_s", "fx/fish_shadow_m", "fx/fish_shadow_l", "fx/ripple"],
+           [None, None]])  # confetti are cut by hand: see confetti() below
+
 for _slot, _pose in PIP_POSES.items():
     _job(_slot, PIP + _pose + " " + CHROMA, size="1K", refs=[ref_pip],
          kind="single", slot=f"pip/{_slot}", w=512, h=512)
@@ -785,6 +836,7 @@ CUT = {
     "shopkit_wide": dict(dilate=30),
     "fx": dict(dilate=22, min_area=6000),
     "ui_b": dict(dilate=18),
+    "ui_c": dict(dilate=40),
 }
 
 # Bust framing per avatar: (centre-x, top, side) as fractions of the trimmed
@@ -1186,6 +1238,8 @@ def cut(names: list[str]) -> None:
         print(f"cut {n}")
         {"sheet": cut_sheet, "scene": cut_scene, "single": cut_single,
          "avatars": cut_avatars}[JOBS[n]["kind"]](n)
+    if "fx_b" in names:
+        confetti()
     if any(n in ("shopkit_wide", "shopkit_stall") for n in names):
         print("derive stripes")
         derive_stripes()
@@ -1217,6 +1271,32 @@ def main(argv: list[str]) -> None:
         gen(names, force, workers=workers, patient=patient)
     if cmd in ("cut", "all"):
         cut(names)
+
+
+
+
+def confetti() -> None:
+    """The bottom row of fx_b holds a loose cluster of paper bits plus a star;
+    split them by connected component, left-to-right, into fx/confetti_*."""
+    im = _keyed(Image.open(raw_path("fx_b")), tolerance=105)
+    a = np.array(im)
+    h = a.shape[0]
+    a[: int(h * 0.5)] = 0
+    a[:, int(a.shape[1] * 0.45):] = 0
+    labels, n = ndimage.label(ndimage.binary_dilation(a[..., 3] > 40, iterations=3))
+    boxes = []
+    for i, sl in enumerate(ndimage.find_objects(labels), 1):
+        m = (labels[sl] == i)
+        if m.sum() < 2500:
+            continue
+        boxes.append((sl, m))
+    boxes.sort(key=lambda b: b[0][1].start)
+    names = ["cream", "gold", "green", "blue", "red", "star"]  # left-to-right as painted
+    for (sl, m), nm in zip(boxes, names):
+        crop = a[sl].copy()
+        crop[~m, 3] = 0
+        _save(assetlib.trim_and_fit(Image.fromarray(crop, "RGBA"), 160, 160, margin=0.03),
+              f"fx/confetti_{nm}")
 
 
 if __name__ == "__main__":

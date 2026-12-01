@@ -7,6 +7,20 @@
     801,
     1024
    ]
+  },
+  "front_fine": {
+   "file": "/assets/shopkit/front_fine.webp",
+   "px": [
+    801,
+    1024
+   ]
+  },
+  "front_grand": {
+   "file": "/assets/shopkit/front_grand.webp",
+   "px": [
+    771,
+    1024
+   ]
   }
  },
  "pieces": {
@@ -340,6 +354,36 @@
     }
    }
   },
+  "peacock": {
+   "slot": "shopkit/peacock",
+   "file": "/assets/shopkit/peacock.webp",
+   "px": [
+    512,
+    353
+   ],
+   "spot": "pet",
+   "z": 10,
+   "on": {
+    "front_base": {
+     "x": 0.05,
+     "y": 0.995,
+     "w": 0.3,
+     "anchor": "bottom"
+    },
+    "front_fine": {
+     "x": 0.05,
+     "y": 0.995,
+     "w": 0.3,
+     "anchor": "bottom"
+    },
+    "front_grand": {
+     "x": 0.05,
+     "y": 0.995,
+     "w": 0.3,
+     "anchor": "bottom"
+    }
+   }
+  },
   "olive_tree": {
    "slot": "shopkit/olive_tree",
    "file": "/assets/shopkit/olive_tree.webp",
@@ -424,6 +468,96 @@
     },
     "front_grand": {
      "x": 0.67,
+     "y": 1.0,
+     "w": 0.3,
+     "anchor": "bottom"
+    }
+   }
+  },
+  "bench": {
+   "slot": "shopkit/bench",
+   "file": "/assets/shopkit/bench.webp",
+   "px": [
+    512,
+    380
+   ],
+   "spot": "pavement",
+   "z": 9,
+   "on": {
+    "front_base": {
+     "x": 0.67,
+     "y": 1.0,
+     "w": 0.34,
+     "anchor": "bottom"
+    },
+    "front_fine": {
+     "x": 0.67,
+     "y": 1.0,
+     "w": 0.34,
+     "anchor": "bottom"
+    },
+    "front_grand": {
+     "x": 0.67,
+     "y": 1.0,
+     "w": 0.34,
+     "anchor": "bottom"
+    }
+   }
+  },
+  "easel": {
+   "slot": "shopkit/easel",
+   "file": "/assets/shopkit/easel.webp",
+   "px": [
+    374,
+    512
+   ],
+   "spot": "pavement_left",
+   "z": 9,
+   "on": {
+    "front_base": {
+     "x": 0.12,
+     "y": 1.0,
+     "w": 0.14,
+     "anchor": "bottom"
+    },
+    "front_fine": {
+     "x": 0.12,
+     "y": 1.0,
+     "w": 0.14,
+     "anchor": "bottom"
+    },
+    "front_grand": {
+     "x": 0.12,
+     "y": 1.0,
+     "w": 0.14,
+     "anchor": "bottom"
+    }
+   }
+  },
+  "fountain": {
+   "slot": "shopkit/fountain",
+   "file": "/assets/shopkit/fountain.webp",
+   "px": [
+    438,
+    512
+   ],
+   "spot": "yard",
+   "z": 9,
+   "on": {
+    "front_base": {
+     "x": -0.1,
+     "y": 1.0,
+     "w": 0.3,
+     "anchor": "bottom"
+    },
+    "front_fine": {
+     "x": -0.1,
+     "y": 1.0,
+     "w": 0.3,
+     "anchor": "bottom"
+    },
+    "front_grand": {
+     "x": -0.1,
      "y": 1.0,
      "w": 0.3,
      "anchor": "bottom"
