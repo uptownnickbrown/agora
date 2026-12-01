@@ -1,0 +1,34 @@
+/* Pip's tip: coppers per effort for the few best things to do right now, at
+   going prices. Tappable: it takes you to the thing. */
+import React, { useMemo } from "react";
+import { Art, cx, GoodIcon, Price } from "../../../ui";
+import { bestUse, Option } from "./calc";
+import { useW } from "./data";
+import type { Tab } from "./types";
+
+export function Tip({ onPick }: { onPick: (tab: Tab, good: string) => void }) {
+  const { state, catalog, going, board } = useW();
+  const opts = useMemo(() => bestUse(state, catalog, going), [state, catalog, going]);
+  if (!catalog || !board || opts.length === 0) return null;
+  const top = opts.slice(0, 3);
+  const best = top[0];
+  const line = `${best.name} is today's best hour.`;
+  return (
+    <section className="a2-wk-tip" aria-label="Pip's tip">
+      <Art src="/assets/pip/pip_pointing.png" className="a2-wk-tip__pip" />
+      <div className="a2-wk-tip__body">
+        <p className="a2-wk-tip__line"><b>Pip's tip.</b> {line}</p>
+        <div className="a2-wk-tip__chips">
+          {top.map((o: Option, i) => (
+            <button key={`${o.kind}-${o.good}`} type="button" className={cx("a2-wk-tipchip", i === 0 && "is-top")}
+                    onClick={() => onPick(o.kind === "craft" ? "bench" : "fields", o.good)}>
+              <GoodIcon good={o.good} size={26} />
+              <span className="a2-wk-tipchip__t"><b>{o.name}</b><em>{o.kind === "craft" ? (o.ready ? "bench, ready" : "at the bench") : "in the field"}</em></span>
+              <span className="a2-wk-tipchip__v"><Price value={Math.round(o.perEffort)} /><i>an effort</i></span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
