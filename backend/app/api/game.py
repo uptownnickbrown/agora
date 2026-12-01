@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 
 from ..deps import DB, CurrentPlayer, WorldDep
 from ..models import CrierPost, EconEvent, Team
+from ..services import crier as crier_svc
 from ..services import dawn as dawn_svc
 from ..services import errands as errands_svc
 from ..services import profile as profile_svc
@@ -112,7 +113,7 @@ async def crier_read(db: DB, world: WorldDep, player: CurrentPlayer):
     newest = await db.scalar(
         select(func.max(CrierPost.world_day)).where(CrierPost.world_id == world.id)
     )
-    player.crier_read_count = await dawn_svc.crier_posts(db, world)
+    await crier_svc.mark_read(db, world, player)
     # One crier_read event per world day, so "Read today's Crier" can tick.
     already = await db.scalar(
         select(func.count()).select_from(EconEvent).where(

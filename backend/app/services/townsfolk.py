@@ -18,6 +18,25 @@ Who calls it: the worker's fast tick, `POST /market/pulse` from any open
 market screen (rate limited, so the market breathes even with no worker), the
 daily close (`open_day`), world creation, and the seeders / bots with an
 explicit `dt` so a simulated day gets a day's worth of flow.
+
+Locking (services/locking.py): a tick rewrites the whole book and pays every
+student whose stall it buys from, so it runs under the world's EXCLUSIVE
+gate. Measured on Postgres 16: about 7 ms (9 ms with the commit) in a
+30-student world seeded by six days of bot play, and 12-15 ms for the whole
+pulse request with every student holding nine open orders (585 on the book;
+tests/pg/test_concurrency.py prints the figure). Once a minute, that is a
+stall nobody can perceive: serializing the class for it is far cheaper than
+any scheme that interleaves a tick with requests (the tick touches every
+good's book and any student's purse, so it cannot follow a request's lock
+order), and it cannot deadlock or read a stale balance. `pulse` adds two things on top: only one caller at a time
+even tries (the rest return at once), and that caller waits a bounded time
+for the gate, so a herd of market screens can never queue up behind a tick.
+
+Flow accounting: every tick adds the world-days it credited to
+`market_tick.d`; `open_day` tops the day up to 1.0 (at most the 0.30 night)
+and zeroes the tally. A live world ticked all day by the worker therefore
+gets 1.0 world-days of flow per real day, the same as the harness's
+0.70 + 0.30, and a manual close with no ticks still gets its night.
 """
 from __future__ import annotations
 
@@ -32,13 +51,26 @@ from .. import template as T
 from ..engine.flow import FlowCurve, diff_book, plan_side
 from ..engine.orderbook import BUY, SELL
 from ..models import DbOrder, NPCSchedule, Player, PriceSnapshot, World
-from .market import FOREVER_DAYS, Book, rules_for, stamp
+from . import locking
+from .market import (
+    FOREVER_DAYS,
+    Book,
+    lock_order_owners,
+    lock_owners_then_rows,
+    rules_for,
+    stamp,
+)
 from .worlds import good_unlocked
 
 TOWNSFOLK_NAME = "The Townsfolk"
 CARAVANS_NAME = "The Caravans"
 LIVE_STATES = ("onboarding", "active", "tournament")
 TAPE_KEEP = 8
+# A pulse that finds another caller already ticking (or the gate busy) comes
+# back this soon; and how long the one ticking caller may queue for the gate.
+PULSE_BUSY_SECONDS = 5
+PULSE_GATE_WAIT_MS = 1500
+DAY_FLOW = 1.0   # world-days of town flow one world day is calibrated to
 
 
 def class_size(world: World) -> int:
@@ -158,8 +190,10 @@ async def tick(db: AsyncSession, world: World, dt: float | None = None, *,
 
     Returns {"dt", "posted", "cancelled", "prints": [{"good_id","price","qty",
     "town": bool}]}: every deal the tick made, the town's own and those that
-    filled a student's resting order. The caller owns the transaction and, on
-    Postgres, should hold the world row lock (pulse and the worker do)."""
+    filled a student's resting order. The caller owns the transaction. The
+    tick runs under the world's exclusive gate (taken here if the caller has
+    not; a caller holding only the shared gate keeps it, see locking)."""
+    await locking.enter_world(db, world, exclusive=True, upgrade=False)
     now = time.time() if now is None else now
     cfg = dict(world.config or {})
     clock = dict(cfg.get("market_tick") or {})
@@ -172,16 +206,19 @@ async def tick(db: AsyncSession, world: World, dt: float | None = None, *,
 
     by_good, town, caravans = await ensure_curves(db, world)
     wanted = [g for g in T.GOODS if goods is None or g in goods]
-    q = select(DbOrder).where(DbOrder.world_id == world.id, DbOrder.status == "open")
+    where = [DbOrder.world_id == world.id, DbOrder.status == "open"]
     if goods is not None:
-        q = q.where(DbOrder.good_id.in_(wanted))
-    rows = (await db.scalars(q.order_by(DbOrder.seq).with_for_update())).all()
+        where.append(DbOrder.good_id.in_(wanted))
+    # Human owners first (one statement, locked and re-read), then the book:
+    # the same order a student request locks in. Every student the tick pays
+    # is therefore paid on top of their committed balance.
+    rows, owners = await lock_owners_then_rows(db, *where)
     rows_by_good: dict[str, list[DbOrder]] = {}
     for r in rows:
         rows_by_good.setdefault(r.good_id, []).append(r)
     seq = [(await db.scalar(select(func.max(DbOrder.seq)).where(
         DbOrder.world_id == world.id)) or 0) + 1]
-    players: dict = {town.id: town, caravans.id: caravans}
+    players: dict = {**owners, town.id: town, caravans.id: caravans}
     seed = cfg.get("rng_seed", str(world.id))
     closes: dict[str, int] | None = None
     forever = world.world_day + FOREVER_DAYS
@@ -228,7 +265,9 @@ async def tick(db: AsyncSession, world: World, dt: float | None = None, *,
             if clear:
                 gone = set(clear)
                 for r in mine:
-                    if r.price in gone:
+                    # still resting: the other side's posts in this very tick
+                    # may have filled it since the plan was drawn
+                    if r.price in gone and r.status == "open" and r.remaining > 0:
                         await book.withdraw(r)
                         report["cancelled"] += 1
             # the eager crowd speaks first, then the patient rungs
@@ -266,7 +305,11 @@ async def tick(db: AsyncSession, world: World, dt: float | None = None, *,
             keeper.state = state
 
     if not keep_clock:
-        world.config = {**cfg, "market_tick": {"at": now, "n": n_tick}}
+        # "d": world-days of flow credited since the day opened (open_day
+        # tops the day up from it, so a ticked day is not also given a night).
+        credited = float(clock.get("d", 0.0) or 0.0) + dt
+        world.config = {**cfg, "market_tick": {"at": now, "n": n_tick,
+                                               "d": round(credited, 6)}}
     return report
 
 
@@ -291,30 +334,86 @@ async def open_day(db: AsyncSession, world: World, *, now: float | None = None) 
         rules["yields"] = yields
         world.market_rules = rules
     now = time.time() if now is None else now
-    last = ((world.config or {}).get("market_tick") or {}).get("at")
+    clock = (world.config or {}).get("market_tick") or {}
+    last = clock.get("at")
     real = 0.0 if last is None else (now - last) / 86400.0
     overnight = T.FLOW_LADDER["overnight_days"]
-    return await tick(db, world, max(real, overnight), now=now, max_dt=max(overnight, 0.5))
+    # Top the closing day up to a full day of flow, by at most one night. A
+    # world the worker ticked all day has had (nearly) all of it already; the
+    # harness's four sittings of 0.175 leave exactly the 0.30 night; a manual
+    # close with no ticks since the last open gets the night, as before.
+    # (Always adding the night credited a live world 1.3 days per real day.)
+    credited = float(clock.get("d", 0.0) or 0.0)
+    night = min(overnight, max(0.0, DAY_FLOW - credited))
+    report = await tick(db, world, max(real, night), now=now, max_dt=max(overnight, 0.5))
+    cfg = dict(world.config or {})
+    cfg["market_tick"] = {**(cfg.get("market_tick") or {}), "d": 0.0}
+    world.config = cfg     # the new day has been credited nothing yet
+    return report
+
+
+def _pulse_wait(world: World, now: float) -> int | None:
+    """Seconds until this world may tick again; None when a tick is due; the
+    full interval for a world that does not tick at all."""
+    every = T.BALANCE["pulse_min_seconds"]
+    cfg = world.config or {}
+    if world.state not in LIVE_STATES or cfg.get("demo_candidate"):
+        return every
+    last = (cfg.get("market_tick") or {}).get("at")
+    if last is not None and now - last < every:
+        return max(1, math.ceil(every - (now - last)))
+    return None
+
+
+async def _lock_world_row(db: AsyncSession, world: World) -> World | None:
+    """Re-read `world` in place under FOR NO KEY UPDATE SKIP LOCKED: the row
+    lock blocks nobody's foreign-key inserts and serializes against the
+    world row's ungated writers; None means one of them holds it right now."""
+    await db.flush()
+    return await db.scalar(
+        select(World).where(World.id == world.id)
+        .with_for_update(key_share=True, skip_locked=True)
+        .execution_options(populate_existing=True))
 
 
 async def pulse(db: AsyncSession, world: World, *, now: float | None = None) -> dict:
     """The rate-limited tick behind POST /market/pulse and the worker's fast
     tick: the world moves at most once per BALANCE["pulse_min_seconds"], no
-    matter how many screens ask. Takes the world row lock, so two pulses
-    landing together serialize and the second sees the first's stamp."""
+    matter how many screens ask.
+
+    The caller must hold NO lock (the pulse route takes neither the shared
+    gate nor its player row). In order:
+      1. an unlocked look at the stamp: not due, return (the common case
+         costs nothing);
+      2. the ticker mutex, without waiting: somebody else is already at it,
+         return (a herd of screens never queues);
+      3. the world's exclusive gate, waiting a bounded time for requests in
+         flight to finish: still busy, return and let the next pulse try;
+      4. the world row, re-read under FOR NO KEY UPDATE SKIP LOCKED (held by
+         an ungated writer: return), and the stamp again, then the tick.
+    A pulse therefore never waits on a row somebody holds, never ticks twice
+    and never fails because the world was busy: it says ticked=False."""
     now = time.time() if now is None else now
     every = T.BALANCE["pulse_min_seconds"]
-    locked = await db.scalar(
-        select(World).where(World.id == world.id).with_for_update()
-        .execution_options(populate_existing=True))
-    world = locked or world
-    cfg = world.config or {}
-    if world.state not in LIVE_STATES or cfg.get("demo_candidate"):
-        return {"ticked": False, "next_in": every, "prints": []}
-    last = (cfg.get("market_tick") or {}).get("at")
-    if last is not None and now - last < every:
-        return {"ticked": False, "next_in": max(1, math.ceil(every - (now - last))),
-                "prints": []}
+    wait = _pulse_wait(world, now)
+    if wait is not None:
+        return {"ticked": False, "next_in": wait, "prints": []}
+    busy = {"ticked": False, "next_in": PULSE_BUSY_SECONDS, "prints": []}
+    if not await locking.try_ticker(db, world.id):
+        return busy
+    try:
+        await locking.world_gate(db, world.id, exclusive=True, upgrade=False,
+                                 timeout_ms=PULSE_GATE_WAIT_MS)
+    except locking.GateBusy:
+        return busy
+    # Fresh stamp and state, read under the gate. A writer of the world row
+    # that takes no gate (the digest sweep stamps its week under the row
+    # lock) is never waited for while the class queues behind us: skip.
+    if await _lock_world_row(db, world) is None:
+        return busy
+    wait = _pulse_wait(world, now)
+    if wait is not None:
+        return {"ticked": False, "next_in": wait, "prints": []}
     report = await tick(db, world, now=now)
     return {"ticked": True, "next_in": every, "prints": report["prints"]}
 
@@ -372,14 +471,20 @@ async def apply_price_control(db: AsyncSession, world: World, good_id: str) -> d
     the new rule without being credited any extra flow."""
     from .market import enforce_price_control
 
+    await locking.world_gate(db, world.id, exclusive=True, upgrade=False)
     by_good, town, caravans = await ensure_curves(db, world)
     rules = rules_for(world, good_id)
     ceiling, floor = rules["ceiling"], rules["floor"]
+    # The students with orders in this good, locked and re-read BEFORE any of
+    # the good's order rows: owners first is the order their own requests
+    # lock in, and the sweep must credit committed balances.
+    await lock_order_owners(db, DbOrder.world_id == world.id,
+                            DbOrder.good_id == good_id, DbOrder.status == "open")
     rows = (await db.scalars(
         select(DbOrder).where(DbOrder.world_id == world.id, DbOrder.good_id == good_id,
                               DbOrder.status == "open",
                               DbOrder.player_id.in_([town.id, caravans.id]))
-        .with_for_update())).all()
+        .with_for_update().execution_options(populate_existing=True))).all()
     forgotten: dict[str, set[str]] = {"buy": set(), "sell": set()}
     for row in rows:
         if (ceiling is not None and row.price > ceiling) or (
@@ -397,3 +502,33 @@ async def apply_price_control(db: AsyncSession, world: World, good_id: str) -> d
     if world.state in LIVE_STATES:
         await tick(db, world, 0.0, goods=[good_id], keep_clock=True)
     return out
+
+
+def print_town_deals(sides: dict[str, NPCSchedule], deals: list[tuple[int, int]],
+                     now: float | None = None) -> None:
+    """Print deals between the two town agents ((price, qty), in order) on the
+    good's ladder tape, exactly as a tick prints its own (they never reach the
+    trades table). For callers that walk a town agent's order through the
+    lane outside a tick: the Auction Ring's carts (services/ring.py), whose
+    caravan sells to the townsfolk's standing bids like any other caravan."""
+    keeper = sides.get("buy") or sides.get("sell")
+    if keeper is None or not deals:
+        return
+    now = time.time() if now is None else now
+    state = dict(keeper.state or {})
+    day = dict(state.get("day") or {})
+    tape = list(state.get("tape") or [])
+    merged: dict[int, int] = {}
+    for price, qty in deals:
+        merged[price] = merged.get(price, 0) + qty
+        s = stamp()
+        if day.get("o") is None:
+            day.update(o=price, os=s, h=price, l=price)
+        day["h"], day["l"] = max(day["h"], price), min(day["l"], price)
+        day["c"], day["cs"] = price, s
+        day["v"] = day.get("v", 0) + qty
+    day["n"] = day.get("n", 0) + len(merged)
+    for price, qty in merged.items():
+        tape.append([price, qty, round(now, 1)])
+    state["day"], state["tape"] = day, tape[-TAPE_KEEP:]
+    keeper.state = state

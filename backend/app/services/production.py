@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .. import template as T
 from ..models import EconEvent, Facility, Player, World
 from .common import GameError, adjust_coins, adjust_goods, emit, get_inventory, spend_effort
+from .worlds import seed_root
 
 # Event kinds other modules key on (errands, the dawn report).
 MEAL_EVENT_KIND = "meal"
@@ -28,12 +29,33 @@ class GatherResult(int):
 
     rolls: list[int]
     bumpers: int
+    subsidy: int = 0      # coppers the Crown paid for these units (0 without a subsidy)
 
     def __new__(cls, qty: int, rolls: list[int], bumpers: int = 0):
         obj = int.__new__(cls, qty)
         obj.rolls = rolls
         obj.bumpers = bumpers
         return obj
+
+
+def pay_production_subsidy(world: World, player: Player, good_id: str, qty: int) -> int:
+    """The Crown's per-unit subsidy, paid ONCE, to whoever makes the unit:
+    here (gathering, hand-crafting, a facility's daily run) and nowhere else.
+    Paying it on sales let two students pass the same goods back and forth,
+    or one student round-trip with the town, and collect it every time; a
+    unit can only be made once, and making costs effort, inputs or upkeep.
+    Returns the coppers paid (0 when the good carries no subsidy)."""
+    if qty <= 0 or player.is_npc:
+        return 0
+    per_unit = ((world.market_rules or {}).get("subsidies") or {}).get(good_id, 0) or 0
+    try:
+        per_unit = max(0, int(per_unit))
+    except (TypeError, ValueError):
+        return 0
+    paid = per_unit * qty
+    if paid:
+        adjust_coins(player, paid)
+    return paid
 
 
 def gather_yield_mult(world: World, good_id: str) -> float:
@@ -44,6 +66,26 @@ def gather_yield_mult(world: World, good_id: str) -> float:
         return max(0.0, float(y["mult"])) if y else 1.0
     except (KeyError, TypeError, ValueError):
         return 1.0
+
+
+async def gathers_today(db: AsyncSession, world: World, player: Player) -> int:
+    """How many times this merchant has gathered today (the roll's counter)."""
+    return await db.scalar(
+        select(func.count()).select_from(EconEvent).where(
+            EconEvent.world_id == world.id, EconEvent.world_day == world.world_day,
+            EconEvent.actor_player_id == player.id,
+            EconEvent.kind == "gathered")) or 0
+
+
+def _gather_seed(world: World, player: Player, good_id: str, n_today: int) -> str:
+    """The seed for one rolled gather. Rooted in the world's server-side secret
+    (worlds.seed_root), so the rolls cannot be worked out from /state, and
+    keyed on a per-merchant, per-day COUNTER of gathers, never on effort or
+    stock: a student can put those back (eat a meal, move goods onto a shelf)
+    and would replay or search for a bumper roll. The counter only moves
+    forward, and the acting player's row is locked for the whole request."""
+    return (f"gather:{seed_root(world)}:{player.merchant_name}:{good_id}:"
+            f"{world.world_day}:{n_today}")
 
 
 async def gather(db: AsyncSession, world: World, player: Player, good_id: str,
@@ -60,16 +102,13 @@ async def gather(db: AsyncSession, world: World, player: Player, good_id: str,
         raise GameError(f"{good_id} is not yet available")
     if effort <= 0:
         raise GameError("effort must be positive")
-    held = (await get_inventory(db, world.id, player.id, good_id)).qty
-    effort_before = player.effort
     spend_effort(player, effort)
     mult = T.BALANCE["aptitude_multiplier"] if player.aptitude_good == good_id else 1
     per_effort = T.BALANCE["gather_yield_per_effort"] * mult * gather_yield_mult(world, good_id)
     bumpers = 0
     if roll:
-        seed = (world.config or {}).get("rng_seed", world.id)
-        rng = random.Random(f"gather:{seed}:{player.merchant_name}:{good_id}:"
-                            f"{world.world_day}:{effort_before}:{held}")
+        rng = random.Random(_gather_seed(world, player, good_id,
+                                         await gathers_today(db, world, player)))
         chance = T.BALANCE["gather_bumper_chance_bp"] / 10_000
         whole, frac = int(per_effort), per_effort - int(per_effort)
         rolls = []
@@ -85,12 +124,17 @@ async def gather(db: AsyncSession, world: World, player: Player, good_id: str,
         base, extra = divmod(qty, effort)
         rolls = [base + (1 if i < extra else 0) for i in range(effort)]
     await adjust_goods(db, world.id, player, good_id, qty)
+    subsidy = pay_production_subsidy(world, player, good_id, qty)
     player.last_active_day = world.world_day
     payload = {"good": good_id, "qty": qty, "effort": effort}
     if bumpers:
         payload["bumpers"] = bumpers
+    if subsidy:
+        payload["subsidy"] = subsidy
     await emit(db, world, "gathered", payload, actor=player.id)
-    return GatherResult(qty, rolls, bumpers)
+    result = GatherResult(qty, rolls, bumpers)
+    result.subsidy = subsidy
+    return result
 
 
 # -- meals ------------------------------------------------------------------------
@@ -156,8 +200,12 @@ async def craft(db: AsyncSession, world: World, player: Player, output: str, run
         await adjust_goods(db, world.id, player, good_id, -need * runs)
     out_qty = recipe.out_qty * runs
     await adjust_goods(db, world.id, player, output, out_qty)
+    subsidy = pay_production_subsidy(world, player, output, out_qty)
     player.last_active_day = world.world_day
-    await emit(db, world, "crafted", {"good": output, "qty": out_qty}, actor=player.id)
+    payload = {"good": output, "qty": out_qty}
+    if subsidy:
+        payload["subsidy"] = subsidy
+    await emit(db, world, "crafted", payload, actor=player.id)
     return out_qty
 
 
@@ -240,7 +288,9 @@ def facility_output(fac: Facility, fdef: T.FacilityDef, smog: int) -> int:
 
 async def run_daily_production(db: AsyncSession, world: World) -> dict:
     """Daily close: every active facility produces; upkeep + wages charged;
-    smog emitted. A facility idles for the day (no upkeep, no wages, nothing
+    smog emitted. Owners are read under the close's locks (close.enter_close
+    locked and re-read every human player), so upkeep, wages and the smog
+    levy come off committed balances. A facility idles for the day (no upkeep, no wages, nothing
     consumed) when its inputs are missing or its owner cannot cover the
     running cost: the shut-down decision of spec §6 wk4. Either way an event
     says why, so the dawn report can."""
@@ -291,6 +341,7 @@ async def run_daily_production(db: AsyncSession, world: World) -> dict:
                 await adjust_goods(db, world.id, player, good_id, -need * out_qty)
         adjust_coins(player, -cost)
         await adjust_goods(db, world.id, player, fdef.output, out_qty)
+        subsidy = pay_production_subsidy(world, player, fdef.output, out_qty)
         produced[fdef.output] = produced.get(fdef.output, 0) + out_qty
         emissions = fdef.smog_per_unit * out_qty
         if fac.scrubber:
@@ -306,6 +357,8 @@ async def run_daily_production(db: AsyncSession, world: World) -> dict:
                    "emissions": emissions, "planned": planned}
         if smog_paid:
             payload["smog_tax"] = smog_paid
+        if subsidy:
+            payload["subsidy"] = subsidy
         if out_qty < planned and missing:
             payload["short_of"] = missing     # ran below capacity for want of this
         await emit(db, world, "production", payload, actor=player.id)

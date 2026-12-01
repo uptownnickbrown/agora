@@ -6,7 +6,14 @@ from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
     app_name: str = "agora"
-    env: str = "dev"
+    # FAILS CLOSED: a deploy that forgets AGORA_ENV is treated as production
+    # (no inline magic-link token, no SQLite auto-schema, no unconditional
+    # demo reset). Local runs and the test suite say AGORA_ENV=dev|test.
+    env: str = "prod"
+    # The playtest kit (/dev routes: mint coins, close days, jump weeks) needs
+    # BOTH an explicit AGORA_DEV_TOOLS=true AND env dev|test. Production never
+    # sets it; see `dev_tools_enabled`.
+    dev_tools: bool = False
     database_url: str = "postgresql+asyncpg://agora:agora@localhost:5432/agora"
     # Comma-separated browser origins allowed to call the API.
     cors_origins: str = "http://localhost:5173"
@@ -49,3 +56,13 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+DEV_ENVS = ("dev", "test")
+
+
+def dev_tools_enabled(settings: Settings | None = None) -> bool:
+    """The one answer to "is the playtest kit on?": an explicit opt-in flag AND
+    a dev/test environment. Either one missing (or mistyped) means off."""
+    s = settings or get_settings()
+    return s.dev_tools is True and s.env in DEV_ENVS

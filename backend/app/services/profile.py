@@ -77,7 +77,13 @@ def first_name(merchant_name: str) -> str:
 
 
 def default_shop_name(merchant_name: str) -> str:
-    return f"{first_name(merchant_name)}'s"[:SHOP_NAME_MAX]
+    # The default sign is derived from the display name, so it gets the same
+    # courtesy screen a chosen shop name does (the display name itself is the
+    # student's identity and is never refused for that; see clean_person_name).
+    first = first_name(merchant_name)
+    if not _is_clean(first):
+        first = "Merchant"
+    return f"{first}'s"[:SHOP_NAME_MAX]
 
 
 def shop_name_of(player: Player) -> str:
@@ -92,6 +98,86 @@ def _is_clean(name: str) -> bool:
             return False
     squashed = re.sub(r"[^a-z0-9]", "", name.lower()).translate(_LEET)
     return not any(stem in squashed for stem in _BLOCKED_STEMS)
+
+
+# -- people's names and compact names ---------------------------------------------
+# A display name becomes the merchant name on every stall, board and Shop Row,
+# a line in the instructor's Monday Brief (markdown, then HTML email) and part
+# of the context a model reads. So it is validated STRUCTURALLY where it is
+# written: one line, a sane length, letters (any script), digits, spaces and
+# the punctuation real names use. That leaves no character that can start a
+# markdown heading, list, emphasis, link or an HTML tag, and no line break to
+# smuggle a second paragraph in.
+#
+# It is deliberately NOT screened for rude words: "Kshitij", "Nazir" and
+# "Dick" are people, and this name is the student's identity in the gradebook.
+# Names stored before this rule existed are made safe where they are rendered
+# (`plain_name`), never by locking their owner out.
+PERSON_NAME_MIN = 1
+PERSON_NAME_MAX = 40
+_PERSON_PUNCT = set(" '.-")
+COMPACT_NAME_MIN = 2
+COMPACT_NAME_MAX = 40
+
+
+def _name_char_ok(ch: str, punct: set[str]) -> bool:
+    # Letters and digits of any script, plus the combining marks many scripts
+    # spell names with (unicodedata category M*), plus the allowed punctuation.
+    return ch in punct or ch.isdigit() or unicodedata.category(ch)[0] in ("L", "M")
+
+
+def _normalise_name(raw: str) -> str:
+    name = unicodedata.normalize("NFKC", raw)
+    name = name.replace("’", "'").replace("‘", "'").replace("–", "-")
+    return " ".join(name.split())   # also folds \n, \r, \t, U+0085, U+2028/9
+
+
+def clean_person_name(raw: str) -> str:
+    """Normalise and check a display name. Raises GameError with a line the UI
+    can show as-is."""
+    if not isinstance(raw, str):
+        raise GameError("a name is a few words, nothing fancier")
+    name = _normalise_name(raw)
+    if len(name) < PERSON_NAME_MIN or not any(ch.isalnum() for ch in name):
+        raise GameError("tell us your name: at least one letter")
+    if len(name) > PERSON_NAME_MAX:
+        raise GameError(f"keep your name to {PERSON_NAME_MAX} characters")
+    for ch in name:
+        if not _name_char_ok(ch, _PERSON_PUNCT):
+            raise GameError("names use letters, numbers, spaces and ' . -")
+    if not name[0].isalnum():
+        raise GameError("start your name with a letter or a number")
+    return name
+
+
+def clean_compact_name(raw: str) -> str:
+    """A compact's name: the shop-name character set and courtesy screen, a
+    little longer. It is shown to the whole class and quoted in the Crier and
+    the instructor's playbook."""
+    if not isinstance(raw, str):
+        raise GameError("a compact needs a name of a few words")
+    name = _normalise_name(raw)
+    if len(name) < COMPACT_NAME_MIN:
+        raise GameError(f"a compact's name needs at least {COMPACT_NAME_MIN} characters")
+    if len(name) > COMPACT_NAME_MAX:
+        raise GameError(f"keep the compact's name to {COMPACT_NAME_MAX} characters")
+    for ch in name:
+        if not _name_char_ok(ch, _ALLOWED_PUNCT):
+            raise GameError("compact names use letters, numbers, spaces and ' & . , ! -")
+    if not name[0].isalnum():
+        raise GameError("start the compact's name with a letter or a number")
+    if not _is_clean(name):
+        raise GameError("the Guild clerk refuses to enter that name. Try another")
+    return name
+
+
+def plain_name(raw: object, limit: int = PERSON_NAME_MAX) -> str:
+    """A stored name made safe to drop into markdown, an email or a prompt, for
+    rows written before `clean_person_name` existed: one line, only the
+    characters a valid name could hold, cut to length. Never raises."""
+    name = _normalise_name(str(raw or ""))
+    name = "".join(ch for ch in name if _name_char_ok(ch, _PERSON_PUNCT | {",", "&", "!"}))
+    return " ".join(name.split())[:limit].strip() or "A merchant"
 
 
 def validate_shop_name(raw: str) -> str:

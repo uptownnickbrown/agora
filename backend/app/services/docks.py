@@ -252,6 +252,10 @@ async def release(db: AsyncSession, world: World, player: Player, catch_id: str,
     if await _held_fish(db, world, player) < len(pick):
         raise GameError("you have already eaten or sold that fish")
     await adjust_goods(db, world.id, player, "fish", -len(pick))
+    # the shared stock: locked and re-read before it is added to (see cast_line)
+    from . import locking
+
+    await locking.lock_world_row(db, world)
     for i in pick:
         fish[i]["released"] = True
     catch.fish = fish

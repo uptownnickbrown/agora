@@ -2,8 +2,16 @@
 
 Escrow model (humans): buy limits escrow coins at the limit price (difference
 refunded on better fills); sells escrow goods. NPCs skip escrow: minting and
-absorbing is what liquidity provision means. Price controls, taxes and
-subsidies are market rules applied here at intake/fill time (spec §10.3).
+absorbing is what liquidity provision means. Price controls and taxes are
+market rules applied here at intake/fill time (spec §10.3). A subsidy is NOT
+paid here: it is paid once, to whoever makes a unit (services/production),
+so passing the same goods back and forth earns nothing.
+
+Locking (services/locking.py): everything that matches or settles orders runs
+under the world's EXCLUSIVE gate, so no other mutation of the world is in
+flight. The row locks below (the book's rows, each counterparty) stay as a
+second line for callers outside the gate, and every one of them re-reads the
+row it locks: a lock on a stale copy protects nothing.
 
 Economy v2: one `Book` per good is the only place an order is ever matched
 and settled, whether it came from a student (`place_order`) or from the
@@ -38,6 +46,7 @@ from ..models import (
     PriceSnapshot,
     World,
 )
+from . import locking
 from .common import GameError, adjust_coins, adjust_goods, emit
 from .faces import counterparty, face
 from .worlds import good_unlocked
@@ -69,7 +78,9 @@ def _rules(world: World) -> dict:
 
 
 def rules_for(world: World, good_id: str) -> dict:
-    """The legal frame around one good: {"ceiling","floor","tax","subsidy"}."""
+    """The legal frame around one good: {"ceiling","floor","tax","subsidy"}.
+    (The subsidy moves the caravans' ladder and is paid to makers by
+    services/production; it is never added to a sale.)"""
     rules = _rules(world)
     return {
         "ceiling": (rules.get("ceilings") or {}).get(good_id),
@@ -119,8 +130,12 @@ class Book:
         self._eid_of: dict[int, int] = {}   # id(row) -> engine id
         self._ids = itertools.count()
         self.dead = False                   # a market buy ran dry mid-walk
-        rules = rules_for(world, good_id)
-        self.tax, self.subsidy = rules["tax"], rules["subsidy"]
+        self.tax = rules_for(world, good_id)["tax"]   # the only rule a fill applies
+        # A named face for one of the players in this book, instead of the
+        # persona its price would give it: {player id: {"name","kind",
+        # "portrait"}}. The Auction Ring's carts trade as a town agent but
+        # are Old Tam's cart to everyone they deal with (services/ring.py).
+        self.faces: dict[uuid.UUID, dict] = {}
         for row in sorted(rows, key=lambda r: r.seq):
             self._seat(row)
 
@@ -132,7 +147,8 @@ class Book:
             DbOrder.status == "open")
         if contra_of is not None:
             q = q.where(DbOrder.side != contra_of)
-        rows = (await db.scalars(q.order_by(DbOrder.seq).with_for_update())).all()
+        rows = (await db.scalars(q.order_by(DbOrder.seq).with_for_update()
+                                 .execution_options(populate_existing=True))).all()
         return cls(db, world, good_id, list(rows), [await _next_seq(db, world.id)])
 
     def _seat(self, row: DbOrder) -> None:
@@ -145,11 +161,13 @@ class Book:
 
     async def player(self, pid: uuid.UUID) -> Player:
         if pid not in self.players:
-            # Locked: counterparty coin/inventory settlement must not race a
-            # concurrent request from that player. (Crossing locks could in
-            # principle deadlock; Postgres aborts one side, which surfaces as
-            # a retryable error: acceptable at course scale.)
-            self.players[pid] = await self.db.get(Player, pid, with_for_update=True)
+            # Locked AND re-read: counterparty coin/inventory settlement must
+            # not race a concurrent request from that player, and a copy this
+            # session loaded earlier (unlocked) must not be what we add to.
+            # Once per player per book: after the first settlement the cached
+            # object carries this session's own changes. Under the exclusive
+            # gate nobody else holds the row, so this never waits.
+            self.players[pid] = await locking.lock_player(self.db, pid)
         return self.players[pid]
 
     def open_rows(self, player_id: uuid.UUID | None = None, side: str | None = None
@@ -202,7 +220,10 @@ class Book:
             # fill price (the engine executes at the resting price).
             if not buyer.is_npc:
                 await adjust_goods(db, world.id, buyer, good_id, f.qty)
-            proceeds = max(0, cost - self.tax * f.qty + self.subsidy * f.qty)
+            # Tax is a sink on every fill. A subsidy is never paid on a
+            # fill (it is paid once, at production): a fill-time top-up was
+            # mintable by passing goods back and forth.
+            proceeds = max(0, cost - self.tax * f.qty)
             if not seller.is_npc:
                 adjust_coins(seller, proceeds)
             resting.remaining -= f.qty
@@ -210,14 +231,16 @@ class Book:
                 resting.status = "filled"
             filled += f.qty
             town = buyer.is_npc and seller.is_npc
-            other_face = counterparty(other, good_id, resting.side, resting.price)
+            other_face = (self.faces.get(other.id)
+                          or counterparty(other, good_id, resting.side, resting.price))
             if not town:
                 db.add(DbTrade(
                     world_id=world.id, good_id=good_id,
                     buyer_player_id=buyer.id, seller_player_id=seller.id,
                     price=f.price, qty=f.qty, world_day=world.world_day, seq=stamp()))
-                my_face = counterparty(player, good_id, side,
-                                       price if price is not None else f.price)
+                my_face = (self.faces.get(player.id)
+                           or counterparty(player, good_id, side,
+                                           price if price is not None else f.price))
                 names = ({"buyer_name": my_face["name"], "seller_name": other_face["name"]}
                          if side == "buy" else
                          {"buyer_name": other_face["name"], "seller_name": my_face["name"]})
@@ -287,6 +310,10 @@ async def place_order(
         if not await player_has_license(db, world, player.id, good_id):
             raise GameError(f"selling {good_id} requires a Crown license")
     ttl_days = max(1, min(ttl_days, T.BALANCE["order_max_ttl_days"]))
+    # Matching settles other players: exclusive gate (the order routes took it
+    # in deps before the player lock; a caller that only holds the shared
+    # gate keeps it and relies on the row locks, as before).
+    await locking.enter_world(db, world, exclusive=True, upgrade=False)
     coins_before = player.coins
 
     rules = rules_for(world, good_id)
@@ -371,26 +398,76 @@ async def place_order(
 
 
 async def cancel_order(db: AsyncSession, world: World, player: Player, order_id: uuid.UUID) -> None:
-    row = await db.get(DbOrder, order_id)
+    await locking.enter_world(db, world, exclusive=True, upgrade=False)
+    # Locked and re-read: a fill or the close's expiry that got to the row
+    # first must be seen, or the escrow is refunded twice.
+    row = await db.get(DbOrder, order_id, with_for_update=True, populate_existing=True)
     if row is None or row.world_id != world.id or row.player_id != player.id:
         raise GameError("order not found")
     if row.status != "open":
         raise GameError("order is not open")
-    await _release(db, world, row, "cancelled")
+    await _release(db, world, row, "cancelled", player)
     await emit(db, world, "order_cancelled",
                {"order": str(order_id), "good": row.good_id, "side": row.side,
                 "price": row.price, "qty": row.remaining}, actor=player.id)
 
 
-async def _release(db: AsyncSession, world: World, row: DbOrder, status: str) -> None:
-    """Refund escrow on an open order and close it."""
-    player = await db.get(Player, row.player_id)
+async def _release(db: AsyncSession, world: World, row: DbOrder, status: str,
+                   owner: Player | None = None) -> None:
+    """Refund escrow on an open order and close it.
+
+    `owner` is the order's player, already locked and fresh (callers lock
+    owners BEFORE order rows, the same order a student request uses; it is
+    never re-read here, because by now it may carry this session's own
+    unflushed refunds). Without one, the owner is locked and re-read now."""
+    player = owner if owner is not None else await locking.lock_player(db, row.player_id)
     if not player.is_npc:
         if row.side == "buy":
             adjust_coins(player, row.price * row.remaining)
         else:
+            # the committed stock, not a copy loaded before the owner's lock
+            await locking.fresh_inventory(db, world.id, player.id, row.good_id)
             await adjust_goods(db, world.id, player, row.good_id, row.remaining)
     row.status = status
+
+
+async def lock_order_owners(db: AsyncSession, *where) -> dict[uuid.UUID, Player]:
+    """The HUMAN owners of the open orders matching `where`, locked in id
+    order and re-read. Take this BEFORE locking any order row: owners first,
+    then the book, is the order every student request locks in (its own
+    player, then the orders); the reverse deadlocks against them."""
+    owner_ids = (await db.scalars(
+        select(DbOrder.player_id).where(*where).distinct())).all()
+    if not owner_ids:
+        return {}
+    await db.flush()
+    return {p.id: p for p in (await db.scalars(
+        select(Player).where(Player.id.in_(owner_ids), Player.is_npc.is_(False))
+        .order_by(Player.id).with_for_update(key_share=True)
+        .execution_options(populate_existing=True))).all()}
+
+
+async def lock_owners_then_rows(db: AsyncSession, *where) -> tuple[
+        list[DbOrder], dict[uuid.UUID, Player]]:
+    """The orders matching `where`, locked and fresh, with their human owners
+    locked and fresh first (see lock_order_owners).
+
+    The orders are re-read under their own lock, so a row that was filled or
+    cancelled while we waited has dropped out, and a partial fill shows its
+    true `remaining`: nothing is refunded twice. An owner who posted between
+    the two reads is absent from the map and gets locked at point of use."""
+    owners = await lock_order_owners(db, *where)
+    rows = (await db.scalars(
+        select(DbOrder).where(*where).order_by(DbOrder.seq).with_for_update()
+        .execution_options(populate_existing=True))).all()
+    return list(rows), owners
+
+
+async def _owner_of(db: AsyncSession, row: DbOrder,
+                    owners: dict[uuid.UUID, Player]) -> Player:
+    if row.player_id not in owners:
+        owners[row.player_id] = await locking.lock_player(db, row.player_id)
+    return owners[row.player_id]
 
 
 async def enforce_price_control(db: AsyncSession, world: World, good_id: str) -> dict:
@@ -398,21 +475,24 @@ async def enforce_price_control(db: AsyncSession, world: World, good_id: str) ->
     orders: after a ceiling, student asks above it are withdrawn (goods
     returned, counted as seller withdrawal) and student bids above it are
     re-chalked at the legal price (the difference refunded). A floor mirrors
-    it. The town's own ladders are swept by services/townsfolk."""
+    it. The town's own ladders are swept by services/townsfolk.
+
+    Runs under the exclusive gate (interventions take it), and credits only
+    owners it has locked and re-read."""
     rules = rules_for(world, good_id)
     ceiling, floor = rules["ceiling"], rules["floor"]
     out = {"withdrawn": 0, "repriced": 0}
     if ceiling is None and floor is None:
         return out
-    rows = (await db.scalars(
-        select(DbOrder).where(DbOrder.world_id == world.id, DbOrder.good_id == good_id,
-                              DbOrder.status == "open").with_for_update())).all()
+    rows, owners = await lock_owners_then_rows(
+        db, DbOrder.world_id == world.id, DbOrder.good_id == good_id,
+        DbOrder.status == "open")
     for row in rows:
         over = ceiling is not None and row.price > ceiling
         under = floor is not None and row.price < floor
         if not (over or under):
             continue
-        owner = await db.get(Player, row.player_id)
+        owner = await _owner_of(db, row, owners)
         if owner.is_npc:
             continue
         limit = ceiling if over else floor
@@ -421,7 +501,7 @@ async def enforce_price_control(db: AsyncSession, world: World, good_id: str) ->
             await emit(db, world, kind, {"good": good_id, "price": row.price,
                                          "qty": row.remaining, "swept": True},
                        actor=owner.id)
-            await _release(db, world, row, "cancelled")
+            await _release(db, world, row, "cancelled", owner)
             out["withdrawn"] += row.remaining
         else:
             if row.side == "buy":   # escrowed at the old, higher limit
@@ -435,17 +515,17 @@ async def expire_orders(db: AsyncSession, world: World) -> dict[str, int]:
     """Daily close: expire stale orders. Returns the units of SERIOUS student
     bids left unfilled per good: bids at or above the legal ceiling when one
     binds, else at or above the day's last price (a low-ball that never fills
-    is not a shortage)."""
-    rows = (
-        await db.scalars(
-            select(DbOrder).where(
-                DbOrder.world_id == world.id,
-                DbOrder.status == "open",
-                DbOrder.expires_day <= world.world_day,
-            )
-        )
-    ).all()
-    marks = await day_marks(db, world) if rows else {}
+    is not a shortage).
+
+    The rows are settled from a locked, fresh read (owners first, then the
+    orders): an order that was cancelled or filled a moment ago is no longer
+    in it, so its escrow cannot come back a second time."""
+    # The day's marks first: nothing may be awaited between the locked read of
+    # the expiring rows and their settlement except the settlement itself.
+    marks = await day_marks(db, world)
+    rows, owners = await lock_owners_then_rows(
+        db, DbOrder.world_id == world.id, DbOrder.status == "open",
+        DbOrder.expires_day <= world.world_day)
     unfilled_demand: dict[str, int] = {}
     for row in rows:
         if row.side == "buy":
@@ -455,7 +535,7 @@ async def expire_orders(db: AsyncSession, world: World) -> dict[str, int]:
             if ref is None or row.price >= ref:
                 unfilled_demand[row.good_id] = (
                     unfilled_demand.get(row.good_id, 0) + row.remaining)
-        await _release(db, world, row, "expired")
+        await _release(db, world, row, "expired", await _owner_of(db, row, owners))
     return unfilled_demand
 
 
@@ -826,7 +906,11 @@ async def market_lane(db: AsyncSession, world: World, player: Player, good_id: s
         "today": {"volume": marks.get("volume", 0) + marks.get("town_volume", 0),
                   "high": marks.get("high"), "low": marks.get("low"),
                   "last": marks.get("last")},
-        "rules": rules_for(world, good_id),
+        # A subsidy is paid to whoever MAKES a unit (gather, craft, facility),
+        # never on a sale, so the lane's trade rules carry no sale top-up;
+        # the per-unit amount rides beside them.
+        "rules": {**rules_for(world, good_id), "subsidy": 0},
+        "subsidy_per_made": rules_for(world, good_id)["subsidy"],
         "tags": _tags(world, good_id, sides),
         "recent": [{"price": p, "qty": q, "secs_ago": max(0, int(now - at))}
                    for at, p, q in recent[:12]],

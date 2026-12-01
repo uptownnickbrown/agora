@@ -20,11 +20,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import template as T
-from ..models import DbOrder, PriceSnapshot, Player, ShopListing, World
+from ..models import DbOrder, Inventory, PriceSnapshot, Player, RushSession, ShopListing, World
 from . import rushfolk
 from .common import GameError, adjust_coins, adjust_goods, emit
 from .market import day_marks, going_price, town_states
-from .worlds import good_unlocked
+from .worlds import ensure_seed, good_unlocked, seed_root
 
 # -- tuning (sim/retail.py explains where these come from) --------------------------
 POOL_BASE = 4          # shoppers per good per night, before the class adds its own
@@ -34,6 +34,34 @@ TASTE = 0.03           # a shopper's private liking for a shop, as a share of th
 APPEAL_PULL = 0.02     # charm point -> extra chance of being one of the shops a shopper knows
 
 
+# -- sane numbers on a tag ------------------------------------------------------------
+# A shelf tag may sit far above what anyone will pay (over-tagging and watching
+# the shoppers walk is a lesson), but not absurdly so: the most a tag can say
+# is this many times the top of the town's own ladder for that good.
+SHELF_TAG_MAX_BANDS = 50
+# Shop Row is classmate to classmate at the posted tag, so it moves coins
+# between two students with no market in between. A purchase is stamped only
+# when the tag is within this band around the retail going price (the clamped
+# reference times the retail premium), and only so many units a day change
+# hands between the same two merchants, in both directions together.
+ROW_BAND = (0.5, 1.6)
+ROW_PAIR_UNITS_PER_DAY = 8
+
+
+def row_band(ref: int) -> tuple[int, int]:
+    """(lowest, highest) tag a classmate may buy at, given the good's retail
+    reference (`going_map()[good]["going"]`, already inside the ladder band)."""
+    # The band is a hardening clamp (finding 16): it stays on the thin overnight
+    # premium, so the richer rush crowd of stage 4 does not widen it.
+    fair = max(1, int(ref)) * rushfolk.OVERNIGHT_PREMIUM
+    lo = max(1, math.floor(fair * ROW_BAND[0]))
+    return lo, max(lo + 1, math.ceil(fair * ROW_BAND[1]))
+
+
+def shelf_tag_cap(world: World, good_id: str, sides: dict | None = None) -> int:
+    return retail_band(world, good_id, sides)[1] * SHELF_TAG_MAX_BANDS
+
+
 async def set_listing(
     db: AsyncSession, world: World, player: Player, good_id: str, price: int, stock_qty: int
 ) -> ShopListing:
@@ -41,6 +69,11 @@ async def set_listing(
         raise GameError(f"{good_id} is not yet traded")
     if price <= 0 or price > 1_000_000:
         raise GameError("price out of range")
+    cap = shelf_tag_cap(world, good_id, (await town_states(db, world)).get(good_id))
+    if price > cap:
+        raise GameError(f"price out of range: the sign painter stops at {cap} coppers "
+                        f"for {T.GOODS[good_id].name.lower()}, and nobody in town pays "
+                        "near that")
     if stock_qty < 0:
         raise GameError("stock cannot be negative")
     listing = await db.scalar(
@@ -70,10 +103,56 @@ async def set_listing(
 
 # -- what a shopper is willing to pay ------------------------------------------------
 
+def retail_band(world: World, good_id: str, sides: dict | None) -> tuple[int, int]:
+    """(low, high): the widest prices the TOWN itself would ever trade this good
+    at today, i.e. the bottom rung of the townsfolk's bids and the top rung of
+    the caravans' asks (engine/flow.FlowCurve.rungs). It is anchored on the
+    template and moved only by the instructor's interventions (curve shifts,
+    tax, subsidy), so no order or print a student makes can move it.
+
+    Retail shoppers budget off the Market's going price, and that price CAN be
+    set by a student: a lone resting bid with the asks bought out, or a wash
+    print between two accounts (which leaves nothing resting, so "ignore lone
+    bids" does not help, and yesterday's close is only the day's last print).
+    Clamping the retail reference into this band bounds what a rush or the
+    overnight shoppers will ever pay at about three times the anchor."""
+    from . import townsfolk   # lazy: townsfolk -> market -> worlds, like dawn
+
+    anchor = T.GOODS[good_id].anchor
+    lad = T.FLOW_LADDER
+    sides = sides or {}
+    sell, buy = sides.get("sell"), sides.get("buy")
+    hi = lo = None
+    try:
+        if sell is not None:
+            c = townsfolk.curve_of(sell, world)
+            hi = round(c.ref * c.price_mult * c.hi) + c.offset
+        if buy is not None:
+            c = townsfolk.curve_of(buy, world)
+            lo = round(c.ref * c.price_mult * c.lo)
+    except (TypeError, ValueError):
+        hi = lo = None
+    if hi is None:
+        hi = round(anchor * lad["sell_hi"])
+    if lo is None:
+        lo = round(anchor * lad["buy_lo"])
+    lo = max(1, int(lo))
+    return lo, max(lo, int(hi))
+
+
+def clamp_retail(world: World, good_id: str, price: int, sides: dict | None) -> int:
+    lo, hi = retail_band(world, good_id, sides)
+    return max(lo, min(hi, int(price)))
+
+
 async def going_map(db: AsyncSession, world: World) -> dict[str, dict]:
-    """{good: {"going", "last_close", "change_pct"}} for every unlocked good: the
-    Market's going price (the board's own rule), with the template anchor as
-    the fallback. A pure read."""
+    """{good: {"going", "market", "band", "last_close", "change_pct"}} for every
+    unlocked good. `going` is the RETAIL reference: the Market's going price
+    (the board's own rule, template anchor as the fallback) held inside the
+    town's own ladder band (`retail_band`), so it is what shoppers budget from
+    and what the shop screens quote. `market` is the unclamped board price, for
+    callers that want to say so. On an ordinary day the two are equal. A pure
+    read."""
     town = await town_states(db, world)
     marks = await day_marks(db, world, town)
     touch = (await db.execute(
@@ -95,10 +174,13 @@ async def going_map(db: AsyncSession, world: World) -> dict[str, dict]:
         if g.unlock_week > world.current_week:
             continue
         ref = marks.get(g.id, {}).get("last") or closes.get(g.id) or g.anchor
-        going = going_price(ref, bids.get(g.id), asks.get(g.id)) or g.anchor
+        market = int(going_price(ref, bids.get(g.id), asks.get(g.id)) or g.anchor)
+        lo, hi = retail_band(world, g.id, town.get(g.id))
+        going = max(lo, min(hi, market))
         close = closes.get(g.id)
         change = round((going - close) * 100.0 / close, 1) if close else 0.0
-        out[g.id] = {"going": int(going), "last_close": close, "change_pct": change}
+        out[g.id] = {"going": int(going), "market": market, "band": [lo, hi],
+                     "last_close": close, "change_pct": change}
     return out
 
 
@@ -184,7 +266,10 @@ async def run_retail_demand(db: AsyncSession, world: World, rng: random.Random |
     """Daily close: townsfolk shoppers buy from the shops, cheapest first."""
     from . import shopkit
 
-    seed = (world.config or {}).get("rng_seed", world.id)
+    # The close is the day boundary and holds the world: the one safe place to
+    # give a world created before the secret existed its own (worlds.py).
+    ensure_seed(world)
+    seed = seed_root(world)
     listings = (
         await db.scalars(
             select(ShopListing).where(ShopListing.world_id == world.id, ShopListing.qty > 0)
@@ -229,3 +314,125 @@ async def run_retail_demand(db: AsyncSession, world: World, rng: random.Random |
                         "sold_out": s.sold_out},
                        actor=player.id)
     return total_sold
+
+
+# -- does the shop pay? ---------------------------------------------------------------
+# The honest comparison the shop screen shows: what the Market's waiting buyers
+# would pay for the same goods right now, against the tag most walk-ins can pay.
+
+async def market_quotes(db: AsyncSession, world: World, player: Player,
+                        wants: dict[str, int]) -> dict[str, dict]:
+    """{good: {"qty", "filled", "total", "unit", "best"}}: what selling
+    `wants[good]` units to the Market's resting buyers would bring this
+    instant, walking down the queue from the keenest (never the player's own
+    bids), net of any per-unit tax. `unit` is the average per unit over the
+    units that would fill, `best` the keenest buyer's price for one. A pure
+    read; nothing is reserved."""
+    goods = sorted(g for g, q in wants.items() if q > 0)
+    out: dict[str, dict] = {g: {"qty": int(wants[g]), "filled": 0, "total": 0, "unit": 0,
+                                "best": 0} for g in goods}
+    if not goods:
+        return out
+    rows = (await db.execute(
+        select(DbOrder.good_id, DbOrder.price, func.sum(DbOrder.remaining))
+        .where(DbOrder.world_id == world.id, DbOrder.status == "open",
+               DbOrder.side == "buy", DbOrder.good_id.in_(goods),
+               DbOrder.player_id != player.id, DbOrder.remaining > 0)
+        .group_by(DbOrder.good_id, DbOrder.price)
+        .order_by(DbOrder.good_id, DbOrder.price.desc()))).all()
+    taxes = (world.market_rules or {}).get("taxes") or {}
+    for good, price, waiting in rows:
+        q = out[good]
+        net = max(0, int(price) - int(taxes.get(good, 0) or 0))
+        if q["best"] == 0:
+            q["best"] = net
+        take = min(int(waiting or 0), q["qty"] - q["filled"])
+        if take > 0:
+            q["filled"] += take
+            q["total"] += take * net
+    for q in out.values():
+        q["unit"] = int(round(q["total"] / q["filled"])) if q["filled"] else 0
+    return out
+
+
+def edge_pct(price: float, against: float) -> int | None:
+    """How far `price` sits above `against`, in whole percent (None if unknown)."""
+    if not against or against <= 0:
+        return None
+    return int(round((price - against) * 100.0 / against))
+
+
+async def pays_view(db: AsyncSession, world: World, player: Player) -> dict:
+    """GET /shop/pays: for every good on the player's shelves or in their
+    pack, the Market's instant price, the tag most walk-ins can pay and the
+    gap between them; plus what the player's own recent rushes actually took
+    over the Market. A pure read."""
+    ctx = await retail_context(db, world)
+    shelves = {l.good_id: l for l in (await db.scalars(
+        select(ShopListing).where(ShopListing.world_id == world.id,
+                                  ShopListing.player_id == player.id))).all()}
+    held = {g: int(q) for g, q in (await db.execute(
+        select(Inventory.good_id, Inventory.qty).where(
+            Inventory.world_id == world.id, Inventory.player_id == player.id,
+            Inventory.qty > 0))).all()}
+    goods = sorted(g for g in set(shelves) | set(held) if g in ctx["going"])
+    wants = {g: max(1, (shelves[g].qty if g in shelves else 0) + held.get(g, 0)) for g in goods}
+    quotes = await market_quotes(db, world, player, wants)
+    rows = []
+    for g in goods:
+        ref = ref_of(ctx, g)
+        mood = rushfolk.mood_of(ctx["conditions"], g)
+        suggest = rushfolk.sensible_tag(ref, g, mood)
+        q = quotes[g]
+        market_one = q["best"] or 0
+        tag = int(shelves[g].price) if g in shelves else None
+        name = T.GOODS[g].name
+        edge = edge_pct(suggest, market_one)
+        if edge is None:
+            line = (f"Nobody at the Market is buying {name.lower()} right now. "
+                    f"Your walk-ins will: about 6 in 10 can pay {suggest}.")
+        elif edge > 0:
+            line = (f"The Market pays {market_one} for {name.lower()} right now. About 6 in 10 "
+                    f"of your walk-ins can pay {suggest}: {edge}% more on every one you sell here.")
+        else:
+            line = (f"The Market pays {market_one} for {name.lower()} right now, as much as "
+                    f"your walk-ins will. Sell this one at the Market today.")
+        rows.append({
+            "good_id": g, "name": name, "going": ref, "tag": tag,
+            "on_shelf": int(shelves[g].qty) if g in shelves else 0, "held": held.get(g, 0),
+            "suggest": suggest,
+            "can_pay_pct": int(round(100 * rushfolk.share_who_can_pay(suggest, ref, g, mood))),
+            "tag_can_pay_pct": (int(round(100 * rushfolk.share_who_can_pay(tag, ref, g, mood)))
+                                if tag else None),
+            "market": {"one": market_one, "qty": q["qty"], "filled": q["filled"],
+                       "total": q["total"], "unit": q["unit"]},
+            "edge_pct": edge, "line": line,
+        })
+    # From the data: what the last few rushes took a unit, against what the
+    # Market was paying at each bell (kept on the session when it started).
+    recent = (await db.scalars(
+        select(RushSession).where(RushSession.world_id == world.id,
+                                  RushSession.player_id == player.id,
+                                  RushSession.status == "finished", RushSession.units > 0)
+        .order_by(RushSession.world_day.desc(), RushSession.ordinal.desc()).limit(5))).all()
+    took = would = units = 0
+    for s in recent:
+        m = ((s.reveal or {}).get("market") or {})
+        if m.get("would_pay"):
+            took += int(s.revenue)
+            would += int(m["would_pay"])
+            units += int(s.units)
+    yours = None
+    if would > 0:
+        e = edge_pct(took, would)
+        yours = {"rushes": len(recent), "units": units, "took": took, "market_would_pay": would,
+                 "edge_pct": e,
+                 "line": (f"Your last {units} units over the counter took {took} coppers. The "
+                          f"Market would have paid {would} for them: "
+                          + (f"the shop earned you {e}% more." if e > 0 else
+                             f"the Market would have paid {abs(e)}% more. Try a dearer tag."
+                             if e < 0 else "it came out even."))}
+    return {"goods": rows, "yours": yours,
+            "premium_note": ("Walk-ins pay more than the Market because they want it now and "
+                             "from you. The Market takes any amount at once; the shop sells "
+                             "to the people who walk in.")}

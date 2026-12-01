@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import Compact, CompactMember, Player, World
 from .common import GameError, emit
+from .profile import clean_compact_name
 
 KINDS = {"price_accord", "supply_pact", "alliance"}
 
@@ -22,7 +23,11 @@ async def create_compact(db: AsyncSession, world: World, founder: Player,
         raise GameError("compacts open in week 7")
     if kind not in KINDS:
         raise GameError(f"kind must be one of {sorted(KINDS)}")
-    compact = Compact(world_id=world.id, name=name[:120], kind=kind, terms=terms,
+    # Validated like a shop name (one line, no markup, a courtesy screen): the
+    # name is shown to the class and quoted in the Crier and the playbook. The
+    # event below carries the SAME cleaned name, never the raw text.
+    name = clean_compact_name(name)
+    compact = Compact(world_id=world.id, name=name, kind=kind, terms=terms,
                       created_day=world.world_day)
     db.add(compact)
     await db.flush()

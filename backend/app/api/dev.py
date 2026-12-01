@@ -1,10 +1,12 @@
 """Playtest kit routes (bible section 10). DEV AND TEST ONLY.
 
-Two locks, on purpose:
-1. `mount(app)` only includes this router when settings.env is dev or test, so
-   in production the paths do not exist at all.
-2. Every handler depends on `_dev_only`, which 404s outside dev/test even if
-   the router were ever mounted by mistake.
+Fails closed. The kit is on only when AGORA_DEV_TOOLS=true is set explicitly
+AND settings.env is dev or test (config.dev_tools_enabled); the env default is
+"prod", so a deploy that sets neither has no kit. Two locks, on purpose:
+1. `mount(app)` only includes this router when the kit is on, so in production
+   the paths do not exist at all.
+2. Every handler depends on `_dev_only`, which 404s when the kit is off even
+   if the router were ever mounted by mistake.
 
 Grant and preset act on the ACTING player. Close, tick, week and scene act on
 the whole world, so they ask only that the caller belongs to it (a player or
@@ -18,18 +20,18 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from ..config import get_settings
+from ..config import DEV_ENVS, dev_tools_enabled
 from ..deps import DB, CurrentPlayer, CurrentUser, WorldDep
 from ..models import Player
 from ..services import demo_seed
 from ..services import devkit
 from ..services.worlds import instructor_for_world
 
-DEV_ENVS = ("dev", "test")
+__all__ = ["DEV_ENVS", "dev_enabled", "mount", "router"]
 
 
 def dev_enabled() -> bool:
-    return get_settings().env in DEV_ENVS
+    return dev_tools_enabled()
 
 
 def _dev_only() -> None:
@@ -41,7 +43,8 @@ router = APIRouter(prefix="/dev", tags=["dev"], dependencies=[Depends(_dev_only)
 
 
 def mount(app: FastAPI) -> bool:
-    """Include the dev router if (and only if) this is a dev or test server."""
+    """Include the dev router if (and only if) the playtest kit is switched on
+    (AGORA_DEV_TOOLS=true on a dev or test server)."""
     if not dev_enabled():
         return False
     app.include_router(router)
@@ -76,13 +79,17 @@ class GrantIn(BaseModel):
     goods: dict[str, int] = Field(default_factory=dict)
     cosmetics: list[str] = Field(default_factory=list, max_length=64)
     achievements: list[str] = Field(default_factory=list, max_length=64)
+    catch_species: int = Field(default=0, ge=0, le=20)     # new species in the Docks book
+    forecast_days: int = Field(default=0, ge=0, le=30)     # past days of Call It history
 
 
 @router.post("/worlds/{world_id}/grant")
 async def grant(body: GrantIn, db: DB, world: WorldDep, player: CurrentPlayer):
     return await devkit.grant(db, world, player, coins=body.coins, effort=body.effort,
                               renown=body.renown, goods=body.goods,
-                              cosmetics=body.cosmetics, achievements=body.achievements)
+                              cosmetics=body.cosmetics, achievements=body.achievements,
+                              catch_species=body.catch_species,
+                              forecast_days=body.forecast_days)
 
 
 class PresetIn(BaseModel):

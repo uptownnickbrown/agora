@@ -58,9 +58,13 @@ async def register(
     email = email.strip().lower()
     if await db.scalar(select(User).where(User.email == email)):
         raise GameError("an account with that email already exists")
+    # Validated where it is written (length, one line, no markup): this name is
+    # shown to classmates, mailed to the instructor and read by a model.
+    from .profile import clean_person_name
+
     user = User(
         email=email,
-        display_name=display_name.strip()[:120],
+        display_name=clean_person_name(display_name),
         password_hash=_hash_password(password) if password else None,
     )
     db.add(user)

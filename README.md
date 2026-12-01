@@ -79,8 +79,12 @@ Local dev without Docker:
 
 ```bash
 cd backend && pip install -e .
-AGORA_ENV=dev AGORA_DATABASE_URL=sqlite+aiosqlite:////tmp/agora.db \
+AGORA_ENV=dev AGORA_DEV_TOOLS=true \
+  AGORA_DATABASE_URL=sqlite+aiosqlite:////tmp/agora.db \
   uvicorn app.main:app --reload     # auto-creates schema on SQLite
+# AGORA_ENV defaults to prod (fails closed). AGORA_DEV_TOOLS=true mounts the
+# /dev playtest kit, and only when AGORA_ENV is dev or test. Never set either
+# on a server a class plays on.
 cd frontend && npm install && npm run dev
 ```
 

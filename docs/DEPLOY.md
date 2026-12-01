@@ -30,6 +30,13 @@ curl https://frontend-production-1bbf.up.railway.app/api/health   # {"status":"o
 open  https://frontend-production-1bbf.up.railway.app/landing/
 ```
 
+`AGORA_ENV` defaults to `prod` when unset, so a new environment or a rebuilt
+service fails closed. Set `AGORA_ENV=prod` on api and worker anyway, and never
+set `AGORA_DEV_TOOLS` there: the playtest kit (`/dev/*`: mint coins, close
+days, jump weeks) mounts only with `AGORA_DEV_TOOLS=true` AND `AGORA_ENV` of
+`dev` or `test`. The api logs `dev tools: off (env=prod, ...)` at startup;
+`dev tools: ON` in a production log is an incident.
+
 A frontend-only change still rebuilds api/worker (no watch paths configured —
 deliberate, to keep the pipeline simple). Rebuilds are harmless: migrations
 are idempotent and the nginx proxy re-resolves the api's address per request,

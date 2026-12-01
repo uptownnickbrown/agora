@@ -1,5 +1,12 @@
 import asyncio
+import os
 import uuid
+
+# The app fails closed: env defaults to "prod" and the playtest kit needs an
+# explicit flag. Both must be in the environment BEFORE app.main is imported
+# (the dev router mounts at import and settings are cached).
+os.environ.setdefault("AGORA_ENV", "test")
+os.environ.setdefault("AGORA_DEV_TOOLS", "true")
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -49,6 +56,19 @@ async def register(client, email=None, name="Test User") -> dict:
 
 def hdr(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
+
+
+def pos_of(check: dict, bank_index: int | None = None) -> str:
+    """The answer to POST for a served multiple-choice check: the POSITION, in
+    the order this student was shown, of the option the bank keeps at
+    `bank_index` (default: the right one). Found the way a student would, by
+    reading the choices: the payload carries no bank index to look it up by."""
+    from app.pedagogy import tutor
+    from app.pedagogy.bank import QUESTIONS
+
+    q = QUESTIONS[check["question_id"]]
+    idx = q.answer if bank_index is None else bank_index
+    return str(check["choices"].index(tutor._plain(q.choices[idx])))
 
 
 async def make_world(client, instructor_token: str, **kwargs) -> dict:
