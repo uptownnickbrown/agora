@@ -61,7 +61,7 @@ export function InstructorScreen({ wid, notify, tab: tabProp, setTab: setTabProp
   const [prefill, setPrefill] = useState<Prefill>(null);
   const tabs: [string, string][] = [
     ["dashboard", "Dashboard"], ["feed", "Feed"], ["interventions", "Interventions"],
-    ["heatmap", "Mastery"], ["gradebook", "Gradebook"], ["playbook", "Playbook"]];
+    ["heatmap", "Mastery"], ["gradebook", "Gradebook"], ["playbook", "Playbook"], ["finale", "Project & Wars"]];
 
   function respond(kind: string, params: Record<string, any>) {
     setPrefill({ kind, params });
@@ -84,6 +84,7 @@ export function InstructorScreen({ wid, notify, tab: tabProp, setTab: setTabProp
       {tab === "heatmap" && <Heatmap wid={wid} />}
       {tab === "gradebook" && <Gradebook wid={wid} notify={notify} />}
       {tab === "playbook" && <Playbook wid={wid} notify={notify} />}
+      {tab === "finale" && <Finale wid={wid} />}
     </div>
   );
 }
@@ -1115,6 +1116,104 @@ function Heatmap({ wid }: { wid: string }) {
             ? <LoDetail lo={selected} students={data.students} />
             : <div className="muted">Click a column to inspect an objective.</div>}
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** The town project (a voluntary public good) and the Market Wars, read-only: GET /instructor/finale.
+    Not a grade input; demo visitors are left out by the server. */
+function Finale({ wid }: { wid: string }) {
+  const [data, setData] = useState<any>(undefined);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api.get(`/worlds/${wid}/instructor/finale`).then(setData)
+      .catch((e: any) => { setData(null); setError(e?.message || "Not available on this server."); });
+  }, [wid]);
+  if (data === undefined) return <div className="panel"><h3>Town project and Market Wars</h3><div className="muted">Loading…</div></div>;
+  if (!data) return <div className="panel"><h3>Town project and Market Wars</h3><div className="muted">{error}</div></div>;
+  const p = data.project, t = data.tournament;
+  const STATE: Record<string, string> = { open: "Collecting", funded: "Funded", lit: "Built and in effect", failed: "Closed short; all contributions refunded" };
+  const pct = (n: number) => `${Math.round(n)}%`;
+  return (
+    <div className="col">
+      <div className="panel">
+        <h3>Town project{p?.exists ? `: ${p.name}` : ""}</h3>
+        {!p?.exists ? (
+          <div className="muted">No town project has been announced in this world yet. It opens in week 5 of the standard script.</div>
+        ) : (
+          <>
+            <div className="muted" style={{ marginBottom: 8 }}>A voluntary public good: every shop receives the benefit once it is
+              funded, whether or not the student contributed. Contributions are public by name to students; non-contributors are shown
+              to students only as a count.</div>
+            <div className="row" style={{ flexWrap: "wrap", gap: 16, marginBottom: 8 }}>
+              <div><b>{STATE[p.state] ?? titleize(String(p.state))}</b><div className="muted">status</div></div>
+              <div><b>{Number(p.raised).toLocaleString()} / {Number(p.target).toLocaleString()}</b><div className="muted">raised ({pct(p.pct)})</div></div>
+              <div><b>Day {p.announced_day} to {p.deadline_day}</b><div className="muted">window</div></div>
+              <div><b>{p.givers} of {p.enrolled}</b><div className="muted">students contributed</div></div>
+              <div><b>{Number(p.fair_share).toLocaleString()}</b><div className="muted">equal share per student</div></div>
+              <div><b>{pct(p.top3_share_pct)}</b><div className="muted">given by the top three</div></div>
+            </div>
+            {Array.isArray(p.effects) && p.effects.length > 0 && (
+              <div className="muted" style={{ marginBottom: 8 }}>Effect when funded: {p.effects.map((e: any) => e.text).join(" ")}</div>
+            )}
+            <table className="book">
+              <thead><tr><th style={{ textAlign: "left" }}>Student</th><th style={{ textAlign: "left" }}>House</th><th>Contributed</th>
+                <th>Gifts</th><th>Share of fund</th><th>Days</th>{p.state === "failed" && <th>Refunded</th>}</tr></thead>
+              <tbody>
+                {(p.merchants ?? []).map((m: any) => (
+                  <tr key={m.player_id ?? m.merchant}>
+                    <td style={{ textAlign: "left" }}>{m.merchant}</td>
+                    <td style={{ textAlign: "left" }} className="muted">{(m.house ?? "").replace(/^House /, "")}</td>
+                    <td>{m.coins ? Number(m.coins).toLocaleString() : <span className="muted">none</span>}</td>
+                    <td>{m.gifts || ""}</td>
+                    <td>{m.coins ? pct(m.share_pct) : ""}</td>
+                    <td className="muted">{m.first_day != null ? (m.first_day === m.last_day ? `day ${m.first_day}` : `days ${m.first_day} to ${m.last_day}`) : ""}</td>
+                    {p.state === "failed" && <td>{m.coins ? (m.refunded ? "yes" : "pending") : ""}</td>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+      </div>
+      <div className="panel">
+        <h3>Market Wars</h3>
+        {!t || t.status === "idle" ? (
+          <div className="muted">The tournament has not started.{t?.first_day != null ? ` It runs days ${t.first_day} to ${t.last_day}.` : ""}</div>
+        ) : (
+          <>
+            <div className="muted" style={{ marginBottom: 8 }}>{t.status === "over" ? "Final standings." : `In progress: day ${t.today}, running days ${t.first_day} to ${t.last_day}.`} Houses
+              score from renown, rush stars, errands, correct forecasts and fish released, with a handicap for smaller houses. Coins do not score.</div>
+            <table className="book">
+              <thead><tr><th>Pos</th><th style={{ textAlign: "left" }}>House</th><th>Members</th><th>Score</th><th>Objectives met</th>
+                {(t.houses?.[0]?.days ?? []).map((d: any) => <th key={d.day}>Day {d.day}</th>)}</tr></thead>
+              <tbody>
+                {(t.houses ?? []).map((h: any) => (
+                  <tr key={h.house}>
+                    <td>{h.pos}</td><td style={{ textAlign: "left" }}>{h.house}</td><td>{h.members}</td><td><b>{h.score}</b></td><td>{h.objectives_met}</td>
+                    {(h.days ?? []).map((d: any) => <td key={d.day} title={`${d.points} points, ${d.bonus} bonus`}>{d.score}{d.objective_met ? <span className="muted"> (met)</span> : ""}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <table className="book" style={{ marginTop: 12 }}>
+              <thead><tr><th style={{ textAlign: "left" }}>Student</th><th style={{ textAlign: "left" }}>House</th><th>Points</th><th>Active days</th>
+                <th>Renown</th><th>Rush stars</th><th>Errands</th><th>Forecasts right</th><th>Fish released</th></tr></thead>
+              <tbody>
+                {(t.merchants ?? []).map((m: any) => (
+                  <tr key={m.player_id ?? m.merchant}>
+                    <td style={{ textAlign: "left" }}>{m.merchant}</td><td style={{ textAlign: "left" }} className="muted">{(m.house ?? "").replace(/^House /, "")}</td>
+                    <td><b>{m.points}</b></td><td>{m.active_days}</td><td>{m.renown}</td><td>{m.stars}</td><td>{m.errands}</td><td>{m.calls}</td><td>{m.steward}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {Array.isArray(t.honours) && t.honours.length > 0 && (
+              <div className="muted" style={{ marginTop: 8 }}>Individual honours: {t.honours.map((h: any) => `${h.label}, ${h.merchant ?? "not yet held"}${h.value != null ? ` (${h.value})` : ""}`).join("; ")}.</div>
+            )}
+          </>
+        )}
       </div>
     </div>
   );
