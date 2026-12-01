@@ -1,26 +1,20 @@
-/* Pip's perch: a small bubble over his nav slot. It never catches a tap. */
-.a2-perch { position: fixed; z-index: var(--z-toast); right: 8px; bottom: calc(var(--nav-h) + var(--safe-b) + 8px); left: 8px; display: flex; justify-content: flex-end; pointer-events: none; }
+/* Pip's perch: a small bubble that sits in whichever corner covers nothing
+   (perch.tsx measures; it never lands on a title, a price or a primary button).
+   It never catches a tap. */
+.a2-perch { position: fixed; inset: 0; z-index: var(--z-toast); pointer-events: none; }
 .a2-perch__bubble {
-  position: relative; display: flex; align-items: center; gap: 8px; max-width: min(290px, 78vw); padding: 7px 14px 7px 8px;
+  position: absolute; display: flex; align-items: center; gap: 8px; max-width: min(290px, 78vw); padding: 7px 14px 7px 8px;
   border-radius: 18px; background: var(--paper); color: var(--ink);
   font: 600 13.5px/1.32 var(--f-ui);
   box-shadow: 0 3px 0 rgba(94, 70, 48, .35), 0 10px 20px rgba(20, 10, 0, .28);
-  margin-right: 6px;
 }
 .a2-perch__bubble::after {
-  content: ""; position: absolute; right: 26px; bottom: -7px; width: 14px; height: 14px;
-  background: var(--paper); transform: rotate(45deg); border-radius: 0 0 4px 0; box-shadow: 2px 2px 0 rgba(94, 70, 48, .22);
+  content: ""; position: absolute; width: 14px; height: 14px; display: none;
+  background: var(--paper); transform: rotate(45deg);
 }
+/* the tail points at his nav slot only when the bubble sits just above it */
+.a2-perch__bubble[data-slot="br"]::after { display: block; right: 26px; bottom: -7px; border-radius: 0 0 4px 0; box-shadow: 2px 2px 0 rgba(94, 70, 48, .22); }
+@media (min-width: 900px) { .a2-perch__bubble[data-slot="br"]::after { display: none; } }
 .a2-perch__bubble img { width: 34px; height: 34px; flex: none; object-fit: cover; object-position: 50% 12%; border-radius: 50%; background: rgba(94, 70, 48, .12); }
-@media (min-width: 900px) { .a2-perch { bottom: 24px; right: 24px; left: auto; } .a2-perch__bubble::after { display: none; } }
 .a2-nav__slot--pip.is-talking .a2-nav__icon { animation: a2-perch-hop .5s var(--spring) 2; }
 @keyframes a2-perch-hop { 0%, 100% { transform: translateY(0) rotate(0); } 40% { transform: translateY(-6px) rotate(-6deg); } 70% { transform: translateY(0) rotate(4deg); } }
-/* Phones: a screen with a big bottom button (the Market lane's deal button, the
-   shop counter during a rush) keeps that button clear. Pip speaks from under
-   the HUD there instead of from his nav perch. */
-@media (max-width: 899px) {
-  body:has(.a2-cta) .a2-perch, body:has(.a2-rush) .a2-perch {
-    top: calc(var(--hud-h) + env(safe-area-inset-top, 0px) + 8px); bottom: auto; align-items: flex-start;
-  }
-  body:has(.a2-cta) .a2-perch__bubble::after, body:has(.a2-rush) .a2-perch__bubble::after { display: none; }
-}

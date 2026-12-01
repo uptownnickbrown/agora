@@ -1,0 +1,89 @@
+/* Pip's mood: the pose he is striking and the line he last said. The Roost
+   paints him at his desk from this; the cards (Call It, the letter, the chat)
+   nudge it as you play so he visibly reacts to what you do. Canned lines only:
+   the LLM lives in the chat. */
+import { create } from "zustand";
+
+export type Pose = "idle" | "talking" | "thinking" | "celebrating" | "concerned" | "wink" | "pointing" | "astonished" | "ledger" | "asleep";
+
+export const poseSrc = (p: Pose) => `/assets/pip/pip_${p}.png`;
+
+interface Mood {
+  pose: Pose;
+  line: string | null;
+  /** bumps on every reaction, so the figure can hop even when the pose repeats */
+  seq: number;
+  react: (pose: Pose, line?: string | null, holdMs?: number) => void;
+  rest: () => void;
+}
+
+let timer = 0;
+
+export const usePipMood = create<Mood>((set, get) => ({
+  pose: "idle", line: null, seq: 0,
+  react(pose, line, holdMs = 3800) {
+    window.clearTimeout(timer);
+    set({ pose, line: line === undefined ? get().line : line, seq: get().seq + 1 });
+    if (pose !== "idle" && holdMs > 0) timer = window.setTimeout(() => set({ pose: "idle" }), holdMs);
+  },
+  rest() { window.clearTimeout(timer); set({ pose: "idle" }); },
+}));
+
+/** Pip strikes a pose and, when given one, says a line. Call from anywhere. */
+export function pipReact(pose: Pose, line?: string | null, holdMs?: number) {
+  usePipMood.getState().react(pose, line, holdMs);
+}
+
+/** A stable pick from a bank: the same key gets the same line, a new key a new one. */
+export function pickLine(bank: readonly string[], key: string | number): string {
+  const s = String(key);
+  let h = 7;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return bank[h % bank.length];
+}
+
+export const LINES = {
+  right: [
+    "That is exactly it. I would frame this answer if I had thumbs.",
+    "Spot on. You saw the whole chain, not just the first link.",
+    "Correct, and for the right reason, which is the part I care about.",
+    "Yes. Somewhere an economist just felt a warm breeze.",
+  ],
+  wrong: [
+    "Not this time. The idea is close by, so read my note.",
+    "A fair guess, and a common one. Here is the catch.",
+    "Missed, but usefully. This is the one most people trip on.",
+  ],
+  nearly: [
+    "Most of the way there. One more sentence would nail it.",
+    "Good bones. Tighten the reasoning and it is yours.",
+  ],
+  picked: [
+    "Interesting. Are you sure, or just fond of it?",
+    "A side is chosen. Now, how many feathers is it worth?",
+    "Noted. I have my own view, and I am not telling.",
+  ],
+  feathers: [
+    "One feather. A cautious merchant lives to trade another day.",
+    "Two feathers. Confident, with an exit.",
+    "Three feathers. Bold. I respect it and I am slightly worried.",
+  ],
+  sealed: [
+    "Sealed in wax. We will see at dawn which of us is cleverer.",
+    "It is in the ledger now. No take-backs after the bell.",
+    "Done. I shall try not to look smug either way.",
+  ],
+  calledIt: [
+    "You called it. I am writing your name somewhere flattering.",
+    "Right on the money. Reasoning like that is worth more than luck.",
+  ],
+  missedIt: [
+    "The market had other ideas. Good reasons still count with me.",
+    "Wrong side of it this time. Markets humble everyone, me included.",
+  ],
+  greet: [
+    "Pull up the armchair. What shall we work out today?",
+    "There you are. The desk is yours, the biscuits are mine.",
+    "Good timing. I have a question, a letter and several opinions.",
+  ],
+} as const;
