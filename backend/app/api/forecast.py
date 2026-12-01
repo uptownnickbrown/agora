@@ -29,7 +29,7 @@ async def get_forecast(db: DB, world: WorldDep, player: CurrentPlayer):
 async def call_it(body: CallIn, db: DB, world: WorldDep, player: CurrentPlayer):
     """Call today's question. One call per day, revisable until the close."""
     return await forecast_svc.submit(db, world, player, body.pick, body.confidence,
-                                     body.reason, body.because)
+                                     body.reason, body.because, strict=True)
 
 
 @router.get("/worlds/{world_id}/forecast/history")

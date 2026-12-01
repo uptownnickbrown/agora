@@ -215,7 +215,8 @@ async def test_the_fishery_gauge_and_voice_follow_the_pond(game):
         cap = int((await _world(game, db)).config.get("fish_capacity", T.BALANCE["fish_capacity"]))
     assert ed["fishery"]["pct"] == round(100 * 640 / cap)
     fish = next(it for it in ed["items"] if it["kind"] == "fishery")
-    assert "pond" in (fish["headline"] + fish["text"]).lower() or "fish" in fish["text"].lower()
+    assert ("harbour" in (fish["headline"] + fish["text"]).lower()
+            or "fish" in fish["text"].lower())      # the Docks' word (was "pond")
 
 
 async def test_standings_box_names_the_top_merchants_and_houses(game):

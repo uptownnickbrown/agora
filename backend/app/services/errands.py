@@ -3,7 +3,7 @@
 How it works
 - The three errands are DEALT deterministically from (world seed, merchant,
   day, week): one "easy" (a visit somewhere), one "trade" (market or shop) and
-  one "work" (spend effort). No two days in a row repeat an errand.
+  one "work" (spend effort). An errand is not dealt again for three days.
 - Progress is never stored. It is recomputed from the event log and the trade
   tape for that world day, so nothing can drift and no service needs to know
   errands exist.
@@ -18,6 +18,7 @@ How it works
 """
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import dataclass, field
 
@@ -25,16 +26,38 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import template as T
-from ..models import DailyErrand, DbTrade, EconEvent, Forecast, Player, ShopListing, World
+from ..models import (
+    DailyErrand,
+    DbTrade,
+    EconEvent,
+    Forecast,
+    Player,
+    RushSession,
+    ShopListing,
+    World,
+)
 from . import renown as renown_svc
 from .common import GameError, adjust_coins, emit
+from .worlds import seed_root
 
 ERRANDS_PER_DAY = 3
 CRATES = 3
 FULL_SET_RENOWN = 5          # paid with the chest, whatever the crate holds
 CHEST_EFFORT = 5
-CHEST_COINS = (20, 80)       # inclusive, in steps of 5
+# A coin crate BEFORE the week scale (template.REWARDS, balance v3), inclusive,
+# in steps of 5. `crates` scales it by the week the chest is opened in.
+CHEST_COINS = tuple(T.REWARDS["chest_coins"])
 CHEST_RENOWN = (15, 20, 25, 30)
+# An errand is a day's honest work, so it cannot be finished by trading with
+# yourself or a second account at a silly price: a trade counts toward a
+# market errand only when it is at a price near what the town itself would
+# trade at (the ladder band, shops.retail_band, with some slack above its top
+# for a lively market), is not with oneself, and at most this many units a day
+# count with any one classmate (the town's own traders are not limited).
+PAIR_UNITS_PER_DAY = 12
+BAND_SLACK = 1.5
+# The same errand is not dealt again for this many days.
+NO_REPEAT_DAYS = 3
 
 # Event kinds a meal might be logged under (the economy slice owns the verb).
 MEAL_KINDS = ("meal", "meal_eaten", "ate", "meal_ate", "eat")
@@ -133,6 +156,11 @@ async def day_ledger(db: AsyncSession, world: World, player: Player,
             good = p.get("good")
             led.shelf[good] = max(led.shelf.get(good, 0), _int(p.get("qty")))
         elif kind == "shop_sale":
+            if p.get("via") == "visit":
+                # A classmate bought from the shelf on Shop Row. Two students
+                # (or one with a second account) can pass coins back and forth
+                # that way, so it never counts toward "take in N coppers".
+                continue
             qty = _int(p.get("qty"))
             led.shop_sold += qty
             led.shop_coins += qty * _int(p.get("price"))
@@ -154,20 +182,60 @@ async def day_ledger(db: AsyncSession, world: World, player: Player,
     trades = (
         await db.execute(
             select(DbTrade.seller_player_id, DbTrade.buyer_player_id,
-                   DbTrade.qty, DbTrade.price).where(
+                   DbTrade.qty, DbTrade.price, DbTrade.good_id).where(
                 DbTrade.world_id == world.id,
                 DbTrade.world_day == day,
                 or_(DbTrade.seller_player_id == player.id,
                     DbTrade.buyer_player_id == player.id))
+            .order_by(DbTrade.seq, DbTrade.created_at)
         )
     ).all()
-    for seller_id, buyer_id, qty, price in trades:
-        if seller_id == player.id:
-            led.sold_qty += qty
-            led.sold_coins += qty * price
+    trades = [t for t in trades if t[0] != t[1]]      # a trade with oneself is no trade
+    if not trades:
+        return led
+    from .market import town_states   # late: market -> worlds, like shops
+    from .shops import retail_band
+
+    town = await town_states(db, world)
+    others = {(b if s == player.id else s) for s, b, *_ in trades}
+    townsfolk = set((await db.scalars(select(Player.id).where(
+        Player.id.in_(others), Player.is_npc.is_(True)))).all())
+    bands: dict[str, tuple[int, int]] = {}
+    with_pal: dict = {}
+    # A sell errand is for goods you MADE or kept, not goods you bought today to
+    # turn round: units bought today (per good) are netted off what you sell,
+    # and a sale back to someone you bought that good from today never counts.
+    bought_pool: dict[str, int] = {}
+    bought_from: dict[str, set] = {}
+    for seller_id, buyer_id, qty, price, good_id in trades:
+        if good_id not in bands:
+            bands[good_id] = (retail_band(world, good_id, town.get(good_id))
+                              if good_id in T.GOODS else (0, 10 ** 9))
+        lo, hi = bands[good_id]
+        if not lo <= price <= math.ceil(hi * BAND_SLACK):
+            continue          # off the town's ladder: a wash or an overpayment, no credit
+        other = buyer_id if seller_id == player.id else seller_id
+        if other not in townsfolk:
+            room = max(0, PAIR_UNITS_PER_DAY - with_pal.get(other, 0))
+            qty = min(qty, room)
+            with_pal[other] = with_pal.get(other, 0) + qty
+            if qty <= 0:
+                continue
         if buyer_id == player.id:
             led.bought_qty += qty
             led.bought_coins += qty * price
+            bought_pool[good_id] = bought_pool.get(good_id, 0) + qty
+            bought_from.setdefault(good_id, set()).add(seller_id)
+        if seller_id == player.id:
+            if buyer_id in bought_from.get(good_id, ()):
+                continue                       # sold straight back to who sold it to you
+            flipped = min(qty, bought_pool.get(good_id, 0))
+            bought_pool[good_id] = bought_pool.get(good_id, 0) - flipped
+            qty -= flipped
+            if qty <= 0:
+                continue
+            led.sold_qty += qty
+            led.sold_coins += qty * price
     return led
 
 
@@ -274,7 +342,9 @@ def _target(d: ErrandDef, rng: random.Random, player: Player, week: int) -> int:
 
 
 def _seed(world: World, player: Player, day: int, salt: str) -> str:
-    world_seed = (world.config or {}).get("rng_seed", world.id)
+    # Rooted in the world's server-side secret (never a public id), so the
+    # deal and the chest cannot be worked out from /state.
+    world_seed = seed_root(world)
     # Merchant name + aptitude rather than the random player id: a pinned-seed
     # world (the demo) then deals the same errands on every reseed.
     return (f"{salt}:{world_seed}:{player.merchant_name}:"
@@ -283,8 +353,8 @@ def _seed(world: World, player: Player, day: int, salt: str) -> str:
 
 def _pick_day(world: World, player: Player, day: int, week: int,
               avoid: set[str]) -> tuple[list[ErrandDef], random.Random]:
-    """One errand per slot for `day`, steering clear of `avoid` (yesterday's
-    kinds) whenever a slot has another option. Returns the picks and the rng,
+    """One errand per slot for `day`, steering clear of `avoid` (the last three
+    days' kinds) whenever a slot has another option. Returns the picks and the rng,
     positioned so targets can be drawn from the same stream."""
     rng = random.Random(_seed(world, player, day, "errands"))
     picks = []
@@ -305,12 +375,13 @@ def deal(world: World, player: Player, day: int | None = None,
     from day 0. That is three seeded picks per day of history: microseconds."""
     day = world.world_day if day is None else day
     week = world.current_week if week is None else week
-    avoid: set[str] = set()
+    recent: list[set[str]] = []          # the kinds of each day dealt so far
     picks: list[ErrandDef] = []
     rng = random.Random(0)
     for d in range(max(0, day) + 1):
-        picks, rng = _pick_day(world, player, d, week, avoid)
-        avoid = {p.kind for p in picks}
+        picks, rng = _pick_day(world, player, d, week,
+                               set().union(*recent[-NO_REPEAT_DAYS:]) if recent else set())
+        recent.append({p.kind for p in picks})
     items = []
     for d in picks:
         item = {"id": f"d{day}-{d.kind}", "kind": d.kind, "slot": d.slot,
@@ -477,7 +548,8 @@ def crates(world: World, player: Player, day: int) -> list[dict]:
 
     def coins() -> dict:
         lo, hi = CHEST_COINS
-        return {"kind": "coins", "amount": rng.randrange(lo // 5, hi // 5 + 1) * 5}
+        base = rng.randrange(lo // 5, hi // 5 + 1) * 5
+        return {"kind": "coins", "amount": T.scaled(base, world.current_week)}
 
     out = [coins(),
            {"kind": "effort", "amount": CHEST_EFFORT} if rng.random() < 0.7 else coins(),
@@ -499,14 +571,26 @@ ALT_GO = {"visit": "market", "forecast": "roost"}
 
 
 async def _row_is_bare(db: AsyncSession, world: World, player: Player) -> bool:
-    stocked = await db.scalar(
-        select(ShopListing.id)
+    """Nothing on Shop Row that this player could actually buy: no classmate
+    has stock, or every stocked tag is outside the band the Guild stamps
+    (services/shops.row_band)."""
+    stocked = (await db.execute(
+        select(ShopListing.good_id, ShopListing.price)
         .join(Player, Player.id == ShopListing.player_id)
         .where(ShopListing.world_id == world.id, ShopListing.qty > 0,
                ShopListing.player_id != player.id,
-               Player.is_npc.is_(False), Player.is_visitor.is_(False))
-        .limit(1))
-    return stocked is None
+               Player.is_npc.is_(False), Player.is_visitor.is_(False)))).all()
+    if not stocked:
+        return True
+    from .shops import going_map, row_band   # late: shops -> market -> this module's users
+
+    goings = await going_map(db, world)
+    for good_id, price in stocked:
+        info = goings.get(good_id)
+        lo, hi = row_band(int(info["going"]) if info else T.GOODS[good_id].anchor)
+        if lo <= price <= hi:
+            return False
+    return True
 
 
 async def _no_call_today(db: AsyncSession, world: World) -> bool:
@@ -521,21 +605,103 @@ async def _no_call_today(db: AsyncSession, world: World) -> bool:
         return True
 
 
+# -- errands that can no longer be finished today -------------------------------------
+# An errand must stay completable for the rest of the day. When something the
+# player cannot undo has put one out of reach (the day's rushes are used up and
+# the "earn N stars" errand is short; the effort is spent; the fishery has
+# closed), it is SWAPPED for an equivalent: same slot, same renown, a different
+# kind that can still be done. Like an alt it is decided from public state, is
+# the same on every read and is frozen when a POST stores it.
+
+async def _rushes_used_up(db: AsyncSession, world: World, player: Player) -> bool:
+    from .rush import rush_limit   # late: rush -> shopkit -> renown
+
+    rows = (await db.execute(
+        select(RushSession.status).where(
+            RushSession.world_id == world.id, RushSession.player_id == player.id,
+            RushSession.world_day == world.world_day))).all()
+    return len(rows) >= rush_limit(player) and not any(r[0] == "open" for r in rows)
+
+
+def _effort_left_for(item: dict, led: DayLedger, player: Player) -> bool:
+    """Whether the player still has the effort the errand's remainder needs."""
+    left = max(0, int(item["target"]) - progress_of(item, led))
+    have = int(player.effort or 0)
+    k = item["kind"]
+    if k == "effort":
+        return have >= left
+    if k == "gather":
+        return have * _gather_mult(player) >= left
+    if k in ("fish", "land"):
+        cost = int(T.BALANCE["fishing_effort_cost"])
+        return have >= cost * (left if k == "fish" else 1)
+    if k == "craft":
+        return have >= min(r.effort for r in T.RECIPES.values())
+    return True
+
+
+async def _stuck(db: AsyncSession, world: World, player: Player, item: dict,
+                 led: DayLedger) -> bool:
+    """True when `item` (unfinished) cannot be finished before the close."""
+    k = item["kind"]
+    if k in ("rush", "rush_stars"):
+        return await _rushes_used_up(db, world, player)
+    if k in ("fish", "land", "release"):
+        d = _DEF[k]
+        if not _eligible(d, world, world.current_week) or int(world.fish_stock or 0) <= 0:
+            return True
+    return not _effort_left_for(item, led, player)
+
+
+async def _swap_for(db: AsyncSession, world: World, player: Player, item: dict,
+                    items: list[dict], led: DayLedger) -> dict | None:
+    """The equivalent errand for a stuck `item`, or None when nothing fits."""
+    day, week = world.world_day, world.current_week
+    taken = {i["kind"] for i in items}
+    rng = random.Random(_seed(world, player, day, f"swap:{item['kind']}"))
+    options = sorted((d for d in POOL if d.slot == item.get("slot", _DEF[item["kind"]].slot)
+                      and d.kind not in taken and _eligible(d, world, week)),
+                     key=lambda d: d.kind)
+    rng.shuffle(options)
+    fallback = None
+    for d in options:
+        cand = {"id": f"d{day}-{d.kind}", "kind": d.kind, "slot": d.slot,
+                "target": _target(d, rng, player, week), "renown": item.get("renown",
+                renown_svc.ERRAND_RENOWN[d.slot]), "collected": False, "swapped": item["kind"]}
+        if d.kind == "gather" and player.aptitude_good:
+            cand["good"] = player.aptitude_good
+        if await _stuck(db, world, player, cand, led) or (
+                d.kind in ALT_GO and await _alt_blocked(db, world, player, d.kind)):
+            continue
+        if progress_of(cand, led) < max(1, int(cand["target"])):
+            return cand           # a swap is never a gift: it still has to be done
+        fallback = fallback or cand
+    return fallback
+
+
+async def _alt_blocked(db: AsyncSession, world: World, player: Player, kind: str) -> bool:
+    return (await _row_is_bare(db, world, player) if kind == "visit"
+            else await _no_call_today(db, world))
+
+
 async def with_alts(db: AsyncSession, world: World, player: Player,
                     items: list[dict], led: DayLedger, day: int) -> list[dict]:
     """`items` with an "alt" marked on any unfinished errand that cannot be
-    done right now. Read-only; POST paths store the result."""
+    done right now, and any unfinished errand that can no longer be done today
+    swapped for an equivalent one. Read-only; POST paths store the result."""
     if day != world.world_day:
         return items
     out = []
     for item in items:
         k = item["kind"]
-        if k in ALT_GO and not item.get("alt") \
-                and progress_of(item, led) < max(1, int(item["target"])):
-            blocked = (await _row_is_bare(db, world, player) if k == "visit"
-                       else await _no_call_today(db, world))
-            if blocked:
+        unfinished = progress_of(item, led) < max(1, int(item["target"]))
+        if k in ALT_GO and not item.get("alt") and unfinished:
+            if await _alt_blocked(db, world, player, k):
                 item = {**item, "alt": True}
+        elif unfinished and not item.get("swapped") and await _stuck(db, world, player, item, led):
+            swap = await _swap_for(db, world, player, item, items, led)
+            if swap is not None:
+                item = swap
         out.append(item)
     return out
 
@@ -577,7 +743,7 @@ def _item_view(item: dict, led: DayLedger) -> dict:
     target = max(1, int(item["target"]))
     progress = min(target, max(0, progress_of(item, led)))
     d = _DEF.get(item["kind"])
-    return {
+    out = {
         "id": item["id"], "kind": item["kind"], "slot": item.get("slot"),
         "title": title, "detail": detail,
         "target": target, "progress": progress, "done": progress >= target,
@@ -586,6 +752,9 @@ def _item_view(item: dict, led: DayLedger) -> dict:
         "renown": int(item.get("renown", 0)),
         "collected": bool(item.get("collected")),
     }
+    if item.get("swapped"):
+        out["swapped_from"] = item["swapped"]      # only a swapped errand carries it
+    return out
 
 
 async def view(db: AsyncSession, world: World, player: Player,
