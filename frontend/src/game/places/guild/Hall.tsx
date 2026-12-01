@@ -14,7 +14,10 @@ import { ordinal } from "./hooks";
 import { say, source } from "./source";
 import type { Boards, Errand, Errands as ErrandsData, Ranks } from "./types";
 import type { RoomId } from "./Guild";
-import { MAGNATE_AT, STAR_EVERY, STAR_TITLES, starsOf } from "./words";
+import { MAGNATE_AT, STAR_EVERY, STAR_PRIZE, STAR_TITLES, starsOf } from "./words";
+import type { Project, Wars } from "./finale";
+import { LIGHTHOUSE_ART } from "./Lighthouse";
+import { tintOf } from "./crests";
 
 const R = 52, C = 2 * Math.PI * R;
 
@@ -43,9 +46,10 @@ const titleKey = (wid: string | null, who: string) => `a2_gh_title_${wid ?? "w"}
 function useWornTitle(who: string, stars: number): [number, (n: number) => void] {
   const wid = useGame((s) => s.wid);
   const key = titleKey(wid, who);
-  const [worn, setWorn] = useState(() => { try { return Number(localStorage.getItem(key)) || 0; } catch { return 0; } });
+  // Until you pick, you wear the newest title your stars have opened.
+  const [worn, setWorn] = useState<number | null>(() => { try { const v = localStorage.getItem(key); return v == null ? null : Number(v) || 0; } catch { return null; } });
   const set = (n: number) => { setWorn(n); try { localStorage.setItem(key, String(n)); } catch { /* private window: the pick lasts for this visit */ } };
-  return [Math.min(worn, stars), set];
+  return [Math.min(worn ?? stars, stars, STAR_TITLES.length - 1), set];
 }
 
 type Rung = { id: string; name: string; floor: number; slots: number; perk: string };
@@ -61,15 +65,21 @@ function useStanding(ranks: Ranks | null) {
     : RANKS.map((r, i) => ({ id: r.id, name: r.name, floor: r.at, slots: [2, 3, 4, 5, 6, 8][i] ?? i + 2, perk: r.perk }))), [ranks]);
   const idx = Math.max(0, ladder.findIndex((r) => r.id === id));
   const top = !next;
-  const star = starsOf(renown);
+  const pr = info?.prestige ?? null;
+  const star = pr ? { stars: pr.stars, nextAt: pr.nextAt, toNext: pr.toNext, progress: pr.progress } : starsOf(renown);
+  const nextTitle = pr ? pr.nextTitle : STAR_TITLES[Math.min(star.stars + 1, STAR_TITLES.length - 1)];
+  const nextPrize = pr ? (pr.nextPrize ? prizeName(pr.nextPrize) : null) : STAR_PRIZE[star.stars + 1] ?? null;
+  const step = pr?.step ?? STAR_EVERY;
+  const magnateAt = ladder[ladder.length - 1]?.floor || MAGNATE_AT;
   const progress = top ? star.progress : info?.progress ?? me.progress;
   const who = state.player.merchant || "you";
   const shop = state.player.shop_name || state.player.merchant || "";
-  return { renown, name, id, next, ladder, idx, top, star, progress, who, shop };
+  return { renown, name, id, next, ladder, idx, top, star, progress, who, shop, nextTitle, nextPrize, step, magnateAt };
 }
+const prizeName = (id: string) => id.split("_").map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
 
-export function Hall({ ranks, boards, errands, focus, reloadErrands, goTo, epilogue, onStory }: {
-  ranks: Ranks | null; boards: Boards | null; errands: ErrandsData | null; focus: string | null;
+export function Hall({ ranks, boards, errands, focus, reloadErrands, goTo, epilogue, onStory, wars, project }: {
+  ranks: Ranks | null; boards: Boards | null; errands: ErrandsData | null; focus: string | null; wars?: Wars | null; project?: Project | null;
   reloadErrands: () => void; goTo: (r: RoomId, sub?: string) => void; epilogue: boolean; onStory: () => void;
 }) {
   const boardRef = useRef<HTMLDivElement>(null);
@@ -90,6 +100,8 @@ export function Hall({ ranks, boards, errands, focus, reloadErrands, goTo, epilo
       <div className="a2-gh-hall__you"><Medallion st={st} worn={worn} /></div>
       <div ref={boardRef} className="a2-gh-hall__board"><NoticeBoard data={errands} reload={reloadErrands} /></div>
       <div className="a2-gh-hall__more">
+        {wars && (wars.status === "active" || wars.status === "over") && <WarsCard wars={wars} goTo={goTo} />}
+        {project && project.exists && <ProjectCard p={project} goTo={goTo} />}
         <WhereYouStand boards={boards} goTo={goTo} epilogue={epilogue} onStory={onStory} />
         <Ladder st={st} worn={worn} wear={wear} />
       </div>
@@ -99,10 +111,8 @@ export function Hall({ ranks, boards, errands, focus, reloadErrands, goTo, epilo
 
 /* ───────── your medallion ───────── */
 function Medallion({ st, worn }: { st: ReturnType<typeof useStanding>; worn: number }) {
-  const { renown, name, id, next, ladder, idx, top, star, progress, shop } = st;
+  const { renown, name, id, next, ladder, idx, top, star, progress, shop, nextTitle, nextPrize } = st;
   const nextRung = ladder[idx + 1];
-  const nextTitle = STAR_TITLES[Math.min(star.stars + 1, STAR_TITLES.length - 1)];
-  const moreTitles = star.stars + 1 < STAR_TITLES.length;
   return (
     <Paper tone="solid" className={cx("a2-gh-you", top && "is-magnate")}>
       <div className="a2-gh-hero">
@@ -130,7 +140,7 @@ function Medallion({ st, worn }: { st: ReturnType<typeof useStanding>; worn: num
           <div className="a2-gh-unlock is-star">
             <img src="/assets/fx/star.webp" alt="" />
             <div><b>{star.stars === 0 ? "Your first star" : `Star ${star.stars + 1}`} sets in your medal</b>
-              <span>{moreTitles ? `and you may sign yourself "${nextTitle}".` : "and the whole hall counts them with you."}</span></div>
+              <span>{nextTitle ? `and you may sign yourself "${nextTitle}".` : "and the whole hall counts them with you."}{nextPrize ? ` It hangs the ${nextPrize} in your shop.` : ""} Every star is a bell token too.</span></div>
           </div>
         ) : nextRung && (
           <div className="a2-gh-unlock">
@@ -145,7 +155,7 @@ function Medallion({ st, worn }: { st: ReturnType<typeof useStanding>; worn: num
 
 /* ───────── the ladder, and what lies past the top of it ───────── */
 function Ladder({ st, worn, wear }: { st: ReturnType<typeof useStanding>; worn: number; wear: (n: number) => void }) {
-  const { ladder, idx, top, star } = st;
+  const { ladder, idx, top, star, step, magnateAt } = st;
   // The medal you are looking at: the one you are chasing by default.
   const [look, setLook] = useState<number | null>(null);
   const at = look ?? Math.min(ladder.length - 1, idx + (top ? 0 : 1));
@@ -164,13 +174,13 @@ function Ladder({ st, worn, wear }: { st: ReturnType<typeof useStanding>; worn: 
         </div>
         <div className="a2-gh-ladder__say" key={at} aria-live="polite">
           <b>{rung.name}<small>{at === idx ? "You are here" : at < idx ? "Earned" : `at ${rung.floor.toLocaleString()} renown`}</small></b>
-          <span>{rung.perk}{rung.id === "magnate" ? ` Past ${MAGNATE_AT.toLocaleString()}, every ${STAR_EVERY} renown sets a star in the medal.` : ""}</span>
+          <span>{rung.perk}{rung.id === "magnate" ? ` Past ${magnateAt.toLocaleString()}, every ${step} renown sets a star in the medal.` : ""}</span>
         </div>
       </div>
 
       {top && (
         <div className="a2-gh-stars">
-          <div className="a2-gh-stars__head"><b>Past the top of the ladder</b><span>Every {STAR_EVERY} renown sets a star in your medal and opens a title to sign with. Pick the one you wear.</span></div>
+          <div className="a2-gh-stars__head"><b>Past the top of the ladder</b><span>Every {step} renown sets a star in your medal and opens a title to sign with. Pick the one you wear.</span></div>
           <div className="a2-gh-titles" role="radiogroup" aria-label="The title you wear">
             {STAR_TITLES.map((t, i) => {
               const open = i <= star.stars;
@@ -179,7 +189,7 @@ function Ladder({ st, worn, wear }: { st: ReturnType<typeof useStanding>; worn: 
                         className={cx("a2-gh-title", worn === i && "is-on", !open && "is-locked")}
                         onClick={(ev) => { if (worn !== i) { sfx.play("stamp"); haptic("press"); fx.burst({ at: ev.currentTarget, n: 10 }); wear(i); } }}>
                   <span className="a2-gh-title__n">{i === 0 ? <img src="/assets/rank/magnate.webp" alt="" /> : <><img src="/assets/fx/star.webp" alt="" /><i>{i}</i></>}</span>
-                  <span className="a2-gh-title__t">{t}{!open && <small>at {(MAGNATE_AT + i * STAR_EVERY).toLocaleString()} renown</small>}</span>
+                  <span className="a2-gh-title__t">{t}{!open && <small>at {(magnateAt + i * step).toLocaleString()} renown</small>}</span>
                   {!open && <Icon.lock size={16} />}
                   {worn === i && <em>Wearing</em>}
                 </button>
@@ -233,7 +243,7 @@ function WhereYouStand({ boards, goTo, epilogue, onStory }: { boards: Boards | n
         <button type="button" className="a2-gh-myhouse" onClick={() => goTo("houses")}>
           <Banner house={{ key: myHouse?.key ?? ((state.player.house as { key?: string } | null)?.key) ?? "ledger", color: house.color ?? "#8A6A48", short: house.short }} size="sm" bare />
           <span className="a2-grow"><b>House {house.short}</b>
-            <small>{myHouse ? `${ordinal(myHouse.pos)} of ${boards?.houses.length} in the House Cup` : "Your banner in the Guild Hall"}</small></span>
+            <small>{myHouse ? `${ordinal(myHouse.pos)} of ${boards?.houses.length} houses in worth` : "Your banner in the Guild Hall"}</small></span>
           <Icon.chevron size={18} />
         </button>
       )}
@@ -372,5 +382,41 @@ function Note({ e, i, onGo }: { e: Errand; i: number; onGo: () => void }) {
         ? <button type="button" className={cls} style={style} onClick={onGo}>{body}</button>
         : <div className={cls} style={style}>{body}</div>}
     </li>
+  );
+}
+
+/* ───────── the town's two big things, when they are on ───────── */
+function WarsCard({ wars, goTo }: { wars: Wars; goTo: (r: RoomId, sub?: string) => void }) {
+  const lead = wars.race[0] ?? (wars.final?.champion ? { ...wars.final.champion, you: false } : null);
+  const mine = wars.race.find((h) => h.you);
+  const o = wars.objective;
+  const over = wars.status === "over";
+  return (
+    <button type="button" className="a2-gh-town is-wars" style={{ "--house": tintOf(lead) } as React.CSSProperties} onClick={() => { sfx.play("page"); goTo("houses"); }}>
+      <img src="/assets/events/market_wars.png" alt="" className="a2-gh-town__art" />
+      <span className="a2-grow">
+        <b>{over ? "The Market Wars are won" : `Market Wars, day ${wars.day ?? 1} of ${wars.of ?? 4}`}</b>
+        <small>{over ? `${wars.final?.champion?.name ?? "A house"} took the banner.`
+          : o ? (o.met ? `${o.title}: met. Your house has the bonus.` : `${o.title}: ${Math.min(o.progress, o.target)} of ${o.target} ${o.unit}.`)
+            : mine ? `${mine.short} is ${ordinal(mine.pos)}.` : lead ? `${lead.short} leads.` : ""}</small>
+      </span>
+      <Icon.chevron size={18} />
+    </button>
+  );
+}
+
+function ProjectCard({ p, goTo }: { p: Project; goTo: (r: RoomId, sub?: string) => void }) {
+  const lit = p.state === "lit";
+  return (
+    <button type="button" className={cx("a2-gh-town is-lamp", lit && "is-lit")} onClick={() => { sfx.play("page"); goTo("lighthouse"); }}>
+      <img src={LIGHTHOUSE_ART} alt="" className="a2-gh-town__art" />
+      <span className="a2-grow">
+        <b>{lit ? "The lighthouse is lit" : p.state === "funded" ? "The lighthouse is funded" : p.state === "failed" ? "The lighthouse fund closed" : `${p.name}: ${p.pct}% raised`}</b>
+        {p.state === "open"
+          ? <><Meter value={p.pct} max={100} tone="gold" label={`${p.pct}% raised`} /><small>{p.daysLeft === 1 ? "Last day to give." : `${p.daysLeft} days left.`} {p.me.given ? `You gave ${p.me.given.toLocaleString()}.` : "You have not given yet."}</small></>
+          : <small>{lit ? "It shines on every shop in town." : p.state === "funded" ? "The Guild is building it now." : "Every copper went home."}</small>}
+      </span>
+      <Icon.chevron size={18} />
+    </button>
   );
 }

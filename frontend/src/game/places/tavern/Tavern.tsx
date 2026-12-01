@@ -225,6 +225,7 @@ function Finish({ data, gained }: { data: Threads; gained: number | null }) {
           {data.solved && gained != null && gained > 0 && <Tag tone="forest">+{gained} effort</Tag>}
           {data.streak > 0 && <Tag tone="gold">{data.streak} day streak</Tag>}
         </div>
+        {cls && cls.of > 0 && <ClassBlock cls={cls} solved={data.solved} />}
         <div className="a2-tv-share" aria-label="Your guesses">
           {rows.map((r, i) => <div key={i}>{r.map((t, k) => <i key={k} className={tierCls(t)} style={{ animationDelay: `${(i * 4 + k) * 35}ms` }} />)}</div>)}
         </div>
@@ -232,11 +233,7 @@ function Finish({ data, gained }: { data: Threads; gained: number | null }) {
       </Paper>
 
       <Paper tone="solid">
-        <Eyebrow>The class today</Eyebrow>
-        {cls && cls.finished > 0 && (
-          <p className="a2-tv-class"><b>{cls.solved}</b> of {cls.of || cls.finished} have solved it so far.</p>
-        )}
-        <h4 className="a2-display" style={{ fontSize: 17, margin: "6px 0 4px" }}>Longest streaks in class</h4>
+        <h4 className="a2-display" style={{ fontSize: 17, margin: "0 0 4px" }}>Longest streaks in class</h4>
         {!boards.data && <div className="a2-gh-skel" style={{ height: 90 }} />}
         {boards.data && !streaks.length && <p className="a2-small" style={{ margin: 0 }}>Nobody has a streak yet. Yours could be the first.</p>}
         <ul className="a2-gh-people">
@@ -255,5 +252,30 @@ function Finish({ data, gained }: { data: Threads; gained: number | null }) {
         <p className="a2-small" style={{ margin: "10px 0 0" }}>A fresh board is posted after tonight's close.</p>
       </Paper>
     </>
+  );
+}
+
+/** How the class is doing on today's board: one tile per merchant, gold for solved, grey for out of mistakes, open for still to play. Counts only, never names. */
+function ClassBlock({ cls, solved }: { cls: { solved: number; finished: number; of: number }; solved: boolean }) {
+  const of = Math.max(cls.of, cls.finished, cls.solved);
+  const lost = Math.max(0, cls.finished - cls.solved);
+  const playing = Math.max(0, of - cls.finished);
+  const pct = of ? Math.round((100 * cls.solved) / of) : 0;
+  const line = solved
+    ? cls.solved <= 1 ? "You are the first in class to crack it." : cls.solved === of ? "Everyone in class solved it. A good day for the Tavern." : `You are one of ${cls.solved} in class to crack it so far.`
+    : cls.solved === 0 ? "Nobody in class has cracked it yet." : `${cls.solved} in class cracked it. Tomorrow you could be one of them.`;
+  const tiles = of <= 40;
+  return (
+    <div className="a2-tv-cls" aria-label={`${cls.solved} of ${of} solved, ${lost} ran out of mistakes, ${playing} still to play`}>
+      <div className="a2-tv-cls__head"><b>{cls.solved}<small>/{of}</small></b><span>{line}</span></div>
+      {tiles ? (
+        <div className="a2-tv-cls__tiles" aria-hidden="true">
+          {Array.from({ length: of }, (_, i) => <i key={i} className={i < cls.solved ? "is-solved" : i < cls.solved + lost ? "is-lost" : ""} style={{ animationDelay: `${300 + i * 40}ms` }} />)}
+        </div>
+      ) : (
+        <div className="a2-tv-cls__bar" aria-hidden="true"><i style={{ width: `${pct}%` }} /></div>
+      )}
+      <div className="a2-tv-cls__key"><span><i className="is-solved" />Solved</span>{lost > 0 && <span><i className="is-lost" />Out of mistakes</span>}{playing > 0 && <span><i />Still to play</span>}</div>
+    </div>
   );
 }

@@ -13,12 +13,14 @@ const row = (r: any, value: number, extra?: number): Row => ({
   id: str(r?.player_id ?? r?.merchant), merchant: str(r?.merchant, "A merchant"), shop: str(r?.shop_name), portrait: r?.portrait ?? null,
   rank: r?.rank?.id ? { id: str(r.rank.id), name: str(r.rank.name) } : null, house: houseOf(r?.house),
   you: !!r?.you, pos: num(r?.pos), value, extra, alive: r?.alive,
+  stars: r?.rank?.stars == null ? undefined : num(r.rank.stars),
+  built: r?.business ?? r?.built ?? r?.net_worth_parts?.business ?? undefined,
 });
 
 export function normBoards(raw: any): Boards {
   const b = raw ?? {};
   return {
-    worth: arr(b.wealth).map((r) => row(r, num(r.net_worth))),
+    worth: arr(b.wealth).map((r) => { const x = row(r, num(r.net_worth)); return { ...x, built: x.built == null ? undefined : num(x.built) }; }),
     renown: arr(b.renown).map((r) => row(r, num(r.renown))),
     streaks: arr(b.puzzle_streaks).map((r) => row(r, num(r.streak), num(r.best))),
     catch: arr(b.biggest_catch).map((r) => row(r, num(r.weight))),
@@ -37,6 +39,11 @@ export function normRanks(raw: any): Ranks {
       id: str(r.id, "peddler"), name: str(r.name, "Peddler"), index: num(r.index), floor: num(r.floor),
       nextAt: r.next_at == null ? null : num(r.next_at), next: typeof r.next === "string" ? r.next : null,
       toNext: num(r.to_next), progress: Math.max(0, Math.min(1, num(r.progress))), slots: num(r.slots, 1),
+      prestige: r.prestige && typeof r.prestige === "object" ? {
+        stars: num(r.prestige.stars), title: r.prestige.title ? str(r.prestige.title) : null, step: num(r.prestige.step, 600),
+        nextAt: num(r.prestige.next_at), toNext: num(r.prestige.to_next), progress: Math.max(0, Math.min(1, num(r.prestige.progress))),
+        nextTitle: r.prestige.next_title ? str(r.prestige.next_title) : null, nextPrize: r.prestige.next_prize ? str(r.prestige.next_prize) : null,
+      } : null,
     },
     ladder: arr(raw?.ladder).map((x) => ({ id: str(x.id), name: str(x.name), floor: num(x.floor), slots: num(x.slots), perk: str(x.perk) })),
   };

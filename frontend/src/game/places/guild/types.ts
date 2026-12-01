@@ -14,6 +14,10 @@ export interface Row {
   value: number;
   /** a second figure (best streak) */
   extra?: number;
+  /** prestige stars past the top rank, from the server's rank tag */
+  stars?: number;
+  /** of the worth, what is built: shop, kit and works at cost (when the server says) */
+  built?: number;
   alive?: boolean;
 }
 
@@ -27,9 +31,12 @@ export interface Rung { id: string; name: string; floor: number; slots: number; 
 
 export interface Ranks {
   renown: number;
-  rank: { id: string; name: string; index: number; floor: number; nextAt: number | null; next: string | null; toNext: number; progress: number; slots: number };
+  rank: { id: string; name: string; index: number; floor: number; nextAt: number | null; next: string | null; toNext: number; progress: number; slots: number; prestige: Prestige | null };
   ladder: Rung[];
 }
+
+/** Past the top rank (renown.prestige_view): stars, a title, the next star and what it hangs in your shop. */
+export interface Prestige { stars: number; title: string | null; step: number; nextAt: number; toNext: number; progress: number; nextTitle: string | null; nextPrize: string | null }
 
 export interface Errand {
   id: string; kind: string; slot: "easy" | "trade" | "work" | string;

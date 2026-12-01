@@ -4,7 +4,7 @@
    charters). Guildmaster Orla keeps the hall and says what is waiting. */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, cx, Empty, Btn } from "../../../ui";
-import { haptic, sfx } from "../../../juice";
+import { haptic, reducedMotion, sfx } from "../../../juice";
 import { errandsOf, rankOf } from "../../model";
 import { useGame } from "../../store";
 import { PlaceScene } from "../PlaceScene";
@@ -14,18 +14,27 @@ import { Hall } from "./Hall";
 import { useLoad } from "./hooks";
 import { Houses } from "./Houses";
 import { Standings } from "./Standings";
+import { getHonours, getProject, getWars } from "./finale";
+import { HonoursRoom } from "./Honours";
+import { LIGHTHOUSE_ICON, LighthouseRoom } from "./Lighthouse";
 import { orlaLine, orlaQuip } from "./words";
 import "./guild.css";
+import "./finale.css";
 
-export type RoomId = "hall" | "standings" | "houses" | "books";
+export type RoomId = "hall" | "standings" | "houses" | "honours" | "lighthouse" | "books";
 const DOORS: { id: RoomId; label: string; icon: string }[] = [
   { id: "hall", label: "The Hall", icon: "" },
   { id: "standings", label: "Standings", icon: "/assets/ui/icon_trophy.png" },
   { id: "houses", label: "Houses", icon: "/assets/ui/icon_banner.png" },
+  { id: "honours", label: "Honours", icon: "/assets/ui/icon_medal.png" },
+  { id: "lighthouse", label: "Lighthouse", icon: LIGHTHOUSE_ICON },
   { id: "books", label: "The books", icon: "/assets/ui/icon_book.png" },
 ];
-/** Older links (the Today tray, toasts, the tour) still name the six old rooms. */
-const ALIAS: Record<string, RoomId> = { standing: "hall", errands: "hall", ladder: "hall", charters: "books", licences: "books" };
+/** Older links (the Today tray, toasts, the tour, the Crier) still name old rooms. */
+const ALIAS: Record<string, RoomId> = {
+  standing: "hall", errands: "hall", ladder: "hall", charters: "books", licences: "books",
+  wars: "houses", tournament: "houses", project: "lighthouse", fund: "lighthouse", achievements: "honours", trophies: "honours",
+};
 const roomOf = (v: unknown): RoomId | null =>
   typeof v !== "string" ? null : DOORS.some((r) => r.id === v) ? (v as RoomId) : ALIAS[v] ?? null;
 
@@ -43,6 +52,10 @@ export function Guild({ initial }: { initial?: string }) {
   const boards = useLoad(getBoards, []);
   const ranks = useLoad(getRanks, [state.player.coins === undefined]);
   const errands = useLoad(getErrands, []);
+  // Each read is wrapped so "still loading" (null) differs from "no such route here" ({ v: null }).
+  const wars = useLoad(async () => ({ v: await getWars().catch(() => null) }), [state.world.day]);
+  const project = useLoad(async () => ({ v: await getProject().catch(() => null) }), [state.world.day]);
+  const honours = useLoad(async () => ({ v: await getHonours() }), []);
   const view = errandsOf(state, signals, crierSeen);
   const rank = rankOf(state);
   const rankId = ranks.data?.rank.id ?? rank.id;
@@ -51,7 +64,10 @@ export function Guild({ initial }: { initial?: string }) {
     setRoom(id); setFocus(sub ?? null);
     setParams(id === "hall" && !sub ? {} : { room: sub ?? id });
     if (id === "standings" || id === "houses") boards.reload();
-    if (id === "hall") errands.reload();
+    if (id === "hall") { errands.reload(); project.reload(); }
+    if (id === "houses") wars.reload();
+    if (id === "lighthouse") project.reload();
+    if (id === "honours") honours.reload();
   };
 
   // What is waiting on the notice board: renown to collect, or the chest.
@@ -62,15 +78,35 @@ export function Guild({ initial }: { initial?: string }) {
   const waiting = chestReady ? 1 : collectable;
   const epilogue = state.world.week >= 7 || state.world.state === "epilogue";
 
-  const doors = useMemo(() => DOORS.map((r) => (r.id === "hall" ? { ...r, icon: `/assets/rank/${rankId}.webp` } : r)), [rankId]);
+  const w = wars.data?.v ?? null;
+  const warsOn = !!w && (w.status === "active" || w.status === "over");
+  const p = project.data?.v ?? null;
+  const doors = useMemo(() => DOORS.map((r) => (r.id === "hall" ? { ...r, icon: `/assets/rank/${rankId}.webp` }
+    : r.id === "houses" && warsOn ? { ...r, label: "Market Wars" } : r)), [rankId, warsOn]);
+  // A dot on the doors with something to do: today's house objective, a fund you have not given to.
+  const dot: Partial<Record<RoomId, boolean>> = {
+    houses: !!w && w.status === "active" && !!w.objective && !w.objective.met,
+    lighthouse: !!p && p.state === "open" && p.me.canGive && p.me.given === 0,
+  };
 
   // Guildmaster Orla: one line about what is waiting, and a quip when poked.
   const first = (state.player.merchant || "merchant").split(" ")[0];
   const [quip, setQuip] = useState<string | null>(null);
   const [poke, setPoke] = useState(0);
   const quipTimer = useRef<number | null>(null);
+  // A new room opens at its top: when the doors have scrolled away (a link from deep in another room), bring them back.
+  const doorsRef = useRef<HTMLElement>(null);
+  const firstRoom = useRef(true);
+  useEffect(() => {
+    if (firstRoom.current) { firstRoom.current = false; return; }
+    const el = doorsRef.current;
+    if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+  }, [room]);
   useEffect(() => () => { if (quipTimer.current) window.clearTimeout(quipTimer.current); }, []);
-  const line = quip ?? orlaLine({ first, chestReady, collectable, left, claimed: e ? e.chest.claimed : view.claimed, loaded: !!e, magnate: rankId === "magnate" });
+  const warsLine = w?.status === "active" && w.race.length
+    ? `Day ${w.day ?? 1} of the Market Wars. ${w.race[1] && w.race[1].score === w.race[0].score && w.race[0].score > 0 ? "Neck and neck at the top." : w.race[0].you ? "Your house leads. Keep it there." : `${w.race[0].short} is in front.`}`
+    : w?.status === "over" && w.final?.champion ? (w.final.champions.length > 1 ? "A dead heat in the Wars. I have never seen the hall so loud." : `${w.final.champion.name} won the Wars. The banners still smell of victory.`) : null;
+  const line = quip ?? warsLine ?? orlaLine({ first, chestReady, collectable, left, claimed: e ? e.chest.claimed : view.claimed, loaded: !!e, magnate: rankId === "magnate" });
   const pokeOrla = () => {
     sfx.play("coo"); haptic("tap");
     setPoke((n) => n + 1); setQuip(orlaQuip(poke));
@@ -86,22 +122,25 @@ export function Guild({ initial }: { initial?: string }) {
                   </button>
                 }>
       <div className="a2-gh">
-        <nav className="a2-gh__doors" aria-label="Rooms in the Guild Hall">
+        <nav ref={doorsRef} className="a2-gh__doors" aria-label="Rooms in the Guild Hall">
           {doors.map((r) => (
             <button key={r.id} type="button" className={cx("a2-gh__door", room === r.id && "is-on")} onClick={() => pick(r.id)} aria-current={room === r.id}>
               <img src={r.icon} alt="" draggable={false} />
               <span>{r.label}</span>
               {r.id === "hall" && room !== "hall" && waiting > 0 && <Badge count={chestReady ? undefined : waiting} tone="gold" />}
+              {r.id !== "hall" && room !== r.id && dot[r.id] && <Badge tone="gold" />}
             </button>
           ))}
         </nav>
         <div className="a2-gh__pane" key={room}>
           {room === "hall" && (
-            <Hall ranks={ranks.data} boards={boards.data} errands={errands.data} focus={focus}
+            <Hall ranks={ranks.data} boards={boards.data} errands={errands.data} focus={focus} wars={w} project={p}
                   reloadErrands={() => { errands.reload(); ranks.reload(); }} goTo={pick} epilogue={epilogue} onStory={() => go("recap")} />
           )}
           {room === "standings" && <Standings boards={boards.data} error={boards.error} reload={boards.reload} />}
-          {room === "houses" && <Houses boards={boards.data} error={boards.error} reload={boards.reload} />}
+          {room === "houses" && <Houses boards={boards.data} error={boards.error} reload={() => { boards.reload(); wars.reload(); }} wars={w} warsLoaded={!!wars.data} />}
+          {room === "honours" && <HonoursRoom data={honours.data ? honours.data.v : honours.error ? null : undefined} error={honours.error} reload={honours.reload} />}
+          {room === "lighthouse" && (project.data ? <LighthouseRoom project={p} setProject={(np) => project.setData({ v: np })} reload={project.reload} week={state.world.week} /> : <div className="a2-gh-skel" style={{ height: 420 }} />)}
           {room === "books" && <BooksRoom start={focus === "charters" || focus === "licences" ? "charters" : "ledger"} />}
         </div>
       </div>

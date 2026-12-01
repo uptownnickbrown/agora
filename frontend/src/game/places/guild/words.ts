@@ -43,31 +43,32 @@ const QUIPS = [
 ];
 export const orlaQuip = (n: number) => QUIPS[Math.abs(n) % QUIPS.length];
 
-/* ───────── past the top of the ladder: Magnate stars ─────────
-   The ladder ends at Magnate (3,000). Past it, every 500 renown adds a star
-   to the medallion, and each star opens a title to wear. Stars are counted
-   from renown, so they need nothing new from the server; the title you wear
-   is remembered on this device until the server keeps it (see NOTES). */
-export const MAGNATE_AT = 3000;
-export const STAR_EVERY = 500;
+/* ───────── past the top of the ladder: prestige stars ─────────
+   Balance v3 (services/renown.py): the ladder tops out at Magnate (2,400) and
+   every 600 renown past it is a prestige star with a title. The server sends
+   the live numbers in /ranks (rank.prestige) and on every board row
+   (rank.stars); these constants are the fallback for an older server. */
+export const MAGNATE_AT = 2400;
+export const STAR_EVERY = 600;
 export const STAR_TITLES = [
   "Magnate",
-  "Magnate of the Long Table",
-  "Keeper of the Golden Ledger",
-  "Patron of the Square",
-  "Friend of Every Pigeon",
-  "The Town's Own Legend",
+  "Magnate of the Row",
+  "Magnate of the Square",
+  "Magnate of the Harbour",
+  "Magnate of All Agora",
 ];
+/** The earned shop piece a star hangs, by star number (renown.PRESTIGE_PIECE). */
+export const STAR_PRIZE: Record<number, string> = { 1: "Trophy Shelf" };
 export function starsOf(renown: number) {
   const past = Math.max(0, renown - MAGNATE_AT);
-  const stars = Math.floor(past / STAR_EVERY);
+  const stars = renown >= MAGNATE_AT ? Math.floor(past / STAR_EVERY) : 0;
   const nextAt = MAGNATE_AT + (stars + 1) * STAR_EVERY;
   return { stars, nextAt, toNext: nextAt - renown, progress: (past % STAR_EVERY) / STAR_EVERY };
 }
 
-/* ───────── the house race's finish line ─────────
-   template.py: the Market Wars run from day 1 to day 5 of week 7, and the
-   house worth the most when they end is named champion (services/close). */
+/* ───────── when the Market Wars come round ─────────
+   The live schedule is GET /tournament (first_day, last_day, starts); these
+   are the fallback for a server without it. */
 export const DAYS_PER_WEEK = 7;
 export const WARS_WEEK = 7;
 export const WARS_START_DAY = (WARS_WEEK - 1) * DAYS_PER_WEEK + 1;

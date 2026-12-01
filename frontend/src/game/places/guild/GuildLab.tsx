@@ -5,7 +5,8 @@
      <GuildLabSection />                                                        the gallery block (drop into Lab.tsx)
 
    place:    guild | tavern | caravan | ring           week=1..7 (default 4)
-   guild:    room=hall|standings|houses|books (old names still land: errands -> the Hall's board, charters -> the books)
+   guild:    room=hall|standings|houses|honours|lighthouse|books (old names still land: errands -> the Hall's board, charters -> the books)
+             wars=none|soon|active|met|last|over|won   project=none|unborn|open|near|funded|lit|failed|broke   honours=none|few|many
              renown=N (3000+ is a Magnate, 3500+ has stars)  coins=N  loan=N  errands=none|partial|ready|claimed
              low=1 (you sit outside the top twenty)  long=1 (28-letter names)  day=N
              auction=none|open|bid|results  compacts=1
@@ -24,8 +25,9 @@ import { makeMock, mockState, MockOpts } from "./mock";
 import { setSource } from "./source";
 import { Guild } from "./Guild";
 import { Tavern } from "../tavern/Tavern";
-import { Caravan } from "../caravan";
-import { Ring } from "../ring";
+// Lazy, so a half-built neighbour (another team's place) never breaks the Guild and Tavern Lab.
+const Caravan = React.lazy(() => import("../caravan").then((m) => ({ default: m.Caravan })));
+const Ring = React.lazy(() => import("../ring").then((m) => ({ default: m.Ring })));
 import "../../../styles/base.css";
 import "../../game.css";
 
@@ -52,7 +54,11 @@ export function GuildLabPage() {
       puzzle: oneOf(q.get("puzzle"), ["fresh", "mid", "solved", "lost"] as const, "fresh"),
       classResult: q.get("classResult") === "1", low: q.get("low") === "1", lag: q.has("lag") ? Number(q.get("lag")) : undefined,
       long: q.get("long") === "1", day: q.has("day") ? Number(q.get("day")) : undefined,
+      wars: oneOf(q.get("wars"), ["none", "soon", "active", "met", "last", "over", "won", "tie"] as const, week >= 7 ? "active" : week === 6 ? "soon" : "none"),
+      project: oneOf(q.get("project"), ["none", "unborn", "open", "near", "funded", "lit", "failed", "broke"] as const, week >= 5 ? "open" : "unborn"),
+      honours: oneOf(q.get("honours"), ["none", "few", "many"] as const, "few"),
     };
+    if (o.day === undefined && week >= 6) o.day = week >= 7 ? 44 : 41;
     setSource(makeMock(o));
     useGame.setState({
       wid: FIXTURE_WID, status: "ready", offline: true, state: mockState(o, week),
@@ -62,7 +68,8 @@ export function GuildLabPage() {
       refreshSignals: async () => {},
       checkDawn: async () => false,
     });
-    const Screen = { guild: Guild, tavern: Tavern, caravan: Caravan, ring: Ring }[place];
+    const Lazy = (C: React.ComponentType) => () => <React.Suspense fallback={null}><C /></React.Suspense>;
+    const Screen = { guild: Guild, tavern: Tavern, caravan: Lazy(Caravan), ring: Lazy(Ring) }[place];
     setViews({ ...Object.fromEntries(PLACES.map((p) => [p.id, () => null])), [place]: Screen } as any);
   }, []);
   if (!views) return null;
@@ -74,9 +81,25 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "Guild: a brand-new Peddler", q: "place=guild&renown=0&coins=120&errands=none" },
   { label: "Guild: errands done, chest at the head of the board", q: "place=guild&errands=ready" },
   { label: "Guild: chest opened", q: "place=guild&errands=claimed" },
-  { label: "Guild: a Magnate with two stars", q: "place=guild&renown=4120&errands=claimed" },
-  { label: "Guild: the Houses and the House Cup", q: "place=guild&room=houses" },
-  { label: "Guild: Houses, the Market Wars are on", q: "place=guild&room=houses&week=7&day=45" },
+  { label: "Guild: a Magnate with two stars", q: "place=guild&renown=3720&errands=claimed" },
+  { label: "Guild: the Houses, week 4", q: "place=guild&room=houses&week=4" },
+  { label: "Guild: Houses, the Wars are coming", q: "place=guild&room=houses&week=6&wars=soon" },
+  { label: "Guild: Market Wars, day 2", q: "place=guild&room=houses&week=7&wars=active" },
+  { label: "Guild: Market Wars, objective met", q: "place=guild&room=houses&week=7&wars=met" },
+  { label: "Guild: Market Wars, the final bell (lost)", q: "place=guild&room=houses&week=7&wars=over" },
+  { label: "Guild: Market Wars, the final bell (won)", q: "place=guild&room=houses&week=7&wars=won" },
+  { label: "Guild: Market Wars, a dead heat", q: "place=guild&room=houses&week=7&wars=tie" },
+  { label: "Guild: the Hall during the Wars", q: "place=guild&week=7&wars=active&renown=2650" },
+  { label: "Guild: Lighthouse, before week 5", q: "place=guild&room=lighthouse&week=4" },
+  { label: "Guild: Lighthouse fund open", q: "place=guild&room=lighthouse&week=6&project=open" },
+  { label: "Guild: Lighthouse nearly funded", q: "place=guild&room=lighthouse&week=6&project=near" },
+  { label: "Guild: Lighthouse, purse empty", q: "place=guild&room=lighthouse&week=6&project=broke&coins=4" },
+  { label: "Guild: Lighthouse funded", q: "place=guild&room=lighthouse&week=6&project=funded" },
+  { label: "Guild: Lighthouse lit", q: "place=guild&room=lighthouse&week=7&project=lit&wars=over" },
+  { label: "Guild: Lighthouse fund closed short", q: "place=guild&room=lighthouse&week=7&project=failed" },
+  { label: "Guild: Honours, a few earned", q: "place=guild&room=honours" },
+  { label: "Guild: Honours, most earned", q: "place=guild&room=honours&honours=many" },
+  { label: "Guild: Honours on an older server", q: "place=guild&room=honours&honours=none" },
   { label: "Guild: the Standings", q: "place=guild&room=standings" },
   { label: "Guild: Standings with 28-letter names", q: "place=guild&room=standings&long=1" },
   { label: "Guild: the books, comfortable", q: "place=guild&room=books" },

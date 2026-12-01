@@ -12,7 +12,7 @@ import { ordinal } from "./hooks";
 import { lb, starsOf } from "./words";
 
 const BOARDS: { id: BoardId; label: string; head: string; lede: string; empty: string }[] = [
-  { id: "worth", label: "Worth", head: "Who is worth the most", lede: "Coppers, goods and works, tallied at the close.", empty: "The scribes are still tallying." },
+  { id: "worth", label: "Worth", head: "Who has built the most", lede: "Coppers and goods, plus your shop, its kit and your works at what they cost. Dressing the shop never drops you down.", empty: "The scribes are still tallying." },
   { id: "renown", label: "Renown", head: "Who the town talks about", lede: "Earned by errands and good deeds. It never touches your grade.", empty: "Nobody has earned renown yet." },
   { id: "streaks", label: "Streaks", head: "Common Threads streaks", lede: "Solve the Tavern's board every day to keep yours alive.", empty: "No streaks yet. The Tavern's board is waiting." },
   { id: "catch", label: "Catch", head: "The biggest fish landed", lede: "The heaviest single catch on the Docks.", empty: "Nothing landed yet. The Docks are calling." },
@@ -24,7 +24,12 @@ const firstName = (r: Row) => (r.you ? "You" : r.merchant.split(" ")[0]);
 export function Standings({ boards, error, reload }: { boards: Boards | null; error: string | null; reload: () => void }) {
   const [id, setId] = useState<BoardId>("worth");
   // A Magnate's stars follow them onto every board.
-  const stars = useMemo(() => new Map((boards?.renown ?? []).map((r) => [r.id, starsOf(r.value).stars])), [boards]);
+  const stars = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of boards?.renown ?? []) m.set(r.id, r.stars ?? starsOf(r.value).stars);
+    for (const b of [boards?.worth, boards?.streaks, boards?.catch]) for (const r of b ?? []) if (r.stars != null && !m.has(r.id)) m.set(r.id, r.stars);
+    return m;
+  }, [boards]);
   if (error && !boards) return <Unreachable onRetry={reload} />;
   if (!boards) return <div className="a2-gh-skel" style={{ height: 320 }} />;
   const meta = BOARDS.find((b) => b.id === id)!;
@@ -55,6 +60,7 @@ export function Standings({ boards, error, reload }: { boards: Boards | null; er
                     <Portrait name={r.merchant} src={portraitUrl(r.portrait)} size={place === 1 ? 62 : 52} />
                     <div className="a2-gh-pod__who">{firstName(r)}</div>
                     <div className="a2-gh-pod__val">{fmtVal(id, r.value)}</div>
+                    {id === "worth" && r.built ? <div className="a2-gh-pod__built">{r.built.toLocaleString()} built</div> : null}
                     <div className="a2-gh-pod__step"><img src={`/assets/ui/icon_medal_${MEDAL[Math.min(2, place - 1)]}.png`} alt={ordinal(place)} /></div>
                   </div>
                 );
@@ -72,6 +78,7 @@ export function Standings({ boards, error, reload }: { boards: Boards | null; er
                   {above ? `${gapTxt(me, above)} behind ${firstName(above)}` : "Nobody is ahead of you"}
                   {below ? `, ${gapTxt(me, below)} clear of ${firstName(below)}` : ""}
                 </small>
+                {id === "worth" && me.built ? <small>{me.built.toLocaleString()} of your {me.value.toLocaleString()} is the shop and works you have built.</small> : null}
               </div>
             </div>
           ) : rows.length > 0 ? (
@@ -94,7 +101,7 @@ export function Standings({ boards, error, reload }: { boards: Boards | null; er
                       <b><span>{r.merchant}</span>{st > 0 && <i className="a2-gh-starchip" role="img" aria-label={`${st} ${st === 1 ? "star" : "stars"}`}><img src="/assets/fx/star.webp" alt="" />{st}</i>}{r.you && <i className="a2-gh-youtag">you</i>}{!r.you && near && <i className="a2-gh-youtag is-near">{r === above ? "ahead" : "behind"}</i>}</b>
                       <small>{r.house && <i className="a2-gh-dot" style={{ background: tintOf(r.house) }} />}<span>{r.shop || r.rank?.name}</span></small>
                     </div>
-                    <div className="a2-gh-person__val">{fmtVal(id, r.value)}{id === "streaks" && r.extra ? <small>best {r.extra}</small> : null}</div>
+                    <div className="a2-gh-person__val">{fmtVal(id, r.value)}{id === "streaks" && r.extra ? <small>best {r.extra}</small> : id === "worth" && r.built ? <small>{r.built.toLocaleString()} built</small> : null}</div>
                   </li>
                 </React.Fragment>
               );

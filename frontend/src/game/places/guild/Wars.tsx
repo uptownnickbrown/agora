@@ -1,0 +1,392 @@
+/* The Market Wars: week seven's four-day race, as the Houses room shows it
+   while the Wars run and after the final bell. Six painted shields climb six
+   poles (their height is the house's score against the leader), today's house
+   objective sits under them with a button to go and do it, then what you have
+   added, the three individual honours, your house's roll and the rules.
+   Scores come from GET /tournament; nothing here is computed on the client
+   except the heights. */
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Btn, Icon, Meter, Paper, Portrait, Tag, cx } from "../../../ui";
+import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../../juice";
+import { portraitUrl } from "../../model";
+import { useGame } from "../../store";
+import { Banner, Shield, tintOf } from "./crests";
+import { SOURCE_ART, WHERE, type Wars, type WarsHonour, type WarsHouse } from "./finale";
+import { ordinal } from "./hooks";
+
+const keyFor = (wid: string | null, what: string) => `a2_wars_${what}_${wid ?? "w"}`;
+const readNum = (k: string) => { try { const v = localStorage.getItem(k); return v == null ? null : Number(v); } catch { return null; } };
+const writeNum = (k: string, v: number) => { try { localStorage.setItem(k, String(v)); } catch { /* private window */ } };
+const plural = (n: number, one: string, many = one + "s") => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+export function WarsRoom({ wars, reload }: { wars: Wars; reload: () => void }) {
+  const over = wars.status === "over" && !!wars.final;
+  return (
+    <div className="a2-wr">
+      {over ? <Finish wars={wars} /> : <Head wars={wars} />}
+      <div className="a2-gh__grid2">
+        <div className="a2-col" style={{ gap: 12, minWidth: 0 }}>
+          <Climb wars={wars} />
+          {!over && wars.objective && <Objective wars={wars} />}
+        </div>
+        <div className="a2-col" style={{ gap: 12, minWidth: 0 }}>
+          {wars.me && <YourPart wars={wars} reload={reload} />}
+          <Honours list={over ? wars.final!.honours : wars.honours} over={over} wars={wars} />
+          {wars.mates.length > 0 && <Roll wars={wars} />}
+          <Rules wars={wars} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ───────── the head: which day of four, and the schedule ───────── */
+function Head({ wars }: { wars: Wars }) {
+  const of = wars.of ?? 4;
+  const day = wars.day ?? 1;
+  const left = Math.max(0, of - day);
+  return (
+    <Paper tone="solid" pad="flush" className="a2-wr-head">
+      <div className="a2-wr-head__art" style={{ backgroundImage: "url(/assets/events/market_wars.png)" }}>
+        <span className="a2-wr-head__day"><b>Day {day}</b><small>of {of}</small></span>
+      </div>
+      <div className="a2-wr-head__body">
+        <h2>{wars.title}</h2>
+        <p>{left === 0 ? "The last day. The final bell rings at tonight's close." : `${plural(left, "more day")} after today. Every star, errand and good call counts for your house.`}</p>
+        <Schedule wars={wars} />
+      </div>
+    </Paper>
+  );
+}
+
+function Schedule({ wars }: { wars: Wars }) {
+  if (!wars.schedule.length) return null;
+  // Four days at most: a longer window (a stage set by hand) shows yesterday, today and the two after.
+  let days = wars.schedule;
+  if (days.length > 4) {
+    const t = Math.max(0, days.findIndex((d) => d.state === "today"));
+    const from = Math.max(0, Math.min(days.length - 4, t - 1));
+    days = days.slice(from, from + 4);
+  }
+  return (
+    <ol className="a2-wr-sched" aria-label="The days of the Wars">
+      {days.map((s) => (
+        <li key={s.day} className={cx("a2-wr-sched__d", `is-${s.state}`)}>
+          <img src={SOURCE_ART[srcOfObjective(s.objective.key)] ?? "/assets/ui/icon_banner.png"} alt="" />
+          <b>{s.state === "today" ? "Today" : `Day ${s.index}`}</b>
+          <small>{s.objective.title}</small>
+        </li>
+      ))}
+    </ol>
+  );
+}
+const srcOfObjective = (key: string) => (key === "calls" ? "placed" : key);
+
+/* ───────── the climb: six shields on six poles ───────── */
+function Climb({ wars }: { wars: Wars }) {
+  const wid = useGame((s) => s.wid);
+  const final = wars.status === "over" && wars.final;
+  const race: WarsHouse[] = useMemo(() => {
+    if (wars.race.length) return wars.race;
+    if (final) return final.standings.map((s) => ({ ...s.house, pos: s.pos, score: s.score, members: 0, days: [], met: 0, behind: 0, you: false }));
+    return [];
+  }, [wars, final]);
+  const top = Math.max(1, ...race.map((h) => h.score));
+  // Heights from a floor just under the last house, so a close race still looks like one (the numbers say the rest).
+  const lo = Math.max(0, Math.min(...race.map((h) => h.score)) * 0.7);
+  const heightOf = (score: number) => (top <= lo ? 1 : 0.1 + 0.9 * Math.max(0, score - lo) / (top - lo));
+  const mine = race.find((h) => h.you) ?? null;
+  const [pick, setPick] = useState<string | null>(null);
+  const sel = race.find((h) => h.id === (pick ?? mine?.id)) ?? race[0];
+  const [grown, setGrown] = useState(reducedMotion());
+  const poleRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  // The banners climb in from the ground; each lands with a tick, the leader with a bell.
+  useEffect(() => {
+    if (reducedMotion()) return;
+    const t = window.setTimeout(() => setGrown(true), 80);
+    // Sound only once the page has had a tap (the browser would refuse it anyway).
+    const heard = (navigator as any).userActivation?.hasBeenActive !== false;
+    const ticks = !heard ? [] : race.map((h, i) => window.setTimeout(() => sfx.play(h.pos === 1 ? "bell" : "tick", { n: i }), 380 + (race.length - h.pos) * 110 + 600));
+    return () => { window.clearTimeout(t); ticks.forEach(window.clearTimeout); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [race.length]);
+
+  // What your house gained since you last looked (this device remembers).
+  const [gain, setGain] = useState(0);
+  useEffect(() => {
+    if (!mine) return;
+    const k = keyFor(wid, `seen_${wars.firstDay ?? 0}`);
+    const before = readNum(k);
+    if (before != null && mine.score > before) {
+      setGain(mine.score - before);
+      window.setTimeout(() => {
+        const el = poleRefs.current[mine.id];
+        if (el) { fx.floatText({ at: el, text: `+${(mine.score - before).toLocaleString()}`, tone: "star" }); haptic("success"); }
+      }, reducedMotion() ? 0 : 1700);
+    }
+    writeNum(k, mine.score);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mine?.score]);
+
+  if (!race.length) return null;
+  return (
+    <Paper tone="solid" className="a2-wr-climbcard">
+      <div className="a2-gh__head"><div><h3>{final ? "The final tally" : "The race"}</h3>
+        <p className="a2-gh__lede">{raceLine(race, mine)}
+          {gain > 0 && <b className="a2-wr-gain"> +{gain.toLocaleString()} since you last looked.</b>}</p></div></div>
+      <div className={cx("a2-wr-climb", grown && "is-grown")} role="list">
+        {race.map((h) => {
+          const frac = h.score > 0 ? heightOf(h.score) : 0;
+          return (
+            <button key={h.id} ref={(el) => { poleRefs.current[h.id] = el; }} type="button" role="listitem"
+                    className={cx("a2-wr-pole", h.you && "is-you", h.id === sel?.id && "is-sel", h.pos === 1 && h.score > 0 && "is-lead")}
+                    style={{ "--house": tintOf(h), "--h": grown ? Math.max(0.04, frac) : 0, "--d": `${(race.length - h.pos) * 110}ms` } as React.CSSProperties}
+                    onClick={() => { sfx.play("page"); setPick(h.id); }} aria-pressed={h.id === sel?.id}
+                    aria-label={`${h.name}, ${ordinal(h.pos)}, ${h.score} points${h.you ? ", your house" : ""}`}>
+              <span className="a2-wr-pole__stick" aria-hidden="true" />
+              <span className="a2-wr-pole__flag">
+                {h.pos === 1 && h.score > 0 && <img className="a2-wr-pole__crown" src="/assets/ui/icon_trophy.png" alt="" />}
+                <b className="a2-wr-pole__score">{h.score.toLocaleString()}</b>
+                <Shield k={h.key} color={h.color} />
+              </span>
+              <span className="a2-wr-pole__foot"><em>{ordinal(h.pos)}</em><span>{h.short}</span>{h.you && <i>you</i>}</span>
+            </button>
+          );
+        })}
+      </div>
+      {sel && (
+        <div className="a2-wr-sel" key={sel.id} style={{ "--house": tintOf(sel) } as React.CSSProperties}>
+          <Banner house={sel} size="sm" bare />
+          <div className="a2-grow">
+            <b>{sel.name}</b>
+            <small>{sel.pos === 1 ? "In the lead" : `${sel.behind ? sel.behind.toLocaleString() : (race[0].score - sel.score).toLocaleString()} behind ${race[0].short}`}{sel.members ? `, ${plural(sel.members, "merchant")}` : ""}{sel.met ? `, ${plural(sel.met, "objective")} met` : ""}</small>
+          </div>
+          {sel.days.length > 0 && (
+            <span className="a2-wr-days" aria-label="Points each day">
+              {sel.days.map((p, i) => <i key={i} style={{ height: `${Math.max(8, (p / Math.max(1, ...race.flatMap((r) => r.days))) * 100)}%` }} title={`Day ${i + 1}: ${p}`} />)}
+            </span>
+          )}
+        </div>
+      )}
+    </Paper>
+  );
+}
+
+function raceLine(race: WarsHouse[], mine: WarsHouse | null): string {
+  if (!race.length || race[0].score === 0) return "Nobody has scored yet. The first star of the Wars could be yours.";
+  const level = race.filter((h) => h.score === race[0].score);
+  if (!mine) return level.length > 1 ? `${level.map((h) => h.short).join(" and ")} are level at the top.` : `${race[0].short} leads.`;
+  if (mine.score === race[0].score) {
+    if (level.length > 1) return `${mine.short} is level at the top with ${level.filter((h) => h.id !== mine.id).map((h) => h.short).join(" and ")}.`;
+    return race[1] ? `${mine.short} leads by ${(mine.score - race[1].score).toLocaleString()}.` : `${mine.short} leads.`;
+  }
+  return `${mine.short} is ${ordinal(mine.pos)}, ${(race[0].score - mine.score).toLocaleString()} behind ${race[0].short}.`;
+}
+
+/* ───────── today's house objective ───────── */
+function Objective({ wars }: { wars: Wars }) {
+  const go = useGame((s) => s.go);
+  const o = wars.objective!;
+  const where = WHERE[o.where];
+  const pct = Math.min(1, o.progress / o.target);
+  const art = SOURCE_ART[o.source] ?? "/assets/ui/icon_banner.png";
+  return (
+    <Paper tone={o.met ? "gold" : "solid"} className={cx("a2-wr-obj", o.met && "is-met")}>
+      <div className="a2-wr-obj__head">
+        <img src={art} alt="" />
+        <div className="a2-grow">
+          <span className="a2-eyebrow">Today's house objective</span>
+          <h3>{o.title}</h3>
+        </div>
+        {o.met && <span className="a2-wr-stamp" role="img" aria-label="Met"><img src="/assets/ui/seal_gold.png" alt="" /><b>Met</b></span>}
+      </div>
+      <p className="a2-gh__lede">{o.blurb}</p>
+      <div className="a2-wr-obj__meter">
+        <Meter value={pct} max={1} tone={o.met ? "forest" : "gold"} size="lg" label={`${o.progress} of ${o.target} ${o.unit}`} />
+        <span><b>{Math.min(o.progress, o.target).toLocaleString()}</b> / {o.target.toLocaleString()} {o.unit}</span>
+      </div>
+      <p className="a2-wr-obj__bonus">{o.met ? `Your house has the day's bonus: +${o.bonus.toLocaleString()} points.` : `Reach it together for a bonus of +${o.bonus.toLocaleString()} points.`}</p>
+      {!o.met && where && <Btn variant="gold" block shine onClick={() => go(where.place)}>Off to {where.label}</Btn>}
+    </Paper>
+  );
+}
+
+/* ───────── what you have added ───────── */
+function YourPart({ wars, reload }: { wars: Wars; reload: () => void }) {
+  const go = useGame((s) => s.go);
+  const me = wars.me!;
+  const over = wars.status === "over";
+  return (
+    <Paper tone="solid" className="a2-wr-me">
+      <div className="a2-wr-me__head">
+        <div className="a2-grow">
+          <span className="a2-eyebrow">What you have added</span>
+          <div className="a2-wr-me__pts"><RollNumber value={me.points} /><small>points</small></div>
+          <p className="a2-small" style={{ margin: 0 }}>
+            {!me.counts ? "You are visiting, so your points do not count for a house." : me.houseRank ? `${ordinal(me.houseRank)} of ${me.houseOf} in House ${me.house?.short ?? ""}` : ""}
+          </p>
+        </div>
+        {!over && <div className="a2-wr-me__today"><b>+{me.today.toLocaleString()}</b><small>today</small></div>}
+        <button type="button" className="a2-wr-refresh" onClick={() => { sfx.play("tick"); reload(); }} aria-label="Read the tally again"><Icon.refresh size={18} /></button>
+      </div>
+      {!over && me.sources.length > 0 && (
+        <ul className="a2-wr-src">
+          {me.sources.map((s) => {
+            const full = s.units >= s.cap;
+            const w = WHERE[s.where];
+            return (
+              <li key={s.key} className={cx(full && "is-full")}>
+                <img src={SOURCE_ART[s.key] ?? "/assets/fx/star.webp"} alt="" />
+                <div className="a2-grow">
+                  <b>{s.label}</b>
+                  <span className="a2-wr-src__bar"><Meter value={Math.min(1, s.units / Math.max(1, s.cap))} max={1} tone={full ? "forest" : "gold"} label={`${s.units} of ${s.cap} ${s.unit} today`} /><small>{s.units}/{s.cap}</small></span>
+                </div>
+                {full ? <em className="a2-wr-src__pts is-full">+{s.points}</em>
+                  : w ? <button type="button" className="a2-wr-src__go" onClick={() => go(w.place)} aria-label={`${s.label}: go to ${w.label}`}><em>+{s.points}</em><Icon.chevron size={16} /></button>
+                    : <em className="a2-wr-src__pts">+{s.points}</em>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {!over && <p className="a2-small" style={{ margin: "8px 0 0", color: "var(--ink3)" }}>Each line counts up to its cap a day, so no single trick wins it.</p>}
+    </Paper>
+  );
+}
+
+/* ───────── the three individual honours ───────── */
+const HONOUR_ART: Record<string, string> = { best_rush: "/assets/ui/bell.png", best_forecaster: "/assets/ui/feather_3.png", best_steward: "/assets/ui/stamp_fish.png" };
+const HONOUR_HOW: Record<string, string> = {
+  best_rush: "The most stars in a single rush.", best_forecaster: "The most calls right at Pip's Roost.", best_steward: "The most fish put back at the Docks.",
+};
+function Honours({ list, over, wars }: { list: WarsHonour[]; over: boolean; wars: Wars }) {
+  const keys = wars.rules.prizes.honours.length ? wars.rules.prizes.honours : [
+    { key: "best_rush", label: "Best rush", title: "Bell of the Wars" }, { key: "best_forecaster", label: "Best forecaster", title: "Oracle of the Wars" },
+    { key: "best_steward", label: "Best steward", title: "Keeper of the Harbour" },
+  ];
+  return (
+    <Paper tone="solid" className="a2-wr-hon">
+      <div className="a2-gh__head"><div><h3>{over ? "Honours of the Wars" : "Honours up for grabs"}</h3>
+        <p className="a2-gh__lede">{over ? "Named at the final bell, for the whole class." : "Three titles for single merchants, whatever their house."}</p></div></div>
+      <ul>
+        {keys.map((k) => {
+          const h = list.find((x) => x.key === k.key);
+          return (
+            <li key={k.key} className={cx("a2-wr-hon__row", h?.you && "is-you")}>
+              <span className="a2-wr-hon__art"><img src={HONOUR_ART[k.key] ?? "/assets/ui/icon_medal.png"} alt="" /></span>
+              <div className="a2-grow">
+                <span className="a2-wr-hon__lbl">{k.label}<i>{k.title}</i></span>
+                {h ? (
+                  <span className="a2-wr-hon__who"><Portrait name={h.merchant} src={portraitUrl(h.portrait)} size={26} /><b>{h.you ? "You" : h.merchant}</b><small>{h.value.toLocaleString()} {h.value === 1 ? singular(h.unit) : h.unit}</small></span>
+                ) : <span className="a2-wr-hon__none">{HONOUR_HOW[k.key] ?? "Nobody yet."} Nobody holds it yet.</span>}
+              </div>
+              {h && !over && <Tag tone={h.you ? "forest" : "gold"}>{h.you ? "Yours so far" : "Leading"}</Tag>}
+            </li>
+          );
+        })}
+      </ul>
+    </Paper>
+  );
+}
+
+/* ───────── your house's roll ───────── */
+function Roll({ wars }: { wars: Wars }) {
+  const house = wars.me?.house;
+  return (
+    <Paper tone="solid" className="a2-gh-roll" style={{ "--house": tintOf(house) } as React.CSSProperties}>
+      <div className="a2-gh-roll__head">
+        {house && <Banner house={house} size="sm" bare />}
+        <div className="a2-grow"><h3>{house ? house.name : "Your house"}</h3><p className="a2-small">Who has added what</p></div>
+      </div>
+      <ul className="a2-gh-people">
+        {wars.mates.map((m) => (
+          <li key={m.id} className={cx("a2-gh-person", m.you && "is-you")}>
+            <Portrait name={m.merchant} src={portraitUrl(m.portrait)} size={40} />
+            <div className="a2-gh-person__who"><b><span>{m.merchant}</span>{m.you && <i className="a2-gh-youtag">you</i>}</b><small><span>{m.shop}</span></small></div>
+            <div className="a2-gh-person__val">{m.points.toLocaleString()}{wars.status === "active" && <small>+{m.today} today</small>}</div>
+          </li>
+        ))}
+      </ul>
+    </Paper>
+  );
+}
+
+/* ───────── the rules ───────── */
+export function Rules({ wars, open }: { wars: Wars | null; open?: boolean }) {
+  const lines = wars?.rules.lines ?? [];
+  const sources = wars?.rules.sources ?? [];
+  return (
+    <Paper tone="solid" className="a2-wr-rules">
+      <details open={open}>
+        <summary onClick={() => sfx.play("page")}><img src="/assets/ui/icon_book.png" alt="" /><span className="a2-grow">How the Wars are scored</span><Icon.chevron size={18} /></summary>
+        <ul className="a2-gh-terms" style={{ marginTop: 10 }}>{lines.map((l, i) => <li key={i}><span>{i + 1}</span><span>{l}</span></li>)}</ul>
+        {sources.length > 0 && (
+          <table className="a2-wr-table">
+            <thead><tr><th>What you do</th><th>Points</th><th>Counts a day</th></tr></thead>
+            <tbody>{sources.map((s) => <tr key={s.key}><td><img src={SOURCE_ART[s.key] ?? "/assets/fx/star.webp"} alt="" />{s.label}</td><td>{s.points} each</td><td>up to {s.cap}</td></tr>)}</tbody>
+          </table>
+        )}
+        {wars?.handicap?.note && <p className="a2-gh-fine" style={{ marginTop: 10 }}>{wars.handicap.note}</p>}
+        <p className="a2-small" style={{ margin: "10px 0 0", color: "var(--ink3)" }}>The Wars are for glory and a banner. They never touch a grade.</p>
+      </details>
+    </Paper>
+  );
+}
+
+/* ───────── after the final bell ───────── */
+function Finish({ wars }: { wars: Wars }) {
+  const wid = useGame((s) => s.wid);
+  const f = wars.final!;
+  const champ = f.champion;
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const k = keyFor(wid, `final_${f.day}`);
+    if (readNum(k)) return;
+    writeNum(k, 1);
+    const t = window.setTimeout(() => {
+      if ((navigator as any).userActivation?.hasBeenActive !== false) { sfx.play("fanfare"); haptic("success"); }
+      if (f.won) fx.confetti(); else if (ref.current) fx.burst({ at: ref.current, n: 18, kind: "confetti" });
+    }, 500);
+    return () => window.clearTimeout(t);
+  }, [wid, f.day, f.won]);
+  return (
+    <Paper tone={f.won ? "gold" : "solid"} className={cx("a2-wr-fin", f.won && "is-won")} style={{ "--house": tintOf(champ) } as React.CSSProperties}>
+      <div className="a2-wr-fin__art" ref={ref}>
+        <span className="a2-wr-fin__rays" aria-hidden="true" />
+        {(f.champions.length ? f.champions : champ ? [champ] : []).slice(0, 3).map((c) => <span key={c.id || c.key} className="a2-wr-fin__shield"><Shield k={c.key} color={c.color} /></span>)}
+      </div>
+      <span className="a2-eyebrow">The final bell has rung</span>
+      <h2>{f.champions.length > 1 ? `${f.champions.map((c) => c.name).join(" and ")} share the crown` : champ ? `${champ.name} wins the Market Wars` : "The Market Wars are over"}</h2>
+      {champ && <p className="a2-wr-fin__score">{champ.score.toLocaleString()} points</p>}
+      <p className="a2-gh__lede">{f.won
+        ? `You are a ${f.title}. Your house's banner now flies over your shop.`
+        : f.champions.length > 1 ? `A dead heat. Every member of ${f.champions.map((c) => c.short).join(" and ")} hangs the Market Wars Banner and takes the title ${f.title}.`
+          : `Every member of ${champ?.short ?? "the winning house"} hangs the Market Wars Banner and takes the title ${f.title}.`}</p>
+      {f.won && <div className="a2-row" style={{ justifyContent: "center", gap: 8, flexWrap: "wrap" }}><Tag tone="gold">{f.title}</Tag><Tag tone="forest">Market Wars Banner</Tag></div>}
+    </Paper>
+  );
+}
+
+/* ───────── before the Wars: a teaser for the Houses room ───────── */
+export function WarsTeaser({ wars, week }: { wars: Wars | null; week: number }) {
+  const starts = wars?.starts;
+  return (
+    <Paper tone="solid" pad="flush" className="a2-wr-head is-tease">
+      <div className="a2-wr-head__art" style={{ backgroundImage: "url(/assets/events/market_wars.png)" }}>
+        {starts && <span className="a2-wr-head__day"><b>{starts.inDays}</b><small>{starts.inDays === 1 ? "day to go" : "days to go"}</small></span>}
+      </div>
+      <div className="a2-wr-head__body">
+        <h2>The Market Wars</h2>
+        <p>{starts ? `The houses race for four days from day ${starts.day}.` : week >= 7 ? "Four days of racing between the houses. The Guild rings the start at a close." : "In week 7 the six houses race for four days."} What members do scores: renown, rush stars, errands, forecasts called right and fish put back. Coppers do not score.</p>
+      </div>
+    </Paper>
+  );
+}
+
+/** "calls right" -> "call right", "stars" -> "star", "fish" stays: the server's units are plural. */
+function singular(unit: string): string {
+  const [head, ...rest] = unit.split(" ");
+  const one = /(ss|sh|fish)$/.test(head) || !head.endsWith("s") ? head : head.slice(0, -1);
+  return [one, ...rest].join(" ");
+}

@@ -32,6 +32,12 @@ export interface MockOpts {
   long?: boolean;
   /** the world day (default 24) */
   day?: number;
+  /** the Market Wars: none (no route) | soon (week 6, rules posted) | active | met (objective met) | last (day 4) | over | won */
+  wars?: "none" | "soon" | "active" | "met" | "last" | "over" | "won" | "tie";
+  /** the town project: none (no route) | unborn (no project yet) | open | near | funded | lit | failed | broke (purse empty) */
+  project?: "none" | "unborn" | "open" | "near" | "funded" | "lit" | "failed" | "broke";
+  /** the honours case: none (no route) | few | many */
+  honours?: "none" | "few" | "many";
 }
 
 const HOUSES = [
@@ -50,17 +56,24 @@ const FOLK: [string, string, string, number, number][] = [
   ["Zoe Whitaker", "Hearth & Barrel", "a04", 1980, 330], ["Omar Haddad", "The Salty Penny", "a01", 1640, 295],
   ["Ines Duarte", "Ines Imports", "a12", 1320, 210], ["Kofi Mensah", "Kofi's Corner", "a08", 880, 120],
 ];
-const RANKS = [["peddler", "Peddler", 0], ["hawker", "Hawker", 100], ["shopkeeper", "Shopkeeper", 300], ["trader", "Trader", 700], ["merchant", "Merchant", 1500], ["magnate", "Magnate", 3000]] as const;
+const RANKS = [["peddler", "Peddler", 0], ["hawker", "Hawker", 80], ["shopkeeper", "Shopkeeper", 250], ["trader", "Trader", 600], ["merchant", "Merchant", 1200], ["magnate", "Magnate", 2400]] as const;
 const PERKS = [
-  "A pack, a patch of cobbles and two spots to dress your shop.", "A third dressing spot. People start to know your voice.",
-  "A fourth dressing spot and the Fine Front goes on sale.", "A fifth dressing spot. The caravans ask for you by name.",
-  "A sixth dressing spot and the Grand Front goes on sale.", "Eight dressing spots. The town sets its clocks by your shutters.",
+  "A pack, a patch of cobbles and two spots to dress your shop.", "A third dressing spot, and the Fine Front and the showpieces go on sale.",
+  "A fourth dressing spot, and the Grand Front goes on sale.", "A fifth dressing spot and a second rush each day.",
+  "A sixth dressing spot. The Row measures itself against your window.", "Eight dressing spots. The town sets its clocks by your shutters.",
 ];
+const PRESTIGE_TITLES = ["Magnate of the Row", "Magnate of the Square", "Magnate of the Harbour", "Magnate of All Agora"];
+const prestigeOf = (renown: number) => {
+  if (renown < 2400) return null;
+  const stars = Math.floor((renown - 2400) / 600), into = (renown - 2400) % 600;
+  return { stars, title: stars ? PRESTIGE_TITLES[Math.min(stars, 4) - 1] : null, step: 600, next_at: 2400 + (stars + 1) * 600, to_next: 600 - into,
+           progress: into / 600, next_title: PRESTIGE_TITLES[Math.min(stars + 1, 4) - 1], next_prize: stars === 0 ? "trophy_shelf" : null };
+};
 const rankFor = (renown: number) => { let i = 0; RANKS.forEach((r, k) => { if (renown >= r[2]) i = k; }); return i; };
 const rankView = (renown: number) => {
   const i = rankFor(renown), next = RANKS[i + 1];
   return { id: RANKS[i][0], name: RANKS[i][1], index: i, floor: RANKS[i][2], next_at: next ? next[2] : null, next: next ? next[1] : null,
-           to_next: next ? next[2] - renown : 0, progress: next ? (renown - RANKS[i][2]) / (next[2] - RANKS[i][2]) : 1, slots: [2, 3, 4, 5, 6, 8][i] };
+           to_next: next ? next[2] - renown : 0, progress: next ? (renown - RANKS[i][2]) / (next[2] - RANKS[i][2]) : 1, slots: [2, 3, 4, 5, 6, 8][i], prestige: prestigeOf(renown) };
 };
 
 const GROUPS = [
@@ -161,9 +174,9 @@ export function makeMock(o: MockOpts = {}): Source {
       return { player_id: "p" + i, merchant, shop_name: you ? (g().state?.player.shop_name ?? shop) : shop, portrait: `avatars/${a}`, you,
                house: HOUSES[i % 6], worth: you ? (g().state?.player.net_worth ?? worth) : worth, ren: you ? renown : ren };
     });
-    const withRank = (r: any) => ({ ...r, rank: { id: RANKS[rankFor(r.ren)][0], name: RANKS[rankFor(r.ren)][1] } });
+    const withRank = (r: any) => ({ ...r, rank: { id: RANKS[rankFor(r.ren)][0], name: RANKS[rankFor(r.ren)][1], stars: prestigeOf(r.ren)?.stars ?? 0 } });
     const numbered = (list: any[]) => list.map((r, i) => ({ ...r, pos: i + 1 }));
-    const wealth = numbered([...rows].sort((a, b) => b.worth - a.worth)).map((r) => ({ ...withRank(r), net_worth: r.worth }));
+    const wealth = numbered([...rows].sort((a, b) => b.worth - a.worth)).map((r) => ({ ...withRank(r), net_worth: r.worth, business: Math.round(r.worth * 0.42 / 10) * 10 }));
     const ren = numbered([...rows].sort((a, b) => b.ren - a.ren)).map((r) => ({ ...withRank(r), renown: r.ren }));
     const streaks = numbered(rows.slice(0, 8).map((r, i) => ({ ...r, streak: 9 - i, best: 10 - (i >> 1), alive: i < 6 }))).map(withRank);
     const catches = numbered(rows.slice(2, 9).map((r, i) => ({ ...r, weight: 1860 - i * 190 }))).map(withRank);
@@ -173,6 +186,9 @@ export function makeMock(o: MockOpts = {}): Source {
     }).sort((a, b) => b.net_worth - a.net_worth).map((h, i) => ({ ...h, pos: i + 1 }));
     return { wealth: o.low ? wealth.slice(0, 20).concat(Array.from({ length: 0 })) : wealth, renown: ren, puzzle_streaks: streaks, biggest_catch: catches, houses };
   };
+
+  /* the finale */
+  const finale = makeFinale(o, () => day(), () => g().state?.player.coins ?? 0, (c) => patchPlayer({ coins: c }), me, bad);
 
   const done = <T,>(x: T): Promise<T> => new Promise((r) => setTimeout(() => r(JSON.parse(JSON.stringify(x))), o.lag ?? 120));
 
@@ -257,6 +273,10 @@ export function makeMock(o: MockOpts = {}): Source {
         return { profit, reward, best_profit: 236, pct_of_best: route.pct_of_best };
       }
       case "GET /market/board": return { goods: [{ id: "grain", going: 14 }, { id: "wool", going: 20 }, { id: "wood", going: 12 }, { id: "cloth", going: 52 }] };
+      case "GET /tournament": return o.wars === "none" ? bad("not found", 404) : finale.tournament();
+      case "GET /project": return o.project === "none" ? bad("not found", 404) : finale.project();
+      case "POST /project/contribute": return finale.contribute(body?.coins);
+      case "GET /honours": return o.honours === "none" ? bad("not found", 404) : finale.honours();
       case "GET /puzzle": return puzzleView();
       case "POST /puzzle/guess": {
         const ts: string[] = body.terms;
@@ -295,4 +315,141 @@ export function mockState(o: MockOpts = {}, week = 4) {
               standing: { pos: 4, of: 12, ahead: { merchant: "Diego Santos", gap: 112 }, behind: { merchant: "Priya Raman", gap: 64 } } },
     loan: o.loan ? { outstanding: o.loan } : null,
   } as any);
+}
+
+/* ───────── the finale: Market Wars, the lighthouse and the honours case ───────── */
+function makeFinale(o: MockOpts, day: () => number, purse: () => number, setPurse: (c: number) => void, me: string, bad: (m: string, code?: number) => never) {
+  const face = (i: number) => {
+    const [m, shop, a, , ren] = FOLK[i];
+    const merchant = o.long && i === 1 ? "Bartholomew Featherstonehaugh" : m;
+    return { player_id: "p" + i, merchant, shop_name: shop, portrait: `avatars/${a}`, rank: { id: RANKS[rankFor(ren)][0], name: RANKS[rankFor(ren)][1], stars: 0 }, house: HOUSES[i % 6], you: m === me };
+  };
+  const W = o.wars ?? "active";
+  const first = 43, of = 4;
+  const today = W === "last" || W === "over" || W === "won" || W === "tie" ? first + 3 : W === "soon" ? first - 3 : first + 1;
+  const OBJ = [
+    { key: "stars", title: "Ring the Bells", source: "stars", unit: "stars", where: "shop", blurb: "Open the shutters. Every rush star earned on the Row today counts for your house." },
+    { key: "errands", title: "The Town's Business", source: "errands", unit: "errands", where: "guild", blurb: "The Guild has errands for everyone. Tick them off together." },
+    { key: "calls", title: "Weather Eyes", source: "placed", unit: "forecasts", where: "roost", blurb: "Call tomorrow at Pip's Roost. Every forecast placed counts, right or wrong." },
+    { key: "steward", title: "Mind the Harbour", source: "steward", unit: "fish", where: "docks", blurb: "Put fish back at the Docks. The house that looks after the water earns the day's bonus." },
+  ];
+  const scores = W === "won" ? [612, 744, 655, 820, 540, 588] : W === "tie" ? [612, 744, 655, 744, 540, 588] : [612, 744, 655, 701, 540, 588]; // lantern anchor quill ledger compass bellows
+  const sources = [
+    { key: "renown", label: "Renown earned", unit: "renown", points: 1, cap: 120, where: "guild" },
+    { key: "stars", label: "Rush stars", unit: "stars", points: 6, cap: 15, where: "shop" },
+    { key: "errands", label: "Errands done", unit: "errands", points: 10, cap: 3, where: "guild" },
+    { key: "calls", label: "Forecasts called right", unit: "calls", points: 25, cap: 1, where: "roost" },
+    { key: "steward", label: "Fish put back", unit: "fish", points: 5, cap: 5, where: "docks" },
+  ];
+  const myUnits: Record<string, number> = { renown: 45, stars: W === "met" ? 9 : 6, errands: 2, calls: 0, steward: 5 };
+  const rules = {
+    sources, bonus_per_member: 40,
+    lines: [
+      "Everything you do on the four days scores for your house: renown, rush stars, errands, forecasts called right and fish put back at the Docks.",
+      "Each day has a house objective. Reach it together and the house earns a bonus.",
+      "Smaller houses score at a handicap, so every house races on level ground.",
+      "Coppers do not score. A rich house cannot buy the Wars.",
+    ],
+    prizes: { house: { cosmetic: "banner_wars", name: "Market Wars Banner", title: "Champion of the Market Wars", achievement: "market_wars_champion" },
+              honours: [{ key: "best_rush", label: "Best rush", title: "Bell of the Wars" }, { key: "best_forecaster", label: "Best forecaster", title: "Oracle of the Wars" }, { key: "best_steward", label: "Best steward", title: "Keeper of the Harbour" }] },
+  };
+  const honours = [
+    { key: "best_rush", label: "Best rush", title: "Bell of the Wars", unit: "stars", value: 15, ...face(2) },
+    { key: "best_forecaster", label: "Best forecaster", title: "Oracle of the Wars", unit: "calls right", value: 3, ...face(1) },
+    { key: "best_steward", label: "Best steward", title: "Keeper of the Harbour", unit: "fish put back", value: 14, ...face(3) },
+  ];
+  function tournament() {
+    if (W === "soon") return { status: "idle", title: "The Market Wars", today: today, day: null, of: null, first_day: null, last_day: null, starts: { day: first, in_days: first - today }, schedule: [], objective: null, race: [], handicap: null, me: null, house: [], honours: [], final: null, rules, titles: [] };
+    const board = HOUSES.map((h, i) => ({ h, score: scores[i], i })).sort((a, b) => b.score - a.score);
+    const lead = board[0].score;
+    const over = W === "over" || W === "won" || W === "tie";
+    const idx = today - first + 1;
+    const obj = OBJ[(idx - 1) % 4];
+    const met = W === "met";
+    const target = 10, progress = met ? 10 : 7;
+    const myPts = (k: string) => (myUnits[k] ?? 0) * (sources.find((s) => s.key === k)!.points);
+    const todayPts = sources.reduce((s, x) => s + myPts(x.key), 0);
+    return {
+      status: over ? "over" : "active", title: "The Market Wars", today, day: over ? of : idx, of, first_day: first, last_day: first + 3, starts: null,
+      schedule: [0, 1, 2, 3].map((k) => ({ day: first + k, index: k + 1, state: over || first + k < today ? "done" : first + k === today ? "today" : "ahead", objective: OBJ[k] })),
+      objective: over ? null : { ...obj, target, progress, met, bonus: 80, day: today, index: idx },
+      race: board.map((b, k) => ({ house: HOUSES[b.i], pos: board.findIndex((x) => x.score === b.score) + 1, score: b.score, members: 2, days: [Math.round(b.score * 0.3), Math.round(b.score * 0.38), Math.round(b.score * 0.32)].slice(0, Math.min(idx, 3)), objectives_met: (b.i % 3), behind: lead - b.score, you: b.i === 3 })),
+      handicap: { largest: 2, note: "A day's points are multiplied by the largest house's size and divided by your own." },
+      me: { house: HOUSES[3], counts: true, points: 318 + (met ? 18 : 0), today: { day: today, points: todayPts, sources: sources.map((x) => ({ ...x, units: myUnits[x.key], points: myPts(x.key) })) },
+            days: [{ day: first, points: 140 }, { day: first + 1, points: 178 }], house_rank: 1, house_of: 2 },
+      house: [{ ...face(3), points: 318, today: todayPts }, { ...face(9), points: 205, today: 40 }],
+      honours: over ? [] : honours.slice(0, W === "met" ? 3 : 2),
+      final: over ? { day: first + 3, champion: { ...HOUSES[board[0].i], score: board[0].score },
+                      champions: board.filter((b) => b.score === lead).map((b) => ({ ...HOUSES[b.i], score: b.score })), won: W === "won" || W === "tie", banner: "banner_wars", title: "Champion of the Market Wars",
+                      standings: board.map((b, k) => ({ house: HOUSES[b.i], pos: k + 1, score: b.score })), honours } : null,
+      rules, titles: W === "won" ? [{ id: "market_wars_champion", title: "Champion of the Market Wars" }] : [],
+    };
+  }
+
+  const P = o.project ?? "open";
+  const target = 2400;
+  let raised = { unborn: 0, open: 980, near: 2210, funded: 2400, lit: 2400, failed: 1730, broke: 980, none: 0 }[P];
+  let state = P === "funded" ? "funded" : P === "lit" ? "lit" : P === "failed" ? "failed" : "open";
+  let mine = P === "lit" ? 200 : P === "failed" ? 120 : 0;
+  const others: [number, number, number][] = [[0, 520, 37], [2, 300, 37], [4, 160, 38], [1, 110, 39], [6, 60, 40], [8, 30, 40]]; // folk index, coins, first day
+  const scale = (raised - mine) / others.reduce((s, x) => s + x[1], 0);
+  function project() {
+    if (P === "unborn") return { exists: false, state: "none", key: null, name: null, today: day() };
+    const givers = others.map(([i, c, d]) => ({ ...face(i), coins: Math.max(10, Math.round((c * scale) / 10) * 10), since_day: d, you: false }));
+    if (mine) givers.push({ ...face(3), coins: mine, since_day: day(), you: true });
+    givers.sort((a, b) => b.coins - a.coins);
+    const remaining = Math.max(0, target - raised);
+    const canGive = state === "open" && remaining > 0;
+    const coins = P === "broke" ? 4 : purse();
+    return {
+      exists: true, key: "lighthouse", name: "The Lighthouse", state,
+      blurb: "A lamp on the point would bring more ships into harbour and light the lanes after dusk.", refund_rule: "If the fund falls short at the deadline, every copper goes home.",
+      target, raised, pct: Math.min(100, Math.floor((100 * raised) / target)), remaining, today: day(), announced_day: 37, deadline_day: 47,
+      days_left: state === "open" ? Math.max(0, 47 - day() + 1) : 0, light_day: 50, funded_day: state === "funded" || state === "lit" ? 44 : null, lit_day: state === "lit" ? 50 : null,
+      effects: [{ key: "harbour", value: 25, text: "The harbour holds 25% more fish." }, { key: "effort", value: 3, text: "Every merchant wakes with 3 more effort each dawn." }, { key: "walk_ins", value: 2, text: "2 more walk-ins in every shop's rush." }],
+      merchants: 12, fair_share: 200, givers, givers_count: givers.length, silent: 12 - givers.length, others: 0,
+      history: [{ day: 37, coins: 300, raised: 300 }, { day: 38, coins: 160, raised: 460 }, { day: 39, coins: 410, raised: 870 }, { day: 40, coins: 110, raised: 980 }, ...(P === "near" ? [{ day: 41, coins: 1230, raised: 2210 }] : [])],
+      me: { given: mine, gifts: mine ? 1 : 0, refunded: P === "failed" ? mine : 0, can_give: canGive, min: canGive ? Math.min(10, remaining) : 0, max: canGive ? Math.min(coins, remaining) : 0, fair_share_met: mine >= 200 },
+    };
+  }
+  function contribute(coins: number) {
+    if (state !== "open") bad("The fund is full. The lighthouse is being built.");
+    if (!Number.isInteger(coins) || coins < 10) bad("the smallest gift is 10 coppers");
+    if (coins > purse()) bad("you do not have that many coppers");
+    const taken = Math.min(coins, target - raised);
+    const firstGift = mine === 0;
+    raised += taken; mine += taken; setPurse(purse() - taken);
+    const funded = raised >= target;
+    if (funded) state = "funded";
+    return { taken, asked: coins, funded, coins: purse(), renown: firstGift ? { gained: 5, total: 645, rank: null, rank_up: null } : null, project: project() };
+  }
+
+  const H = o.honours ?? "few";
+  const hon = [
+    ["first_trade", "Open for Business", "Sell or buy something, in the Market or with a classmate.", 4, null],
+    ["silver_tongue", "Silver Tongue", "Haggle with the caravan visitor and settle within a whisker of the most she would have paid.", 11, null],
+    ["traveling_merchant", "Saw the World", "Finish a run with the Traveling Merchant.", 6, { id: "hat_wayfarer", name: "Wayfarer's Hat" }],
+    ["master_angler", "Master Angler", "Land fifty fish over the term.", null, { id: "rod_gilded", name: "Gilded Rod" }],
+    ["harbour_steward", "Friend of the Harbour", "Let ten fish go back into the harbour.", 19, null],
+    ["puzzle_week", "Ledger Sage", "Solve the Tavern ledger seven days in a row.", null, { id: "quill_sage", name: "Sage's Quill" }],
+    ["arbitrage_artist", "Arbitrage Artist", "Buy a good low and sell the same good at least a fifth higher in one day.", null, null],
+    ["survived_drought", "Survived the Drought", "Be holding bread when a price ceiling is on it.", 16, null],
+    ["cloth_baron", "Cloth Baron", "Sell forty cloth over the term.", null, null],
+    ["monopolist", "By Royal Appointment", "Hold a Crown licence to make a good.", null, { id: "cloak_royal", name: "Royal Charter Cloak" }],
+    ["lighthouse_patron", "Patron of the Lighthouse", "Give a fair share to the lighthouse fund, and see it lit.", null, null],
+    ["market_wars_champion", "Champion of the Market Wars", "Win the Market Wars with your house in week 7.", null, null],
+  ] as const;
+  const progress: Record<string, { have: number; need: number }> = { master_angler: { have: 31, need: 50 }, puzzle_week: { have: 4, need: 7 }, cloth_baron: { have: 12, need: 40 }, harbour_steward: { have: 10, need: 10 } };
+  function honours_() {
+    const many = H === "many";
+    const items: any[] = hon.map(([id, name, hint, d, reward], k) => {
+      const earned = d != null && (many || k < 3) ;
+      return { id, name, kind: "honour", earned, day: earned ? d : null, renown: 30, hint: earned ? null : hint,
+               reward: reward ? { ...reward, owned: earned } : null, ...(!earned && progress[id] ? { progress: progress[id] } : {}) };
+    });
+    const trophies = [["The Gilded Leviathan", "moonlit_pike", many ? 21 : null], ["Old Whiskerjaw", "dowager_flounder", many ? 14 : null], ["The Smug Trout", "reedgill", 9]] as const;
+    for (const [name, art, d] of trophies) items.push({ id: `trophy:${name}`, name, kind: "trophy", earned: d != null, day: d, renown: 40, hint: d != null ? null : "Whispered about at the Docks. Some fish are worth a second cast.", reward: null, art: `fish/${art}` });
+    return { items, earned: items.filter((i) => i.earned).length, of: items.length };
+  }
+  return { tournament, project, contribute, honours: honours_ };
 }
