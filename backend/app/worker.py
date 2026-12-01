@@ -1,7 +1,9 @@
 """ARQ worker: per-World scheduled jobs (spec §12.2 tick model).
 
 - daily_market_close: the world heartbeat (close.run_daily_close).
-- fast_tick (~5 min): NPC order refresh between closes.
+- fast_tick (~5 min): the town's flow ladders refill between closes
+  (services/townsfolk.py). Idempotent: a tick credits only the time that has
+  passed, so it can never stack a day of orders the way v1's refresh did.
 
 Cron wiring runs every active world hourly and closes those whose local
 midnight has passed; v1 keeps it simple with world-local day length = real day.
@@ -17,8 +19,8 @@ from sqlalchemy import select
 from .config import get_settings
 from .db import make_engine, make_session_factory
 from .models import World
+from .services import townsfolk
 from .services.close import run_daily_close
-from .services.npc import refresh_npc_orders
 
 _factory = None
 
@@ -174,21 +176,25 @@ async def demo_reset(ctx: dict, force: bool = False) -> int:
 
 
 async def fast_tick(ctx: dict) -> int:
+    """Tick every live world's market. Goes through the same rate-limited,
+    world-locked `pulse` the API uses, so a worker tick and a student's pulse
+    landing together cannot both advance the town. Returns worlds ticked."""
     import logging
 
     factory = _session_factory()
-    posted = 0
+    ticked = 0
     for wid in await _live_world_ids(factory):
         try:
             async with factory() as db:
                 async with db.begin():
                     world = await db.get(World, wid)
                     if world is not None:
-                        posted += await refresh_npc_orders(db, world)
+                        out = await townsfolk.pulse(db, world)
+                        ticked += 1 if out["ticked"] else 0
         except Exception:  # noqa: BLE001
             logging.getLogger("agora.worker").exception(
                 "fast tick failed for world %s", wid)
-    return posted
+    return ticked
 
 
 class WorkerSettings:

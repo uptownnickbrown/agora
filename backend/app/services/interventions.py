@@ -4,10 +4,12 @@ fiction. Students see the world act; the instructor's hand stays hidden.
 """
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import CrierPost, Intervention, Player, ScheduledEvent, World
+from .. import template as T
+from ..models import CrierPost, Intervention, Player, PriceSnapshot, ScheduledEvent, World
+from . import townsfolk
 from .common import GameError, adjust_coins, adjust_goods, emit, get_inventory
 from .licenses import grant_license, open_auction, revoke_licenses
 from .market import last_close
@@ -40,11 +42,13 @@ CATALOG = {
 async def preview(kind: str, params: dict) -> str:
     if kind == "supply_shock":
         direction = "tighten sharply" if params.get("qty_mult", 1) < 1 else "swell"
-        return (f"NPC supply of {params.get('good')} will {direction} for "
-                f"{params.get('days', 3)} days; expect prices to "
+        return (f"Caravan supply of {params.get('good')} will {direction} for "
+                f"{params.get('days', 3)} days, and the class's own gathering of it "
+                f"yields {'less' if params.get('qty_mult', 1) < 1 else 'more'} for as "
+                f"long; expect prices to "
                 f"{'rise' if params.get('qty_mult', 1) < 1 else 'fall'} over 1-2 days.")
     if kind == "demand_shock":
-        return (f"NPC demand for {params.get('goods')} shifts by "
+        return (f"Townsfolk demand for {params.get('goods')} shifts by "
                 f"~{params.get('price_mult', 1):.0%} willingness-to-pay for "
                 f"{params.get('days', 3)} days.")
     if kind == "price_ceiling":
@@ -91,11 +95,32 @@ async def schedule(db: AsyncSession, world: World, kind: str, params: dict, worl
 # -- handlers -------------------------------------------------------------------
 
 async def _supply_shock(db, world, p):
-    await shift_schedule(db, world, p["good"], "sell",
-                         price_mult=p.get("price_mult", 1.5),
-                         qty_mult=p.get("qty_mult", 0.5),
-                         revert_after_days=p.get("days", 3))
-    worse = p.get("qty_mult", 0.5) < 1
+    good = p["good"]
+    price_mult = float(p.get("price_mult", 1.5))
+    qty_mult = float(p.get("qty_mult", 0.5))
+    days = int(p.get("days", 3))
+    await shift_schedule(db, world, good, "sell", price_mult=price_mult,
+                         qty_mult=qty_mult, revert_after_days=days)
+    # The goods made from it arrive dearer and scarcer too (half the price
+    # shift passes through), so the shock reaches the finished-goods lanes.
+    for down in p.get("downstream") or []:
+        if down in T.GOODS:
+            await shift_schedule(db, world, down, "sell",
+                                 price_mult=1 + (price_mult - 1) / 2,
+                                 qty_mult=qty_mult, revert_after_days=days)
+    # A drought is a drought for everyone: the class's own gathering (and its
+    # fields) feel it for as long as the caravans do. v1 moved only the NPC.
+    if T.GOODS.get(good) is not None and T.GOODS[good].gatherable:
+        mult = float(p.get("gather_mult", min(1.5, max(0.3, qty_mult))))
+        rules = dict(world.market_rules or {})
+        yields = dict(rules.get("yields") or {})
+        if abs(mult - 1.0) < 1e-9:
+            yields.pop(good, None)
+        else:
+            yields[good] = {"mult": mult, "until": world.world_day + days}
+        rules["yields"] = yields
+        world.market_rules = rules
+    worse = qty_mult < 1
     return (f"{'Disaster in the countryside! ' if worse else 'A bountiful season! '}"
             f"The flow of {p['good']} into the Agora "
             f"{'withers' if worse else 'swells'}.")
@@ -113,15 +138,35 @@ async def _demand_shock(db, world, p):
             else f"Demand for {', '.join(goods)} falls quiet.")
 
 
+async def _pre_shock_close(db, world, good: str) -> int | None:
+    """ "Its old price": the last official close on or before the day the most
+    recent supply shock was decreed (that day's close was struck before the
+    shock took hold). v1 used yesterday's close, i.e. the shocked price."""
+    shock_day = await db.scalar(
+        select(func.max(Intervention.world_day)).where(
+            Intervention.world_id == world.id, Intervention.kind == "supply_shock"))
+    if shock_day is None:
+        return None
+    return await db.scalar(
+        select(PriceSnapshot.close).where(
+            PriceSnapshot.world_id == world.id, PriceSnapshot.good_id == good,
+            PriceSnapshot.close.is_not(None), PriceSnapshot.world_day <= shock_day)
+        .order_by(PriceSnapshot.world_day.desc()).limit(1))
+
+
 async def _price_ceiling(db, world, p):
     price = p.get("price")
     if price is None and p.get("anchor") == "pre_shock":
-        price = await last_close(db, world, p["good"]) or 50
+        price = await _pre_shock_close(db, world, p["good"])
+    if price is None:
+        price = await last_close(db, world, p["good"]) or T.GOODS[p["good"]].anchor
     rules = dict(world.market_rules or {})
     ceilings = dict(rules.get("ceilings") or {})
     ceilings[p["good"]] = int(price)
     rules["ceilings"] = ceilings
     world.market_rules = rules
+    # The decree binds what is already on the book, not only new orders.
+    await townsfolk.apply_price_control(db, world, p["good"])
     return (f"By royal decree: {p['good']} shall not sell above {price} coppers! "
             f"The Crown congratulates itself on its compassion.")
 
@@ -132,6 +177,7 @@ async def _repeal_ceiling(db, world, p):
     ceilings.pop(p["good"], None)
     rules["ceilings"] = ceilings
     world.market_rules = rules
+    await townsfolk.apply_price_control(db, world, p["good"])
     return f"The price decree on {p['good']} is repealed. Merchants exhale."
 
 
@@ -141,6 +187,7 @@ async def _price_floor(db, world, p):
     floors[p["good"]] = int(p["price"])
     rules["floors"] = floors
     world.market_rules = rules
+    await townsfolk.apply_price_control(db, world, p["good"])
     return f"The Crown guarantees {p['good']} shall fetch no less than {p['price']} coppers."
 
 
@@ -150,6 +197,7 @@ async def _repeal_floor(db, world, p):
     floors.pop(p["good"], None)
     rules["floors"] = floors
     world.market_rules = rules
+    await townsfolk.apply_price_control(db, world, p["good"])
     return f"The price guarantee on {p['good']} is withdrawn."
 
 
@@ -159,6 +207,8 @@ async def _tax(db, world, p):
     taxes[p["good"]] = int(p["per_unit"])
     rules["taxes"] = taxes
     world.market_rules = rules
+    # Caravans pass the levy on: their whole ladder moves up by it.
+    await townsfolk.apply_price_control(db, world, p["good"])
     return f"A levy of {p['per_unit']} coppers per {p['good']} sold. The Crown thanks you."
 
 
@@ -168,6 +218,7 @@ async def _subsidy(db, world, p):
     subsidies[p["good"]] = int(p["per_unit"])
     rules["subsidies"] = subsidies
     world.market_rules = rules
+    await townsfolk.apply_price_control(db, world, p["good"])
     return f"The Crown will pay {p['per_unit']} coppers atop every {p['good']} sold!"
 
 

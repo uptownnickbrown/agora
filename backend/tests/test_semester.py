@@ -6,7 +6,7 @@ Proof (Phase 2) gate.
 import random
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app import template as T
@@ -27,8 +27,7 @@ from app.pedagogy.recap import your_economic_story
 from app.services import worlds as worlds_svc
 from app.services.close import run_daily_close
 from app.services.npc import refresh_npc_orders
-from app.services.worlds import advance_week
-from tests.bots import PERSONAS, Bot, bot_day, form_cartel
+from tests.bots import PERSONAS, Bot, class_day, form_cartel
 
 pytestmark = pytest.mark.anyio
 
@@ -95,8 +94,7 @@ async def test_seven_week_semester():
                 if week >= 7 and not cartel_formed:
                     await form_cartel(db, world, bots)
                     cartel_formed = True
-                for bot in bots:
-                    await bot_day(db, world, bot, day, week)
+                await class_day(db, world, bots, day, week)
                 await run_daily_close(db, world)
                 fish_minimum = min(fish_minimum, world.fish_stock)
 

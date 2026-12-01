@@ -7,6 +7,7 @@ API uses — no shortcuts past validation, escrow, or effort scarcity.
 from __future__ import annotations
 
 import random
+import uuid
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
@@ -20,7 +21,14 @@ from app.services import licenses as lic_svc
 from app.services import market as market_svc
 from app.services import production as prod_svc
 from app.services import shops as shops_svc
+from app.services import townsfolk as town_svc
 from app.services.common import GameError
+
+# A school day in the harness: the class drifts in over this many sittings and
+# the market ticks after each one, so the town's flow arrives through the day
+# the way the worker's fast tick and open market screens deliver it live. The
+# night's share is credited by the daily close (FLOW_LADDER["overnight_days"]).
+CLASS_ROUNDS = 4
 
 
 @dataclass
@@ -68,6 +76,47 @@ async def _try(coro):
         return None
 
 
+async def sell(db, world, player, good: str, qty: int, rng, *, floor: float = 0.85,
+               stall: tuple[float, float] = (1.0, 1.12)) -> None:
+    """How a student sells in v2: deal with whoever is paying a fair price
+    right now ("sell now"), then leave what is left on a stall a little over
+    the going price for the day's buyers to find."""
+    if qty <= 0:
+        return
+    ref = await _close_or(db, world, good, T.GOODS[good].anchor)
+    out = await _try(market_svc.place_order(
+        db, world, player, good, "sell", qty, max(1, round(ref * floor)), ttl_days=1))
+    if not out or not out["order_id"]:
+        return
+    await _try(market_svc.cancel_order(db, world, player, uuid.UUID(out["order_id"])))
+    left = qty - out["filled_qty"]
+    if left > 0:
+        await _try(market_svc.place_order(
+            db, world, player, good, "sell", left,
+            max(2, round(ref * rng.uniform(*stall))), ttl_days=2))
+
+
+async def class_day(db: AsyncSession, world: World, bots: list["Bot"], day: int,
+                    week: int, *, rounds: int = CLASS_ROUNDS,
+                    sittings: int | None = None, each=None) -> None:
+    """One day of class: every bot plays once, in `rounds` sittings, and the
+    town's flow ticks in between (a day's worth in all, counting the night the
+    close credits). Call before run_daily_close.
+
+    `sittings` stops early (a morning: the seeders use it so "today" already
+    has deals and stalls when somebody logs in); `each` is an optional
+    `async (bot) -> None` run after each bot's turn."""
+    dt = (1.0 - T.FLOW_LADDER["overnight_days"]) / rounds
+    order = list(bots)
+    random.Random(f"class:{day}").shuffle(order)
+    for r in range(rounds if sittings is None else min(rounds, sittings)):
+        for bot in order[r::rounds]:
+            await bot_day(db, world, bot, day, week)
+            if each is not None:
+                await each(bot)
+        await town_svc.tick(db, world, dt)
+
+
 async def bot_day(db: AsyncSession, world: World, bot: Bot, day: int, week: int) -> None:
     player = await db.get(Player, bot.player_id)
     rng = bot.rng
@@ -79,11 +128,7 @@ async def bot_day(db: AsyncSession, world: World, bot: Bot, day: int, week: int)
         await _try(prod_svc.gather(db, world, player, player.aptitude_good, 8))
         held = await _inv(db, world, player.id, player.aptitude_good)
         if held > 10:
-            anchor = T.GOODS[player.aptitude_good].anchor
-            ref = await _close_or(db, world, player.aptitude_good, anchor)
-            price = max(2, round(ref * rng.uniform(0.95, 1.1)))
-            await _try(market_svc.place_order(db, world, player, player.aptitude_good,
-                                              "sell", held - 10, price, ttl_days=2))
+            await sell(db, world, player, player.aptitude_good, held - 10, rng)
 
     if bot.persona == "producer" and week >= 2:
         plan = FACILITY_PLANS["producer"]

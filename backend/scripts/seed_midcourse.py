@@ -32,8 +32,9 @@ from app.services import auth as auth_svc
 from app.services import worlds as worlds_svc
 from app.services.close import run_daily_close
 from app.services.common import GameError
+from app.services.demo_seed import dress_classmates
 from app.services.npc import refresh_npc_orders
-from tests.bots import PERSONAS, Bot, bot_day, form_cartel
+from tests.bots import PERSONAS, Bot, class_day, form_cartel
 
 # How often each persona gets MCQ tutor checks right — variance makes the
 # instructor's mastery heatmap worth looking at. Calibrated to read like a
@@ -162,12 +163,27 @@ async def main(days: int, suffix: str, demo: bool = False,
                 if week >= 7 and not cartel_formed:
                     await form_cartel(db, world, bots)
                     cartel_formed = True
-                for bot in bots:
-                    await bot_day(db, world, bot, day, week)
+
+                async def study(bot: Bot) -> None:
                     if bot.rng.random() < 0.7:
                         await bot_tutor_check(db, world, bot)
+
+                # The class plays in sittings with the market ticking between
+                # them, the way a real day delivers the town's flow.
+                await class_day(db, world, bots, day, week, each=study)
                 await run_daily_close(db, world)
         print(f"  closed day {day} (week {week})")
+
+    # A morning of the CURRENT day, left open: half the class has been in, so
+    # the lanes hold classmates' stalls and today already has deals on the tape
+    # when somebody logs in (a freshly closed world looks asleep).
+    if days > 0:
+        async with factory() as db:
+            async with db.begin():
+                world = await db.get(World, world_id)
+                await class_day(db, world, bots, days + 1, world.current_week,
+                                sittings=2)
+        print("  the morning's trade is on the books")
 
     # Study-style practice backfill: dense heatmap, realistic distribution.
     if days > 0:
@@ -177,6 +193,16 @@ async def main(days: int, suffix: str, demo: bool = False,
                 for bot in bots:
                     await practice_sweep(db, world, bot)
         print("  practice sweep complete (mastery backfilled)")
+
+    # A class that has played for weeks has named its shops, picked faces and
+    # earned renown: dress it so boards, lanes and Shop Row look lived-in.
+    # (A day-0 world stays bare: that is the first-run experience.)
+    if days > 0:
+        async with factory() as db:
+            async with db.begin():
+                world = await db.get(World, world_id)
+                dressed = await dress_classmates(db, world)
+        print(f"  dressed {dressed} classmates (shop names, portraits, renown)")
 
     async with factory() as db:
         world = await db.get(World, world_id)

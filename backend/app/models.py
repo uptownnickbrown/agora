@@ -138,6 +138,21 @@ class Player(TimestampMixin, Base):
                                              server_default="false")
     bankrupt_resets: Mapped[int] = mapped_column(Integer, default=0)
     last_active_day: Mapped[int] = mapped_column(Integer, default=0)
+    # -- game layer (identity, renown, read cursors) ---------------------------
+    # shop_name / portrait are NULL until the student chooses; services/profile
+    # derives the defaults ("<first name>'s", a seeded avatar) on read.
+    shop_name: Mapped[str | None] = mapped_column(String(40))
+    portrait: Mapped[str | None] = mapped_column(String(40))  # "avatars/a03"
+    # Renown is game-only XP that climbs the rank ladder. NEVER a grade input.
+    renown: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # How many Crier posts this player has seen (posts are append-only, so
+    # unread = total posts - this). A count, not a day: editions can gain
+    # posts mid-day and the close files under the same day number.
+    crier_read_count: Mapped[int] = mapped_column(Integer, default=0,
+                                                  server_default="0")
+    # Last closed day whose dawn report this player has watched; -1 = never.
+    dawn_seen_day: Mapped[int] = mapped_column(Integer, default=-1,
+                                               server_default="-1")
 
 
 # -- economy: holdings, markets ----------------------------------------------
@@ -181,6 +196,10 @@ class DbTrade(TimestampMixin, Base):
     price: Mapped[int] = mapped_column(Integer)
     qty: Mapped[int] = mapped_column(Integer)
     world_day: Mapped[int] = mapped_column(Integer)
+    # Economy v2: insertion order (a monotonic microsecond stamp). created_at
+    # is the TRANSACTION start, so the fills of one order all share it and
+    # "the last trade" was ambiguous. NULL on rows written before v2.
+    seq: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class PriceSnapshot(Base):
@@ -217,6 +236,18 @@ class NPCSchedule(Base):
     qty_mult: Mapped[float] = mapped_column(Float, default=1.0)
     revert_day: Mapped[int | None] = mapped_column(Integer)  # auto-revert multipliers
     paused: Mapped[bool] = mapped_column(Boolean, default=False)
+    # -- economy v2: the row is one FlowCurve (engine/flow.py) plus its ladder
+    # state. All NULL on a v1 row; services/townsfolk.ensure_curves upgrades
+    # those in place the first time the world ticks.
+    ref: Mapped[float | None] = mapped_column(Float)          # reference price, coppers
+    flow: Mapped[float | None] = mapped_column(Float)         # units/day at ref (class-scaled)
+    elasticity: Mapped[float | None] = mapped_column(Float)
+    lo: Mapped[float | None] = mapped_column(Float)           # ladder extent, multiples of ref
+    hi: Mapped[float | None] = mapped_column(Float)
+    floor_flow: Mapped[float | None] = mapped_column(Float)   # the Pedlar's units/day
+    # Ladder state between ticks (bucket levels, touch, what is posted, the
+    # day's town-to-town prints). Reassigned whole, never mutated in place.
+    state: Mapped[dict | None] = mapped_column(JSON)
 
 
 # -- production ----------------------------------------------------------------
@@ -551,3 +582,31 @@ class WorldDayStat(Base):
     active_players: Mapped[int] = mapped_column(Integer, default=0)
     smog: Mapped[int] = mapped_column(Integer, default=0)
     fish_stock: Mapped[int] = mapped_column(Integer, default=0)
+
+
+# -- game layer: daily errands (owned by services/errands.py) ---------------------
+
+class DailyErrand(Base):
+    """One row per player per world day, created by the first POST that touches
+    the day's errands. `items` freezes the three errands that were dealt (id,
+    kind, target, renown, params, collected); progress is never stored, it is
+    recomputed from the event log. The chest can be claimed exactly once."""
+
+    __tablename__ = "daily_errands"
+    __table_args__ = (UniqueConstraint("world_id", "player_id", "world_day"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    world_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("worlds.id"), index=True)
+    player_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("players.id"), index=True)
+    world_day: Mapped[int] = mapped_column(Integer)
+    items: Mapped[list] = mapped_column(JSON, default=list)
+    chest_claimed: Mapped[bool] = mapped_column(Boolean, default=False,
+                                                server_default="false")
+    chest_crate: Mapped[int | None] = mapped_column(Integer)   # 0..2 once claimed
+    chest_reward: Mapped[dict | None] = mapped_column(JSON)    # what that crate held
+
+
+# Per-player-per-day reads (errand progress, dawn report, hub badges) run on
+# every /state poll; these keep them off a full scan of the world's history.
+Index("ix_game_events_actor_day", EconEvent.world_id, EconEvent.actor_player_id,
+      EconEvent.world_day)
+Index("ix_game_trades_day", DbTrade.world_id, DbTrade.world_day)

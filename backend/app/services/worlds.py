@@ -1,4 +1,4 @@
-"""World lifecycle: create from template, roster join, week pacing, NPC seeding."""
+"""World lifecycle: create from template, roster join, week pacing, town seeding."""
 from __future__ import annotations
 
 import random
@@ -12,7 +12,6 @@ from .. import template as T
 from ..models import (
     Course,
     CrierPost,
-    NPCSchedule,
     Player,
     PriceSnapshot,
     ScheduledEvent,
@@ -59,7 +58,12 @@ async def create_world(
     for name in HOUSE_NAMES:
         db.add(Team(world_id=world.id, name=f"House {name}"))
 
-    await _seed_npcs(db, world, expected_students=n)
+    # The town: townsfolk demand and caravan supply curves for every good,
+    # scaled by the expected roster (services/townsfolk.py). Lazy import:
+    # townsfolk -> market -> worlds.
+    from .townsfolk import ensure_curves
+
+    await ensure_curves(db, world)
     for beat in T.standard_script(n):
         db.add(ScheduledEvent(world_id=world.id, **beat))
 
@@ -68,10 +72,11 @@ async def create_world(
     db.add(CrierPost(
         world_id=world.id, world_day=0, kind="news",
         title="The Agora opens its gates!",
-        body=("Merchants of every stripe arrive this week. The Countryside's "
-              "caravans have kept the stalls stocked through the quiet season — "
-              "their ledger prices are chalked below. Trade well, neighbors, "
-              "and mind the pigeons. One of them grades."),
+        body=("Merchants of every stripe arrive this week. The caravans have "
+              "kept the stalls stocked through the quiet season, and the "
+              "townsfolk have kept buying: their ledger prices are chalked "
+              "below. Trade well, neighbors, and mind the pigeons. One of "
+              "them grades."),
     ))
     rng = random.Random(f"prelude:{world.config.get('rng_seed', world.id)}")
     for good in T.GOODS.values():
@@ -88,31 +93,6 @@ async def create_world(
     await emit(db, world, "world_created", {"template": T.TEMPLATE_VERSION})
     await db.flush()
     return world
-
-
-async def _seed_npcs(db: AsyncSession, world: World, expected_students: int) -> None:
-    npc = Player(world_id=world.id, merchant_name="The Countryside", is_npc=True, coins=0)
-    db.add(npc)
-    await db.flush()
-    n = max(8, expected_students)
-    for good_id, (supply_f, demand_f) in T.NPC_FLOWS.items():
-        good = T.GOODS[good_id]
-        if supply_f > 0:
-            lo, hi = T.NPC_BANDS["default_supply"]
-            db.add(NPCSchedule(
-                world_id=world.id, npc_player_id=npc.id, good_id=good_id, side="sell",
-                p_low=round(good.anchor * lo), p_high=round(good.anchor * hi),
-                qty_per_day=max(2, round(n * supply_f)),
-            ))
-        if demand_f > 0:
-            lo, hi = T.NPC_BANDS["demand_overrides"].get(
-                good_id, T.NPC_BANDS["default_demand"]
-            )
-            db.add(NPCSchedule(
-                world_id=world.id, npc_player_id=npc.id, good_id=good_id, side="buy",
-                p_low=round(good.anchor * lo), p_high=round(good.anchor * hi),
-                qty_per_day=max(2, round(n * demand_f)),
-            ))
 
 
 async def join_world(db: AsyncSession, user: User, join_code: str) -> Player:
@@ -172,6 +152,14 @@ async def advance_week(db: AsyncSession, world: World) -> None:
     world.config = {**(world.config or {}),
                     "digest_due_week": world.current_week - 1}
     await emit(db, world, "week_advanced", {"week": world.current_week})
+    # The goods this week unlocks open for trade NOW, with the townsfolk and
+    # the caravans already in their lanes (an instructor who advances the week
+    # mid-class must not present an empty market until the next tick).
+    fresh = [g.id for g in T.GOODS.values() if g.unlock_week == world.current_week]
+    if fresh and world.state in ("onboarding", "active", "tournament"):
+        from .townsfolk import tick   # lazy: townsfolk -> market -> worlds
+
+        await tick(db, world, 0.0, goods=fresh, keep_clock=True)
 
 
 async def set_state(db: AsyncSession, world: World, state: str) -> None:

@@ -1,55 +1,37 @@
-"""NPC liquidity: turns NPCSchedule rows into daily order flow.
+"""NPC liquidity: the v1 entry points, now thin delegates to the town.
 
-Schedules are discrete piecewise-linear curves (same construction the harness
-validated). Interventions mutate price_mult/qty_mult, optionally with an
-auto-revert day. Posted via the normal market path so NPC flow obeys price
-controls, taxes, and matching like everyone else.
+Economy v2 replaced the once-a-day six-chunk posting with living flow ladders
+(services/townsfolk.py, engine/flow.py). The names below are kept because
+other modules import them:
+
+  refresh_npc_orders   world creation, the daily close, seeders: "start a day"
+  shift_schedule       interventions and scripted beats
+  market_tick / tick   the playtest kit's "tick the market" button
 """
 from __future__ import annotations
 
-import random
-
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import NPCSchedule, Player, World
-from .market import place_order
-from .worlds import good_unlocked
-
-ORDERS_PER_SCHEDULE = 6
+from ..models import World
+from . import townsfolk
 
 
-async def refresh_npc_orders(db: AsyncSession, world: World, rng: random.Random | None = None) -> int:
-    """Post the day's NPC flow. Returns number of orders submitted."""
-    seed = (world.config or {}).get("rng_seed", world.id)
-    rng = rng or random.Random(f"{seed}:{world.world_day}")
-    schedules = (
-        await db.scalars(select(NPCSchedule).where(NPCSchedule.world_id == world.id))
-    ).all()
-    posted = 0
-    for sched in schedules:
-        if sched.revert_day is not None and world.world_day >= sched.revert_day:
-            sched.price_mult = 1.0
-            sched.qty_mult = 1.0
-            sched.revert_day = None
-        if sched.paused or not good_unlocked(world, sched.good_id):
-            continue
-        total_qty = max(0, round(sched.qty_per_day * sched.qty_mult))
-        if total_qty == 0:
-            continue
-        npc = await db.get(Player, sched.npc_player_id)
-        n_orders = min(ORDERS_PER_SCHEDULE, total_qty)
-        base, extra = divmod(total_qty, n_orders)
-        for i in range(n_orders):
-            qty = base + (1 if i < extra else 0)
-            frac = (i + rng.random()) / n_orders
-            p = sched.p_low + frac * (sched.p_high - sched.p_low)
-            price = max(1, round(p * sched.price_mult))
-            await place_order(
-                db, world, npc, sched.good_id, sched.side, qty, price, ttl_days=1
-            )
-            posted += 1
-    return posted
+async def refresh_npc_orders(db: AsyncSession, world: World, rng=None) -> int:
+    """Open the town for the (new) world day: lapse expired shocks, reset the
+    day's tallies, credit a night of flow and bring the book up to date.
+    Safe to call repeatedly: a second call credits no extra day of flow (v1
+    stacked the whole day's orders on every call). Returns orders posted."""
+    report = await townsfolk.open_day(db, world)
+    return report["posted"]
+
+
+async def market_tick(db: AsyncSession, world: World, dt: float | None = None) -> dict:
+    """Tick the market now. `dt` is world days of town flow to credit
+    (default: the real time since the last tick)."""
+    return await townsfolk.tick(db, world, dt)
+
+
+tick = market_tick
 
 
 async def shift_schedule(
@@ -61,19 +43,5 @@ async def shift_schedule(
     qty_mult: float | None = None,
     revert_after_days: int | None = None,
 ) -> None:
-    sched = await db.scalar(
-        select(NPCSchedule).where(
-            NPCSchedule.world_id == world.id,
-            NPCSchedule.good_id == good_id,
-            NPCSchedule.side == side,
-        )
-    )
-    if sched is None:
-        return
-    if price_mult is not None:
-        sched.price_mult = price_mult
-    if qty_mult is not None:
-        sched.qty_mult = qty_mult
-    sched.revert_day = (
-        world.world_day + revert_after_days if revert_after_days is not None else None
-    )
+    await townsfolk.shift_curve(db, world, good_id, side, price_mult=price_mult,
+                                qty_mult=qty_mult, revert_after_days=revert_after_days)
