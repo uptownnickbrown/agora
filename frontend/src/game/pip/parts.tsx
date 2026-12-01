@@ -110,25 +110,36 @@ export function FeatherFan({ n, size = 40, on = true, className }: { n: number; 
   return <img className={cx("a2-feather", on && "is-on", className)} src={`/assets/ui/feather_${k}.png`} alt="" style={{ height: size }} draggable={false} />;
 }
 
-/** One to three feathers of confidence. Big targets, a flutter on each. */
-export function Feathers({ value, onChange, stakes, disabled }: {
-  value: number | null; onChange: (n: number) => void; stakes?: { renown: number; coins: number }[]; disabled?: boolean;
+/** One to three feathers of confidence. Big targets, a flutter on each. Each shows what a right call pays and,
+    when `risk` is given, how many feathers a wrong one takes back out of your cap. */
+export function Feathers({ value, onChange, stakes, risk, disabled }: {
+  value: number | null; onChange: (n: number) => void; stakes?: { renown: number; coins: number }[]; risk?: readonly number[]; disabled?: boolean;
 }) {
   return (
     <div className="a2-feathers" role="radiogroup" aria-label="How sure are you">
       {[1, 2, 3].map((n) => {
-        const st = stakes?.[n - 1];
+        const st = stakes?.[n - 1], lose = risk?.[n - 1];
         return (
           <button key={n} type="button" role="radio" aria-checked={value === n} disabled={disabled}
-                  className={cx("a2-feathers__btn", value === n && "is-on")}
+                  className={cx("a2-feathers__btn", value === n && "is-on", value != null && value !== n && "is-off")}
                   onPointerDown={() => { sfx.play("tick"); haptic("tick"); }} onClick={() => onChange(n)}>
             <span className="a2-feathers__fan"><FeatherFan n={n} size={46} on={value === n} /></span>
             <b>{FEATHER_WORDS[n - 1]}</b>
-            {st && (st.renown > 0 || st.coins > 0) && <small>{st.renown > 0 ? `+${st.renown} renown` : `+${st.coins}`}</small>}
+            {st && (st.renown > 0 || st.coins > 0) && <small className="a2-feathers__win">{st.renown > 0 ? `+${st.renown} renown` : `+${st.coins}`}</small>}
+            {lose != null && <small className={cx("a2-feathers__risk", lose === 0 && "is-safe")}>{lose === 0 ? "safe if wrong" : `risks ${lose}`}{lose > 0 && <FeatherFan n={1} size={15} />}</small>}
           </button>
         );
       })}
     </div>
+  );
+}
+
+/** How many feathers are in the cap: the painted feather and a number. */
+export function CapCount({ n, className, label = "in your cap" }: { n: number; className?: string; label?: string | null }) {
+  return (
+    <span className={cx("a2-cap", className)} role="img" aria-label={`${n} ${n === 1 ? "feather" : "feathers"} in your cap`}>
+      <FeatherFan n={n >= 12 ? 3 : n >= 5 ? 2 : 1} size={22} /><b className="a2-num">{n}</b>{label && <span>{label}</span>}
+    </span>
   );
 }
 

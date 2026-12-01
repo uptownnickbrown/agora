@@ -9,7 +9,7 @@ export interface MockPipOptions {
   life?: Life;
   /** today's call is already sealed */
   called?: boolean;
-  yesterday?: "right" | "wrong" | "sat" | "none";
+  yesterday?: "right" | "wrong" | "sat" | "bold" | "none";
   /** no forecasts on this server at all */
   noForecast?: boolean;
   letter?: "mcq" | "diagram" | "free";
@@ -39,7 +39,8 @@ export function createMockPip(o: MockPipOptions = {}): PipApi {
     if (!s) return null;
     const before = s.pct ?? 0, bandBefore = s.band;
     s.attempts += 1;
-    s.pct = Math.max(5, Math.min(99, before + (up ? 14 : -6)));
+    // like the server's running average: a good answer on a nearly full seal can still land a point under it
+    s.pct = Math.max(5, Math.min(99, before + (up ? (before >= 90 ? -1 : 14) : -6)));
     s.band = s.pct > 70 ? "gold" : s.pct > 40 ? "silver" : "bronze";
     s.evidence = [{ source: "check", day: 25, correct: up }, ...s.evidence];
     return { before: bandBefore === "unseen" ? 0 : before, after: s.pct, band: s.band, band_before: bandBefore, short: s.short };
@@ -51,6 +52,13 @@ export function createMockPip(o: MockPipOptions = {}): PipApi {
       await wait(delay + 250);
       mine = { pick: body.pick, confidence: body.confidence, reason: body.reason ?? "r1", because: body.because ?? "" };
       return forecast();
+    },
+    async pastCalls() {
+      await wait(Math.min(delay, 150));
+      if (life === "fresh") return [];
+      // a merchant who says Certain more often than the record supports
+      const rows: [boolean, number][] = [[o.yesterday !== "wrong", o.yesterday === "wrong" || o.yesterday === "bold" ? 3 : 2], [true, 3], [false, 3], [true, 1], [false, 3], [true, 2], [true, 3], [false, 1], [false, 3], [true, 2]];
+      return rows.slice(o.yesterday === "none" || o.yesterday === "sat" ? 1 : 0).map(([correct, confidence], i) => ({ day: 24 - i, correct, confidence, kicker: null }));
     },
     async deal(lo) {
       await wait(delay);

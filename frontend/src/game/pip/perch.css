@@ -1,20 +1,23 @@
-/* Pip's perch: a small bubble that sits in whichever corner covers nothing
-   (perch.tsx measures; it never lands on a title, a price or a primary button).
-   It never catches a tap. */
-.a2-perch { position: fixed; inset: 0; z-index: var(--z-toast); pointer-events: none; }
-.a2-perch__bubble {
+/* Pip's perch. Phones: a one-line strip docked just above the nav (or just under the HUD when a place keeps
+   its main button at the bottom); tap to read it all, tap again to dismiss. Desktop: a small bubble in a
+   bottom corner. perch.tsx measures: it never lands on a title, a price or a primary button, and it is
+   gone the moment a sheet, a moment or a results card takes the stage. Only the bubble itself takes a tap. */
+.a2-perch { position: fixed; inset: 0; z-index: var(--z-chrome); pointer-events: none; }
+.a2 .a2-perch__bubble {
   position: absolute; display: flex; align-items: center; gap: 8px; max-width: min(290px, 78vw); padding: 7px 14px 7px 8px;
-  border-radius: 18px; background: var(--paper); color: var(--ink);
+  border-radius: 18px; background: var(--paper); color: var(--ink); text-align: left; cursor: pointer; pointer-events: auto;
   font: 600 13.5px/1.32 var(--f-ui);
   box-shadow: 0 3px 0 rgba(94, 70, 48, .35), 0 10px 20px rgba(20, 10, 0, .28);
 }
-.a2-perch__bubble::after {
-  content: ""; position: absolute; width: 14px; height: 14px; display: none;
-  background: var(--paper); transform: rotate(45deg);
-}
-/* the tail points at his nav slot only when the bubble sits just above it */
-.a2-perch__bubble[data-slot="br"]::after { display: block; right: 26px; bottom: -7px; border-radius: 0 0 4px 0; box-shadow: 2px 2px 0 rgba(94, 70, 48, .22); }
-@media (min-width: 900px) { .a2-perch__bubble[data-slot="br"]::after { display: none; } }
 .a2-perch__bubble img { width: 34px; height: 34px; flex: none; object-fit: cover; object-position: 50% 12%; border-radius: 50%; background: rgba(94, 70, 48, .12); }
+.a2-perch__bubble span { flex: 1; min-width: 0; }
+.a2-perch__bubble em { flex: none; font: 800 13px/1 var(--f-ui); font-style: normal; color: var(--terra-d); text-decoration: underline; text-underline-offset: 3px; }
+/* the docked strip: one line until it is tapped open */
+.a2 .a2-perch__bubble[data-slot="bottom"], .a2 .a2-perch__bubble[data-slot="top"] {
+  max-width: none; min-height: 46px; padding: 6px 12px 6px 7px; border-radius: 16px; border: 1.5px solid rgba(94, 70, 48, .4);
+}
+.a2-perch__bubble[data-slot="bottom"] span, .a2-perch__bubble[data-slot="top"] span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.a2-perch__bubble[data-open] span { white-space: normal; overflow: visible; }
 .a2-nav__slot--pip.is-talking .a2-nav__icon { animation: a2-perch-hop .5s var(--spring) 2; }
 @keyframes a2-perch-hop { 0%, 100% { transform: translateY(0) rotate(0); } 40% { transform: translateY(-6px) rotate(-6deg); } 70% { transform: translateY(0) rotate(4deg); } }
+@media (prefers-reduced-motion: reduce) { .a2-nav__slot--pip.is-talking .a2-nav__icon { animation: none; } }

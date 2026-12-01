@@ -68,6 +68,12 @@ export const LINES = {
     "Two feathers. Confident, with an exit.",
     "Three feathers. Bold. I respect it and I am slightly worried.",
   ],
+  reasoned: [
+    "Written down, in ink. I will hold you to it.",
+    "A reason, not a guess. That is the part I mark.",
+    "I have heard that one before. Sometimes it was even right.",
+    "Hm. I am keeping my beak shut until dawn.",
+  ],
   sealed: [
     "Sealed in wax. We will see at dawn which of us is cleverer.",
     "It is in the ledger now. No take-backs after the bell.",
@@ -80,6 +86,10 @@ export const LINES = {
   missedIt: [
     "The market had other ideas. Good reasons still count with me.",
     "Wrong side of it this time. Markets humble everyone, me included.",
+  ],
+  againstCrowd: [
+    "Most of the class went the other way, and you were right. Insufferable. Well done.",
+    "You stood apart from the crowd and the market agreed with you. I am taking notes.",
   ],
   greet: [
     "Pull up the armchair. What shall we work out today?",

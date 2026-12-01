@@ -1,28 +1,34 @@
-/* CALL IT: the daily forecast as a friendly wager with a clever pigeon.
-   Today's slip (pick a side, stake one to three feathers, give your reason,
-   seal it in wax) and yesterday's reveal (what happened, whether you called
-   it, how the class split, Pip's one-line why). Nothing is ever lost on a
-   wrong call; the stake only scales what a right one pays. */
-import React, { useEffect, useRef, useState } from "react";
+/* CALL IT: the daily forecast as a short ritual with a clever pigeon, one
+   screen a beat. (1) Yesterday: break the seal, the wheel runs round the
+   options, the card flips to what happened, how the class split and what it
+   did to the feathers in your cap. (2) Today: one question, three big sides.
+   (3) Why: one of four reasons, each a card to tap. (4) Stake it: feathers for
+   how sure you are, what rides on it, and the wax stamp.
+   A wrong call never costs coppers or marks. It does cost feathers: a hunch
+   risks none, "fairly sure" one, "certain" three (pip/plume.ts), so the
+   confidence pick is a real choice. */
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { fx, haptic, reducedMotion, sfx } from "../../../juice";
+import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../../juice";
 import { Btn, cx, Eyebrow, GoodIcon, Icon, Loading, Portrait, Price, Tag } from "../../../ui";
 import { portraitUrl } from "../../model";
 import { useGame } from "../../store";
 import { pipApi, untilClose } from "../../pip/api";
 import { usePipData } from "../../pip/data";
 import { LINES, pickLine, pipReact } from "../../pip/mood";
-import { FeatherRow, Feathers, featherWord, Md, PipFace, Spark, SplitBars, Stamp, WaxSeal } from "../../pip/parts";
-import type { ForecastOption, ForecastToday, ForecastYesterday } from "../../pip/types";
+import { CapCount, FeatherFan, FeatherRow, Feathers, featherWord, Md, PipFace, Spark, SplitBars, Stamp, WaxSeal } from "../../pip/parts";
+import { calibLine, calibTease, FEATHER_LOSS, featherLoss, Plume, plumeOf } from "../../pip/plume";
+import type { Forecast, ForecastOption, ForecastToday, ForecastYesterday } from "../../pip/types";
 
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Which way an option points, for its arrow. */
 function lean(o: ForecastOption, i: number, n: number): "up" | "flat" | "down" {
   const s = `${o.id} ${o.label}`.toLowerCase();
-  if (/high|up|rise|more|above|grow|recover|yes|over/.test(s)) return "up";
+  if (/high|up|rise|more|above|grow|recover|yes|over|full/.test(s)) return "up";
   if (/low|down|fall|less|below|shrink|drop|no\b|under/.test(s)) return "down";
-  if (/same|flat|steady|about|hold|near/.test(s)) return "flat";
+  if (/same|flat|steady|about|hold|near|level/.test(s)) return "flat";
   return n === 3 ? (["up", "flat", "down"] as const)[i] : "flat";
 }
 
@@ -35,158 +41,43 @@ function Arrow({ dir }: { dir: "up" | "flat" | "down" }) {
   );
 }
 
-/* ───────── today's slip ───────── */
+type Beat = "reveal" | "pick" | "why" | "stake" | "sealed";
 
-function Slip({ t, streak, onDone }: { t: ForecastToday; streak: number; onDone?: () => void }) {
-  const reward = t.stakes.length === 3;
-  const [editing, setEditing] = useState(!t.mine);
-  const [pick, setPick] = useState<string | null>(t.mine?.pick ?? null);
-  const [conf, setConf] = useState<number | null>(t.mine?.confidence ?? null);
-  const [reason, setReason] = useState<string | null>(t.mine?.reason ?? null);
-  const [because, setBecause] = useState(t.mine?.because ?? "");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [justSealed, setJustSealed] = useState(false);
-  const sealRef = useRef<HTMLDivElement>(null);
-  const still = reducedMotion();
-  const needReason = t.reasons.length > 0;
-  const ready = pick != null && conf != null && (!needReason || reason != null);
-  const closes = untilClose(t.closes_in_s);
-  const picked = t.options.find((o) => o.id === pick) ?? null;
+/* ───────── the rail: where you are in the ritual ───────── */
 
-  async function seal() {
-    if (!ready || busy) return;
-    setBusy(true); setErr(null);
-    pipReact("thinking", null, 0);
-    try {
-      const next = await pipApi().call({ pick: pick!, confidence: conf!, reason, because });
-      const mine = { pick: pick!, confidence: conf!, reason, because: because.trim() };
-      const cur = usePipData.getState().forecast;
-      // trust the server's copy when it sends one; otherwise keep what was just sealed
-      usePipData.getState().setForecast(next?.today ? next : cur ? { ...cur, today: cur.today ? { ...cur.today, mine } : null } : cur);
-      setEditing(false); setJustSealed(true);
-      await sleep(still ? 0 : 60);
-      sfx.play("whoosh");
-      window.setTimeout(() => {
-        sfx.play("stamp"); haptic("heavy");
-        if (sealRef.current && !still) { fx.burst({ at: sealRef.current, kind: "spark", n: 14, dist: 64 }); fx.ring({ at: sealRef.current }); }
-        pipReact("wink", pickLine(LINES.sealed, t.id + pick), 5200);
-      }, still ? 0 : 330);
-      void useGame.getState().refreshSignals(true);
-      void useGame.getState().refresh();
-    } catch (e: any) {
-      setErr(e?.message || "The wax would not take. Try again.");
-      pipReact("concerned", "The wax would not take. Try once more.");
-    }
-    setBusy(false);
-  }
-
-  if (!editing && pick != null) {
-    const reasonText = t.reasons.find((r) => r.id === reason)?.text ?? null;
-    return (
-      <div className="a2-call a2-call--sealed">
-        <div className="a2-call__head">
-          <Eyebrow>Call it, day {t.day}</Eyebrow>
-          {closes && <span className="a2-call__clock"><Icon.clock /> Bell in {closes}</span>}
-        </div>
-        <p className="a2-call__prompt">{t.prompt}</p>
-        <div className="a2-call__ticket">
-          <div className="a2-call__ticketmain">
-            <span className="a2-call__ticketcap">You called</span>
-            <b className="a2-call__ticketpick"><Arrow dir={picked ? lean(picked, t.options.indexOf(picked), t.options.length) : "flat"} />{picked?.label ?? "Your call"}</b>
-            {picked?.detail && <span className="a2-call__ticketdetail">{picked.detail}</span>}
-            <span className="a2-call__ticketstake"><FeatherRow n={conf ?? 1} /> {featherWord(conf ?? 1)}</span>
-          </div>
-          <div className={cx("a2-call__wax", justSealed && !still && "is-dropping")} ref={sealRef}>
-            <WaxSeal tone="wax" size={92} />
-            {justSealed && !still && <img className="a2-call__sealer" src="/assets/ui/sealer.png" alt="" />}
-          </div>
-        </div>
-        {reasonText && <p className="a2-call__quote"><span>Your reason</span>{reasonText}</p>}
-        {because.trim() && <p className="a2-call__quote"><span>In your words</span>{because.trim()}</p>}
-        <p className="a2-call__fine">
-          The answer comes with the dawn report. {reward && conf ? <>A right call pays <b>{t.stakes[conf - 1].renown} renown and {t.stakes[conf - 1].coins} coppers</b>.</> : "A right call pays renown and a few coppers, more with more feathers."} A wrong one costs nothing.
-          {streak > 1 && <b> That is {streak} days running you have called it.</b>}
-        </p>
-        <div className="a2-call__foot">
-          <Btn variant="ghost" onClick={() => { setEditing(true); setJustSealed(false); }}>Change my call</Btn>
-          {onDone && <Btn variant="gold" block onClick={onDone}>Back to the desk</Btn>}
-        </div>
-      </div>
-    );
-  }
-
-  const step = pick == null ? 1 : conf == null ? 2 : needReason && reason == null ? 3 : 4;
+function Rail({ at, steps }: { at: number; steps: { label: string; on?: boolean; done?: boolean; go?: () => void }[] }) {
   return (
-    <div className="a2-call">
-      <div className="a2-call__head">
-        <Eyebrow>Call it, day {t.day}</Eyebrow>
-        {closes && <span className="a2-call__clock"><Icon.clock /> Bell in {closes}</span>}
+    <div className="a2-callrail" role="tablist" aria-label="Call It, step by step">
+      {steps.map((s, i) => (
+        <button key={s.label} type="button" role="tab" aria-selected={i === at} disabled={!s.go}
+                className={cx("a2-callrail__step", i === at && "is-on", s.done && "is-done")} onClick={s.go}>
+          <i aria-hidden="true">{s.done ? <Icon.check /> : i + 1}</i><span>{s.label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/* ───────── what rides on the call ───────── */
+
+function Rides({ t, conf }: { t: ForecastToday; conf: number }) {
+  const st = t.stakes[conf - 1] ?? null;
+  const wrong = t.wrong.length === 3 ? t.wrong[conf - 1] : null;
+  const loss = featherLoss(conf);
+  return (
+    <div className="a2-rides" aria-live="polite">
+      <div className="a2-rides__box is-right">
+        <span className="a2-rides__cap">If you are right</span>
+        <span className="a2-rides__row">
+          {st ? <><b>+{st.renown} renown</b>{st.coins > 0 && <Price value={`+${st.coins}`} />}</> : <b>Renown and coppers</b>}
+        </span>
+        <span className="a2-rides__feather"><FeatherFan n={1} size={18} />+{conf} in your cap</span>
       </div>
-      {t.catalyst && <Tag tone="terra" className="a2-call__catalyst">{t.catalyst}</Tag>}
-      <p className="a2-call__prompt">{t.prompt}</p>
-
-      {(t.facts.length > 0 || t.series.length > 1) && (
-        <div className="a2-call__facts">
-          {t.good_id && <GoodIcon good={t.good_id} size={40} className="a2-call__good" />}
-          <div className="a2-call__factlist">
-            {t.facts.map((f) => (
-              <span key={f.label} className="a2-call__fact"><small>{f.label}</small>{f.coin && isFinite(+f.value) ? <Price value={+f.value} /> : <b className="a2-num">{f.value}</b>}</span>
-            ))}
-          </div>
-          {t.series.length > 1 && <span className="a2-call__spark"><small>Last {t.series.length} days</small><Spark series={t.series} width={104} height={38} /></span>}
-        </div>
-      )}
-
-      <div className="a2-call__opts" role="radiogroup" aria-label="Your call">
-        {t.options.map((o, i) => (
-          <button key={o.id} type="button" role="radio" aria-checked={pick === o.id} className={cx("a2-call__opt", pick === o.id && "is-on", pick != null && pick !== o.id && "is-off")}
-                  onPointerDown={() => { sfx.play("pop"); haptic("tap"); }}
-                  onClick={() => { if (pick !== o.id) pipReact("thinking", pickLine(LINES.picked, t.id + o.id), 2600); setPick(o.id); }}>
-            <Arrow dir={lean(o, i, t.options.length)} />
-            <b>{o.label}</b>
-            {o.detail && <small>{o.detail}</small>}
-          </button>
-        ))}
+      <div className={cx("a2-rides__box is-wrong", loss === 0 && "is-safe")}>
+        <span className="a2-rides__cap">If you are wrong</span>
+        <span className="a2-rides__row"><b>{wrong == null ? "No coppers lost" : wrong > 0 ? `+${wrong} renown` : wrong < 0 ? `${wrong} renown` : "No renown"}</b></span>
+        <span className="a2-rides__feather"><FeatherFan n={1} size={18} />{loss === 0 ? "Cap untouched" : `${loss} out of your cap`}</span>
       </div>
-
-      <AnimatePresence initial={false}>
-        {step >= 2 && (
-          <motion.div key="conf" className="a2-call__step" initial={still ? false : { opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} transition={{ duration: 0.28 }}>
-            <h4 className="a2-call__q">How sure are you?</h4>
-            <Feathers value={conf} stakes={t.stakes} onChange={(n) => { setConf(n); pipReact(n === 3 ? "astonished" : "talking", LINES.feathers[n - 1], 2600); }} />
-          </motion.div>
-        )}
-        {step >= 3 && needReason && (
-          <motion.div key="why" className="a2-call__step" initial={still ? false : { opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} transition={{ duration: 0.28 }}>
-            <h4 className="a2-call__q">What is your reason?</h4>
-            <div className="a2-call__reasons" role="radiogroup" aria-label="Your reason">
-              {t.reasons.map((r) => (
-                <button key={r.id} type="button" role="radio" aria-checked={reason === r.id} className={cx("a2-call__reason", reason === r.id && "is-on")}
-                        onPointerDown={() => { sfx.play("tick"); haptic("tick"); }} onClick={() => setReason(r.id)}>
-                  <i aria-hidden="true" />{r.text}
-                </button>
-              ))}
-            </div>
-          </motion.div>
-        )}
-        {step >= 4 && (
-          <motion.label key="because" className="a2-call__step a2-call__because" initial={still ? false : { opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} transition={{ duration: 0.28 }}>
-            <span>Want to add a line of your own? Pip reads every one.</span>
-            <input className="a2-pipcomposer__input" value={because} maxLength={240} placeholder="Because..." onChange={(e) => setBecause(e.target.value)} />
-          </motion.label>
-        )}
-      </AnimatePresence>
-
-      {err && <p className="a2-check__err" role="alert">{err}</p>}
-      <div className="a2-call__foot">
-        {t.mine && <Btn variant="ghost" onClick={() => { setEditing(false); setPick(t.mine!.pick); setConf(t.mine!.confidence); setReason(t.mine!.reason); setBecause(t.mine!.because); }}>Keep it as it was</Btn>}
-        <Btn variant="gold" size="lg" block busy={busy} disabled={!ready} shine={ready} sound={false} onClick={seal}
-             icon={ready ? <img className="a2-call__sealericon" src="/assets/ui/sealer.png" alt="" /> : undefined}>
-          {step === 1 ? "Pick a side" : step === 2 ? "Stake your feathers" : step === 3 ? "Choose your reason" : t.mine ? "Seal the new call" : "Seal it in wax"}
-        </Btn>
-      </div>
-      <p className="a2-call__fine">A forecast, not a bet. A wrong call costs nothing, and a sound reason counts with Pip either way.</p>
     </div>
   );
 }
@@ -213,14 +104,29 @@ export function revealWaiting(y: ForecastYesterday | null | undefined, pid: stri
   return seenDay(pid) < (y.day ?? (today ?? 1) - 1);
 }
 
-function Reveal({ y, rightStreak }: { y: ForecastYesterday; rightStreak: number }) {
+/** One line on where the student stood against the class. */
+function crowdLine(y: ForecastYesterday): { line: string; against: boolean } | null {
+  if (!y.split.length || !y.outcome || y.void) return null;
+  const truth = y.split.find((r) => r.id === y.outcome)?.pct ?? 0;
+  const mine = y.mine ? y.split.find((r) => r.id === y.mine!.pick)?.pct ?? null : null;
+  if (!y.mine) return { line: truth === 0 ? "Nobody in the class called it." : `${truth}% of the class called it.`, against: false };
+  if (y.correct) {
+    if (truth <= 40) return { line: `Only ${truth}% of the class saw it coming. You were one of them.`, against: true };
+    return { line: truth >= 75 ? `You and most of the class: ${truth}% called it.` : `${truth}% of the class called it, you included.`, against: false };
+  }
+  if (truth === 0) return { line: mine != null && mine >= 99 ? "A hard one. The whole class went your way, and the market went the other." : "A hard one. Nobody in the class called it.", against: false };
+  if (truth <= 40) return { line: `A hard one. Only ${truth}% of the class called it.`, against: false };
+  return { line: `${truth}% of the class called it.${mine != null ? ` ${mine}% went your way.` : ""}`, against: false };
+}
+
+function Reveal({ y, rightStreak, plume, next }: { y: ForecastYesterday; rightStreak: number; plume: Plume | null; next?: { label: string; go: () => void } }) {
   const player = useGame((s) => s.state?.player);
   const today = useGame((s) => s.state?.world.day ?? null);
   const pid = player?.id ?? "me";
   const day = y.day ?? (today ?? 1) - 1;
   const [stage, setStage] = useState<"sealed" | "rolling" | "open">(() => (seenDay(pid) >= day ? "open" : "sealed"));
   const [fresh, setFresh] = useState(false);
-  const [spin, setSpin] = useState(0);
+  const [spin, setSpin] = useState(-1);
   const stampRef = useRef<HTMLDivElement>(null);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -228,6 +134,12 @@ function Reveal({ y, rightStreak }: { y: ForecastYesterday; rightStreak: number 
   const mine = y.mine;
   const minePick = mine ? y.options.find((o) => o.id === mine.pick) ?? null : null;
   const truth = y.options.find((o) => o.id === y.outcome) ?? null;
+  const crowd = useMemo(() => crowdLine(y), [y]);
+  // what this call did to the cap (the tally already includes it)
+  const delta = mine && !y.void && y.correct != null ? (y.correct ? mine.confidence : -featherLoss(mine.confidence)) : 0;
+  const capNow = plume?.feathers ?? null;
+  const [cap, setCap] = useState<number | null>(capNow);
+  useEffect(() => { setCap(capNow); }, [capNow]);
 
   async function open() {
     if (stage !== "sealed") return;
@@ -242,87 +154,377 @@ function Reveal({ y, rightStreak }: { y: ForecastYesterday; rightStreak: number 
         await sleep(70 + i * 15);
         if (!live.current) return;
       }
-      await sleep(240);
+      await sleep(260);
     }
     if (!live.current) return;
+    if (capNow != null && delta !== 0) setCap(Math.max(0, capNow - delta));   // start from where the cap stood, then count to now
     setFresh(true); setStage("open");
     markSeen(pid, day);
     usePipData.setState({ revealSeen: day });
     sfx.play("stamp"); haptic("heavy");
     window.setTimeout(() => {
       if (!live.current) return;
+      setCap(capNow);
       const at = stampRef.current;
       if (y.correct) {
         sfx.play("fanfare"); haptic("success");
         if (!still) fx.confetti();
-        pipReact("celebrating", pickLine(LINES.calledIt, day), 5600);
+        pipReact("celebrating", crowd?.against ? pickLine(LINES.againstCrowd, day) : pickLine(LINES.calledIt, day), 5600);
         if (at && y.reward.renown > 0) fx.floatText({ at, text: `+${y.reward.renown} renown`, tone: "star" });
         if (at && y.reward.coins > 0) fx.coins({ from: at, amount: y.reward.coins });
       } else if (mine) {
         sfx.play("sad");
-        pipReact("concerned", pickLine(LINES.missedIt, day), 5600);
+        pipReact("concerned", delta < 0 ? `${plural(-delta, "feather")} out of your cap. ${mine.confidence === 3 ? "Certain is an expensive word." : "It happens to the best of us."}` : pickLine(LINES.missedIt, day), 5600);
       } else {
         pipReact("pointing", "You sat that one out. Today's is right there.", 4200);
       }
-    }, still ? 0 : 420);
+    }, still ? 0 : 520);
   }
 
-  if (stage !== "open") {
-    return (
-      <div className="a2-callrev a2-callrev--sealed">
-        <Eyebrow>Yesterday's call</Eyebrow>
-        <p className="a2-callrev__prompt">{y.prompt}</p>
-        {minePick
-          ? <p className="a2-callrev__mine">You called <b>{minePick.label}</b> <FeatherRow n={mine!.confidence} size={18} /></p>
-          : <p className="a2-callrev__mine">You did not call this one. See how the class did.</p>}
-        {stage === "rolling" ? (
-          <>
-            <div className="a2-callrev__truth is-rolling"><span>What happened</span><b><Tumble text={y.actual ?? "..."} /></b></div>
-            <div className="a2-callrev__wheel" aria-hidden="true">{y.options.map((o, i) => <i key={o.id} className={i === spin ? "is-lit" : undefined}>{o.label}</i>)}</div>
-          </>
-        ) : (
-          <Btn variant="gold" size="lg" block shine sound={false} onClick={open} icon={<WaxSeal tone="wax" size={30} />}>Break the seal</Btn>
+  const flipIn = fresh && !still ? { opacity: 0, rotateX: -80, y: 10 } : false;
+  const tone = y.correct ? "good" : "miss";
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      {stage !== "open" ? (
+        <motion.div key="sealed" className="a2-callrev a2-callrev--sealed" style={{ transformPerspective: 900 }}
+                    exit={still ? undefined : { opacity: 0, rotateX: 80, y: -8 }} transition={{ duration: 0.22, ease: "easeIn" }}>
+          <Eyebrow>{y.day != null ? `Yesterday, day ${y.day}` : "Yesterday's call"}</Eyebrow>
+          <p className="a2-callrev__prompt">{y.prompt}</p>
+          <div className="a2-callrev__truth is-rolling">
+            <span>What happened</span>
+            <b>{stage === "rolling" ? <Tumble text={y.actual ?? "..."} /> : "Sealed until you break the wax"}</b>
+          </div>
+          <div className={cx("a2-callrev__wheel", stage === "rolling" && "is-rolling")}>
+            {y.options.map((o, i) => (
+              <span key={o.id} className={cx("a2-callrev__slot", i === spin && "is-lit", mine?.pick === o.id && "is-mine")}>
+                <b>{o.label}</b>
+                {o.detail && <small>{o.detail}</small>}
+                {mine?.pick === o.id && <em><FeatherRow n={mine.confidence} size={15} />Your call</em>}
+              </span>
+            ))}
+          </div>
+          {!mine && <p className="a2-callrev__mine">You sat this one out. See how the class did.</p>}
+          <Btn variant="gold" size="lg" block shine={stage === "sealed"} busy={stage === "rolling"} disabled={stage !== "sealed"} sound={false} onClick={open} icon={<WaxSeal tone="wax" size={30} />}>
+            {stage === "rolling" ? "The wheel turns" : "Break the seal"}
+          </Btn>
+        </motion.div>
+      ) : (
+        <motion.div key="open" className={cx("a2-callrev", `a2-callrev--${mine ? tone : "sat"}`)} style={{ transformPerspective: 900 }}
+                    initial={flipIn} animate={{ opacity: 1, rotateX: 0, y: 0 }} transition={{ type: "spring", stiffness: 260, damping: 22 }}>
+          <div className="a2-callrev__toprow">
+            <Eyebrow>{y.day != null ? `Yesterday, day ${y.day}` : "Yesterday's call"}</Eyebrow>
+            <div className="a2-callrev__stamp" ref={stampRef}>
+              {mine && !y.void && <Stamp key={fresh ? "f" : "s"} tone={tone} title={y.correct ? "Called it" : "Missed"} className={fresh ? undefined : "is-still"} />}
+            </div>
+          </div>
+          <div className="a2-callrev__truth">
+            <span>What happened</span>
+            <b>{y.void ? "No fair result" : y.actual ?? truth?.label ?? "The bell rang"}</b>
+            {y.void ? <em>Too little traded to call it either way. Nothing is marked.</em> : truth && y.actual && <em>{truth.label}{truth.detail ? `: ${truth.detail}` : ""}</em>}
+          </div>
+          {minePick && (
+            <div className="a2-callrev__mine">
+              <span>You called <b>{minePick.label}</b> <FeatherRow n={mine!.confidence} size={18} /></span>
+              <span className="a2-callrev__chips">
+                {y.reward.renown > 0 && <i className="a2-callrev__chip">+{y.reward.renown} renown</i>}
+                {y.reward.coins > 0 && <i className="a2-callrev__chip"><Price value={`+${y.reward.coins}`} /></i>}
+                {delta !== 0 && <i className={cx("a2-callrev__chip", delta < 0 ? "is-loss" : "is-feather")}><FeatherFan n={1} size={16} />{delta > 0 ? `+${delta}` : `−${-delta}`}</i>}
+              </span>
+            </div>
+          )}
+          {y.split.length > 0 && (
+            <div className="a2-callrev__class">
+              {crowd?.against && <Tag tone="gold" className="a2-callrev__against">Against the crowd</Tag>}
+              <SplitBars rows={y.split} mine={mine?.pick ?? null} truth={y.outcome}
+                         caption={y.split.every((r) => r.count != null) ? `How the class called it (${y.split.reduce((s, r) => s + (r.count ?? 0), 0)} calls)` : "How the class called it"}
+                         me={player ? <Portrait name={player.merchant} src={portraitUrl(player.portrait)} size={26} /> : undefined} />
+              {crowd && <p className="a2-callrev__crowd">{crowd.line}</p>}
+            </div>
+          )}
+          {y.explanation && <div className="a2-pipmsg a2-pipmsg--pip"><PipFace size={32} pose={y.correct ? "celebrating" : "talking"} /><p><Md text={y.explanation} /></p></div>}
+          {mine && y.reason_ok != null && (
+            <p className={cx("a2-callrev__reason", y.reason_ok ? "is-ok" : "is-off")}>
+              <b>{y.reason_ok ? "Your reason held up." : y.reason_partial ? "Your reason was fair, though not the strongest." : "Your reason was the tempting one."}</b>{" "}
+              {y.reason_text ?? (y.reason_ok ? "That is the part that goes on your ledger, luck or no luck." : y.sound_reason ? `The one that held: ${y.sound_reason}` : "It sounds right and is not. Read Pip's note above.")}
+              {y.because_score != null && <> Your own line earned {y.because_score} of 100.</>}
+            </p>
+          )}
+          {(cap != null && mine) || (rightStreak > 1 && y.correct) ? (
+            <div className="a2-callrev__tally">
+              {cap != null && mine && <span className="a2-cap"><FeatherFan n={cap >= 12 ? 3 : cap >= 5 ? 2 : 1} size={22} /><b className="a2-num"><RollNumber value={cap} /></b><span>in your cap{plume?.next && plume.next.need > 0 ? `, ${plume.next.need} more to ${plume.next.title}` : ""}</span></span>}
+              {rightStreak > 1 && y.correct && <span className="a2-callrev__streak">{rightStreak} right in a row</span>}
+            </div>
+          ) : null}
+          {next && <Btn variant="gold" size="lg" block shine={fresh} onClick={next.go}>{next.label}</Btn>}
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+/* ───────── today's question and the stake ───────── */
+
+function Facts({ t }: { t: ForecastToday }) {
+  if (!(t.facts.length > 0 || t.series.length > 1)) return null;
+  return (
+    <div className="a2-call__facts">
+      {t.good_id && <GoodIcon good={t.good_id} size={40} className="a2-call__good" />}
+      <div className="a2-call__factlist">
+        {t.facts.map((f) => (
+          <span key={f.label} className="a2-call__fact"><small>{f.label}</small>{f.coin && isFinite(+f.value) ? <Price value={+f.value} /> : <b className="a2-num">{f.value}</b>}</span>
+        ))}
+      </div>
+      {t.series.length > 1 && <span className="a2-call__spark"><small>Last {t.series.length} days</small><Spark series={t.series} width={104} height={38} /></span>}
+    </div>
+  );
+}
+
+function CallRoom({ forecast, onDone }: { forecast: Forecast; onDone?: () => void }) {
+  const t = forecast.today, y = forecast.yesterday;
+  const player = useGame((s) => s.state?.player);
+  const worldDay = useGame((s) => s.state?.world.day ?? null);
+  const past = usePipData((s) => s.past);
+  const plume = useMemo(() => (past ? plumeOf(past) : null), [past]);
+  const [beat, setBeat] = useState<Beat>(() => (revealWaiting(y, player?.id, worldDay) || !t ? "reveal" : t.mine ? "sealed" : "pick"));
+  const [pick, setPick] = useState<string | null>(t?.mine?.pick ?? null);
+  const [conf, setConf] = useState<number | null>(t?.mine?.confidence ?? null);
+  const [reason, setReason] = useState<string | null>(t?.mine?.reason ?? null);
+  const [because, setBecause] = useState(t?.mine?.because ?? "");
+  const [ownLine, setOwnLine] = useState(!!t?.mine?.because);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [justSealed, setJustSealed] = useState(false);
+  const sealRef = useRef<HTMLDivElement>(null);
+  const topRef = useRef<HTMLDivElement>(null);
+  const live = useRef(true);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const still = reducedMotion();
+
+  // each beat starts at its top, like turning a page
+  const go = (b: Beat) => {
+    setBeat(b);
+    window.requestAnimationFrame(() => {
+      for (let el = topRef.current?.parentElement ?? null; el; el = el.parentElement) {
+        if (el.scrollTop > 0) { el.scrollTo({ top: 0, behavior: still ? "auto" : "smooth" }); break; }
+      }
+    });
+  };
+
+  const needReason = !!t && t.reasons.length > 0;
+  const ready = !!t && pick != null && conf != null && (!needReason || reason != null);
+  const closes = untilClose(t?.closes_in_s);
+  const picked = t?.options.find((o) => o.id === pick) ?? null;
+  const sealed = !!t?.mine;
+  const editing = sealed && beat !== "sealed";
+
+  async function seal() {
+    if (!t || !ready || busy) return;
+    setBusy(true); setErr(null);
+    pipReact("thinking", null, 0);
+    try {
+      const next = await pipApi().call({ pick: pick!, confidence: conf!, reason, because });
+      if (!live.current) return;
+      const mine = { pick: pick!, confidence: conf!, reason, because: because.trim() };
+      const cur = usePipData.getState().forecast;
+      // trust the server's copy when it sends one; otherwise keep what was just sealed
+      usePipData.getState().setForecast(next?.today ? next : cur ? { ...cur, today: cur.today ? { ...cur.today, mine } : null } : cur);
+      setJustSealed(true); go("sealed");
+      await sleep(still ? 0 : 60);
+      sfx.play("whoosh");
+      window.setTimeout(() => {
+        sfx.play("stamp"); haptic("heavy");
+        if (sealRef.current && !still) { fx.burst({ at: sealRef.current, kind: "spark", n: 14, dist: 64 }); fx.ring({ at: sealRef.current }); }
+        pipReact("wink", pickLine(LINES.sealed, t.id + pick), 5200);
+      }, still ? 0 : 330);
+      void useGame.getState().refreshSignals(true);
+      void useGame.getState().refresh();
+    } catch (e: any) {
+      if (!live.current) return;
+      setErr(e?.message || "The wax would not take. Try again.");
+      pipReact("concerned", "The wax would not take. Try once more.");
+    }
+    if (live.current) setBusy(false);
+  }
+  const keep = () => {
+    if (!t?.mine) return;
+    setPick(t.mine.pick); setConf(t.mine.confidence); setReason(t.mine.reason); setBecause(t.mine.because); setJustSealed(false); go("sealed");
+  };
+
+  const locked = sealed && !editing;
+  const railSteps = [
+    { label: "Yesterday", on: beat === "reveal", done: !!y && !revealWaiting(y, player?.id, worldDay), go: y ? () => go("reveal") : undefined },
+    { label: "Today", on: beat === "pick", done: pick != null && beat !== "pick", go: t ? () => go(locked ? "sealed" : "pick") : undefined },
+    ...(needReason ? [{ label: "Why", on: beat === "why", done: reason != null && beat !== "why", go: t && !locked && pick != null ? () => go("why") : undefined }] : []),
+    { label: locked ? "Sealed" : "Stake", on: beat === "stake" || beat === "sealed", done: locked, go: t && (locked || (pick != null && (!needReason || reason != null))) ? () => go(locked ? "sealed" : "stake") : undefined },
+  ];
+  const rail = (
+    <Rail at={railSteps.findIndex((s) => s.on)} steps={railSteps} />
+  );
+
+  let body: React.ReactNode;
+  if (beat === "reveal") {
+    body = y
+      ? <Reveal key={`y${y.day}`} y={y} rightStreak={forecast.right_streak} plume={plume}
+                next={t ? { label: t.mine ? "See today's call" : "On to today's call", go: () => go(t.mine ? "sealed" : "pick") } : onDone ? { label: "Back to the desk", go: onDone } : undefined} />
+      : <div className="a2-call a2-call--empty"><PipFace size={56} pose="ledger" /><p>No call was made yesterday, so there is nothing to open. Today's is waiting.</p>{t && <Btn variant="gold" onClick={() => go(t.mine ? "sealed" : "pick")}>Today's call</Btn>}</div>;
+  } else if (!t) {
+    body = <div className="a2-call a2-call--empty"><PipFace size={56} pose="ledger" /><p>Today's question is still being written. It arrives with the dawn.</p></div>;
+  } else if (beat === "pick") {
+    body = (
+      <div className="a2-call a2-call--pick">
+        <div className="a2-call__head">
+          {t.catalyst ? <Tag tone="terra" className="a2-call__catalyst">{t.catalyst}</Tag> : <Eyebrow>Today's question</Eyebrow>}
+          {closes && <span className="a2-call__clock"><Icon.clock /> Bell in {closes}</span>}
+        </div>
+        <p className="a2-call__prompt">{t.prompt}</p>
+        <Facts t={t} />
+        <div className="a2-call__opts" role="radiogroup" aria-label="Your call">
+          {t.options.map((o, i) => (
+            <button key={o.id} type="button" role="radio" aria-checked={pick === o.id} className={cx("a2-call__opt", pick === o.id && "is-on", pick != null && pick !== o.id && "is-off")}
+                    onPointerDown={() => { sfx.play("pop"); haptic("tap"); }}
+                    onClick={() => {
+                      if (pick !== o.id) pipReact("thinking", pickLine(LINES.picked, t.id + o.id), 3200);
+                      setPick(o.id);
+                      window.setTimeout(() => { if (live.current) go(needReason && reason == null ? "why" : "stake"); }, still ? 0 : 360);
+                    }}>
+              <Arrow dir={lean(o, i, t.options.length)} />
+              <b>{o.label}</b>
+              {o.detail && <small>{o.detail}</small>}
+            </button>
+          ))}
+        </div>
+        <p className="a2-call__fine">Tap a side. You can change your mind until the bell.</p>
+        {sealed && <Btn variant="ghost" onClick={keep}>Keep it as it was</Btn>}
+      </div>
+    );
+  } else if (beat === "why") {
+    body = (
+      <div className="a2-call a2-call--why">
+        <button type="button" className="a2-call__mypick" onClick={() => go("pick")} aria-label={`Your call: ${picked?.label ?? "none"}. Change it`}>
+          <Arrow dir={picked ? lean(picked, t.options.indexOf(picked), t.options.length) : "flat"} />
+          <span className="a2-call__mypickmain"><small>Your call</small><b>{picked?.label ?? "Pick a side"}</b>{picked?.detail && <em>{picked.detail}</em>}</span>
+          <span className="a2-call__change">Change</span>
+        </button>
+        <div className="a2-call__qrow">
+          <h4 className="a2-call__q">Why? Pick the reason you would stand behind.</h4>
+        </div>
+        <div className="a2-call__reasons" role="radiogroup" aria-label="Your reason">
+          {t.reasons.map((r, i) => (
+            <motion.button key={r.id} type="button" role="radio" aria-checked={reason === r.id} className={cx("a2-call__reason", reason === r.id && "is-on", reason != null && reason !== r.id && "is-off")}
+                    initial={still ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, delay: 0.05 * i }}
+                    onPointerDown={() => { sfx.play("tick"); haptic("tick"); }}
+                    onClick={() => {
+                      if (reason !== r.id) pipReact("thinking", pickLine(LINES.reasoned, t.id + r.id), 3200);
+                      setReason(r.id);
+                      window.setTimeout(() => { if (live.current) go("stake"); }, still ? 0 : 380);
+                    }}>
+              <i aria-hidden="true">{String.fromCharCode(65 + i)}</i><span>{r.text}</span>
+            </motion.button>
+          ))}
+        </div>
+        <p className="a2-call__fine">Pip marks the reason apart from the result. A sound reason counts even when the market surprises you.</p>
+        {sealed && <Btn variant="ghost" onClick={keep}>Keep it as it was</Btn>}
+      </div>
+    );
+  } else if (beat === "stake") {
+    const cta = conf == null ? "Stake your feathers" : sealed ? "Seal the new call" : "Seal it in wax";
+    const reasonText = t.reasons.find((r) => r.id === reason)?.text ?? null;
+    body = (
+      <div className="a2-call a2-call--stake">
+        <div className="a2-call__mine">
+          <button type="button" className="a2-call__mypick" onClick={() => go("pick")} aria-label={`Your call: ${picked?.label ?? "none"}. Change it`}>
+            <Arrow dir={picked ? lean(picked, t.options.indexOf(picked), t.options.length) : "flat"} />
+            <span className="a2-call__mypickmain"><small>Your call</small><b>{picked?.label ?? "Pick a side"}</b>{picked?.detail && <em>{picked.detail}</em>}</span>
+            <span className="a2-call__change">Change</span>
+          </button>
+          {needReason && (
+            <button type="button" className="a2-call__myreason" onClick={() => go("why")} aria-label={`Your reason: ${reasonText ?? "none yet"}. Change it`}>
+              <span className="a2-call__mypickmain"><small>Because</small><em>{reasonText ?? "Pick a reason"}</em></span>
+              <span className="a2-call__change">Change</span>
+            </button>
+          )}
+        </div>
+
+        <div className="a2-call__qrow">
+          <h4 className="a2-call__q">How sure are you?</h4>
+          {plume && <CapCount n={plume.feathers} />}
+        </div>
+        <Feathers value={conf} stakes={t.stakes} risk={FEATHER_LOSS}
+                  onChange={(n) => { setConf(n); pipReact(n === 3 ? "astonished" : "talking", (plume && calibTease(n, plume)) ?? LINES.feathers[n - 1], 4200); }} />
+        {conf != null ? <Rides t={t} conf={conf} /> : <p className="a2-call__hint">Right, and the feathers go in your cap. Wrong, and Certain takes three back out.</p>}
+
+        {ownLine && (
+          <label className="a2-call__because">
+            <span>In your own words, if you like. Pip reads every one.</span>
+            <input className="a2-pipcomposer__input" value={because} maxLength={240} placeholder="Because..." autoFocus onChange={(e) => setBecause(e.target.value)} />
+          </label>
         )}
+
+        {err && <p className="a2-check__err" role="alert">{err}</p>}
+        <div className="a2-call__foot">
+          {sealed && <Btn variant="ghost" onClick={keep}>Keep it as it was</Btn>}
+          <Btn variant="gold" size="lg" block busy={busy} disabled={!ready} shine={ready} sound={false} onClick={seal}
+               icon={ready ? <img className="a2-call__sealericon" src="/assets/ui/sealer.png" alt="" /> : undefined}>{cta}</Btn>
+        </div>
+        <div className="a2-call__under">
+          {!ownLine && <button type="button" className="a2-call__addline" onClick={() => setOwnLine(true)}><Icon.plus /> Add a line of your own</button>}
+          <p className="a2-call__fine">Feathers are for pride. A wrong call never costs coppers or marks.</p>
+        </div>
+      </div>
+    );
+  } else {
+    const reasonText = t.reasons.find((r) => r.id === reason)?.text ?? null;
+    const n = conf ?? 1, loss = featherLoss(n);
+    const record = plume ? calibLine(n, plume) : null;
+    body = (
+      <div className="a2-call a2-call--sealed">
+        <div className="a2-call__head">
+          <Eyebrow>Sealed for day {t.day}</Eyebrow>
+          {closes && <span className="a2-call__clock"><Icon.clock /> Bell in {closes}</span>}
+        </div>
+        <p className="a2-call__prompt a2-call__prompt--small">{t.prompt}</p>
+        <div className="a2-call__ticket">
+          <div className="a2-call__ticketmain">
+            <span className="a2-call__ticketcap">You called</span>
+            <b className="a2-call__ticketpick"><Arrow dir={picked ? lean(picked, t.options.indexOf(picked), t.options.length) : "flat"} />{picked?.label ?? "Your call"}</b>
+            {picked?.detail && <span className="a2-call__ticketdetail">{picked.detail}</span>}
+            <span className="a2-call__ticketstake"><FeatherRow n={n} /> {featherWord(n)}</span>
+          </div>
+          <div className={cx("a2-call__wax", justSealed && !still && "is-dropping")} ref={sealRef}>
+            <WaxSeal tone="wax" size={92} />
+            {justSealed && !still && <img className="a2-call__sealer" src="/assets/ui/sealer.png" alt="" />}
+          </div>
+        </div>
+        <Rides t={t} conf={n} />
+        {t.split.length > 0
+          ? <SplitBars rows={t.split} mine={pick} caption="How the class is leaning" me={player ? <Portrait name={player.merchant} src={portraitUrl(player.portrait)} size={26} /> : undefined} />
+          : <p className="a2-call__dawn">The answer and the class split arrive with the dawn report.</p>}
+        {plume && (
+          <p className="a2-call__capline">
+            <CapCount n={plume.feathers} label={null} />
+            <span>Your cap holds {plural(plume.feathers, "feather")}. Dawn makes it <b>{plume.feathers + n}</b>{loss > 0 ? <> or <b>{Math.max(0, plume.feathers - loss)}</b></> : " or leaves it be"}.{record ? ` ${record}` : ""}</span>
+          </p>
+        )}
+        {reasonText && <p className="a2-call__quote"><span>Your reason</span>{reasonText}</p>}
+        {because.trim() && <p className="a2-call__quote"><span>In your words</span>{because.trim()}</p>}
+        {forecast.streak > 1 && <p className="a2-call__fine a2-call__fine--left"><b>That is {forecast.streak} days running you have called it.</b></p>}
+        <div className="a2-call__foot">
+          <Btn variant="ghost" onClick={() => { setJustSealed(false); go("pick"); }}>Change my call</Btn>
+          {onDone && <Btn variant="gold" block onClick={onDone}>Back to the desk</Btn>}
+        </div>
       </div>
     );
   }
 
-  const tone = y.correct ? "good" : "miss";
   return (
-    <motion.div className={cx("a2-callrev", `a2-callrev--${mine ? tone : "sat"}`)} initial={fresh && !still ? { opacity: 0, y: 14 } : false} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }}>
-      <div className="a2-callrev__toprow">
-        <Eyebrow>Yesterday's call</Eyebrow>
-        <div className="a2-callrev__stamp" ref={stampRef}>
-          {mine && !y.void && <Stamp key={fresh ? "f" : "s"} tone={tone} title={y.correct ? "Called it" : "Missed"} className={fresh ? undefined : "is-still"} />}
-        </div>
-      </div>
-      <p className="a2-callrev__prompt">{y.prompt}</p>
-      <div className="a2-callrev__truth">
-        <span>What happened</span>
-        <b>{y.void ? "No fair result" : y.actual ?? truth?.label ?? "The bell rang"}</b>
-        {y.void ? <em>Too little traded to call it either way. Nothing is marked.</em> : truth && y.actual && <em>{truth.label}{truth.detail ? `: ${truth.detail}` : ""}</em>}
-      </div>
-      {minePick && (
-        <p className="a2-callrev__mine">
-          You called <b>{minePick.label}</b> <FeatherRow n={mine!.confidence} size={18} />
-          {(y.reward.renown > 0 || y.reward.coins > 0) && (
-            <span className="a2-callrev__reward">{y.reward.renown > 0 && <>+{y.reward.renown} renown</>}{y.reward.coins > 0 && <Price value={`+${y.reward.coins}`} />}</span>
-          )}
-        </p>
-      )}
-      <SplitBars rows={y.split} mine={mine?.pick ?? null} truth={y.outcome}
-                 caption={y.split.every((r) => r.count != null) ? `How the class called it (${y.split.reduce((s, r) => s + (r.count ?? 0), 0)} calls)` : "How the class called it"}
-                 me={player ? <Portrait name={player.merchant} src={portraitUrl(player.portrait)} size={26} /> : undefined} />
-      {y.explanation && <div className="a2-pipmsg a2-pipmsg--pip"><PipFace size={32} pose={y.correct ? "celebrating" : "talking"} /><p><Md text={y.explanation} /></p></div>}
-      {mine && y.reason_ok != null && (
-        <p className={cx("a2-callrev__reason", y.reason_ok ? "is-ok" : "is-off")}>
-          <b>{y.reason_ok ? "Your reason held up." : y.reason_partial ? "Your reason was fair, though not the strongest." : "Your reason was the tempting one."}</b>{" "}
-          {y.reason_text ?? (y.reason_ok ? "That is the part that goes on your ledger, luck or no luck." : y.sound_reason ? `The one that held: ${y.sound_reason}` : "It sounds right and is not. Read Pip's note above.")}
-          {y.because_score != null && <> Your own line earned {y.because_score} of 100.</>}
-        </p>
-      )}
-      {rightStreak > 1 && y.correct && <p className="a2-callrev__streak">{rightStreak} right in a row.</p>}
-    </motion.div>
+    <div className="a2-callroom" ref={topRef}>
+      {rail}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div key={beat} className="a2-callroom__beat" initial={still ? false : { opacity: 0, x: 26 }} animate={{ opacity: 1, x: 0 }} exit={still ? undefined : { opacity: 0, x: -18 }} transition={{ duration: 0.18 }}>
+          {body}
+        </motion.div>
+      </AnimatePresence>
+    </div>
   );
 }
 
@@ -331,7 +533,7 @@ function Reveal({ y, rightStreak }: { y: ForecastYesterday; rightStreak: number 
 export function CallIt({ onDone }: { onDone?: () => void }) {
   const forecast = usePipData((s) => s.forecast);
   const status = usePipData((s) => s.forecastStatus);
-  useEffect(() => { void usePipData.getState().loadForecast(); }, []);
+  useEffect(() => { void usePipData.getState().loadForecast(); void usePipData.getState().loadPast(); }, []);
 
   if (status === "idle" || status === "loading") return <Loading label="Pip sharpens his quill" />;
   if (!forecast || (!forecast.today && !forecast.yesterday)) {
@@ -344,12 +546,5 @@ export function CallIt({ onDone }: { onDone?: () => void }) {
       </div>
     );
   }
-  return (
-    <div className="a2-callroom">
-      {forecast.yesterday && <Reveal key={`y${forecast.yesterday.day}`} y={forecast.yesterday} rightStreak={forecast.right_streak} />}
-      {forecast.today
-        ? <Slip key={forecast.today.id} t={forecast.today} streak={forecast.streak} onDone={onDone} />
-        : <div className="a2-call a2-call--empty"><PipFace size={56} pose="ledger" /><p>Today's question is still being written. It arrives with the dawn.</p></div>}
-    </div>
-  );
+  return <CallRoom key={`${forecast.today?.id ?? "none"}:${forecast.yesterday?.day ?? "none"}`} forecast={forecast} onDone={onDone} />;
 }

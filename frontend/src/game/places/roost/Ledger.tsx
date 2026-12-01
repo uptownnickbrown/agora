@@ -9,7 +9,8 @@ import { Btn, cx, Eyebrow, Icon, Loading, Sheet, Tag } from "../../../ui";
 import { useGame } from "../../store";
 import { usePipData } from "../../pip/data";
 import { pipReact } from "../../pip/mood";
-import { BAND_WORD, WaxSeal } from "../../pip/parts";
+import { BAND_WORD, CapCount, featherWord, WaxSeal } from "../../pip/parts";
+import { plumeOf } from "../../pip/plume";
 import type { Band, EvidenceRow, Skill } from "../../pip/types";
 
 const NEXT: Record<Band, string> = {
@@ -76,6 +77,41 @@ function SkillSheet({ skill, locked, onClose, onPractice }: { skill: Skill | nul
         </div>
       )}
     </Sheet>
+  );
+}
+
+/** The forecaster's record: feathers in the cap, and how often each level of "sure" turned out right. */
+function Forecaster() {
+  const past = usePipData((s) => s.past);
+  useEffect(() => { void usePipData.getState().loadPast(); }, []);
+  const plume = useMemo(() => (past && past.length ? plumeOf(past) : null), [past]);
+  if (!plume) return null;
+  const cert = plume.calib[2], rate = cert.said ? cert.right / cert.said : null;
+  const verdict = rate == null ? "You have never said Certain. Cautious, or modest?"
+    : cert.said < 2 ? "One Certain so far. Too early to judge your swagger."
+    : rate >= 0.67 ? "When you say Certain you usually are. Carry on."
+    : rate >= 0.5 ? "Your Certain is a coin toss with good posture."
+    : "You say Certain more often than the market agrees.";
+  return (
+    <div className="a2-caller">
+      <div className="a2-caller__head">
+        <div><Eyebrow>Your forecasting record</Eyebrow><b className="a2-caller__title">{plume.title}</b></div>
+        <CapCount n={plume.feathers} />
+      </div>
+      <div className="a2-caller__rows">
+        {[3, 2, 1].map((n) => {
+          const c = plume.calib[n - 1];
+          return (
+            <div key={n} className="a2-caller__row">
+              <span className="a2-caller__word">{featherWord(n)}</span>
+              <span className="a2-caller__track" aria-hidden="true">{c.said > 0 && <i style={{ width: `${Math.max(4, (c.right / c.said) * 100)}%` }} />}</span>
+              <span className="a2-caller__num">{c.said === 0 ? "not yet" : `right ${c.right} of ${c.said}`}</span>
+            </div>
+          );
+        })}
+      </div>
+      <p className="a2-caller__say">{verdict}{plume.next && plume.next.need > 0 ? ` ${plume.next.need} more ${plume.next.need === 1 ? "feather" : "feathers"} to ${plume.next.title}.` : ""}</p>
+    </div>
   );
 }
 
@@ -152,6 +188,8 @@ export function Ledger({ onPractice }: { onPractice: (s: Skill) => void }) {
           <Btn size="sm" variant="ghost" disabled={idx >= weeks.length - 1} onClick={() => turn(weeks[idx + 1])}>Later <Icon.chevron /></Btn>
         </div>
       </div>
+
+      <Forecaster />
 
       <SkillSheet skill={open} locked={!!open && open.week > nowWeek} onClose={() => setOpen(null)} onPractice={(s) => { setOpen(null); onPractice(s); }} />
     </div>

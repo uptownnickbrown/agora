@@ -31,6 +31,12 @@ export interface ForecastToday {
   stakes: ForecastStake[];
   /** the skill this call exercises, in plain words */
   skill: string | null;
+  /** renown a WRONG call still pays (or costs, when negative) at 1, 2 and 3 feathers; empty when the server does not say */
+  wrong: number[];
+  /** renown for calling it at all, right or wrong */
+  called_renown: number;
+  /** how the class is leaning, once you have sealed (empty until the server sends it) */
+  split: SplitRow[];
 }
 
 export interface SplitRow { id: string; label: string; pct: number; count: number | null }
@@ -60,6 +66,9 @@ export interface ForecastYesterday {
   /** the market did not trade, so there is nothing to mark */
   void: boolean;
 }
+
+/** One resolved call from the student's own record. */
+export interface ForecastPast { day: number; correct: boolean; confidence: number; kicker: string | null }
 
 export interface Forecast {
   today: ForecastToday | null; yesterday: ForecastYesterday | null;
@@ -156,6 +165,8 @@ export interface ChatReply { reply: string; canned: boolean; budget_spent: boole
 export interface PipApi {
   forecast(): Promise<Forecast | null>;
   call(body: { pick: string; confidence: number; reason: string | null; because?: string }): Promise<Forecast | null>;
+  /** the student's resolved calls, newest first (empty on a server with no record) */
+  pastCalls(): Promise<ForecastPast[]>;
   deal(lo?: string | null): Promise<CheckDeal>;
   answer(q: CheckQuestion, a: { choice?: number; text?: string }): Promise<CheckResult>;
   refine(q: CheckQuestion, text: string): Promise<CheckResult>;

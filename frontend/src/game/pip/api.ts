@@ -6,7 +6,7 @@ import { api } from "../../api";
 import { game } from "../store";
 import type {
   Band, ChatMsg, ChatReply, CheckDeal, CheckMastery, CheckQuestion, CheckResult, EvidenceRow, Forecast, ForecastFact,
-  ForecastMine, ForecastOption, ForecastReason, ForecastStake, ForecastToday, ForecastYesterday, PipApi, Skill, SplitRow,
+  ForecastMine, ForecastOption, ForecastPast, ForecastReason, ForecastStake, ForecastToday, ForecastYesterday, PipApi, Skill, SplitRow,
 } from "./types";
 
 const num = (v: unknown, d = 0): number => (typeof v === "number" && isFinite(v) ? v : typeof v === "string" && v.trim() !== "" && isFinite(+v) ? +v : d);
@@ -94,6 +94,14 @@ function normStakes(v: any): ForecastStake[] {
   return [];
 }
 
+/** What a wrong call pays in renown at 1, 2 and 3 feathers (negative once the server charges for it). */
+function normWrong(rw: any): number[] {
+  const v = rw?.wrong ?? rw?.unsure_wrong ?? rw?.miss;
+  if (Array.isArray(v)) return v.slice(0, 3).map((x) => num(typeof x === "object" ? x?.renown : x));
+  if (v && typeof v === "object") return [1, 2, 3].map((n) => { const x = v[n] ?? v[String(n)]; return num(typeof x === "object" ? x?.renown : x); });
+  return [];
+}
+
 function normMine(m: any): ForecastMine | null {
   if (!m || (m.pick == null && m.option == null)) return null;
   return { pick: str(m.pick ?? m.option), confidence: Math.max(1, Math.min(3, num(m.confidence ?? m.feathers, 1))), reason: m.reason == null ? null : str(m.reason), because: str(m.because, "") };
@@ -143,6 +151,8 @@ function normToday(t: any): ForecastToday | null {
     closes_in_s: numOrNull(t.closes_in_s), mine: normMine(t.mine),
     stakes: normStakes(t.stakes ?? t.rewards ?? c.stakes ?? c.rewards),
     skill: str(t.lo?.short ?? t.skill ?? t.lo_short ?? c.skill ?? c.lo_short, "") || null,
+    wrong: normWrong(t.rewards ?? t.stakes), called_renown: num(t.rewards?.called?.renown ?? t.rewards?.called),
+    split: normSplit(t.class_split ?? t.split, normOptions(t.options)),
   };
 }
 
@@ -185,6 +195,12 @@ function actualLine(metric: string, name: string, n: number): string {
   if (metric === "stock") return `${n} fish left in the harbour`;
   if (metric === "smog") return `The haze closed at ${n}`;
   return String(n);
+}
+
+export function normPast(raw: any): ForecastPast[] {
+  return arr(raw?.items ?? raw).map((r): ForecastPast | null => (typeof r?.correct !== "boolean" ? null
+    : { day: num(r?.day), correct: r.correct, confidence: Math.max(1, Math.min(3, num(r?.confidence ?? r?.feathers, 1))), kicker: str(r?.kicker, "") || null }))
+    .filter((r): r is ForecastPast => !!r);
 }
 
 export function normForecast(raw: any): Forecast | null {
@@ -286,6 +302,7 @@ function live(wid: string): PipApi {
       // the server may answer with the whole forecast, with today's question, or with a bare ok
       return normForecast(out?.today || out?.yesterday ? out : out?.forecast) ?? normForecast(await api.maybe("GET", `${base}/forecast`));
     },
+    async pastCalls() { return normPast(await api.maybe("GET", `${base}/forecast/history?limit=60`)); },
     async deal(lo) { return normDeal(await api.get(`${base}/tutor/check${lo ? `?lo=${encodeURIComponent(lo)}` : ""}`)); },
     async answer(q, a) {
       return normResult(await api.post(`${base}/tutor/check`, { question_id: q.id, answer: q.kind === "mcq" ? String(a.choice ?? "") : a.text ?? "" }));
@@ -304,6 +321,9 @@ function live(wid: string): PipApi {
   };
 }
 
+const noWorld = () => Promise.reject(new Error("Pip is between towns. Give it a moment."));
+const nowhere: PipApi = { forecast: noWorld, call: noWorld, pastCalls: noWorld, deal: noWorld, answer: noWorld, refine: noWorld, mastery: noWorld, history: noWorld, chat: noWorld };
+
 let mock: PipApi | null = null;
 /** Lab and tests: answer every call from memory. Pass null to go back to the network. */
 export function setMockPip(m: PipApi | null) { mock = m; }
@@ -313,7 +333,9 @@ const clients = new Map<string, PipApi>();
 export function pipApi(): PipApi {
   const g = game();
   if (mock && (g.offline || !g.wid)) return mock;
-  const wid = g.wid ?? "";
+  // between worlds (or mid hot-reload) there is nobody to ask: fail quietly rather than call /worlds//...
+  if (!g.wid) return nowhere;
+  const wid = g.wid;
   let c = clients.get(wid);
   if (!c) { c = live(wid); clients.set(wid, c); }
   return c;

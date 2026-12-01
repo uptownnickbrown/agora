@@ -6,7 +6,7 @@
      <RoostLabSection />                                        the gallery block (drop into Lab.tsx)
 
    view: desk | call | letter | ledger | chat | sheet (the nav sheet over the town)
-   life=fresh|mid|late   called=1 (today's call already sealed)   y=right|wrong|sat|none (yesterday)
+   life=fresh|mid|late   called=1 (today's call already sealed)   y=right|wrong|sat|bold|none (yesterday)
    seen=1 (yesterday's reveal already opened)   noforecast=1 (a server with no forecasts)
    letter=mcq|diagram|free   answered=1 (today's letter done)   lo=<id> (practice on one skill)
    chat=empty|history|spent|down   delay=N (ms per call) */
@@ -73,18 +73,19 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "The desk: a call to make, a letter waiting", q: "view=desk" },
   { label: "The desk: call sealed, letter answered", q: "view=desk&called=1&answered=1&seen=1" },
   { label: "The desk on a first morning", q: "view=desk&life=fresh" },
-  { label: "Call It: today's slip (play it)", q: "view=call&y=none" },
+  { label: "Call It: today's question, then why, then the stake (play it)", q: "view=call&y=none" },
   { label: "Call It: sealed in wax", q: "view=call&called=1&y=none" },
   { label: "Call It: yesterday's seal to break (called it)", q: "view=call&y=right" },
   { label: "Call It: yesterday missed", q: "view=call&y=wrong" },
+  { label: "Call It: right against the crowd", q: "view=call&y=bold" },
   { label: "Call It: yesterday, sat it out", q: "view=call&y=sat" },
   { label: "Call It: a server with no forecasts", q: "view=call&noforecast=1" },
-  { label: "Today's letter: sealed (break it)", q: "view=letter" },
+  { label: "Today's letter: sealed, from someone in town (break it)", q: "view=letter" },
   { label: "Today's letter: a diagram question", q: "view=letter&letter=diagram" },
   { label: "Today's letter: a written answer and the refine loop", q: "view=letter&letter=free" },
-  { label: "Today's letter: answered", q: "view=letter&answered=1" },
+  { label: "Today's letter: answered, the week's post and the pile", q: "view=letter&answered=1" },
   { label: "Practice on one skill", q: "view=letter&lo=ch3-shortage-surplus" },
-  { label: "The Ledger of Seals, mid-course", q: "view=ledger" },
+  { label: "The Ledger of Seals, mid-course (the forecasting record is under the book)", q: "view=ledger" },
   { label: "The Ledger, a first morning", q: "view=ledger&life=fresh" },
   { label: "The Ledger, week seven", q: "view=ledger&life=late" },
   { label: "Chat: three things to ask", q: "view=chat" },

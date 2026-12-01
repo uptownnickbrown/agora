@@ -10,7 +10,8 @@ import { untilClose } from "../../pip/api";
 import { Chat } from "../../pip/Chat";
 import { suggestPrompts, usePipData } from "../../pip/data";
 import { LINES, pickLine, pipReact, usePipMood } from "../../pip/mood";
-import { FeatherRow, PipFigure, PipSays, WaxSeal } from "../../pip/parts";
+import { CapCount, FeatherRow, PipFigure, PipSays, WaxSeal } from "../../pip/parts";
+import { plumeOf } from "../../pip/plume";
 import type { RoostView } from "../../pip/PipSheet";
 import type { Skill } from "../../pip/types";
 import { CallIt, revealWaiting } from "./CallIt";
@@ -39,6 +40,8 @@ function Desk({ current, rail, onOpen, onAsk }: { current: RoostView; rail?: boo
   const pressed = skills ? skills.filter((s) => s.band !== "unseen").length : null;
   const top = useMemo(() => (skills ?? []).filter((s) => s.band !== "unseen").sort((a, b) => (b.pct ?? 0) - (a.pct ?? 0)).slice(0, 3), [skills]);
   const prompts = useMemo(() => suggestPrompts(state, forecast), [state, forecast]);
+  const past = usePipData((s) => s.past);
+  const plume = useMemo(() => (past && past.length ? plumeOf(past) : null), [past]);
   const press = () => { sfx.play("tap"); haptic("tap"); };
 
   return (
@@ -65,6 +68,12 @@ function Desk({ current, rail, onOpen, onAsk }: { current: RoostView; rail?: boo
             </span>
           ))}
           {waiting && <span className="a2-desk__news"><WaxSeal tone="wax" size={26} /> Yesterday's call is in. See how you did.</span>}
+          {plume && !waiting && (
+            <span className="a2-desk__cap">
+              <CapCount n={plume.feathers} label={null} />
+              <span><b>{plume.title}</b>{plume.next && plume.next.need > 0 ? `, ${plume.next.need} ${plume.next.need === 1 ? "feather" : "feathers"} from ${plume.next.title}` : ", top of the roost"}</span>
+            </span>
+          )}
         </button>
       )}
 
@@ -127,32 +136,55 @@ export function Roost({ initial }: { initial?: RoostView }) {
   const topRef = useRef<HTMLDivElement>(null);
   const greeted = useRef(false);
   // A link that arrives while we are already here (the Pip sheet, the dawn, an errand) still changes rooms.
-  useEffect(() => {
-    const v = asView(params?.view);
-    if (v) setViewRaw((cur) => (cur === v ? cur : v));
-    if (params?.lo) setPractice((cur) => (cur?.lo === params.lo ? cur : { lo: params.lo, name: null }));
-  }, [params?.view, params?.lo]);
-
   // a new day brings a new question and yesterday's answer
   const day = state.world.day;
   useEffect(() => {
     const f = usePipData.getState().forecast;
     void usePipData.getState().loadForecast(!!f?.today && f.today.day !== day);
     void usePipData.getState().loadSkills();
+    void usePipData.getState().loadPast();
   }, [day]);
 
-  // Pip looks up when you walk in, with something to say about what is on the desk.
-  useEffect(() => {
-    if (greeted.current || status === "idle" || status === "loading") return;
-    greeted.current = true;
+  /** What Pip says about the room you are standing in: never the forecast's line over the letter, or the other way round. */
+  const roomLine = (v: RoostView): string => {
     const first = state.player.merchant.split(" ")[0];
-    const t = forecast?.today, y = forecast?.yesterday;
-    const line = revealWaiting(y, state.player.id, state.world.day) ? `${first}! Yesterday's call is in. Shall we see who was right?`
-      : t && !t.mine ? `Morning, ${first}. I have a question about tomorrow. Care to call it?`
+    const f = usePipData.getState().forecast;
+    const t = f?.today, y = f?.yesterday;
+    const waiting = revealWaiting(y, state.player.id, state.world.day);
+    if (v === "call") {
+      return waiting ? `${first}! Yesterday's call is in. Shall we see who was right?`
+        : t && !t.mine ? "One question about today's bell. Pick a side, give a reason, stake your feathers."
+        : t?.mine ? "Your call is sealed. The bell settles it, and I open it with you at dawn."
+        : "No question on the desk just now. The next one comes with the dawn.";
+    }
+    if (v === "letter" && practice) return "Practice on one seal. Every answer counts on the ledger.";
+    if (v === "letter") return state.check_available ? `Somebody in town wrote to you this morning, ${first}. Break the wax when you are ready.` : "Today's letter is answered. The pile has more if you are keen.";
+    if (v === "ledger") return "Every seal in here is something you showed me, not something I told you.";
+    if (v === "chat") return "Ask away. I answer straight.";
+    return waiting ? `${first}! Yesterday's call is in. Shall we see who was right?`
+      : t && !t.mine ? `Morning, ${first}. I have a question about today's bell. Care to call it?`
       : state.check_available ? `There is a letter on the desk with your name on it, ${first}.`
       : t?.mine ? `Call sealed, letter answered. The desk is clear, ${first}. See you at dawn.`
       : pickLine(LINES.greet, `${state.world.day}${first}`);
-    pipReact(usePipMood.getState().pose === "idle" ? "talking" : usePipMood.getState().pose, line, 2600);
+  };
+
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  useEffect(() => {
+    const v = asView(params?.view);
+    if (v && v !== viewRef.current) {
+      setViewRaw(v);
+      if (greeted.current) pipReact(v === "ledger" ? "ledger" : "pointing", roomLine(v), 3200);   // he speaks to the room you arrived in
+    }
+    if (params?.lo) setPractice((cur) => (cur?.lo === params.lo ? cur : { lo: params.lo, name: null }));
+  }, [params?.view, params?.lo]);                                       // eslint-disable-line react-hooks/exhaustive-deps
+
+
+  // Pip looks up when you walk in, with something to say about the room you walked into.
+  useEffect(() => {
+    if (greeted.current || status === "idle" || status === "loading") return;
+    greeted.current = true;
+    pipReact(usePipMood.getState().pose === "idle" ? "talking" : usePipMood.getState().pose, roomLine(desktop && view === "desk" ? "call" : view), 2600);
   }, [status]);                                                         // eslint-disable-line react-hooks/exhaustive-deps
 
   const setView = (v: RoostView, extra?: Record<string, string>) => {
@@ -168,10 +200,7 @@ export function Roost({ initial }: { initial?: RoostView }) {
   const open = (v: RoostView) => {
     if (v !== "letter") setPractice(null);
     if (v !== view) {
-      if (v === "ledger") pipReact("ledger", "Every seal in here is something you showed me, not something I told you.", 3200);
-      else if (v === "letter") pipReact("pointing", state.check_available ? "One letter a day. Break the wax when you are ready." : "Today's is answered. The pile has more if you are keen.", 3200);
-      else if (v === "call") pipReact("pointing", undefined, 2200);
-      else if (v === "chat") pipReact("talking", undefined, 2200);
+      pipReact(v === "ledger" ? "ledger" : v === "chat" || v === "desk" ? "talking" : "pointing", roomLine(v), v === "chat" ? 2200 : 3200);
     }
     setView(v);
   };
@@ -190,9 +219,9 @@ export function Roost({ initial }: { initial?: RoostView }) {
     : null;
 
   return (
-    <Scene title={desktop ? "Pip's Roost" : practice && view === "letter" ? "Practice" : ROOM_NAME[view]} sub={view === "desk" || desktop ? "Professor Pip's tower. Questions welcome, crumbs appreciated." : undefined}
+    <Scene title={desktop ? "Pip's Roost" : practice && view === "letter" ? "Practice" : ROOM_NAME[view]} sub={view === "desk" || desktop ? "Questions welcome, crumbs appreciated." : undefined}
            art={art} onBack={back} backLabel={desktop || view === "desk" ? "Back to town" : "Back to the desk"}
-           className={cx("a2-roost", `a2-roost--${room}`)} bandExtra={<button type="button" className="a2-roost__pip" aria-label="Professor Pip" onClick={pokePip}><PipFigure /></button>}>
+           className={cx("a2-roost", `a2-roost--${room}`, !desktop && view !== "desk" && "a2-roost--inroom")} bandExtra={<button type="button" className="a2-roost__pip" aria-label="Professor Pip" onClick={pokePip}><PipFigure /></button>}>
       <div ref={topRef} className="a2-roost__says"><PipSays fallback="Pull up the armchair." /></div>
       {desktop ? (
         <div className="a2-roost__cols">

@@ -24,7 +24,7 @@ export const fixtureToday = {
   lo: { id: "ch3-shift-vs-movement", short: "Shift vs. movement" },
   state: "open", closes_in_s: 18_720,
   mine: null as null | { pick: string; confidence: number; reason: string; because: string | null },
-  rewards: { right: { 1: { coins: 5, renown: 4 }, 2: { coins: 10, renown: 8 }, 3: { coins: 18, renown: 12 } }, called: { renown: 2 } },
+  rewards: { right: { 1: { coins: 5, renown: 4 }, 2: { coins: 10, renown: 8 }, 3: { coins: 18, renown: 12 } }, called: { renown: 2 }, unsure_wrong: { 1: 2, 2: 1, 3: 0 } },
 };
 
 export const fixtureMine = { pick: "up", confidence: 3, reason: "r1", because: "More buyers tomorrow and the same number of ovens." };
@@ -49,6 +49,12 @@ export const fixtureYesterday = {
   right: { ...yesterdayBase, mine: { pick: "up", confidence: 2, reason: "r4", because: "Fewer sacks, same hungry millers." }, correct: true, reward: { coins: 10, renown: 10, reason_score: 100, reason_note: "sound", because_score: 85, streak: 3, right_streak: 3 } },
   wrong: { ...yesterdayBase, mine: { pick: "down", confidence: 3, reason: "r2", because: null }, correct: false, reward: { coins: 0, renown: 2, reason_score: 0, reason_note: "fallacy", because_score: null, streak: 3, right_streak: 0 } },
   sat: { ...yesterdayBase, mine: null, correct: null, reward: null },
+  /** right when most of the class was wrong */
+  bold: {
+    ...yesterdayBase, mine: { pick: "up", confidence: 3, reason: "r4", because: null }, correct: true,
+    class_split: { n: 23, options: [{ id: "up", label: "Higher", n: 4, pct: 17, mine: true }, { id: "same", label: "About the same", n: 6, pct: 26, mine: false }, { id: "down", label: "Lower", n: 13, pct: 57, mine: false }] },
+    reward: { coins: 18, renown: 14, reason_score: 100, reason_note: "sound", because_score: null, streak: 3, right_streak: 3 },
+  },
 };
 
 /* ───────── checks ───────── */

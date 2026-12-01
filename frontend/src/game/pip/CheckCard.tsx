@@ -48,9 +48,11 @@ function markOf(q: CheckQuestion, r: CheckResult): { tone: StampTone; title: str
 }
 
 /** The skill's seal after an answer: the ring fills from where it was to where it is now. */
-export function MasteryTick({ m, short }: { m: CheckMastery; short?: string | null }) {
+export function MasteryTick({ m, short, good }: { m: CheckMastery; short?: string | null; /** the answer just marked was a good one */ good?: boolean }) {
   const after = m.after ?? 0;
-  const [pct, setPct] = useState(m.before ?? after);
+  // A good answer never shows the seal sliding back: a slip is only ever the price of a miss.
+  const held = !!good && m.before != null && after <= m.before;
+  const [pct, setPct] = useState(held ? after : m.before ?? after);
   const band: Band = m.band ?? bandOf(after, 1);
   const rose = !!m.band_before && m.band_before !== band && ["unseen", "bronze", "silver", "gold"].indexOf(band) > ["unseen", "bronze", "silver", "gold"].indexOf(m.band_before);
   const ref = useRef<HTMLDivElement>(null);
@@ -70,7 +72,11 @@ export function MasteryTick({ m, short }: { m: CheckMastery; short?: string | nu
       <div className="a2-grow">
         <b>{name}</b>
         <span>
-          {rose ? <>The seal turns <em>{BAND_WORD[band].toLowerCase()}</em>.</> : delta > 0 ? "The seal fills a little more." : delta < 0 ? "The seal slips a touch. One good answer wins it back." : "Steady on the ledger."}
+          {rose ? <>The seal turns <em>{BAND_WORD[band].toLowerCase()}</em>.</>
+            : delta > 0 ? "The seal fills a little more."
+            : held ? (after >= 85 ? "Pressed deep, and it holds." : "A good answer. The seal holds firm.")
+            : delta < 0 ? "The seal slips a touch. One good answer wins it back."
+            : "Steady on the ledger."}
         </span>
       </div>
       <span className="a2-check__tickpct a2-num"><RollNumber value={pct} />%</span>
@@ -90,9 +96,33 @@ export interface CheckCardProps {
   /** tighter type and no skill chips: for a sheet or another screen's reveal */
   compact?: boolean;
   className?: string;
+  /** set above the question (a letter's greeting and opening lines) */
+  intro?: React.ReactNode;
+  /** set under the question, before the answers (a letter's sign-off) */
+  signoff?: React.ReactNode;
+  /** what the asker says once it is marked, shown ahead of Pip's note */
+  reply?: (r: CheckResult, good: boolean) => React.ReactNode;
+  /** set after the mark and the seal, above the buttons */
+  tail?: React.ReactNode;
+  /** how to word the effort a first right answer earns */
+  gainLine?: (effort: number) => string;
 }
 
-export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "Another question", onDone, doneLabel = "Done", compact, className }: CheckCardProps) {
+/** Ways into a written answer: tap one and carry on from there. */
+function startersFor(q: CheckQuestion): string[] {
+  const p = q.prompt.toLowerCase();
+  const out: string[] = [];
+  if (/\bwhy\b|explain|how come/.test(p)) out.push("Because ");
+  if (/price|dear|cheap|cost/.test(p)) out.push("The price ");
+  if (/give up|instead|trade|speciali|advantage|choose|worth/.test(p)) out.push("What you give up is ");
+  if (/buyer|customer|demand/.test(p)) out.push("Buyers would ");
+  if (/seller|supply|maker|producer/.test(p)) out.push("Sellers would ");
+  for (const s of ["Because ", "In my shop, ", "It depends on ", "The price "]) if (out.length < 4 && !out.includes(s)) out.push(s);
+  return out.slice(0, 4);
+}
+
+export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "Another question", onDone, doneLabel = "Done", compact, className, intro, signoff, reply, tail, gainLine }: CheckCardProps) {
+  const areaRef = useRef<HTMLTextAreaElement>(null);
   const [pick, setPick] = useState<number | null>(null);
   const [text, setText] = useState("");
   const [phase, setPhase] = useState<"ask" | "marking" | "marked">("ask");
@@ -106,6 +136,9 @@ export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
+  // a written answer has to say something past the opening it was started from
+  const starters = q.kind === "free" ? startersFor(q) : [];
+  const wrote = text.trim().length >= 3 && !starters.some((st) => st.trim() === text.trim());
   const last = thread.length ? thread[thread.length - 1].out : res;
   const mark = last ? markOf(q, last) : null;
   const canRefine = q.kind === "free" && !!driver.refine && !!res && (thread.length === 0 ? (res.score ?? 0) < 100 : last!.rounds_left > 0);
@@ -132,7 +165,7 @@ export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "
   }
 
   async function submit() {
-    if (phase !== "ask" || (q.kind === "mcq" ? pick == null : !text.trim())) return;
+    if (phase !== "ask" || (q.kind === "mcq" ? pick == null : !wrote)) return;
     setErr(null); setPhase("marking");
     pipReact("thinking", "Let me have a look at that.", 0);
     const t0 = performance.now();
@@ -179,8 +212,8 @@ export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "
 
   return (
     <div className={cx("a2-check", compact && "a2-check--compact", marked && "is-marked", className)}>
-      <div className={cx("a2-check__headrow", !marked && (compact || !(q.skills.length > 0 || q.generated)) && "is-bare")}>
-        {!compact && (q.skills.length > 0 || q.generated) && (
+      <div className={cx("a2-check__headrow", !marked && (compact || !!intro || !(q.skills.length > 0 || q.generated)) && "is-bare", !!intro && "is-over")}>
+        {!compact && !intro && (q.skills.length > 0 || q.generated) && (
           <div className="a2-check__chips">
             {q.skills.slice(0, 2).map((s) => <Tag key={s} tone="forest">{s}</Tag>)}
             {q.generated && <Tag tone="gold">Freshly penned for you</Tag>}
@@ -190,9 +223,11 @@ export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "
           {marked && mark && <Stamp key={`${thread.length}`} tone={mark.tone} title={mark.title} sub={mark.sub} />}
         </div>
       </div>
+      {intro}
       {q.context && <p className="a2-check__context">{q.context}</p>}
       <p className="a2-check__prompt">{q.prompt}</p>
       {q.diagram && <div className="a2-check__diagram"><Diagram spec={q.diagram} /></div>}
+      {signoff}
 
       {q.kind === "mcq" ? (
         <div className="a2-check__opts" role="radiogroup" aria-label="Your answer">
@@ -204,7 +239,7 @@ export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "
               <button key={i} type="button" role="radio" aria-checked={pick === i} disabled={phase !== "ask"}
                       className={cx("a2-check__opt", pick === i && "is-on", right && "is-right", wrong && "is-wrong", marked && !right && !wrong && "is-dim")}
                       onPointerDown={() => { if (phase === "ask") { sfx.play("pop"); haptic("tap"); } }}
-                      onClick={() => { setPick(i); if (pick == null) pipReact("thinking", null, 2200); }}>
+                      onClick={() => { setPick(i); if (pick == null) pipReact("thinking", undefined, 2200); }}>
                 <span className="a2-check__letter">{right ? <Icon.check /> : wrong ? <Icon.close /> : String.fromCharCode(65 + i)}</span>
                 <span className="a2-check__opttext">
                   {c}
@@ -220,11 +255,26 @@ export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "
           })}
         </div>
       ) : !marked ? (
-        <label className="a2-check__write">
-          <span className="a2-check__writehint">In your own words. One or two sentences is plenty.</span>
-          <textarea className="a2-check__area" rows={compact ? 3 : 4} value={text} disabled={phase !== "ask"} maxLength={900}
-                    placeholder="Because..." onChange={(e) => setText(e.target.value)} />
-        </label>
+        <div className="a2-check__write">
+          <span className="a2-check__writehint" id={`wh-${q.id}`}>{text.trim() ? "Carry on in your own words. One or two sentences is plenty." : "Tap a way in, then finish the thought. One or two sentences is plenty."}</span>
+          <div className="a2-check__starters" role="group" aria-label="Ways to start your answer">
+            {starters.map((st) => (
+              <button key={st} type="button" className={cx("a2-check__starter", text.startsWith(st) && "is-on")} disabled={phase !== "ask"}
+                      onPointerDown={() => { sfx.play("tick"); haptic("tick"); }}
+                      onClick={() => {
+                        // swap the opening if they have not written past it yet; otherwise leave their words alone
+                        const used = starters.find((x) => text.startsWith(x));
+                        const rest = used ? text.slice(used.length) : text;
+                        setText(st + rest.replace(/^\s+/, ""));
+                        window.requestAnimationFrame(() => { const el = areaRef.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
+                      }}>
+                {st.trim()}…
+              </button>
+            ))}
+          </div>
+          <textarea ref={areaRef} className="a2-check__area" rows={compact ? 3 : 4} value={text} disabled={phase !== "ask"} maxLength={900} aria-label="Your answer" aria-describedby={`wh-${q.id}`}
+                    placeholder="Or just start writing..." onChange={(e) => setText(e.target.value)} />
+        </div>
       ) : null}
 
       {phase === "marking" && (
@@ -234,8 +284,8 @@ export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "
 
       {!marked && (
         <Btn variant="gold" size="lg" block className="a2-check__go" busy={phase === "marking"} shine={phase === "ask" && (q.kind === "mcq" ? pick != null : text.trim().length > 12)}
-             disabled={phase !== "ask" || (q.kind === "mcq" ? pick == null : !text.trim())} onClick={submit}>
-          {q.kind === "mcq" ? (pick == null ? "Tap your answer" : `Hand in ${String.fromCharCode(65 + pick)}`) : "Hand it to Pip"}
+             disabled={phase !== "ask" || (q.kind === "mcq" ? pick == null : !wrote)} onClick={submit}>
+          {q.kind === "mcq" ? (pick == null ? "Tap your answer" : `Hand in ${String.fromCharCode(65 + pick)}`) : wrote || !text.trim() ? "Hand it to Pip" : "Finish the thought"}
         </Btn>
       )}
 
@@ -244,6 +294,7 @@ export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "
           <motion.div className="a2-check__after" initial={still ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, delay: 0.42 }}>
             <div className="a2-check__talk">
               {q.kind === "free" && <div className="a2-pipmsg a2-pipmsg--me"><p>{text.trim()}</p></div>}
+              {reply?.(res!, markOf(q, res!).tone === "good")}
               <div className="a2-pipmsg a2-pipmsg--pip">
                 <PipFace size={32} pose={res!.correct ? "celebrating" : "talking"} />
                 <p><Md text={res!.feedback || (res!.correct ? "Right you are." : "Not this time.")} /></p>
@@ -278,10 +329,11 @@ export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "
               </form>
             )}
 
-            {last!.effort_gained > 0 && <p className="a2-check__gain">+{last!.effort_gained} effort for today's first right answer.</p>}
-            {last!.mastery && (last!.mastery.after != null || last!.mastery.band) && <MasteryTick key={thread.length} m={last!.mastery} short={q.skills[0]} />}
+            {last!.effort_gained > 0 && <p className="a2-check__gain">{gainLine ? gainLine(last!.effort_gained) : `+${last!.effort_gained} effort for today's first right answer.`}</p>}
+            {last!.mastery && (last!.mastery.after != null || last!.mastery.band) && <MasteryTick key={thread.length} m={last!.mastery} short={q.skills[0]} good={mark?.tone === "good"} />}
             {!last!.counted && <p className="a2-check__note">{last!.not_counted === "cooldown" ? "This one is resting after a miss, so the ledger stays where it was. It counts again in a couple of days." : "You have had this one already today, so the ledger stays where it was. It still sharpens you."}</p>}
 
+            {tail}
             {(onNext || onDone) && (
               <div className="a2-check__foot">
                 {onNext && <Btn variant={onDone ? "paper" : "gold"} block onClick={onNext}>{nextLabel}</Btn>}

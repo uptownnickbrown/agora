@@ -18,6 +18,27 @@ export function Chat({ className, placeholder = "Ask Pip anything..." }: { class
   const forecast = usePipData((s) => s.forecast);
   const [draft, setDraft] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  // A phone keyboard covers the bottom of the page without resizing it. While the box is focused, lift the
+  // composer by however much of the chat the keyboard hides, so it is always the last row you can see.
+  useEffect(() => {
+    const vv = window.visualViewport, el = rootRef.current;
+    if (!vv || !el) return;
+    const fit = () => {
+      const typing = el.contains(document.activeElement) && /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName ?? "");
+      const hidden = typing ? Math.ceil(el.getBoundingClientRect().bottom - (vv.offsetTop + vv.height)) : 0;
+      const pad = hidden > 0 ? `${hidden}px` : "";
+      if (el.style.paddingBottom !== pad) {
+        el.style.paddingBottom = pad;
+        const list = listRef.current;
+        if (pad && list) list.scrollTop = list.scrollHeight;
+      }
+    };
+    vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit);
+    el.addEventListener("focusin", fit); el.addEventListener("focusout", fit);
+    return () => { vv.removeEventListener("resize", fit); vv.removeEventListener("scroll", fit); el.removeEventListener("focusin", fit); el.removeEventListener("focusout", fit); };
+  }, []);
 
   useEffect(() => { void usePipData.getState().loadChat(); }, [wid]);
   useEffect(() => {
@@ -36,7 +57,7 @@ export function Chat({ className, placeholder = "Ask Pip anything..." }: { class
   const last = msgs[msgs.length - 1];
 
   return (
-    <div className={cx("a2-pipchat", className)}>
+    <div className={cx("a2-pipchat", className)} ref={rootRef}>
       <div className="a2-pipchat__list" ref={listRef} aria-live="polite">
         <div className="a2-pipmsg a2-pipmsg--pip"><PipFace size={32} /><p>{PIP_GREETING}</p></div>
         {msgs.map((m, i) => (m.role === "user" ? (
