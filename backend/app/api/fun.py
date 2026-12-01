@@ -4,6 +4,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from ..deps import DB, CurrentPlayer, WorldDep
+from ..services import docks as docks_svc
 from ..services import fun as fun_svc
 
 router = APIRouter(tags=["fun"])
@@ -23,9 +24,28 @@ async def guess(body: GuessIn, db: DB, world: WorldDep, player: CurrentPlayer):
     return await fun_svc.guess_puzzle(db, world, player, body.terms)
 
 
+class CastIn(BaseModel):
+    water: str = "shallows"  # "shallows" | "deep"
+
+
 @router.post("/worlds/{world_id}/fishing/cast")
-async def cast(db: DB, world: WorldDep, player: CurrentPlayer):
-    return await fun_svc.cast_line(db, world, player)
+async def cast(db: DB, world: WorldDep, player: CurrentPlayer, body: CastIn | None = None):
+    return await fun_svc.cast_line(db, world, player, body.water if body else None)
+
+
+class ReleaseIn(BaseModel):
+    catch_id: str
+    indices: list[int] | None = Field(default=None, max_length=8)  # None = every fish in it
+
+
+@router.post("/worlds/{world_id}/fishing/release")
+async def release(body: ReleaseIn, db: DB, world: WorldDep, player: CurrentPlayer):
+    return await docks_svc.release(db, world, player, body.catch_id, body.indices)
+
+
+@router.get("/worlds/{world_id}/docks")
+async def docks(db: DB, world: WorldDep, player: CurrentPlayer):
+    return await docks_svc.docks_state(db, world, player)
 
 
 @router.get("/worlds/{world_id}/merchant")

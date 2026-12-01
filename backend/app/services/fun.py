@@ -176,23 +176,71 @@ async def guess_puzzle(db: AsyncSession, world: World, player: Player,
 
 
 # -- Fishing at the Docks -------------------------------------------------------
+#
+# Two waters draw down ONE stock. The roll is server-decided and seeded; the
+# bite timing, nibbles and strike window are theatre only. Every cast stores
+# its fish (species, weight, art) on the catch row, so there is a collection
+# log, and a fish can be let go afterwards (services/docks.release), which puts
+# it back into the harbour and adds to the Steward tally.
 
 # (roll floor out of 10,000, trophy name) — checked in order, rarest first.
+# This is the DEEP table; the shallows only ever offer the last (smug) trout.
 TROPHIES = [
-    (9920, "The Gilded Leviathan"),
-    (9600, "Old Whiskerjaw"),
-    (8800, "A Remarkably Smug Trout"),
+    (9850, "The Gilded Leviathan"),
+    (9400, "Old Whiskerjaw"),
+    (8500, "A Remarkably Smug Trout"),
 ]
+SHALLOW_TROPHY_FLOOR = 9450
+# Which painted fish stands in for a trophy (the art is in assets/fish).
+TROPHY_ART = {
+    "The Gilded Leviathan": "moonlit_pike",
+    "Old Whiskerjaw": "saltharbor_bream",
+    "A Remarkably Smug Trout": "ledger_carp",
+}
 
-# Species by single-fish weight (decigrams): flavor for the reveal.
+WATERS = {
+    "shallows": {
+        "id": "shallows", "name": "The Shallows",
+        "blurb": "Calm water by the pier. Small fish, steady luck.",
+        "art": "scenes/docks_water",
+    },
+    "deep": {
+        "id": "deep", "name": "The Deep",
+        "blurb": "Past the buoys. Long waits, big hauls, and the odd legend.",
+        "art": "scenes/docks_water",
+    },
+}
+
+# id, name, weight range (decigrams, 100 = one pound on the card), lure odds
+# per water. Ids are the file names in assets/fish.
 SPECIES = [
-    (250, "Copper Minnow"),
-    (400, "Reedgill"),
-    (550, "Marketday Perch"),
-    (700, "Ledger Carp"),
-    (850, "Saltharbor Bream"),
-    (1000, "Moonlit Pike"),
+    {"id": "copper_minnow", "name": "Copper Minnow", "range": (50, 250),
+     "odds": {"shallows": 30, "deep": 0},
+     "note": "Permanently startled. Small change with fins."},
+    {"id": "reedgill", "name": "Reedgill", "range": (200, 450),
+     "odds": {"shallows": 28, "deep": 0},
+     "note": "Dreamy, and not paying attention to the market."},
+    {"id": "marketday_perch", "name": "Marketday Perch", "range": (300, 650),
+     "odds": {"shallows": 24, "deep": 6},
+     "note": "Striped, bustling, has somewhere to be."},
+    {"id": "ledger_carp", "name": "Ledger Carp", "range": (500, 900),
+     "odds": {"shallows": 12, "deep": 10},
+     "note": "Wears spectacles. Has seen your books and has notes."},
+    {"id": "saltharbor_bream", "name": "Saltharbor Bream", "range": (600, 1000),
+     "odds": {"shallows": 6, "deep": 22},
+     "note": "Weather-beaten scowl. Remembers when the harbour was full."},
+    {"id": "moonlit_pike", "name": "Moonlit Pike", "range": (800, 1300),
+     "odds": {"shallows": 0, "deep": 24},
+     "note": "All teeth and sideways glances. Negotiates at night."},
+    {"id": "dowager_flounder", "name": "Dowager Flounder", "range": (700, 1200),
+     "odds": {"shallows": 0, "deep": 20},
+     "note": "Flat, speckled and gravely unimpressed by your bait."},
+    {"id": "audit_eel", "name": "The Auditing Eel", "range": (900, 1500),
+     "odds": {"shallows": 0, "deep": 10},
+     "note": "Narrow-eyed and slippery. Always finds the discrepancy."},
 ]
+SPECIES_BY_ID = {s["id"]: s for s in SPECIES}
+SPECIES_BY_NAME = {s["name"]: s for s in SPECIES}
 
 MISS_FLAVOR = [
     "The hook comes back bare. The fish send their regards.",
@@ -201,13 +249,12 @@ MISS_FLAVOR = [
     "Something enormous inspects your bait, and declines.",
     "A single indignant bubble surfaces. Nothing else.",
 ]
-
-
-def _species_of(weight_dg: int) -> str:
-    for cap, name in SPECIES:
-        if weight_dg <= cap:
-            return name
-    return SPECIES[-1][1]
+# Said instead of the above when the water really is empty.
+BARE_FLAVOR = [
+    "Not so much as a ripple. Where did they all go?",
+    "The line comes up dry. The gulls look away politely.",
+    "You can see the bottom. That is not a good sign.",
+]
 
 
 def _size_class(weight_dg: int) -> str:
@@ -218,75 +265,193 @@ def fish_capacity(world: World) -> int:
     return (world.config or {}).get("fish_capacity", T.BALANCE["fish_capacity"])
 
 
-async def cast_line(db: AsyncSession, world: World, player: Player) -> dict:
+def stock_share(world: World) -> float:
+    return world.fish_stock / max(1, fish_capacity(world))
+
+
+def harbour_band(ratio: float) -> str:
+    if ratio >= 0.7:
+        return "teeming"
+    if ratio >= 0.45:
+        return "steady"
+    if ratio >= 0.25:
+        return "thinning"
+    if ratio >= 0.1:
+        return "scarce"
+    return "bare"
+
+
+def hit_chance(water: str, ratio: float) -> float:
+    """Odds a cast lands anything. The deep gives out first when the harbour
+    thins, which is what makes a depleted fishery feel depleted."""
+    if water == "deep":
+        return min(0.85, 1.05 * ratio ** 1.3)
+    return min(0.9, 1.25 * ratio)
+
+
+def _haul_size(water: str, ratio: float, rng: random.Random) -> int:
+    if water == "deep":
+        scale = min(1.0, ratio * 1.4)
+        return (1 + (1 if rng.random() < 0.75 * scale else 0)
+                + (1 if rng.random() < 0.55 * scale else 0)
+                + (1 if rng.random() < 0.30 * scale else 0))
+    return (1 + (1 if rng.random() < ratio * 0.5 else 0)
+            + (1 if rng.random() < ratio * 0.2 else 0))
+
+
+def _pick_species(water: str, rng: random.Random) -> dict:
+    pool = [(s, s["odds"][water]) for s in SPECIES if s["odds"][water] > 0]
+    pick = rng.uniform(0, sum(w for _, w in pool))
+    for s, w in pool:
+        pick -= w
+        if pick <= 0:
+            return s
+    return pool[-1][0]
+
+
+def fish_row(spec: dict, weight: int, trophy: str | None = None) -> dict:
+    return {"species": spec["name"], "species_id": spec["id"], "weight": weight,
+            "size_class": _size_class(weight), "art": f"fish/{spec['id']}",
+            "trophy": trophy, "released": False}
+
+
+def clean_water(water: str | None) -> str:
+    water = (water or "shallows").lower()
+    if water not in WATERS:
+        raise GameError("pick the shallows or the deep")
+    return water
+
+
+async def kept_today(db: AsyncSession, world: World, player: Player) -> int:
+    """Fish the player is holding on to from today's casts (let-go fish do not
+    count against a royal quota)."""
+    return int(await db.scalar(
+        select(func.coalesce(func.sum(FishingCatch.fish_qty - FishingCatch.released_qty), 0))
+        .where(FishingCatch.world_id == world.id, FishingCatch.player_id == player.id,
+               FishingCatch.world_day == world.world_day)) or 0)
+
+
+async def cast_line(db: AsyncSession, world: World, player: Player,
+                    water: str | None = None) -> dict:
+    water = clean_water(water)
     rules = world.fishing_rules or {}
     if rules.get("closed"):
         raise GameError("the fishery is closed by royal order")
     quota = rules.get("quota")
+    room = None
     if quota is not None:
-        caught_today = await db.scalar(
-            select(func.coalesce(func.sum(FishingCatch.fish_qty), 0)).where(
-                FishingCatch.world_id == world.id,
-                FishingCatch.player_id == player.id,
-                FishingCatch.world_day == world.world_day,
-            )
-        )
-        if caught_today >= quota:
+        room = quota - await kept_today(db, world, player)
+        if room <= 0:
             raise GameError(f"royal quota reached ({quota}/day)")
     prev_best = await db.scalar(
         select(func.coalesce(func.max(FishingCatch.weight), 0)).where(
             FishingCatch.player_id == player.id)
     )
+    n_today = int(await db.scalar(
+        select(func.count()).select_from(FishingCatch).where(
+            FishingCatch.world_id == world.id, FishingCatch.player_id == player.id,
+            FishingCatch.world_day == world.world_day)) or 0)
+    seen_species = await _species_seen(db, player)
     spend_effort(player, T.BALANCE["fishing_effort_cost"])
     # Deterministic per world/player/day/cast: reproducible sims, no rerolls.
-    rng = random.Random(f"cast:{world.id}:{player.id}:{world.world_day}:{player.effort}")
-    stock_ratio = world.fish_stock / max(1, fish_capacity(world))
+    rng = random.Random(f"cast:{world.id}:{player.id}:{world.world_day}:{n_today}:{water}")
+    ratio = stock_share(world)
     # Catch scales with stock: a depleted commons yields nothing (Week 6).
-    roll = rng.random()
     qty = 0
-    if roll < stock_ratio * 0.95:
-        qty = 1 + (1 if rng.random() < stock_ratio * 0.6 else 0) + (
-            1 if rng.random() < stock_ratio * 0.3 else 0
-        )
-    if quota is not None and qty > 0:
-        qty = min(qty, quota)
+    if rng.random() < hit_chance(water, ratio):
+        qty = _haul_size(water, ratio, rng)
+    qty = min(qty, world.fish_stock)  # the harbour cannot give what it lacks
+    if room is not None:
+        qty = min(qty, room)
     fish: list[dict] = []
     weight = 0
     trophy = None
     if qty:
         for _ in range(qty):
-            w = rng.randint(5, 100) * 10
-            fish.append({"species": _species_of(w), "weight": w,
-                         "size_class": _size_class(w)})
-        weight = sum(f["weight"] for f in fish)
+            spec = _pick_species(water, rng)
+            lo, hi = spec["range"]
+            fish.append(fish_row(spec, rng.randint(lo // 10, hi // 10) * 10))
         troll = rng.randint(0, 9999)
-        for threshold, name in TROPHIES:
-            if troll >= threshold:
-                trophy = name
-                break
+        if water == "deep":
+            for threshold, name in TROPHIES:
+                if troll >= threshold:
+                    trophy = name
+                    break
+        elif troll >= SHALLOW_TROPHY_FLOOR:
+            trophy = TROPHIES[-1][1]
+        if trophy:
+            # The legend is the biggest fish in the haul, made bigger, and
+            # wears the painted fish that stands in for it.
+            big = max(range(len(fish)), key=lambda i: fish[i]["weight"])
+            spec = SPECIES_BY_ID[TROPHY_ART[trophy]]
+            top = 2800 if trophy != TROPHIES[0][1] else 4000
+            w = rng.randint(1500 // 10, top // 10) * 10
+            fish[big] = fish_row(spec, w, trophy)
+        for i, f in enumerate(fish):
+            f["index"] = i
+        weight = sum(f["weight"] for f in fish)
         world.fish_stock = max(0, world.fish_stock - qty)
         await adjust_goods(db, world.id, player, "fish", qty)
+    new_species = []
+    for f in fish:
+        sid = f["species_id"]
+        f["new_species"] = sid not in seen_species and sid not in new_species
+        if f["new_species"]:
+            new_species.append(sid)
     catch = FishingCatch(world_id=world.id, player_id=player.id, world_day=world.world_day,
-                         fish_qty=qty, weight=weight, trophy=trophy)
+                         fish_qty=qty, weight=weight, trophy=trophy, water=water,
+                         fish=fish, released_qty=0)
     db.add(catch)
+    await db.flush()
     if trophy:
         await _award(db, world, player, f"trophy:{trophy}")
     player.last_active_day = world.world_day
-    await emit(db, world, "fishing_cast", {"qty": qty, "weight": weight, "trophy": trophy},
+    await emit(db, world, "fishing_cast",
+               {"qty": qty, "weight": weight, "trophy": trophy, "water": water},
                actor=player.id)
+    # Theatre. The strike window and bite tells never reach the roll above.
+    if qty == 0:
+        bite = rng.choice(["light", "light", "firm"])
+    elif trophy or qty >= 3:
+        bite = rng.choice(["heavy", "heavy", "firm"])
+    else:
+        bite = rng.choice(["firm", "firm", "light"])
+    after = stock_share(world)
     return {
+        "catch_id": str(catch.id),
+        "water": water,
         "qty": qty,
         "weight": weight,
         "fish": fish,
         "trophy": trophy,
+        "new_species": new_species,
         # Choreography hints for the client: when the bite comes, how many
         # false nibbles first. Pure theater — the outcome is already decided.
-        "bite_ms": rng.randint(900, 2600),
+        "bite_ms": rng.randint(1400, 2600) if water == "deep" else rng.randint(900, 2000),
         "nibbles": rng.randint(0, 2),
+        "strike_ms": rng.randint(650, 900),
+        "bite": bite,
         "personal_best": bool(qty and weight > prev_best and prev_best > 0),
-        "miss_flavor": None if qty else rng.choice(MISS_FLAVOR),
-        "stock_hint": _stock_hint(stock_ratio),
+        "miss_flavor": None if qty else rng.choice(MISS_FLAVOR if after >= 0.1 else BARE_FLAVOR),
+        "stock_hint": _stock_hint(after),
+        "harbour": {"share": round(after, 3), "band": harbour_band(after),
+                    "shadows": shadow_count(world)},
+        "effort": player.effort,
+        "casts_today": n_today + 1,
     }
+
+
+def shadow_count(world: World) -> int:
+    """How many fish shadows the scene should draw: follows the real stock."""
+    if world.fish_stock <= 0:
+        return 0
+    return max(1, min(12, round(stock_share(world) * 14)))
+
+
+async def _species_seen(db: AsyncSession, player: Player) -> set[str]:
+    rows = (await db.scalars(select(FishingCatch.fish).where(
+        FishingCatch.player_id == player.id, FishingCatch.fish_qty > 0))).all()
+    return {f.get("species_id") for fish in rows for f in (fish or [])}
 
 
 def _stock_hint(ratio: float) -> str:
@@ -299,13 +464,23 @@ def _stock_hint(ratio: float) -> str:
     return "The water is quiet. Too quiet."
 
 
+FISH_LOG_DAYS = 28
+
+
 def fishery_regen(world: World) -> None:
     """Logistic regrowth at daily close — the commons can recover if allowed,
-    but max regrowth (~r*cap/4 ≈ 30/day) loses to a class fishing freely."""
+    but max regrowth (~r*cap/4 ≈ 30/day) loses to a class fishing freely.
+    The day's closing stock goes in the harbour log for the gauge's trend."""
     cap = fish_capacity(world)
     rate = T.BALANCE["fish_regen_rate_bp"] / 10_000
     s = world.fish_stock
     world.fish_stock = min(cap, s + max(0, round(rate * s * (1 - s / cap))))
+    cfg = dict(world.config or {})
+    log = {str(k): v for k, v in (cfg.get("fish_log") or {}).items()}
+    log[str(world.world_day)] = {"before": s, "after": world.fish_stock}
+    keep = sorted(log, key=int)[-FISH_LOG_DAYS:]
+    cfg["fish_log"] = {k: log[k] for k in keep}
+    world.config = cfg
 
 
 # -- The Traveling Merchant (Week 1 onboarding) ----------------------------------
@@ -480,14 +655,21 @@ async def haggle_state(db: AsyncSession, world: World, player: Player) -> dict:
         unlocked = [g.id for g in T.GOODS.values()
                     if g.unlock_week <= world.current_week and not g.license_required]
         sellable = sorted(g for g, _ in held if g in unlocked)
+        from .market import last_close   # late: market imports this module's helpers
+
+        async def going(good_id: str) -> int:
+            # The traveller knows what the square is paying. A limit set from
+            # the template's anchor reads as an insult once prices have moved.
+            return int(await last_close(db, world, good_id) or T.GOODS[good_id].anchor)
+
         if sellable:
             side = "npc_buys"
             good = sellable[rng.randrange(len(sellable))]
-            reservation = max(5, round(T.GOODS[good].anchor * rng.uniform(1.15, 1.7)))
+            reservation = max(5, round(await going(good) * rng.uniform(1.15, 1.7)))
         else:
             side = "npc_sells"
             good = unlocked[rng.randrange(len(unlocked))]
-            reservation = max(3, round(T.GOODS[good].anchor * rng.uniform(0.55, 0.95)))
+            reservation = max(3, round(await going(good) * rng.uniform(0.55, 0.95)))
         session = HaggleSession(
             world_id=world.id, player_id=player.id, world_day=world.world_day,
             good_id=good, side=side, qty=rng.randint(2, 5),
@@ -600,6 +782,7 @@ ACHIEVEMENTS = {
     "monopolist": "By Royal Appointment",
     "puzzle_week": "Ledger Sage",
     "silver_tongue": "Silver Tongue",
+    "harbour_steward": "Friend of the Harbour",
 }
 
 
