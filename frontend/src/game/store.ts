@@ -17,6 +17,12 @@ import { artSlug, errandFrom, headlineOf, normalizeDawn, rankOf, variantForEvent
 import { PlaceId, resolvePlace, TownVariant } from "./places";
 import type { GameState, Moment, Signals, Toast, ToastTone, WorldEvent } from "./types";
 
+/** Server refusals arrive lower-case ("not enough coins"); toasts read as sentences. */
+export function sentence(m: string): string {
+  const t = (m ?? "").trim();
+  return t ? t[0].toUpperCase() + t.slice(1) : t;
+}
+
 export type NotifyInput = string | { message: string; tone?: ToastTone; sound?: SfxName | false };
 
 type Status = "idle" | "loading" | "ready" | "forbidden" | "error";
@@ -470,9 +476,11 @@ export const useGame = create<GameStore>((set, get) => {
     },
 
     notify(input, error) {
+      const raw = typeof input === "string" ? input : input.message;
+      const message = sentence(raw);
       const t: Toast = typeof input === "string"
-        ? { id: toastSeq++, message: input, tone: error ? "error" : "info" }
-        : { id: toastSeq++, message: input.message, tone: input.tone ?? (error ? "error" : "info") };
+        ? { id: toastSeq++, message, tone: error ? "error" : "info" }
+        : { id: toastSeq++, message, tone: input.tone ?? (error ? "error" : "info") };
       const cue = typeof input === "object" && input.sound !== undefined ? input.sound : (t.tone === "error" ? "deny" : t.tone === "good" ? "chime" : "pop");
       if (cue) sfx.play(cue);
       if (t.tone === "error") haptic("error");

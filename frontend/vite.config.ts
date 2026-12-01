@@ -8,6 +8,19 @@ const API = process.env.AGORA_API || "http://localhost:8000";
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rollupOptions: {
+      output: {
+        // Libraries change rarely: keep them out of the app chunk so a deploy only re-downloads the game.
+        manualChunks(id: string) {
+          if (!id.includes("node_modules")) return undefined;
+          if (/node_modules\/(motion|framer-motion|motion-dom|motion-utils)\//.test(id)) return "vendor-motion";
+          if (/node_modules\/(react|react-dom|scheduler|zustand|use-sync-external-store)\//.test(id)) return "vendor-react";
+          return "vendor";
+        },
+      },
+    },
+  },
   server: {
     proxy: {
       "/api": {

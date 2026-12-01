@@ -339,3 +339,14 @@
 .a2-signcard b { display: block; font: 800 16px/1.15 var(--f-display); color: var(--ink-strong); }
 .a2-signcard span span { display: block; margin-top: 2px; font: 500 13px/1.3 var(--f-ui); color: var(--ink2); }
 .a2-signcard svg { flex: none; width: 18px; height: 18px; color: var(--ink2); }
+
+/* classmates strolling the square */
+.a2-map__folk { position: absolute; inset: 0; pointer-events: none; transform: translate(calc(var(--px) * -9px), calc(var(--py) * -7px)); }
+.a2-walker { position: absolute; width: 0; height: 0; animation: a2-walk var(--t, 26s) ease-in-out infinite alternate; }
+@keyframes a2-walk { from { transform: translate(0, 0); } to { transform: translate(var(--dx), var(--dy)); } }
+.a2-walker__step { position: absolute; left: -2.3cqw; top: -4.4cqw; width: 4.6cqw; height: 4.6cqw; border-radius: 50%; overflow: hidden; display: grid; place-items: center;
+  background: var(--paper); border: .4cqw solid #FFF4D8; box-shadow: 0 .4cqw 0 rgba(63, 46, 31, .45), 0 .8cqw 1.4cqw rgba(30, 15, 5, .35); animation: a2-step .7s ease-in-out infinite alternate; }
+.a2-walker__step img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.a2-walker__step b { font: 800 2.6cqw/1 var(--f-display); color: var(--wood-d); }
+@keyframes a2-step { from { transform: translateY(0); } to { transform: translateY(-.5cqw); } }
+@media (prefers-reduced-motion: reduce) { .a2-map__folk { display: none; } }

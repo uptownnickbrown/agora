@@ -4,7 +4,7 @@
    behaviour: it adapts the store to the old `{state, wid, notify, refresh}`
    props and sits the old markup on parchment (`.a2-legacy`). */
 import React, { useCallback, useEffect, useState } from "react";
-import { Docks, MarketSquare, ShopScreen, VisitorCard, Workshop } from "../../legacy/places";
+import { Docks, MarketSquare, ShopScreen, VisitorCard } from "../../legacy/places";
 import { Puzzle } from "../../legacy/pip";
 import { Study } from "../../legacy/study";
 import { Crier, GuildHall, Leaderboards, Merchant, Recap } from "../../legacy/town";
@@ -54,11 +54,6 @@ export function MarketPlace() {
 export function ShopPlace() {
   const p = useLegacy();
   return <PlaceScene place="shop" title={p.state.player.shop_name || undefined}><Legacy><ShopScreen {...p} /></Legacy></PlaceScene>;
-}
-
-export function WorkshopPlace() {
-  const p = useLegacy();
-  return <PlaceScene place="workshop"><Legacy><Workshop {...p} /></Legacy></PlaceScene>;
 }
 
 export function DocksPlace() {
@@ -140,6 +135,19 @@ export function CaravanPlace() {
 
 export function RecapPlace() {
   const p = useLegacy();
+  const go = useGame((s) => s.go);
+  // The server only binds the story in week seven: do not knock before then (it answers 403).
+  const ready = p.state.world.week >= 7 || p.state.world.state === "epilogue" || p.state.world.state === "archived";
+  if (!ready) {
+    return (
+      <PlaceScene place="recap" narrow>
+        <Empty art="/assets/pip/pip_ledger.png" title="Your story is still being written"
+               action={<Btn variant="gold" onClick={() => go("town")}>Back to town</Btn>}>
+          The binder opens in the last week of term, with your whole run laid out. Keep trading and I will keep notes.
+        </Empty>
+      </PlaceScene>
+    );
+  }
   return <PlaceScene place="recap" narrow><Legacy><Recap wid={p.wid} /></Legacy></PlaceScene>;
 }
 

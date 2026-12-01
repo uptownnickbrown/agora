@@ -74,8 +74,8 @@ export function TownView() {
       }
       await refresh();
       refreshSignals(true);
-      const up = out?.rank_up;
-      if (up?.name || up?.to) pushMoment({ kind: "rankup", from: String(up.from ?? ""), to: String(up.name ?? up.to), index: Number(up.index ?? 0) });
+      // A rank earned here is staged by the store when refresh() sees the new
+      // rank (staging it again from this response showed the moment twice).
     } catch (e: any) { notify(e?.message || "The Guild's clerk is out. Try again.", true); }
   };
 
@@ -84,6 +84,9 @@ export function TownView() {
   const headline = headlineOf(state, signals);
   const unread = crierUnread(state, signals, crierSeen);
   const onGo = (p: PlaceId) => go(p);
+  // The top of the class, strolling the square (never you, never invented).
+  const folk = standingsOf(signals).filter((x) => !x.you && x.merchant !== state.player.merchant).slice(0, 4)
+    .map((x) => ({ name: x.merchant, portrait: x.portrait }));
 
   const today = (roomy: boolean) => (
     <Today week={state.world.week} day={state.world.day} errands={errands.items} chestReady={errands.chestReady}
@@ -99,7 +102,7 @@ export function TownView() {
     <div className="a2-town" data-variant={variant} data-leaving={isPresent ? undefined : ""}>
       {desktop && <aside className="a2-town__side a2-parchment">{today(true)}</aside>}
       <div className="a2-town__stage" ref={zoom}>
-        <TownMap variant={variant} badges={badges} quiet={["ring"]} onPick={(p) => go(p)} />
+        <TownMap variant={variant} badges={badges} folk={folk} quiet={["ring"]} onPick={(p) => go(p)} />
       </div>
       {desktop
         ? (

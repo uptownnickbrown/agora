@@ -69,11 +69,9 @@ export function CratesMoment({ m, ctx }: { m: Extract<Moment, { kind: "crates" }
       const r: CrateResult = await api.post(`/worlds/${wid}/errands/claim`, { crate: i });
       reveal(i, r);
       refresh().then(() => refreshSignals(true));
-      if (r.rank_up?.name || r.rank_up?.to) {
-        pushMoment({ kind: "rankup", from: String(r.rank_up.from ?? ""), to: String(r.rank_up.name ?? r.rank_up.to), index: Number(r.rank_up.index ?? 0) });
-      }
+      // A rank earned by the chest is staged by the store's refresh above.
     } catch (e: any) {
-      setFailed(e?.message || "The Guild could not find your crate.");
+      setFailed(String(e?.message || "The Guild could not find your crate.").replace(/^./, (c) => c.toUpperCase()));
       sfx.play("deny");
     }
   };

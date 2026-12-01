@@ -98,7 +98,7 @@ export function Hud({ onMenu, onGuide }: { onMenu: () => void; onGuide: () => vo
           const badge: { count?: number } | null =
             slot.id === "pip" ? (pipNews ? {} : null) : slot.id === "town" ? null : badges[slot.id as PlaceId] ?? null;
           return (
-            <button key={slot.id} type="button" className={cx("a2-tabs__tab", on && "is-on")}
+            <button key={slot.id} type="button" data-nav={slot.id} className={cx("a2-tabs__tab", on && "is-on")}
                     aria-current={on ? "page" : undefined}
                     onClick={() => (slot.id === "pip" ? openPip() : go(slot.id))}>
               <Art src={slot.icon} />{slot.label}

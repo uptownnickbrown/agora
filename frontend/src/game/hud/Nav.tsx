@@ -6,6 +6,7 @@ import { Art, Badge, cx } from "../../ui";
 import { haptic } from "../../juice";
 import { badgesOf } from "../model";
 import { NAV_SLOTS, PlaceId } from "../places";
+import { usePerch } from "../pip/perch";
 import { useGame } from "../store";
 
 export function Nav() {
@@ -17,6 +18,7 @@ export function Nav() {
   const go = useGame((s) => s.go);
   const openPip = useGame((s) => s.openPip);
   const badges = badgesOf(state, signals, crierSeen);
+  const talking = usePerch((s) => !!s.line);
   const pipNews = !!(state?.nudge || state?.check_available);
 
   return (
@@ -26,8 +28,8 @@ export function Nav() {
         const on = isPip ? pipOpen : place === slot.id;
         const badge = isPip || slot.id === "town" ? null : badges[slot.id as PlaceId] ?? null;
         return (
-          <button key={slot.id} type="button"
-                  className={cx("a2-nav__slot", on && "is-on", isPip && "a2-nav__slot--pip", isPip && pipNews && "has-news")}
+          <button key={slot.id} type="button" data-nav={slot.id}
+                  className={cx("a2-nav__slot", on && "is-on", isPip && "a2-nav__slot--pip", isPip && pipNews && "has-news", isPip && talking && "is-talking")}
                   aria-current={on ? "page" : undefined}
                   aria-label={isPip ? (pipNews ? "Pip has something for you" : "Talk to Pip") : slot.label}
                   onClick={() => { haptic("tap"); if (isPip) openPip(); else go(slot.id); }}>

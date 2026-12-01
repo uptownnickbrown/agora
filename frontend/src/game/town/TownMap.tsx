@@ -6,8 +6,8 @@
    mount all eight repaints from fixtures. TownView wires it to the store. */
 import React, { useEffect, useRef, useState } from "react";
 import { haptic, reducedMotion, sfx } from "../../juice";
-import { cx } from "../../ui";
-import type { BadgeView } from "../model";
+import { capCount, cx } from "../../ui";
+import { BadgeView, portraitUrl } from "../model";
 import { MAP_PLACES, PlaceId, TOWN_ASPECT, townArt, TownVariant } from "../places";
 import "./town.css";
 
@@ -107,6 +107,34 @@ function Paint({ variant }: { variant: TownVariant }) {
   );
 }
 
+/* Classmates out and about: where the cobbles are, as [x0, y0, x1, y1] fractions. */
+const WALKS: [number, number, number, number][] = [
+  [0.4, 0.62, 0.58, 0.69], [0.58, 0.6, 0.45, 0.59], [0.27, 0.575, 0.37, 0.63], [0.58, 0.69, 0.66, 0.73],
+];
+
+export type Folk = { name: string; portrait?: string | null };
+
+/** The top of the class strolling the square. Decorative, and honest: it is
+    simply the first few names on the standings, nobody invented. */
+function Milling({ folk }: { folk: Folk[] }) {
+  return (
+    <div className="a2-map__folk" aria-hidden="true">
+      {folk.slice(0, WALKS.length).map((f, i) => {
+        const [x0, y0, x1, y1] = WALKS[i];
+        const src = portraitUrl(f.portrait);
+        return (
+          <div key={f.name} className="a2-walker" title={`${f.name} is out and about`}
+               style={{ left: pct(x0), top: pct(y0), "--dx": `${(x1 - x0) * 100}cqw`, "--dy": `${(y1 - y0) * TOWN_ASPECT * 100}cqw`, "--t": `${24 + i * 5}s`, animationDelay: `${-i * 7}s` } as React.CSSProperties}>
+            <span className="a2-walker__step" style={{ animationDelay: `${-i * 0.3}s` }}>
+              {src ? <img src={src} alt="" draggable={false} /> : <b>{f.name.slice(0, 1)}</b>}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export type TownMapProps = {
   variant: TownVariant;
   badges?: Partial<Record<PlaceId, BadgeView>>;
@@ -117,10 +145,12 @@ export type TownMapProps = {
   still?: boolean;
   className?: string;
   style?: React.CSSProperties;
+  /** classmates to show strolling in the square (decorative) */
+  folk?: Folk[];
   children?: React.ReactNode;
 };
 
-export function TownMap({ variant, badges = {}, onPick, quiet = [], still, className, style, children }: TownMapProps) {
+export function TownMap({ variant, badges = {}, onPick, quiet = [], still, folk = [], className, style, children }: TownMapProps) {
   const ref = useRef<HTMLDivElement>(null);
 
   // A whisper of parallax for mice; phones get the breathing only.
@@ -147,6 +177,7 @@ export function TownMap({ variant, badges = {}, onPick, quiet = [], still, class
          style={{ backgroundImage: `url(${townArt(variant, true)})`, ...style }}>
       <Paint variant={variant} />
       {!still && <Ambient variant={variant} />}
+      {!still && folk.length > 0 && variant !== "rain" && <Milling folk={folk} />}
       <div className="a2-map__spots">
         {MAP_PLACES.map((p, i) => {
           const s = p.spot!;
@@ -167,7 +198,7 @@ export function TownMap({ variant, badges = {}, onPick, quiet = [], still, class
                 {p.short}
                 {badge && (
                   <span className={cx("a2-spot__badge", badge.tone !== "terra" && `a2-spot__badge--${badge.tone}`, badge.count == null && "a2-spot__badge--dot")}>
-                    {badge.count}
+                    {capCount(badge.count)}
                   </span>
                 )}
               </span>

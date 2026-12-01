@@ -12,7 +12,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { Me } from "../api";
-import { InstructorScreen } from "../instructor";
 import { FxLayer, reducedMotion } from "../juice";
 import { Toast as LegacyToast } from "../legacy/ui";
 import { Tour } from "../tour";
@@ -21,10 +20,13 @@ import { DevDrawer } from "./dev/DevDrawer";
 import { Hud } from "./hud/Hud";
 import { GuideSheet, MenuSheet } from "./hud/Menu";
 import { ProfileSheet } from "./hud/ProfileSheet";
+import { Arrival } from "./arrival/Arrival";
+import { arrivalDue } from "./arrival/flow";
 import { Nav } from "./hud/Nav";
 import { Toasts } from "./hud/Toasts";
 import { MomentStage } from "./moments/MomentStage";
 import { PipSheet } from "./pip/PipSheet";
+import { PipPerch } from "./pip/perch";
 import { PLACE_VIEWS } from "./places/index";
 import { useGame, useVariant } from "./store";
 import { GameTour } from "./tour/GameTour";
@@ -74,7 +76,9 @@ function InstructorConsole({ wid, onLeave, back }: { wid: string; onLeave: () =>
           {back && <button className="quiet" onClick={back}>Back to the game</button>}
           <button className="quiet" onClick={onLeave}>Worlds</button>
         </div>
-        <InstructorScreen wid={wid} notify={say} tab={itab} setTab={setItab} />
+        <React.Suspense fallback={<div className="panel">Opening the ledgers…</div>}>
+          <InstructorScreen wid={wid} notify={say} tab={itab} setTab={setItab} />
+        </React.Suspense>
         {tour === "instructor" && !back && <Tour role="instructor" go={setItab} onDone={endTour} />}
       </div>
       {latest && <LegacyToast key={latest.id} message={latest.message} error={latest.tone === "error"}
@@ -83,7 +87,12 @@ function InstructorConsole({ wid, onLeave, back }: { wid: string; onLeave: () =>
   );
 }
 
+const InstructorScreen = React.lazy(() => import("../instructor").then((m) => ({ default: m.InstructorScreen })));
+
 type PlaceViews = typeof PLACE_VIEWS;
+
+/** What shows for the instant a place's code is on its way. */
+function PlaceLoading() { return <div className="a2-view__loading" aria-hidden />; }
 
 function PlaceView({ place, views }: { place: keyof PlaceViews; views: PlaceViews }) {
   const View = views[place];
@@ -94,7 +103,7 @@ function PlaceView({ place, views }: { place: keyof PlaceViews; views: PlaceView
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0, transition: { duration: still ? 0 : 0.16 } }}
                 transition={{ duration: 0.22, delay: 0.08 }}>
-      <View />
+      <React.Suspense fallback={<PlaceLoading />}><View /></React.Suspense>
     </motion.div>
   );
 }
@@ -120,6 +129,8 @@ export function Game({ me, wid, onLeave }: { me: Me; wid: string; onLeave: () =>
     try { w = JSON.parse(sessionStorage.getItem("a2_welcome") || "null"); } catch { /* ignore */ }
     if (!w || w.wid !== wid) return;
     sessionStorage.removeItem("a2_welcome");
+    // A brand-new merchant gets the full cold open (its wagon scene says the same thing, better).
+    if (arrivalDue(useGame.getState().state)) return;
     useGame.getState().pushMoment({
       kind: "card", key: "welcome", eyebrow: "Welcome to the Agora", art: "/assets/events/merchant.png",
       title: `${w.merchant}, ${w.aptitude} specialist`,
@@ -183,6 +194,8 @@ export function GameShell({ me, onLeave, tour, views = PLACE_VIEWS, pip }: {
       <MenuSheet open={menu} onClose={() => setMenu(false)} me={me} onLeave={onLeave} />
       <GuideSheet open={guide} onClose={() => setGuide(false)} />
       <ProfileSheet />
+      <Arrival />
+      <PipPerch />
       {pip !== undefined ? pip : <PipSheet />}
       <MomentStage />
       {state.world.dev && <DevDrawer />}

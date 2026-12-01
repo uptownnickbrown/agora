@@ -7,6 +7,8 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../../api";
 import { Btn, Chip, Eyebrow, Sheet, Stepper, Tag } from "../../ui";
+import { arrival } from "../arrival/flow";
+import { pipSay } from "../pip/perch";
 import { fixtureEvents, fixtureMoments } from "../fixtures";
 import { TOWN_VARIANTS, TownVariant } from "../places";
 import { useGame } from "../store";
@@ -152,6 +154,14 @@ export function DevDrawer() {
           <Btn size="sm" onClick={() => stage(fixtureMoments.trophy)}>Trophy</Btn>
           <Btn size="sm" onClick={() => stage(fixtureMoments.rankup)}>Rank up</Btn>
           <Btn size="sm" onClick={() => stage(fixtureMoments.welcome)}>Welcome</Btn>
+          <Btn size="sm" variant="gold" onClick={() => { setOpen(false); arrival().start("gate", { rehearsal: true }); }}>Cold open</Btn>
+          <Btn size="sm" onClick={() => { setOpen(false); useGame.getState().go("town"); arrival().start("guide", { rehearsal: true }); }}>Guided first sale</Btn>
+        </Section>
+
+        <Section title="Pip's perch" hint="his canned one-liners">
+          {(["sale", "soldout", "rankup", "errand", "idle"] as const).map((k) => (
+            <Btn key={k} size="sm" onClick={() => { setOpen(false); window.setTimeout(() => pipSay(k, { good: "wool", rank: "Trader", n: 31 }, { force: true }), 400); }}>{k}</Btn>
+          ))}
         </Section>
 
         <Section title="Event cards">

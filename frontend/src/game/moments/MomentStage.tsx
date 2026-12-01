@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../juice";
 import { Art, Btn, Eyebrow, Icon, Portrait, useModalKeys } from "../../ui";
+import { useArrival } from "../arrival/flow";
 import { useGame } from "../store";
 import type { Moment } from "../types";
 import { ChestMoment } from "./Chest";
@@ -230,7 +231,10 @@ const idOf = (m: Moment) => { let id = ids.get(m); if (id == null) { id = ++seq;
 export function MomentStage() {
   const moments = useGame((s) => s.moments);
   const next = useGame((s) => s.nextMoment);
-  const current = moments[0];
+  // The cold open holds every other moment until it is over: a streak purse
+  // landing on top of Pip's greeting would spoil both.
+  const arriving = useArrival((s) => s.step != null);
+  const current = arriving ? undefined : moments[0];
   return (
     <AnimatePresence mode="wait">
       {current && <MomentView key={current.key ?? idOf(current)} moment={current} onDone={next} queued={moments.length - 1} />}

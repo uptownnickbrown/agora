@@ -403,16 +403,59 @@ export function normalizeDawn(raw: any, today = 0): DawnReport | null {
   return hasNews || out.errands ? out : null;
 }
 
-/** The cards a report will show, in order (the stage's dots use the count). */
-export function dawnCards(r: DawnReport): string[] {
-  const cards: string[] = ["open"];
-  if (r.till) cards.push("till");
-  if (r.works) cards.push("works");
-  if (r.stalls) cards.push("stalls");
-  if (r.movers) cards.push("movers");
-  if (r.standing) cards.push("standing");
-  if (r.headline) cards.push("headline");
-  if (r.forecast) cards.push("forecast");
-  if (r.errands || r.teaser) cards.push("errands");
-  return cards;
+/** How much a card is worth the player's tap, for pruning a crowded report. */
+function cardWeight(r: DawnReport, card: string): number {
+  switch (card) {
+    case "till": return r.till && r.till.sales.length ? 9 : 3;
+    case "stalls": return r.stalls && r.stalls.sold.length ? 8 : 3;
+    case "standing": return 10;
+    case "forecast": return r.forecast?.correct != null ? 7 : 4;
+    case "movers": return r.movers?.items.some((m) => m.holding) ? 6 : 4;
+    case "works": return r.works?.items.some((w) => w.idle || !w.made) ? 7 : 4;
+    case "headline": return r.headline?.art ? 5 : 3;
+    default: return 5;
+  }
 }
+
+/** The cards a report will show, in order. Never more than seven: the open
+    and the closing "start here" always stay, the rest compete on how much
+    there is to say. `short` (demo visitors) is three cards: the money, the
+    standing, and where to begin. */
+export function dawnCards(r: DawnReport, opts: { short?: boolean } = {}): string[] {
+  if (opts.short) {
+    const money = r.till && r.till.sales.length ? "till" : r.stalls && r.stalls.sold.length ? "stalls" : r.till ? "till" : r.stalls ? "stalls" : r.movers ? "movers" : null;
+    return [money, r.standing ? "standing" : null, "first"].filter(Boolean) as string[];
+  }
+  const middle: string[] = [];
+  if (r.till) middle.push("till");
+  if (r.works) middle.push("works");
+  if (r.stalls) middle.push("stalls");
+  if (r.movers) middle.push("movers");
+  if (r.standing) middle.push("standing");
+  if (r.headline) middle.push("headline");
+  if (r.forecast) middle.push("forecast");
+  const room = 5; // seven, less the open and the closing card
+  const keep = middle.length <= room ? middle
+    : new Set([...middle].sort((x, y) => cardWeight(r, y) - cardWeight(r, x)).slice(0, room));
+  return ["open", ...middle.filter((c) => (Array.isArray(keep) ? keep.includes(c) : keep.has(c))), "first"];
+}
+
+export interface FirstMove { place: PlaceId; label: string; why: string }
+
+/** The one thing worth doing first today, and where it is. */
+export function firstMove(r: DawnReport, state: GameState | null): FirstMove {
+  const effort = r.effort?.now ?? state?.player.effort ?? 0;
+  const cap = r.effort?.cap ?? state?.effort_cap ?? 40;
+  const spare = r.effort?.gained ?? 0;
+  if (effort + spare > cap - 5 && effort >= cap * 0.7) {
+    return { place: "workshop", label: "Spend your effort", why: `You wake with ${effort} effort, and it spills over at the next dawn if you sit on it.` };
+  }
+  const e = (r.errands ?? []).find((x) => !x.done && x.place && resolvePlace(String(x.place)) !== "town");
+  if (e) {
+    const place = resolvePlace(String(e.place));
+    return { place, label: e.title, why: e.detail || "Your first errand of the day, and the easiest renown on offer." };
+  }
+  if (state?.badges?.shop_empty) return { place: "shop", label: "Stock your shelves", why: "Bare shelves sell nothing overnight." };
+  return { place: "market", label: "See what the town is paying", why: "Prices moved while you slept." };
+}
+

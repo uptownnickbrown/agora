@@ -1,0 +1,136 @@
+/* The cold open's brain: a tiny store for "which step is the new merchant
+   on", when it is due, and how a first sale is recognised.
+
+   Steps, in order:
+     gate   Pip greets you
+     face   you pick a face and name the shop (the real /profile)
+     wagon  your specialty rolls in
+     guide  the real screens, spotlit: Market, your good, Sell now
+     cheer  the first coins land
+     end    the three errands and the shop
+
+   It is remembered per device (a2_arrival_<player>): the last step, or
+   "done". The server remembers the part that matters (profile_set), so a
+   merchant who has named the shop never meets the arrival again.         */
+import { create } from "zustand";
+import { game, useGame } from "../store";
+import type { GameState } from "../types";
+
+export type ArrivalStep = "gate" | "face" | "wagon" | "guide" | "cheer" | "end";
+const ORDER: ArrivalStep[] = ["gate", "face", "wagon", "guide", "cheer", "end"];
+
+const ls = {
+  get(k: string): string | null { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k: string, v: string) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+  del(k: string) { try { localStorage.removeItem(k); } catch { /* private mode */ } },
+};
+const keyFor = (pid: string) => `a2_arrival_${pid}`;
+
+export interface ArrivalStore {
+  /** null: not running */
+  step: ArrivalStep | null;
+  /** what the first sale paid, once it has happened */
+  sale: { coins: number; good?: string; qty?: number } | null;
+  /** the cold open is being shown by hand (dev drawer, Lab): never writes memory */
+  rehearsal: boolean;
+  start: (step?: ArrivalStep, opts?: { rehearsal?: boolean }) => void;
+  to: (step: ArrivalStep) => void;
+  /** leave early (skip) or at the end; both are "done" */
+  finish: () => void;
+  noteSale: (s: { coins: number; good?: string; qty?: number }) => void;
+}
+
+function remember(step: ArrivalStep | "done") {
+  const s = useArrival.getState();
+  const pid = useGame.getState().state?.player.id;
+  if (!pid || s.rehearsal) return;
+  ls.set(keyFor(pid), step);
+}
+
+export const useArrival = create<ArrivalStore>((set, get) => ({
+  step: null,
+  sale: null,
+  rehearsal: false,
+  start(step = "gate", opts) {
+    set({ step, sale: null, rehearsal: !!opts?.rehearsal });
+    remember(step);
+  },
+  to(step) {
+    set({ step });
+    remember(step);
+  },
+  finish() {
+    remember("done");
+    set({ step: null, sale: null });
+  },
+  noteSale(s) {
+    if (get().step !== "guide" && get().step !== "cheer") return;
+    if (get().sale) return;
+    set({ sale: s, step: "cheer" });
+    remember("cheer");
+  },
+}));
+
+export const arrival = () => useArrival.getState();
+
+/** Is this merchant brand new? v2 only (the frozen v1 API has no profile_set). */
+export function arrivalDue(state: GameState | null): boolean {
+  if (!state) return false;
+  const p = state.player;
+  const saved = ls.get(keyFor(p.id));
+  if (saved === "done") return false;
+  // Begun on this device and not finished: pick it up where it was left.
+  if (saved && ORDER.includes(saved as ArrivalStep)) return true;
+  if (!p.profile_set) return false;
+  if (p.profile_set.shop_name || p.profile_set.portrait) return false;
+  if ((p.renown ?? 0) > 0) return false;
+  return !state.world.demo;
+}
+
+/** Where a merchant who comes back mid-way should pick up. */
+export function resumeStep(state: GameState): ArrivalStep {
+  const saved = ls.get(keyFor(state.player.id)) as ArrivalStep | null;
+  const i = saved ? ORDER.indexOf(saved) : -1;
+  // Never replay the greeting to someone who was already past the sign.
+  return i < 0 ? "gate" : ORDER[Math.min(i, ORDER.indexOf("guide"))];
+}
+
+export function resetArrivalMemory(pid: string) { ls.del(keyFor(pid)); }
+
+/** Start the real cold open if (and only if) this merchant is due for it. */
+export function maybeStartArrival(): boolean {
+  const { state, offline } = game();
+  const a = arrival();
+  if (offline || a.step || !state || !arrivalDue(state)) return false;
+  a.start(resumeStep(state));
+  return true;
+}
+
+/** True while the arrival is running, so other moments hold their tongue. */
+export function arrivalHolds(): boolean { return arrival().step != null; }
+
+/* ───────── recognising the first sale ───────── */
+
+const units = (s: GameState) => Object.values(s.inventory ?? {}).reduce((n: number, q: any) => n + (Number(q) || 0), 0);
+
+/** Coins up and goods out between two reads of /state: a sale (the Market's
+    own fx has already thrown the coins by then). */
+export function watchSales(): () => void {
+  const un1 = useGame.subscribe((s, prev) => {
+    const a = arrival();
+    if (a.step !== "guide" || !s.state || !prev.state) return;
+    const gain = s.state.player.coins - prev.state.player.coins;
+    if (gain > 0 && units(s.state) < units(prev.state)) {
+      const apt = s.state.player.aptitude;
+      a.noteSale({ coins: gain, good: apt, qty: Math.max(0, (prev.state.inventory?.[apt] ?? 0) - (s.state.inventory?.[apt] ?? 0)) || undefined });
+    }
+  });
+  // The new Market may say exactly what it sold.
+  const onSold = (e: Event) => {
+    const d = (e as CustomEvent).detail ?? {};
+    const coins = Number(d.coins);
+    if (arrival().step === "guide" && coins > 0) arrival().noteSale({ coins, good: d.good, qty: Number(d.qty) || undefined });
+  };
+  window.addEventListener("agora:sold", onSold);
+  return () => { un1(); window.removeEventListener("agora:sold", onSold); };
+}

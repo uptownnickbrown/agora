@@ -9,7 +9,8 @@ import { api } from "../../api";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../juice";
 import { Art, Btn, cx, Eyebrow, GoodIcon, Icon, Portrait, Tag } from "../../ui";
 
-import { dawnCards, portraitUrl } from "../model";
+import { dawnCards, firstMove, FirstMove, portraitUrl, standingsOf } from "../model";
+import { placeDef } from "../places";
 import { useGame } from "../store";
 import type { DawnReport, DawnSale, Moment } from "../types";
 import { MomentCtx, MomentFrame } from "./MomentStage";
@@ -50,9 +51,16 @@ function Total({ label, value, rows }: { label: string; value: number; rows: num
     const wait = reducedMotion() ? 0 : 350 + rows * 140;
     const t = window.setTimeout(() => {
       setGo(true);
-      if (value > 0) { sfx.play("ching"); fx.coins({ from: ref.current, amount: value, to: "purse", quiet: true }); }
+      if (value <= 0) return;
+      // Counting up: a tick per beat, climbing in pitch, then the ching and the coins fly.
+      if (!reducedMotion()) {
+        let n = 0;
+        tick = window.setInterval(() => { sfx.play("coin", { n: Math.min(9, n++) }); if (n > 9) window.clearInterval(tick); }, 90);
+      }
+      done = window.setTimeout(() => { sfx.play("ching"); haptic("success"); fx.coins({ from: ref.current, amount: value, to: "purse", quiet: true }); }, reducedMotion() ? 0 : 950);
     }, wait);
-    return () => window.clearTimeout(t);
+    let tick = 0, done = 0;
+    return () => { window.clearTimeout(t); window.clearInterval(tick); window.clearTimeout(done); };
   }, [value, rows]);
   return (
     <div className="a2-d-total" ref={ref}>
@@ -150,6 +158,22 @@ function StallsCard({ r }: { r: NonNullable<DawnReport["stalls"]> }) {
   );
 }
 
+/** A move in coppers and in percent. A 7-copper good moving by 1 is 14%, which
+    sounds wild and means little: for cheap goods the coppers lead. */
+function Move({ from, to }: { from: number; to: number }) {
+  const up = to >= from;
+  const diff = Math.abs(to - from);
+  const pct = from > 0 ? Math.round((diff / from) * 100) : 0;
+  const cheap = Math.max(from, to) < 40;
+  return (
+    <span className="a2-d-move">
+      {up ? <Icon.up /> : <Icon.down />}
+      <b>{cheap ? `${diff} ${diff === 1 ? "copper" : "coppers"}` : `${pct}%`}</b>
+      {cheap && pct >= 5 && <small>{pct}%</small>}
+    </span>
+  );
+}
+
 function MoversCard({ r }: { r: NonNullable<DawnReport["movers"]> }) {
   return (
     <div className="a2-m-card__pad">
@@ -158,15 +182,54 @@ function MoversCard({ r }: { r: NonNullable<DawnReport["movers"]> }) {
       <div className="a2-d-rows">
         {r.items.slice(0, 5).map((m, i) => {
           const up = m.to >= m.from;
-          const pct = m.from > 0 ? Math.round(((m.to - m.from) / m.from) * 100) : 0;
           return (
             <Row key={i} i={i} icon={<GoodIcon good={m.good} size={34} />}
                  main={<>{m.name ?? cap(m.good)} {m.from} to {m.to}</>}
                  sub={m.holding ? `You hold ${m.holding}${m.effect ? `: ${signed(m.effect)} to your worth` : ""}` : "None in your pack"}
-                 val={<>{up ? <Icon.up /> : <Icon.down />}{Math.abs(pct)}%</>} tone={up ? "up" : "down"} />
+                 val={<Move from={m.from} to={m.to} />} tone={up ? "up" : "down"} />
           );
         })}
       </div>
+    </div>
+  );
+}
+
+/** Who you passed and who passed you, as a ladder that reshuffles in front of
+    you: the order it was yesterday, then everyone slides to where they are now. */
+function Race({ r, who }: { r: NonNullable<DawnReport["standing"]>; who: string }) {
+  const signals = useGame((s) => s.signals);
+  const myFace = useGame((s) => s.state?.player.portrait);
+  const faces = React.useMemo(() => new Map(standingsOf(signals).map((x) => [x.merchant, x.portrait])), [signals]);
+  const passed = (r.passed ?? []).slice(0, 2), passedBy = (r.passedBy ?? []).slice(0, 2);
+  const [after, setAfter] = useState(reducedMotion());
+  useEffect(() => {
+    if (reducedMotion()) return;
+    const t = window.setTimeout(() => {
+      setAfter(true);
+      sfx.play("whoosh");
+      haptic(passed.length >= passedBy.length ? "success" : "tick");
+    }, 1100);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  type Seat = { id: string; name: string; you?: boolean; dir?: "up" | "down" };
+  const before: Seat[] = [...passed.map((n) => ({ id: n, name: n })), { id: "you", name: who, you: true }, ...passedBy.map((n) => ({ id: n, name: n }))];
+  const now: Seat[] = [...passedBy.map((n) => ({ id: n, name: n, dir: "up" as const })), { id: "you", name: who, you: true }, ...passed.map((n) => ({ id: n, name: n, dir: "down" as const }))];
+  const seats = after ? now : before;
+  const base = (r.place ?? seats.length) - (after ? passedBy.length : passed.length);
+  return (
+    <div className="a2-d-rows a2-d-race" role="list">
+      {seats.map((x, i) => (
+        <motion.div key={x.id} layout role="listitem" className={cx("a2-d-row", x.you && "is-you")}
+                    transition={{ type: "spring", stiffness: 260, damping: 26 }}>
+          <span className="a2-d-race__pos">{ordinal(Math.max(1, base + i))}</span>
+          <Portrait name={x.name} src={portraitUrl(x.you ? myFace : faces.get(x.name))} size={34} />
+          <div className="a2-d-row__main">{x.you ? `${x.name} (you)` : x.name}
+            {after && !x.you && <small>{x.dir === "up" ? "Passed you in the night" : "You passed them"}</small>}
+          </div>
+          {after && !x.you && <div className={cx("a2-d-row__val", x.dir === "up" ? "is-down" : "is-up")}>{x.dir === "up" ? <Icon.down /> : <Icon.up />}</div>}
+        </motion.div>
+      ))}
     </div>
   );
 }
@@ -197,18 +260,13 @@ function StandingCard({ r, who }: { r: NonNullable<DawnReport["standing"]>; who:
           </div>
         )}
       </div>
+      {(passed.length > 0 || passedBy.length > 0) && <Race r={r} who={who} />}
       <div className="a2-d-rows">
-        {passed.slice(0, 2).map((name) => (
-          <Row key={`p${name}`} i={i++} icon={<Portrait name={name} size={34} />} main={`You passed ${name}`} val={<Icon.up />} tone="up" />
-        ))}
-        {passedBy.slice(0, 2).map((name) => (
-          <Row key={`q${name}`} i={i++} icon={<Portrait name={name} size={34} />} main={`${name} passed you`} sub="Worth a visit to their shop" val={<Icon.down />} tone="down" />
-        ))}
         {ahead.slice(-1).map((x) => (
           <Row key={`a${x.name}`} i={i++} icon={<Portrait name={x.name} src={x.portrait || undefined} size={34} />}
                main={x.name} sub={x.gap != null ? `${x.gap.toLocaleString()} ahead of you` : "Just ahead"} val={x.netWorth.toLocaleString()} />
         ))}
-        {rivals.length > 0 && <Row i={i++} className="is-you" icon={<Portrait name={who} size={34} />} main={who} sub="That's you" val={r.netWorth.toLocaleString()} />}
+        {rivals.length > 0 && passed.length === 0 && passedBy.length === 0 && <Row i={i++} className="is-you" icon={<Portrait name={who} size={34} />} main={who} sub="That's you" val={r.netWorth.toLocaleString()} />}
         {behind.slice(0, 1).map((x) => (
           <Row key={`b${x.name}`} i={i++} icon={<Portrait name={x.name} src={x.portrait || undefined} size={34} />}
                main={x.name} sub={x.gap != null ? `${x.gap.toLocaleString()} behind you` : "On your heels"} val={x.netWorth.toLocaleString()} />
@@ -267,26 +325,35 @@ function ForecastCard({ r }: { r: NonNullable<DawnReport["forecast"]> }) {
   );
 }
 
-function ErrandsCard({ r, teaser }: { r: DawnReport["errands"]; teaser: DawnReport["teaser"] }) {
-  const items = r ?? [];
+/** The last beat: the one thing worth doing first, with the day's errands under it. */
+function FirstCard({ r, move }: { r: DawnReport; move: FirstMove }) {
+  const items = r.errands ?? [];
+  const teaser = r.teaser;
+  useEffect(() => { const t = window.setTimeout(() => sfx.play("coo"), 300); return () => window.clearTimeout(t); }, []);
   return (
     <div className="a2-m-card__pad">
-      <Eyebrow>Today</Eyebrow>
-      <h2>{items.length ? `${items.length === 3 ? "Three" : items.length} errands` : "Coming up"}</h2>
+      <Eyebrow>Start here</Eyebrow>
+      <div className="a2-d-first">
+        <img src="/assets/pip/pip_pointing.png" alt="" />
+        <div>
+          <h2>{move.label}</h2>
+          <p>{move.why}</p>
+        </div>
+      </div>
       {items.length > 0 && (
         <div className="a2-d-rows">
           {items.slice(0, 3).map((e, i) => (
             <Row key={e.id} i={i}
                  icon={<span className={cx("a2-errand", e.done && "is-done")} style={{ width: "auto", minHeight: 0, padding: 0 }}><span className="a2-errand__tick"><Icon.check /></span></span>}
-                 main={e.title} sub={e.detail}
+                 main={e.title}
                  val={e.reward != null ? <Tag tone="gold">{typeof e.reward === "number" ? `+${e.reward}` : e.reward}</Tag> : undefined} />
           ))}
         </div>
       )}
-      {items.length > 0 && <p className="a2-d-note">Tick all of them and the Guild leaves a chest.</p>}
+      {items.length > 0 && <p className="a2-d-note">Tick all three and the Guild leaves a chest.</p>}
       {teaser && (
         <div className="a2-m-means">
-          <img src="/assets/pip/pip_wink.png" alt="" onError={(e) => { (e.target as HTMLImageElement).src = "/assets/pip/pip_talking.png"; }} />
+          <img src="/assets/pip/pip_wink.png" alt="" />
           <div><b>Word around town</b><span>{teaser.title}{teaser.detail ? `. ${teaser.detail}` : ""}</span></div>
         </div>
       )}
@@ -296,12 +363,15 @@ function ErrandsCard({ r, teaser }: { r: DawnReport["errands"]; teaser: DawnRepo
 
 export function DawnMoment({ m, ctx }: { m: Extract<Moment, { kind: "dawn" }>; ctx: MomentCtx }) {
   const r = m.report;
-  const cards = dawnCards(r);
+  const state = useGame((s) => s.state);
+  const short = !!state?.world.demo;
+  const cards = dawnCards(r, { short });
+  const move = firstMove(r, state);
   const [at, setAt] = useState(0);
   const last = at >= cards.length - 1;
   const still = reducedMotion();
 
-  const finish = () => {
+  const finish = (dest?: string) => {
     // Tell the server the report has been seen, when it keeps track (v2).
     const { wid, state, refresh, offline } = useGame.getState();
     if (wid && state?.dawn != null && !offline) {
@@ -309,9 +379,10 @@ export function DawnMoment({ m, ctx }: { m: Extract<Moment, { kind: "dawn" }>; c
         .then(() => refresh()).catch(() => {});
     }
     ctx.done();
+    if (dest) useGame.getState().go(dest);
   };
   const next = () => {
-    if (last) { finish(); return; }
+    if (last) { finish(move.place); return; }
     haptic("tap");
     sfx.play("page");
     setAt((n) => n + 1);
@@ -320,8 +391,13 @@ export function DawnMoment({ m, ctx }: { m: Extract<Moment, { kind: "dawn" }>; c
 
   const card = cards[at];
   return (
-    <MomentFrame ctx={{ ...ctx, done: finish }} dots={cards.length} at={at} skip={!last}
-                 foot={<Btn variant="gold" size="lg" shine={last} onClick={next}>{last ? "Start the day" : at === 0 ? "See the night's news" : "Next"}</Btn>}>
+    <MomentFrame ctx={{ ...ctx, done: () => finish() }} dots={cards.length} at={at} skip={!last}
+                 foot={<>
+                   <Btn variant="gold" size="lg" shine={last} onClick={next}>
+                     {last ? `Go to ${placeDef(move.place).short}` : card === "open" ? "See the night's news" : "Next"}
+                   </Btn>
+                   {last && <button type="button" className="a2-d-later" onClick={() => finish()}>I will look around first</button>}
+                 </>}>
       <div className="a2-dawn-bg" data-dim={card === "open" ? undefined : ""} />
       <AnimatePresence mode="wait">
         {card === "open" ? (
@@ -341,7 +417,7 @@ export function DawnMoment({ m, ctx }: { m: Extract<Moment, { kind: "dawn" }>; c
             {card === "standing" && r.standing && <StandingCard r={r.standing} who={ctx.who} />}
             {card === "headline" && r.headline && <HeadlineCard r={r.headline} />}
             {card === "forecast" && r.forecast && <ForecastCard r={r.forecast} />}
-            {card === "errands" && <ErrandsCard r={r.errands} teaser={r.teaser} />}
+            {card === "first" && <FirstCard r={r} move={move} />}
           </motion.div>
         )}
       </AnimatePresence>

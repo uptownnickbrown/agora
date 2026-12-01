@@ -147,9 +147,14 @@ export function Tag({ tone, className, children }: {
 export function Badge({ count, tone, className }: { count?: number | string; tone?: "gold" | "forest"; className?: string }) {
   return (
     <span className={cx("a2-badge", tone && `a2-badge--${tone}`, count == null && "a2-badge--dot", className)}>
-      {count}
+      {capCount(count)}
     </span>
   );
+}
+
+/** Badges never grow past two characters: 9+ . */
+export function capCount(count: number | string | undefined): number | string | undefined {
+  return typeof count === "number" && count > 9 ? "9+" : count;
 }
 
 export function Eyebrow({ children, className }: { children: React.ReactNode; className?: string }) {

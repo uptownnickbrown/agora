@@ -197,3 +197,16 @@
   .a2-chest { width: 150px; height: 134px; margin-top: 44px; }
   .a2-medal { width: 132px; height: 132px; }
 }
+
+/* dawn polish */
+.a2-d-move { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.a2-d-move svg { width: 14px; height: 14px; }
+.a2-d-move small { font: 600 11px/1 var(--f-ui); opacity: .7; margin-left: 2px; }
+.a2-d-race .a2-d-row { animation: none; background: transparent; }
+.a2-d-race .a2-d-row.is-you { background: rgba(217, 169, 63, .22); }
+.a2-d-race__pos { width: 30px; font: 800 13px/1 var(--f-display); color: var(--ink2); font-variant-numeric: tabular-nums; }
+.a2-d-first { display: flex; align-items: center; gap: 12px; margin: 4px 0 10px; }
+.a2-d-first img { width: 76px; height: 76px; object-fit: contain; flex: none; filter: drop-shadow(0 4px 6px rgba(30, 15, 5, .25)); animation: a2-arr-bob 3.6s ease-in-out infinite; }
+.a2-d-first h2 { margin: 0 0 4px; font-size: 22px; line-height: 1.15; }
+.a2-d-first p { margin: 0; font: 500 14px/1.38 var(--f-ui); color: var(--ink2); }
+.a2-d-later { align-self: center; background: none; border: 0; padding: 8px; font: 700 13px/1 var(--f-ui); color: rgba(255, 244, 216, .85); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
