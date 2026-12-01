@@ -83,10 +83,10 @@ export function DevDrawer() {
     // A fresh key each time, so the same moment can be replayed back to back.
     useGame.getState().pushMoment({ ...m, key: `dev:${m.kind}:${Date.now()}` });
   };
-  const replayDawn = async () => {
+  const replayDawn = async (mode: "cards" | "page") => {
     setOpen(false);
-    const played = await useGame.getState().checkDawn(true);
-    if (!played) stage(fixtureMoments.dawn);
+    const played = await useGame.getState().checkDawn(true, mode);
+    if (!played) stage({ ...fixtureMoments.dawn, mode } as Moment);
   };
   const paint = (v: TownVariant | null) => useGame.setState({ devVariant: v });
 
@@ -147,7 +147,8 @@ export function DevDrawer() {
         </Section>
 
         <Section title="Moments" hint="staged here, nothing is paid">
-          <Btn size="sm" variant="gold" onClick={replayDawn}>Replay dawn</Btn>
+          <Btn size="sm" variant="gold" onClick={() => replayDawn("page")}>Dawn: morning page</Btn>
+          <Btn size="sm" onClick={() => replayDawn("cards")}>Dawn: card by card</Btn>
           <Btn size="sm" onClick={() => stage(fixtureMoments.chest)}>Streak purse</Btn>
           <Btn size="sm" onClick={() => stage(fixtureMoments.crates)}>Errand crates</Btn>
           <Btn size="sm" onClick={() => stage(fixtureMoments.achievement)}>Achievement</Btn>

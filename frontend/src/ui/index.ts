@@ -7,3 +7,4 @@ export type { SceneArt } from "./Scene";
 export { Icon } from "./icons";
 export type { IconName } from "./icons";
 export { useMedia, useIsDesktop, useFlash, useModalKeys, DESKTOP_QUERY } from "./hooks";
+export { plainMessage } from "./plain";

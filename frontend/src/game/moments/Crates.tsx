@@ -14,7 +14,7 @@ import { motion } from "motion/react";
 import { api } from "../../api";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../juice";
 import { Btn, cx, Icon } from "../../ui";
-import { streakOf } from "../model";
+import { stillOpen, streakOf } from "../model";
 import { useGame } from "../store";
 import type { Crate, CrateResult, Moment } from "../types";
 import { MomentCtx, MomentFrame } from "./MomentStage";
@@ -223,6 +223,10 @@ export function CratesMoment({ m, ctx }: { m: Extract<Moment, { kind: "crates" }
   };
 
   const reward = result?.reward;
+  const liveState = useGame((s) => s.state);
+  const liveSignals = useGame((s) => s.signals);
+  // What the day still has in it: the stamp only says "well spent" when the answer is nothing.
+  const openNow = m.result ? [] : stillOpen(liveState, liveSignals);
   const crates: (Crate | null)[] = result ? result.crates : [null, null, null];
   const opened = past(stage, "open");
   const others = past(stage, "reveal");
@@ -313,14 +317,21 @@ export function CratesMoment({ m, ctx }: { m: Extract<Moment, { kind: "crates" }
                         animate={{ scale: 1, rotate: -7, opacity: 1 }}
                         transition={{ type: "spring", stiffness: 520, damping: 22, delay: 0.25 }}
                         onAnimationStart={() => { if (!still) window.setTimeout(() => { sfx.play("stamp"); haptic("heavy"); fx.shake(room.current ?? undefined); }, 330); else sfx.play("stamp"); }}>
-              <b>Day well spent</b>
+              <b>{openNow.length ? "Errands done" : "Day well spent"}</b>
               <small>{day != null ? `Day ${day}` : "Signed and sealed"}</small>
             </motion.div>
-            <div className="a2-ticket__tomorrow">
-              <span className="a2-ticket__eyebrow">Tomorrow</span>
-              <b>{teaser?.title ?? "A fresh set of errands is waiting"}</b>
-              <span>{teaser ? teaser.detail ?? "Check the Crier at dawn." : "At dawn you will find the overnight tally and a new day to fill."}</span>
-            </div>
+            {openNow.length > 0 ? (
+              <div className="a2-ticket__tomorrow">
+                <span className="a2-ticket__eyebrow">Still open today</span>
+                <ul className="a2-ticket__open">{openNow.slice(0, 3).map((o) => <li key={o.id}><img src={o.icon} alt="" />{o.text}</li>)}</ul>
+              </div>
+            ) : (
+              <div className="a2-ticket__tomorrow">
+                <span className="a2-ticket__eyebrow">Tomorrow</span>
+                <b>{teaser?.title ?? "A fresh set of errands is waiting"}</b>
+                <span>{teaser ? teaser.detail ?? "Check the Crier at dawn." : "At dawn you will find the overnight tally and a new day to fill."}</span>
+              </div>
+            )}
             {streak >= 2 && (
               <span className="a2-ticket__streak"><img src="/assets/ui/icon_flame.png" alt="" />{streak}-day streak<Icon.check /></span>
             )}

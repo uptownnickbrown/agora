@@ -46,11 +46,34 @@ export default function App() {
         writeHash(m.worlds[0].world_id);
       } else {
         setWorldIdState(null);
+        if (fromHash) {
+          writeHash(null);
+          notify("That link is to a town you have not joined. Pick one of yours, or join with its code.");
+        }
       }
     } catch { setToken(null); }
     setAuthChecked(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => { loadMe(); }, [loadMe]);
+
+  // A hand-edited or pasted address while the app is open: another of your towns opens it, a town you
+  // are not in sends you to the picker with a word of why, and no town at all is the picker.
+  useEffect(() => {
+    if (!me) return;
+    const onHash = () => {
+      const { wid } = parseHash();
+      if (wid === worldId) return;
+      if (wid && me.worlds.some((w) => w.world_id === wid)) { setWorldIdState(wid); return; }
+      if (wid) {
+        setWorldId(null);
+        notify("That link is to a town you have not joined. Pick one of yours, or join with its code.");
+      } else if (!location.hash || location.hash === "#") setWorldIdState(null);
+    };
+    window.addEventListener("hashchange", onHash);
+    window.addEventListener("popstate", onHash);
+    return () => { window.removeEventListener("hashchange", onHash); window.removeEventListener("popstate", onHash); };
+  }, [me, worldId, setWorldId, notify]);
 
   // Magic-link landing: /?magic=<token> from the sign-in email.
   useEffect(() => {

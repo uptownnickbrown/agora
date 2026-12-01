@@ -2,8 +2,11 @@
    phones, the left-hand panel on desktop. Pure component (data in), so the
    Lab can render it from fixtures. */
 import React from "react";
-import { Art, Btn, cx, Eyebrow, Icon, Meter, Paper, Tag } from "../../ui";
+import { Art, Btn, cx, Eyebrow, GoodIcon, Icon, Meter, Paper, Tag } from "../../ui";
+import type { OpenThing, RankView, TonightLine } from "../model";
+import { RANKS } from "../model";
 import { resolvePlace, PlaceId } from "../places";
+import type { LiveLine } from "../store";
 import type { Errand, Headline } from "../types";
 
 export type TodayProps = {
@@ -28,6 +31,19 @@ export type TodayProps = {
   onName?: () => void;
   /** desktop panel: roomier cards, the lead story with its painting on top */
   roomy?: boolean;
+  /** the chest has been opened today */
+  claimed?: boolean;
+  /** what the town is doing this minute (live trades), newest first */
+  live?: LiveLine[];
+  /** what the day still has in it besides the errands */
+  open?: OpenThing[];
+  /** what happens between the bell and dawn (shown once the errands are done) */
+  tonight?: TonightLine[];
+  /** the rank being worked toward */
+  rank?: RankView | null;
+  onGoTo?: (place: PlaceId, params?: Record<string, string>) => void;
+  /** read this morning's report again */
+  onDawn?: () => void;
 };
 
 function ErrandRow({ e, onGo, onCollect }: { e: Errand; onGo: (p: PlaceId) => void; onCollect?: (el: HTMLElement) => void }) {
@@ -51,6 +67,51 @@ function ErrandRow({ e, onGo, onCollect }: { e: Errand; onGo: (p: PlaceId) => vo
       {e.reward != null && !e.done && <Tag tone="gold">{typeof e.reward === "number" ? `+${e.reward}` : e.reward}</Tag>}
       {!e.done && place && place !== "town" && <Icon.chevron className="a2-errand__go" />}
     </button>
+  );
+}
+
+function untilDawn(secs: number): string {
+  if (secs < 90) return "The bell is about to ring";
+  const m = Math.floor(secs / 60);
+  if (m < 60) return `The bell rings in ${m} min`;
+  const h = Math.floor(m / 60), rest = m % 60;
+  return rest >= 5 && h < 6 ? `The bell rings in ${h}h ${rest}m` : `The bell rings in ${h}h`;
+}
+
+function ago(at: number): string {
+  const s = Math.max(0, Math.round((Date.now() - at) / 1000));
+  if (s < 50) return "just now";
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m} min ago` : "earlier";
+}
+
+/** What the town is doing this minute: trades as they land on the socket. Your own sales lead. */
+function LiveNow({ lines, onGoTo }: { lines: LiveLine[]; onGoTo: (p: PlaceId, params?: Record<string, string>) => void }) {
+  const shown = [...lines].sort((a, b) => Number(!!b.mine && !!b.sold) - Number(!!a.mine && !!a.sold) || b.at - a.at).slice(0, 3);
+  if (!shown.length) return null;
+  return (
+    <Paper pad="tight">
+      <div className="a2-row" style={{ justifyContent: "space-between", marginBottom: 2 }}>
+        <Eyebrow>In town right now</Eyebrow>
+        <span className="a2-live__dot" aria-hidden />
+      </div>
+      <div className="a2-live">
+        {shown.map((l) => (
+          <button key={l.id} type="button" className={cx("a2-live__row", l.mine && l.sold && "is-mine")} onClick={() => onGoTo("market", { good: l.good })}>
+            <GoodIcon good={l.good} size={30} />
+            <span className="a2-live__text">
+              {l.mine && l.sold
+                ? <>Your {l.good} sold{l.to ? <> to <b>{l.to}</b></> : ""} at {l.price.toLocaleString()}</>
+                : l.mine
+                  ? <>You bought {l.qty} {l.good} at {l.price.toLocaleString()}</>
+                  : <><b>{l.who ?? "Somebody"}</b> sold {l.qty} {l.good}{l.to ? ` to ${l.to}` : ""} at {l.price.toLocaleString()}</>}
+              <small>{ago(l.at)}</small>
+            </span>
+            <Icon.chevron className="a2-errand__go" />
+          </button>
+        ))}
+      </div>
+    </Paper>
   );
 }
 
@@ -79,8 +140,58 @@ export function DayArc({ secs }: { secs: number }) {
   );
 }
 
-export function Today({ week, day, errands, chestReady, secsToClose, headline, effort, effortCap, effortPerDay, pipLine, crierUnread = 0, onGo, onPip, onChest, onCollect, onName, roomy }: TodayProps) {
+export function Today({ week, day, errands, chestReady, secsToClose, headline, effort, effortCap, effortPerDay, pipLine, crierUnread = 0, onGo, onPip, onChest, onCollect, onName, roomy,
+                        claimed, live = [], open = [], tonight = [], rank, onGoTo, onDawn }: TodayProps) {
   const left = errands.filter((e) => !e.done).length;
+  const goTo = onGoTo ?? ((p: PlaceId) => onGo(p));
+  // The list is done: the card turns to what is left before the bell, and what the night will bring.
+  const dayDone = errands.length > 0 && left === 0 && !chestReady;
+  const nextPerk = rank?.next ? RANKS.find((r) => r.name === rank.next!.name)?.perk : null;
+
+  const tonightCard = dayDone && tonight.length > 0 && (
+    <Paper pad="tight" tone="forest" className="a2-tonight">
+      <div className="a2-tonight__head">
+        <img src="/assets/pip/pip_asleep.png" alt="" />
+        <div>
+          <Eyebrow>Tonight</Eyebrow>
+          <b>{open.length ? "Errands done. Still open before the bell" : claimed ? "A day well spent" : "Errands done"}</b>
+          {secsToClose != null && secsToClose > 0 && <span>{untilDawn(secsToClose)}, then the night's news at dawn.</span>}
+        </div>
+      </div>
+      {open.length > 0 && (
+        <div className="a2-tonight__rows">
+          {open.slice(0, 4).map((o) => (
+            <button key={o.id} type="button" className="a2-tonight__row is-open" onClick={() => goTo(o.place, o.params)}>
+              <img src={o.icon} alt="" /><span>{o.text}</span><Icon.chevron />
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="a2-tonight__rows">
+        {tonight.filter((t) => !open.some((o) => o.id === t.id)).map((t) => t.place
+          ? (
+            <button key={t.id} type="button" className={cx("a2-tonight__row", t.warn && "is-warn")} onClick={() => goTo(t.place!, t.params)}>
+              <img src={t.icon} alt="" /><span>{t.text}</span><Icon.chevron />
+            </button>
+          )
+          : <div key={t.id} className="a2-tonight__row"><img src={t.icon} alt="" /><span>{t.text}</span></div>)}
+      </div>
+    </Paper>
+  );
+
+  const rankCard = rank?.known && rank.next && (
+    <Paper pad="tight" onClick={() => onGo("guild")}>
+      <span className="a2-goal">
+        <Art src={`/assets/rank/${rank.next.name.toLowerCase()}.webp`} fallback={<img src="/assets/ui/icon_star.png" alt="" />} />
+        <span className="a2-grow">
+          <Eyebrow>Working toward {rank.next.name}</Eyebrow>
+          <b>{Math.max(0, rank.next.at - rank.renown).toLocaleString()} renown to go</b>
+          {nextPerk && <span>{nextPerk}</span>}
+          <Meter value={rank.progress} tone="gold" label={`Progress to ${rank.next.name}`} />
+        </span>
+      </span>
+    </Paper>
+  );
   const spill = Math.max(0, effort + effortPerDay - effortCap);
   const artSrc = headline?.art ? `/assets/events/${headline.art}.png` : "/assets/crier/masthead.png";
 
@@ -137,7 +248,9 @@ export function Today({ week, day, errands, chestReady, secsToClose, headline, e
         </Paper>
       )}
 
-      {errands.length > 0 && (
+      {tonightCard}
+
+      {errands.length > 0 && !dayDone && (
         <Paper pad="tight">
           <div className="a2-row" style={{ justifyContent: "space-between", marginBottom: 2 }}>
             <Eyebrow>Errands</Eyebrow>
@@ -152,7 +265,10 @@ export function Today({ week, day, errands, chestReady, secsToClose, headline, e
         </Paper>
       )}
 
+      <LiveNow lines={live} onGoTo={goTo} />
       {roomy ? <>{effortCard}{pipLine && <PipLine line={pipLine} onPip={onPip} />}</> : <>{lead}{effortCard}{pipLine && <PipLine line={pipLine} onPip={onPip} />}</>}
+      {rankCard}
+      {onDawn && <button type="button" className="a2-today__link" onClick={onDawn}>Read this morning's report again</button>}
     </div>
   );
 }

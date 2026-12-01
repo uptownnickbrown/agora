@@ -268,7 +268,8 @@ export const fixtureEvents: { art: string; title: string; body: string; means: s
 
 /** Every moment the director can stage, keyed for the Lab and the dev drawer. */
 export const fixtureMoments: Record<string, Moment> = {
-  dawn: { kind: "dawn", report: fixtureDawn },
+  dawn: { kind: "dawn", report: fixtureDawn, mode: "cards" },
+  dawnPage: { kind: "dawn", report: fixtureDawn, mode: "page" },
   dawnQuiet: { kind: "dawn", report: fixtureDawnQuiet },
   chest: { kind: "chest", streak: 6, coins: 23, best: 9 },
   chestFirst: { kind: "chest", streak: 1, coins: 0 },

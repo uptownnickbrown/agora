@@ -1,0 +1,30 @@
+/* The honours wall (hud/honours.tsx). */
+.a2-honours { display: flex; flex-direction: column; gap: 10px; }
+.a2-honours__grid { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 8px; grid-template-columns: 1fr; }
+@media (min-width: 760px) { .a2-honours__grid { grid-template-columns: 1fr 1fr; } }
+.a2-honour {
+  display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border-radius: var(--r-md);
+  background: var(--paper); box-shadow: var(--shadow-card); border: 1px solid var(--line);
+}
+.a2-honour__art { flex: none; width: 60px; height: 60px; display: grid; place-items: center; }
+.a2-honour__art img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 2px 2px rgba(60, 40, 10, .3)); }
+.a2-honour--trophy .a2-honour__art { width: 84px; height: 60px; }
+.a2-honour__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.a2-honour__body b { font: 800 16px/1.15 var(--f-display); color: var(--ink-strong); }
+.a2-honour__body > span { font: 500 13.5px/1.36 var(--f-ui); color: var(--ink2); }
+.a2-honour__foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 3px; }
+.a2-honour__piece { display: inline-flex; align-items: center; gap: 6px; font: 700 13px/1.2 var(--f-ui); color: var(--gold-d); }
+.a2-honour__piece img { width: 26px; height: 26px; object-fit: contain; }
+.a2-honour__prog { display: flex; flex-direction: column; gap: 3px; margin-top: 3px; }
+.a2-honour__prog small { font: 700 13px/1 var(--f-ui); color: var(--ink2); }
+/* still to earn: the silhouette of the medal, the riddle in italics */
+.a2-honour.is-locked { background: rgba(94, 70, 48, .07); box-shadow: none; border-style: dashed; }
+.a2-honour.is-locked .a2-honour__art img { filter: brightness(0) opacity(.28); }
+.a2-honour.is-locked b { color: var(--ink2); }
+.a2-honour.is-locked .a2-honour__body > span:not(.a2-honour__foot):not(.a2-honour__prog) { font-style: italic; }
+.a2-honour.is-locked .a2-honour__piece { color: var(--ink2); }
+.a2-honour.is-locked .a2-honour__piece img { filter: grayscale(1) opacity(.6); }
+.a2-honour.is-earned { background: linear-gradient(180deg, #FFF9E6, var(--paper)); border-color: #E6CF8E; }
+/* the wall's entry in the menu */
+.a2-menu__item .a2-menu__count { margin-left: auto; font: 800 14px/1 var(--f-display); color: var(--gold-d); white-space: nowrap; }
+.a2-m-unlock { margin: 2px 0 0; font: 700 14px/1.3 var(--f-ui); color: var(--gold-l); text-align: center; }

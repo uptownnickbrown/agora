@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { haptic, sfx, SfxName } from "../juice";
 import { Icon } from "./icons";
 import "./ui.css";
+import { plainMessage } from "./plain";
 
 export const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" ");
 
@@ -360,7 +361,7 @@ export function Empty({ art = "/assets/pip/pip_idle.png", title, children, actio
     <div className="a2-empty">
       <Art src={art} />
       <h3>{title}</h3>
-      {children && <p>{children}</p>}
+      {children && <p>{typeof children === "string" ? plainMessage(children) : children}</p>}
       {action}
     </div>
   );

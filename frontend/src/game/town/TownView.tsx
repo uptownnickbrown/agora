@@ -7,7 +7,7 @@ import { api } from "../../api";
 import { fx, reducedMotion, sfx } from "../../juice";
 import { useIsDesktop } from "../../ui";
 import { pipSay } from "../pip/perch";
-import { badgesOf, crierUnread, errandsOf, feedOf, headlineOf, standingsOf } from "../model";
+import { badgesOf, crierUnread, errandsOf, feedOf, headlineOf, rankOf, standingsOf, stillOpen, streakOf, tonightOf } from "../model";
 import { placeDef, PlaceId } from "../places";
 import { useGame, useVariant } from "../store";
 import { usePulse } from "../hud/pulse";
@@ -49,6 +49,8 @@ export function TownView() {
   const pulse = usePulse((s) => s.ids);
   const devVariant = useGame((s) => s.devVariant);
   const playerId = useGame((s) => s.state?.player.id);
+  const live = useGame((s) => s.live);
+  const streakCache = useGame((s) => s.streakCache);
 
   // When the town repaints for something special, Pip says why, once per repaint per device.
   useEffect(() => {
@@ -62,11 +64,9 @@ export function TownView() {
       return;
     }
     if (seen === variant) return;
-    const t = window.setTimeout(() => {
-      pipSay("repaint", { line });
-      try { localStorage.setItem(key, variant); } catch { /* ignore */ }
-    }, 1400);
-    return () => window.clearTimeout(t);
+    // Remembered at once: leaving the square inside the beat used to forget it, and the line came back on every load.
+    try { localStorage.setItem(key, variant); } catch { /* ignore */ }
+    window.setTimeout(() => { pipSay("repaint", { line }); }, 1400);
   }, [variant, playerId, devVariant]);
 
   // Travel: leaving, the camera pushes in on the building you tapped;
@@ -128,7 +128,11 @@ export function TownView() {
            pipLine={state.nudge} crierUnread={unread} onGo={onGo} onPip={() => openPip()} roomy={roomy}
            onChest={() => pushMoment({ kind: "crates", key: `crates:${state.world.day}` })}
            onCollect={collect}
-           onName={state.player.profile_set?.shop_name === false && !offline ? () => setProfileOpen(true) : undefined} />
+           onName={state.player.profile_set?.shop_name === false && !offline ? () => setProfileOpen(true) : undefined}
+           claimed={errands.claimed} live={live} open={stillOpen(state, signals)}
+           tonight={tonightOf(state, signals, streakOf(state, streakCache))} rank={rankOf(state)}
+           onGoTo={(p, params) => go(p, params ? { params } : undefined)}
+           onDawn={state.dawn?.day != null && !offline ? () => { void useGame.getState().checkDawn(true); } : undefined} />
   );
 
   return (

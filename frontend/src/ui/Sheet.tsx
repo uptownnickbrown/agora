@@ -38,7 +38,42 @@ export type SheetProps = {
   children?: React.ReactNode;
 };
 
+/** An open sheet is one step in the browser's history, so Back (and the Android back gesture) closes the
+    sheet instead of leaving the place behind it. Closing it any other way takes that step back out. */
+let epoch = 0;
+/** The app is about to walk the history itself (a navigation made from inside a sheet): the open sheets'
+    entries are being stepped over by that walk, so the sheets must not also step back when they close. */
+export function dropSheetHistory() { epoch += 1; }
+
+function useSheetHistory(open: boolean, onClose: () => void, enabled: boolean) {
+  const close = useRef(onClose);
+  close.current = onClose;
+  React.useEffect(() => {
+    if (!open || !enabled || typeof history === "undefined") return;
+    let n = 0, pushed = false, mine = epoch;
+    // Deferred a tick: a sheet that opens and closes inside one (React's strict double mount) leaves no trace.
+    const t = window.setTimeout(() => {
+      try {
+        n = (Number(history.state?.a2s) || 0) + 1;
+        history.pushState({ ...(history.state ?? {}), a2s: n }, "");
+        pushed = true; mine = epoch;
+      } catch { /* sandboxed frame: Back simply leaves, as before */ }
+    }, 0);
+    const onPop = () => {
+      if (pushed && (Number(history.state?.a2s) || 0) < n) { pushed = false; close.current(); }
+    };
+    window.addEventListener("popstate", onPop);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener("popstate", onPop);
+      // Still the top entry: take it back out. (If the app has navigated on from here, it is not ours to pop.)
+      if (pushed && mine === epoch && Number(history.state?.a2s) === n) { try { history.back(); } catch { /* ignore */ } }
+    };
+  }, [open, enabled]);
+}
+
 export function Sheet(props: SheetProps) {
+  useSheetHistory(props.open, props.onClose, !props.locked);
   return createPortal(
     <AnimatePresence>{props.open && <SheetBody key="sheet" {...props} />}</AnimatePresence>,
     document.body,

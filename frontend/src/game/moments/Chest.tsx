@@ -49,17 +49,39 @@ export function ChestArt({ open, onClick }: { open: boolean; onClick?: () => voi
 export function ChestMoment({ m, ctx }: { m: Extract<Moment, { kind: "chest" }>; ctx: MomentCtx }) {
   const [open, setOpen] = useState(false);
   const chest = useRef<HTMLDivElement>(null);
+  // The purse has been holding these coppers back since the day began (store.detectMoments), so the count in the
+  // corner starts short and climbs as each coin lands. A chest staged by hand (the dev drawer, the Lab) holds its own.
+  const left = useRef(m.coins);
+  const staged = useRef(false);
+  useEffect(() => {
+    if (staged.current) return;
+    staged.current = true;
+    if (!m.held && m.coins > 0) ctx.hold(m.coins);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const settle = () => { if (left.current > 0) { ctx.release(left.current); left.current = 0; } };
+  const leave = () => { settle(); ctx.done(); };
   const openIt = () => {
-    if (open) { ctx.done(); return; }
+    if (open) { leave(); return; }
     setOpen(true);
     sfx.play("open");
     haptic("heavy");
     window.setTimeout(() => {
       fx.burst({ at: chest.current, n: 20, dist: 130 });
-      fx.coins({ from: chest.current, amount: m.coins, to: "purse", quiet: true });
+      let k = 0, landed = 0;
+      fx.coins({
+        from: chest.current, amount: m.coins, to: "purse", quiet: true,
+        onLand: (_i, n) => {
+          const upto = Math.round((m.coins * ++k) / n);
+          const step = Math.min(left.current, upto - landed);
+          landed = upto;
+          if (step > 0) { left.current -= step; ctx.release(step); }
+        },
+        onDone: () => { settle(); fx.bump("purse"); },
+      });
     }, reducedMotion() ? 0 : 320);
   };
-  useEffect(() => { ctx.bind(openIt); });
+  useEffect(() => { ctx.bind(openIt); ctx.skip(leave); });
   useEffect(() => { sfx.play("pop"); }, []);
 
   const day = ((m.streak - 1) % 7) + 1;

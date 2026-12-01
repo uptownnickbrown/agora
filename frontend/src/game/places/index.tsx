@@ -10,8 +10,23 @@ import React from "react";
 import type { PlaceId } from "../places";
 import { useGame } from "../store";
 
-function lazyPlace<M extends Record<string, any>>(load: () => Promise<M>, name: keyof M & string): React.ComponentType {
-  return React.lazy(() => load().then((m) => ({ default: m[name] as React.ComponentType })));
+/* A place whose code failed to arrive (the network dropped, or a deploy replaced the chunk) can be asked for again:
+   React.lazy remembers a failure for good, so each retry makes a fresh one. */
+let attempt = 0;
+const waiting = new Set<() => void>();
+const subscribe = (fn: () => void) => { waiting.add(fn); return () => { waiting.delete(fn); }; };
+/** Ask for every place's code afresh (the "That door is stuck" card's button). */
+export function retryPlaces() { attempt += 1; waiting.forEach((fn) => fn()); }
+
+function lazyPlace<M extends Record<string, any>>(load: () => Promise<M>, name: keyof M & string): React.ComponentType<any> {
+  const made = new Map<number, React.ComponentType<any>>();
+  const make = () => React.lazy(() => load().then((m) => ({ default: m[name] as React.ComponentType<any> })));
+  return function Place(props: any) {
+    const n = React.useSyncExternalStore(subscribe, () => attempt);
+    let Lazy = made.get(n);
+    if (!Lazy) { Lazy = make(); made.set(n, Lazy); }
+    return React.createElement(Lazy, props);
+  };
 }
 
 /** A place that opens on a room named in the address: `#/{wid}/shop?room=row`. */

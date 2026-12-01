@@ -34,7 +34,7 @@
   padding: calc(56px + var(--safe-t)) 18px calc(18px + var(--safe-b));
 }
 .a2-arr__eyebrow {
-  font: 800 12px/1 var(--f-ui); letter-spacing: .14em; text-transform: uppercase; color: #FFF4D8; text-align: center;
+  font: 800 13px/1 var(--f-ui); letter-spacing: .14em; text-transform: uppercase; color: #FFF4D8; text-align: center;
   text-shadow: 0 1px 6px rgba(20, 12, 4, .7);
 }
 .a2-arr__foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; }
@@ -119,10 +119,11 @@
 }
 .a2-coach__pip { width: 62px; height: 62px; flex: none; object-fit: contain; margin-top: -22px; filter: drop-shadow(0 4px 5px rgba(20, 10, 0, .35)); }
 .a2-coach__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.a2-coach__step { font: 800 11px/1 var(--f-ui); letter-spacing: .1em; text-transform: uppercase; color: var(--terra-d, #9d4a2b); }
+.a2-coach__skip ~ * , .a2-coach:has(.a2-coach__skip) .a2-coach__step { padding-right: 44px; }
+.a2-coach__step { font: 800 13px/1 var(--f-ui); letter-spacing: .1em; text-transform: uppercase; color: var(--terra-d, #9d4a2b); }
 .a2-coach__body p { margin: 0; font: 600 15px/1.38 var(--f-ui); }
-.a2-coach__skip { position: absolute; top: 6px; right: 8px; font: 700 12px/1 var(--f-ui); color: var(--wood); background: none; border: 0; padding: 6px; cursor: pointer; }
-.a2-coach__lab { align-self: flex-start; margin-top: 4px; font: 700 12px/1 var(--f-ui); color: var(--forest); background: rgba(45, 74, 58, .1); border: 0; border-radius: 99px; padding: 7px 10px; cursor: pointer; }
+.a2-coach__skip { position: absolute; top: 0; right: 2px; min-width: 44px; min-height: 44px; font: 700 13px/1 var(--f-ui); color: var(--wood); background: none; border: 0; padding: 8px 10px; cursor: pointer; }
+.a2-coach__lab { align-self: flex-start; margin-top: 4px; font: 700 13px/1 var(--f-ui); color: var(--forest); background: rgba(45, 74, 58, .1); border: 0; border-radius: 99px; padding: 7px 10px; cursor: pointer; }
 .a2-coach--big { padding: 14px 14px 14px 8px; }
 .a2-coach--big .a2-coach__pip { width: 78px; height: 78px; margin-top: -34px; }
 .a2-coach__coins { display: flex; align-items: center; gap: 8px; font: 800 38px/1 var(--f-display); font-variant-numeric: tabular-nums; color: var(--forest); }

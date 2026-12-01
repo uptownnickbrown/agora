@@ -62,7 +62,8 @@ export function Hud({ onMenu, onGuide }: { onMenu: () => void; onGuide: () => vo
   const pulse = usePulse((s) => s.ids);
   const setDevOpen = useGame((s) => s.setDevOpen);
 
-  const coins = state?.player.coins;
+  const held = useGame((s) => s.purseHeld);
+  const coins = state ? Math.max(0, state.player.coins - held) : undefined;
   const effort = state?.player.effort;
   const coinDeltas = useDeltas(coins);
   const effortDeltas = useDeltas(effort);
@@ -124,9 +125,9 @@ export function Hud({ onMenu, onGuide }: { onMenu: () => void; onGuide: () => vo
       <span className="a2-hud__day">Week {state.world.week} · Day {state.world.day}</span>
 
       <button type="button" ref={purse} className="a2-stat" data-fx-target="purse" onClick={onGuide}
-              aria-label={`${state.player.coins.toLocaleString()} coppers`}>
+              aria-label={`${(coins ?? 0).toLocaleString()} coppers`}>
         <img src="/assets/ui/coin.png" alt="" />
-        <RollNumber value={state.player.coins} format={compact} hold />
+        <RollNumber value={coins ?? 0} format={compact} hold />
         <Deltas deltas={coinDeltas} />
       </button>
 

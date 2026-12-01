@@ -19,6 +19,8 @@ export function MomentsSection() {
         ))}
       </div>
       <div className="a2-lab__frames" style={{ marginTop: 18 }}>
+        <Frame label="The morning page, desktop" w={1280} h={800} scale={0.5} src={shellUrl({ moment: "dawnPage", variant: "day" })} />
+        <Frame label="The morning page, phone" w={390} h={844} scale={0.6} src={shellUrl({ moment: "dawnPage", variant: "day" })} />
         <Frame label="Chest opened, desktop" w={1280} h={800} scale={0.5} src={shellUrl({ moment: "cratesReveal", variant: "day" })} />
         <Frame label="Day well spent, desktop" w={1280} h={800} scale={0.5} src={shellUrl({ moment: "cratesStamp", variant: "day" })} />
         <Frame label="Pip explains the festival repaint, phone" w={390} h={844} scale={0.6} src={shellUrl({ variant: "festival", perch: "repaint" })} />

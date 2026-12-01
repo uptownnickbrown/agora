@@ -15,6 +15,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../juice";
 import { Art, Btn, Eyebrow, Icon, Portrait, useModalKeys } from "../../ui";
 import { useArrival } from "../arrival/flow";
+import { honourFor } from "../hud/honours";
 import { useGame } from "../store";
 import type { Moment } from "../types";
 import { ChestMoment } from "./Chest";
@@ -33,10 +34,17 @@ export type MomentCtx = {
   who: string;
   /** more moments are waiting behind this one */
   queued: number;
+  /** Stage the purse: show it `n` more coppers short (money this moment is about to count in). The server has
+      already banked it; this only lets the player watch it arrive. The HUD purse follows (store.purseHeld). */
+  hold: (n: number) => void;
+  /** Let `n` of the held coppers land in the purse (all of them when omitted). */
+  release: (n?: number) => void;
+  /** register what Escape (skip) does, when leaving early needs tidying up; null means "finish" */
+  skip: (fn: (() => void) | null) => void;
 };
 
 /** The frame every moment uses: purse + dots on top, body, CTA at the foot. */
-export function MomentFrame({ ctx, dots, at = 0, skip, foot, hint = "Tap to continue", children }: {
+export function MomentFrame({ ctx, dots, at = 0, skip, foot, hint = "Tap to continue", wide, children }: {
   ctx: MomentCtx;
   /** number of steps in this moment (shows progress dots) */
   dots?: number; at?: number;
@@ -44,25 +52,28 @@ export function MomentFrame({ ctx, dots, at = 0, skip, foot, hint = "Tap to cont
   skip?: boolean;
   foot?: React.ReactNode;
   hint?: string | null;
+  /** let the body use the width of a desktop screen (the morning ledger) */
+  wide?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <>
-      <div className="a2-moment__top">
+      <div className={wide ? "a2-moment__top is-wide" : "a2-moment__top"}>
         {ctx.purse != null
-          ? <span className="a2-moment__purse" data-fx-target="purse"><img src="/assets/ui/coin.png" alt="" /><RollNumber value={ctx.purse} /></span>
+          ? <span className="a2-moment__purse" data-fx-target="purse"><img src="/assets/ui/coin.png" alt="" /><RollNumber value={ctx.purse} duration={320} /></span>
           : <span style={{ width: 1 }} />}
         <span className="a2-moment__dots">
           {dots != null && dots > 1 && Array.from({ length: dots }, (_, i) => (
             <i key={i} className={i === at ? "is-on" : i < at ? "is-done" : undefined} />
           ))}
         </span>
-        {skip && <button type="button" className="a2-moment__skip" onClick={(e) => { e.stopPropagation(); ctx.done(); }}>Skip</button>}
+        {skip ? <button type="button" className="a2-moment__skip" onClick={(e) => { e.stopPropagation(); ctx.done(); }}>Skip</button>
+          : ctx.purse != null && <span className="a2-moment__skip" aria-hidden style={{ visibility: "hidden" }}>Skip</span>}
       </div>
-      <div className="a2-moment__body">{children}</div>
+      <div className={wide ? "a2-moment__body is-wide" : "a2-moment__body"}>{children}</div>
       <div className="a2-moment__foot" onClick={(e) => e.stopPropagation()}>
         {foot}
-        {hint && <span className="a2-moment__hint">{ctx.queued > 0 ? `${hint} · ${ctx.queued} more` : hint}</span>}
+        {hint && <span className="a2-moment__hint">{hint}</span>}
       </div>
     </>
   );
@@ -75,8 +86,10 @@ const rise = (delay = 0) => reducedMotion()
   ? { initial: false as const }
   : { initial: { opacity: 0, y: 16 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.4, delay, ease: [0.22, 1, 0.36, 1] as [number, number, number, number] } };
 
-function slug(name: string) {
-  return name.toLowerCase().replace(/^the\s+/, "").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+/** "A Remarkably Smug Trout" -> smug_trout: the painting's file name drops the article and the adverb. */
+export function trophySlug(name: string) {
+  return name.toLowerCase().replace(/^(the|an|a)\s+/, "").replace(/\b[a-z]+ly\s+/g, "")
+    .replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 }
 
 function AchievementMoment({ m, ctx }: { m: Extract<Moment, { kind: "achievement" }>; ctx: MomentCtx }) {
@@ -92,16 +105,23 @@ function AchievementMoment({ m, ctx }: { m: Extract<Moment, { kind: "achievement
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const art = m.art ?? (m.trophy ? `/assets/trophies/${slug(m.name)}.png` : "/assets/ui/icon_medal_gold.png");
+  const art = m.art ?? (m.trophy ? `/assets/trophies/${trophySlug(m.name)}.png` : "/assets/ui/icon_medal_gold.png");
+  const known = honourFor(m.id, m.name);
+  const blurb = m.blurb ?? known?.earned;
+  const toWall = () => { ctx.done(); useGame.getState().setHonoursOpen(true); };
   return (
-    <MomentFrame ctx={ctx} foot={<Btn variant="gold" size="lg" onClick={ctx.done}>{m.trophy ? "Mount it on the wall" : "Splendid"}</Btn>}>
+    <MomentFrame ctx={ctx} foot={<>
+      <Btn variant="gold" size="lg" onClick={ctx.done}>{m.trophy ? "Mount it on the wall" : "Splendid"}</Btn>
+      {!useGame.getState().offline && <button type="button" className="a2-d-later" onClick={toWall}>See your honours wall</button>}
+    </>}>
       <div className="a2-rays" />
       <motion.div {...rise(0.05)} className="a2-m-eyebrow">{m.trophy ? "Trophy landed" : "Achievement unlocked"}</motion.div>
       <motion.div ref={medal} className={`a2-medal ${m.trophy ? "a2-medal--wide" : ""}`} {...pop(0.12)}>
         <Art src={art} fallback={<img src={m.trophy ? "/assets/ui/icon_trophy.png" : "/assets/ui/icon_medal.png"} alt="" />} />
       </motion.div>
       <motion.h1 className="a2-m-title" {...rise(0.3)}>{m.name}</motion.h1>
-      {m.blurb && <motion.p className="a2-m-sub" {...rise(0.42)}>{m.blurb}</motion.p>}
+      {blurb && <motion.p className="a2-m-sub" {...rise(0.42)}>{blurb}</motion.p>}
+      {known?.unlocks && <motion.p className="a2-m-unlock" {...rise(0.55)}>Unlocks the {known.unlocks} for your shop</motion.p>}
     </MomentFrame>
   );
 }
@@ -191,16 +211,21 @@ export function MomentView({ moment, onDone, queued = 0, purse, who }: {
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const advance = useRef<(() => void) | null>(null);
+  const escape = useRef<(() => void) | null>(null);
   const coins = useGame((s) => s.state?.player.coins ?? null);
   const merchant = useGame((s) => s.state?.player.merchant ?? "You");
-  useModalKeys(ref, true, onDone);
+  const held = useGame((s) => s.purseHeld);
+  useModalKeys(ref, true, () => (escape.current ?? onDone)());
   const go = () => (advance.current ?? onDone)();
   const ctx: MomentCtx = {
     done: onDone,
     bind: (fn) => { advance.current = fn; },
-    purse: purse !== undefined ? purse : coins,
+    purse: purse !== undefined ? purse : coins == null ? null : Math.max(0, coins - held),
     who: who ?? merchant,
     queued,
+    hold: (n) => useGame.getState().holdPurse(n),
+    release: (n) => useGame.getState().landPurse(n),
+    skip: (fn) => { escape.current = fn; },
   };
   // A body-level layer, so a moment always plays above an open sheet.
   return createPortal(

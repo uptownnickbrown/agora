@@ -15,9 +15,10 @@ import type { Me } from "../api";
 import { FxLayer, reducedMotion } from "../juice";
 import { Toast as LegacyToast } from "../legacy/ui";
 import { Tour } from "../tour";
-import { Art, Btn } from "../ui";
+import { Art, Btn, Sheet } from "../ui";
 import { DevDrawer } from "./dev/DevDrawer";
 import { Hud } from "./hud/Hud";
+import { HonoursSheet } from "./hud/honours";
 import { GuideSheet, MenuSheet } from "./hud/Menu";
 import { ProfileSheet } from "./hud/ProfileSheet";
 import { Arrival } from "./arrival/Arrival";
@@ -28,7 +29,7 @@ import { Toasts } from "./hud/Toasts";
 import { MomentStage } from "./moments/MomentStage";
 import { PipSheet } from "./pip/PipSheet";
 import { PipPerch } from "./pip/perch";
-import { PLACE_VIEWS } from "./places/index";
+import { PLACE_VIEWS, retryPlaces } from "./places/index";
 import { useGame, useVariant } from "./store";
 import { GameTour } from "./tour/GameTour";
 import { TownView } from "./town/TownView";
@@ -95,6 +96,58 @@ type PlaceViews = typeof PLACE_VIEWS;
 /** What shows for the instant a place's code is on its way. */
 function PlaceLoading() { return <div className="a2-view__loading" aria-hidden />; }
 
+const CHUNK_RE = /dynamically imported module|importing a module script|loading chunk|chunkloaderror|failed to fetch/i;
+
+/** A place that cannot open (its code did not arrive, or it threw while drawing) must not take the
+    town down with it: the HUD and the nav stay, and the stage shows a card with a way out. A missing
+    chunk usually means a new build went out mid-session, so the first time we simply reload. */
+class PlaceBoundary extends React.Component<{ children: React.ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  componentDidCatch(error: Error) {
+    if (!CHUNK_RE.test(String(error?.message ?? error))) return;
+    try {
+      const last = Number(sessionStorage.getItem("a2_chunk_reload")) || 0;
+      if (Date.now() - last > 60_000 && navigator.onLine !== false) {
+        sessionStorage.setItem("a2_chunk_reload", String(Date.now()));
+        location.reload();
+      }
+    } catch { /* no session storage: the card is enough */ }
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    // A browser remembers a module that failed to load for as long as the page lives, so asking again in place
+    // cannot work: the door only opens on a fresh page (the address brings you straight back here).
+    const chunk = CHUNK_RE.test(String(this.state.error?.message ?? this.state.error));
+    const again = () => { if (chunk) location.reload(); else { retryPlaces(); this.setState({ error: null }); } };
+    return (
+      <div className="a2-stuck" role="alert">
+        <Art className="a2-stuck__pip" src="/assets/pip/pip_thinking.png" fallback={<img src="/assets/pip/pip_talking.png" alt="" />} />
+        <h2>That door is stuck</h2>
+        <p>The town did not hand over this place just now. Nothing is lost. Give the door another push, or head back to the square.</p>
+        <div className="a2-stuck__btns">
+          <Btn variant="gold" size="lg" onClick={again}>Try the door again</Btn>
+          <Btn onClick={() => useGame.getState().go("town")}>Back to town</Btn>
+        </div>
+      </div>
+    );
+  }
+}
+
+/** The last line of defence: anything that throws while the shell draws lands here instead of a blank page. */
+class ShellBoundary extends React.Component<{ children: React.ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <Splash action={<Btn variant="gold" onClick={() => location.reload()}>Open the town again</Btn>}>
+        Something in town came loose. Nothing is lost: the town keeps the till.
+      </Splash>
+    );
+  }
+}
+
 function PlaceView({ place, views, reset }: { place: keyof PlaceViews; views: PlaceViews; reset: number }) {
   const View = views[place];
   const still = reducedMotion();
@@ -104,8 +157,25 @@ function PlaceView({ place, views, reset }: { place: keyof PlaceViews; views: Pl
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0, transition: { duration: still ? 0 : 0.16 } }}
                 transition={{ duration: 0.22, delay: 0.08 }}>
-      <React.Suspense fallback={<PlaceLoading />}><View key={reset} /></React.Suspense>
+      <PlaceBoundary key={reset}>
+        <React.Suspense fallback={<PlaceLoading />}><View key={reset} /></React.Suspense>
+      </PlaceBoundary>
     </motion.div>
+  );
+}
+
+/** Back was pressed while the shop rush is running: ask before the counter is left unattended. */
+function LeaveCounter() {
+  const ask = useGame((s) => s.leaveAsk);
+  const answer = useGame((s) => s.answerLeave);
+  return (
+    <Sheet open={!!ask} onClose={() => answer(false)} title="Leave the counter?"
+           sub="Your doors are open and the clock keeps running. Customers will not wait for you."
+           icon={<img src="/assets/ui/bell.png" alt="" />}
+           footer={<>
+             <Btn variant="gold" size="lg" block onClick={() => answer(false)}>Stay at the counter</Btn>
+             <Btn block onClick={() => answer(true)}>Leave anyway</Btn>
+           </>} />
   );
 }
 
@@ -159,7 +229,11 @@ export function Game({ me, wid, onLeave }: { me: Me; wid: string; onLeave: () =>
     return <InstructorConsole wid={wid} onLeave={onLeave} back={() => setInstructorView(false)} />;
   }
 
-  return <GameShell me={me} onLeave={onLeave} tour={tour === "student" ? <GameTour onDone={endTour} /> : null} />;
+  return (
+    <ShellBoundary>
+      <GameShell me={me} onLeave={onLeave} tour={tour === "student" ? <GameTour onDone={endTour} /> : null} />
+    </ShellBoundary>
+  );
 }
 
 /** The playing shell: rails, stage, and the overlay layers. `Game` mounts it
@@ -197,6 +271,8 @@ export function GameShell({ me, onLeave, tour, views = PLACE_VIEWS, pip }: {
       <MenuSheet open={menu} onClose={() => setMenu(false)} me={me} onLeave={onLeave} />
       <GuideSheet open={guide} onClose={() => setGuide(false)} />
       <ProfileSheet />
+      <HonoursSheet />
+      <LeaveCounter />
       <Arrival />
       <PipPerch />
       {pip !== undefined ? pip : <PipSheet />}

@@ -39,7 +39,7 @@
 .a2-worldrow__in { display: flex; align-items: center; gap: 12px; color: var(--ink2); }
 .a2-worldrow__in img { width: 38px; height: 38px; object-fit: contain; flex: none; }
 .a2-worldrow__in b { display: block; font: 800 18px/1.1 var(--f-display); color: var(--ink-strong); }
-.a2-worldrow__in small { font: 600 12.5px/1.3 var(--f-ui); color: var(--ink2); }
+.a2-worldrow__in small { font: 600 13px/1.3 var(--f-ui); color: var(--ink2); }
 .a2-joinrow { display: flex; gap: 10px; align-items: flex-end; }
 .a2-joinrow .a2-field { flex: 1; }
 .a2-joinrow .a2-btn { height: 48px; }

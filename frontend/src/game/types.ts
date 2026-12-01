@@ -54,6 +54,8 @@ export interface Headline {
   /** an event painting slug such as "festival" (the server sends "events/festival"; model.artSlug trims it) */
   art?: string | null;
   day?: number;
+  /** "what this means for you", when the news is an event with a painting */
+  means?: string;
 }
 
 export interface Standing { merchant: string; net_worth: number; you?: boolean; pos?: number; portrait?: string | null; shop_name?: string | null }
@@ -114,7 +116,15 @@ export interface Signals {
   loadedAt: number;
   puzzle?: { solved: boolean; finished: boolean; streak: number };
   crier?: { latestDay: number; posts: { day: number; kind: string; title: string; body: string }[] };
-  shop?: { listings: number; stocked: number; soldYesterday: number };
+  shop?: {
+    listings: number; stocked: number; soldYesterday: number;
+    /** what is on the shelves right now (v2 shop front): the Tonight card reads these */
+    shelves?: { good: string; name: string; qty: number; price: number; going?: number | null }[];
+    /** today's rushes (v2) */
+    rush?: { used: number; limit: number; available: boolean; open: boolean };
+  };
+  /** today's forecast question, as far as the hub needs it */
+  call?: { open: boolean; called: boolean; good?: string | null };
   boards?: { wealth: Standing[] };
   /** GET /errands (v2): the day's three, with progress */
   errands?: { items: Errand[]; allDone: boolean; chest: { claimable: boolean; claimed: boolean } };
@@ -122,7 +132,7 @@ export interface Signals {
 
 /* ───────── moments ───────── */
 
-export interface DawnSale { good: string; qty: number; price: number; who?: string | null; portrait?: string | null }
+export interface DawnSale { good: string; qty: number; price: number; who?: string | null; portrait?: string | null; via?: string | null }
 
 export interface DawnReport {
   /** the morning being woken to (the day after the one that closed) */
@@ -133,7 +143,12 @@ export interface DawnReport {
   /** effort restored at dawn */
   effort?: { gained: number; now: number; cap: number; wasted?: number };
   /** overnight sales from your shop shelves */
-  till?: { total: number; sales: DawnSale[]; walked?: { who?: string | null; good?: string | null; why?: string | null; n?: number }[]; turnedAway?: number };
+  till?: {
+    total: number; sales: DawnSale[]; walked?: { who?: string | null; good?: string | null; why?: string | null; n?: number; price?: number; portrait?: string | null; went?: string | null }[]; turnedAway?: number;
+    /** of `total`: what the rush took at the counter (already seen landing in the purse) and what the shelves sold after dark.
+        Known when the server says how each sale was made, or when this device watched the rush. */
+    rush?: number; overnight?: number;
+  };
   /** what your works made, and what they cost */
   works?: { items: { name: string; kind?: string; good?: string | null; made?: number; upkeep?: number; idle?: string | null }[]; upkeep?: number };
   /** your market stalls: what sold, to whom, what came back */
@@ -156,6 +171,10 @@ export interface DawnReport {
   /** yesterday's forecast, resolved */
   forecast?: {
     prompt: string; yours?: string; actual?: string; correct?: boolean; note?: string;
+    /** the closed day the question was about */
+    day?: number;
+    /** share of the class that got it right (0..100) */
+    rightPct?: number;
     /** feathers staked (1..3) */
     confidence?: number;
     /** nothing counted (no clear answer that day) */
@@ -166,6 +185,10 @@ export interface DawnReport {
     split?: { label: string; pct: number; mine?: boolean; right?: boolean }[];
     splitN?: number;
     good?: string | null;
+    /** false: the player made no call on this one (the card shows how the class did) */
+    called?: boolean;
+    /** how many classmates got it right */
+    rightN?: number;
   };
   /** today's three errands */
   errands?: Errand[];
@@ -176,12 +199,23 @@ export interface DawnReport {
   };
   /** the next public beat the town knows about */
   teaser?: { title: string; detail?: string; art?: string | null };
+  /** a rank earned yesterday (a special morning) */
+  rankUp?: string;
+  /** Coppers this report lets the player watch arrive: money that landed while they were away. The purse is shown
+      this much short until the till and the stalls count it in (store.checkDawn works it out). */
+  purse?: { till: number; stalls: number };
 }
 
 export type Moment = { key?: string } & (
-  | { kind: "dawn"; report: DawnReport }
-  | { kind: "chest"; streak: number; coins: number; best?: number; effort?: number; renown?: number; title?: string }
-  | { kind: "achievement"; name: string; trophy?: boolean; blurb?: string; art?: string }
+  | { kind: "dawn"; report: DawnReport;
+      /** "cards": the full card-by-card ceremony; "page": the one-page morning ledger. Left out, the dawn decides. */
+      mode?: "cards" | "page";
+      /** shown again by hand (the Today panel, the dev drawer): nothing new lands in the purse */
+      replay?: boolean }
+  | { kind: "chest"; streak: number; coins: number; best?: number; effort?: number; renown?: number; title?: string;
+      /** the store is already holding these coppers back from the purse (the real streak purse) */
+      held?: boolean }
+  | { kind: "achievement"; id?: string; name: string; trophy?: boolean; blurb?: string; art?: string }
   | { kind: "event"; title: string; body?: string; means?: string; art?: string | null; variant?: TownVariant | null; eyebrow?: string }
   | { kind: "rankup"; from: string; to: string; index: number; perks?: string[] }
   | { kind: "card"; eyebrow?: string; title: string; body?: string; art?: string; cta?: string }

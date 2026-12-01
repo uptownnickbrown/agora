@@ -7,6 +7,9 @@ import { sfx, useMuted } from "../../juice";
 import { Art, Btn, Icon, Meter, Paper, Portrait, Sheet, Tag } from "../../ui";
 import { houseOf, portraitUrl, RANKS, rankOf, streakOf } from "../model";
 import { useGame } from "../store";
+import { honoursCount } from "./honours";
+
+const lower = (t: string) => (t ? t[0].toLowerCase() + t.slice(1).replace(/\.$/, "") : t);
 
 export function MenuSheet({ open, onClose, me, onLeave }: {
   open: boolean; onClose: () => void; me: Me; onLeave: () => void;
@@ -16,9 +19,11 @@ export function MenuSheet({ open, onClose, me, onLeave }: {
   const setInstructorView = useGame((s) => s.setInstructorView);
   const setDevOpen = useGame((s) => s.setDevOpen);
   const setProfileOpen = useGame((s) => s.setProfileOpen);
+  const setHonoursOpen = useGame((s) => s.setHonoursOpen);
   const go = useGame((s) => s.go);
   const muted = useMuted();
   if (!state) return null;
+  const honours = honoursCount(state);
   const rank = rankOf(state);
   const house = houseOf(state);
   const standing = state.player.standing;
@@ -52,11 +57,16 @@ export function MenuSheet({ open, onClose, me, onLeave }: {
               <span>{rank.next ? `${rank.renown.toLocaleString()} / ${rank.next.at.toLocaleString()} renown to ${rank.next.name}` : `${rank.renown.toLocaleString()} renown`}</span>
             </div>
             <Meter value={rank.progress} tone="gold" size="lg" label="Progress to the next rank" />
-            <div className="a2-ladder">
+            <div className="a2-ladder" role="img" aria-label={`Rank ${rank.index + 1} of ${RANKS.length}: ${rank.name}`}>
               {RANKS.map((r, i) => (
-                <span key={r.name} className={i < rank.index ? "is-done" : i === rank.index ? "is-here" : ""}>{r.name}</span>
+                <span key={r.name} title={r.name} className={i < rank.index ? "is-done" : i === rank.index ? "is-here" : ""} />
               ))}
             </div>
+            <p className="a2-rankbar__next">
+              {rank.next
+                ? <>Renown ranks you up. <b>{Math.max(0, rank.next.at - rank.renown).toLocaleString()} more</b> makes you a {rank.next.name}: {lower(RANKS.find((r) => r.name === rank.next!.name)?.perk ?? "new doors open")}.</>
+                : "The top of the ladder. The town tips its hat."}
+            </p>
           </div>
         </Paper>
       )}
@@ -68,6 +78,11 @@ export function MenuSheet({ open, onClose, me, onLeave }: {
             <span>Your sign and your face<small>{state.player.profile_set?.shop_name === false ? "Name your shop and pick a portrait" : "Rename the shop or change your portrait"}</small></span>
           </button>
         )}
+        <button type="button" className="a2-menu__item" onClick={() => { onClose(); setHonoursOpen(true); }}>
+          <Art src="/assets/ui/icon_medal_gold.png" />
+          <span>Honours<small>Medals and trophies, earned and still to earn</small></span>
+          <b className="a2-menu__count">{honours.have} of {honours.of}</b>
+        </button>
         <button type="button" className="a2-menu__item" onClick={() => sfx.toggle()}>
           {muted ? <Icon.soundOff /> : <Icon.soundOn />}
           <span>Sound and haptics<small>{muted ? "Off" : "On"}</small></span>

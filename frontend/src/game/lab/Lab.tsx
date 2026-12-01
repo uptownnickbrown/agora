@@ -400,7 +400,8 @@ function HudStates() {
 }
 
 const MOMENT_CARDS: { key: string; title: string; note: string; art?: string }[] = [
-  { key: "dawn", title: "Dawn report", note: "The full sequence: till, works, stalls, movers, standing, headline, forecast, errands.", art: "/assets/town/day_sm.webp" },
+  { key: "dawnPage", title: "Dawn, the morning page", note: "From the third morning on: one page with the till, standing, yesterday's call, stalls, movers, works, news and where to start.", art: "/assets/town/day_sm.webp" },
+  { key: "dawn", title: "Dawn, card by card", note: "The first two mornings: one card per tap, behind the Lift the shutters cover.", art: "/assets/town/day_sm.webp" },
   { key: "dawnQuiet", title: "Dawn, a quiet first night", note: "Sections with nothing to say are left out.", art: "/assets/town/dusk_sm.webp" },
   { key: "chest", title: "Streak purse", note: "Day six: the chest opens and the coins fly.", art: "/assets/ui/coin.png" },
   { key: "chestFirst", title: "Streak purse, day one", note: "No coppers yet, just the promise.", art: "/assets/ui/icon_flame.png" },

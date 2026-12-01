@@ -236,7 +236,8 @@ export function badgesOf(state: GameState | null, signals: Signals, crierSeenDay
   const cap = state.effort_cap || 40, perDay = state.effort_per_day || 20;
 
   const unread = crierUnread(state, signals, crierSeenDay);
-  if (unread > 0) out.crier = { count: unread, tone: "terra", hint: unread === 1 ? "A fresh edition" : `${unread} unread editions` };
+  // The server counts posts, not editions, and a merchant who has never opened the paper would see "36": a dot says it.
+  if (unread > 0) out.crier = { tone: "terra", hint: "A fresh edition of the Crier" };
 
   const pip = b ? !!b.check_ready || !!state.nudge : !!(state.nudge || state.check_available);
   const callOpen = !!b?.forecast_open;
@@ -269,6 +270,54 @@ export function badgesOf(state: GameState | null, signals: Signals, crierSeenDay
   return out;
 }
 
+/* ───────── still open today, and tonight ───────── */
+
+export interface OpenThing { id: string; text: string; place: PlaceId; params?: Record<string, string>; icon: string }
+
+/** What the day still has in it, besides the errands: the things a "day well spent" should not skip past. */
+export function stillOpen(state: GameState | null, signals: Signals): OpenThing[] {
+  if (!state) return [];
+  const b = state.badges ?? null;
+  const out: OpenThing[] = [];
+  const rush = signals.shop?.rush;
+  if (rush?.open) out.push({ id: "rush", text: "Your doors are open and the rush clock is running", place: "shop", icon: "/assets/ui/bell.png" });
+  else if (rush?.available) {
+    const left = Math.max(1, rush.limit - rush.used);
+    out.push({ id: "rush", text: left > 1 ? `${left} rushes left at your shop` : "One rush left at your shop", place: "shop", icon: "/assets/ui/bell.png" });
+  }
+  if (b?.forecast_open) out.push({ id: "call", text: signals.call?.good ? `Pip's call on ${signals.call.good.toLowerCase()} is not sealed yet` : "Pip's call for today is not sealed yet", place: "roost", params: { view: "call" }, icon: "/assets/ui/feather_2.png" });
+  if (state.player.effort >= 5) out.push({ id: "effort", text: `${state.player.effort} effort still to spend`, place: "workshop", icon: "/assets/ui/effort_token.png" });
+  if (b?.haggle_open) out.push({ id: "caravan", text: "The caravan visitor is still in camp", place: "caravan", icon: "/assets/ui/icon_camel.png" });
+  if (b?.puzzle_open) out.push({ id: "threads", text: "Today's Common Threads board", place: "tavern", icon: "/assets/ui/icon_book.png" });
+  if (b?.check_ready) out.push({ id: "letter", text: "A letter from Pip is on the desk", place: "roost", params: { view: "letter" }, icon: "/assets/ui/letter_sealed.png" });
+  return out;
+}
+
+export interface TonightLine { id: string; text: string; warn?: boolean; place?: PlaceId; params?: Record<string, string>; icon: string }
+
+/** What happens between the bell and the next dawn: the reason to come back, spelled out. */
+export function tonightOf(state: GameState | null, signals: Signals, streak: number): TonightLine[] {
+  if (!state) return [];
+  const out: TonightLine[] = [];
+  const shelves = signals.shop?.shelves?.filter((x) => x.qty > 0) ?? [];
+  if (signals.shop?.shelves) {
+    if (!shelves.length) out.push({ id: "shelf", warn: true, text: "Your shelves are bare, so nothing sells while you sleep. Put something out.", place: "shop", params: { room: "stock" }, icon: "/assets/places/shop.png" });
+    else {
+      const units = shelves.reduce((n, x) => n + x.qty, 0);
+      // The tag furthest above what the street is paying: the one most likely to sit there all night.
+      const dear = shelves.filter((x) => x.going != null && x.going > 0 && x.price > x.going * 1.25)
+        .sort((a, b) => b.price / (b.going || 1) - a.price / (a.going || 1))[0];
+      if (dear) out.push({ id: "shelf", warn: true, text: `${dear.qty} ${dear.name.toLowerCase()} on your shelf at ${dear.price}, and the street is paying ${dear.going}. Retag before the bell?`, place: "shop", icon: "/assets/places/shop.png" });
+      else out.push({ id: "shelf", text: `${units} ${units === 1 ? "thing" : "goods"} on your shelves will sell overnight.`, place: "shop", icon: "/assets/places/shop.png" });
+    }
+  }
+  if (signals.call?.called) out.push({ id: "call", text: `Your call${signals.call.good ? ` on ${signals.call.good.toLowerCase()}` : ""} is sealed. The answer comes with the dawn.`, icon: "/assets/ui/letter_sealed.png" });
+  else if (state.badges?.forecast_open) out.push({ id: "call", warn: true, text: "Pip's call is still open. Seal one before the bell and it is read at dawn.", place: "roost", params: { view: "call" }, icon: "/assets/ui/feather_2.png" });
+  out.push({ id: "fresh", text: "Three new errands and a fresh Tavern board at dawn.", icon: "/assets/ui/sundial.png" });
+  out.push({ id: "streak", text: streak >= 1 ? `Come back tomorrow for day ${streak + 1} of your streak. The Guild's purse grows with it.` : "Come back tomorrow and a streak begins.", icon: "/assets/ui/icon_flame.png" });
+  return out;
+}
+
 /* ───────── town feed and standings ───────── */
 
 export function feedOf(state: GameState | null, signals: Signals): FeedItem[] {
@@ -294,6 +343,7 @@ function sale(x: any, whoKey: "to" | "from"): DawnSale {
     price: num(x?.price ?? x?.unit_price),
     who: str(x?.[whoKey] ?? x?.who ?? x?.buyer ?? x?.buyer_name ?? x?.seller ?? x?.seller_name) ?? null,
     portrait: str(x?.portrait) ?? null,
+    via: str(x?.via) ?? null,
   };
 }
 
@@ -324,10 +374,18 @@ export function normalizeDawn(raw: any, today = 0): DawnReport | null {
     const total = num(till.total ?? till.coins, sales.reduce((s, x) => s + x.qty * x.price, 0));
     const w = till.walked ?? till.walkouts;
     const walkedList = Array.isArray(w)
-      ? w.map((x: any) => ({ who: str(x?.who ?? x?.name) ?? null, good: str(x?.good) ?? null, why: str(x?.why ?? x?.reason ?? x?.line) ?? null, n: optNum(x?.n ?? x?.qty) }))
+      ? w.map((x: any) => ({ who: str(x?.who ?? x?.name) ?? null, good: str(x?.good) ?? null, why: str(x?.why ?? x?.reason ?? x?.line) ?? null, n: optNum(x?.n ?? x?.qty),
+                             price: optNum(x?.price ?? x?.tag), portrait: str(x?.portrait) ?? null, went: str(x?.went ?? x?.went_to) ?? null }))
       : typeof w === "number" && w > 0 ? [{ who: null, good: null, why: null, n: w }] : [];
     const turnedAway = optNum(till.turned_away ?? till.turnedAway);
-    if (sales.length || total > 0 || walkedList.length || turnedAway) out.till = { total, sales, walked: walkedList, turnedAway };
+    if (sales.length || total > 0 || walkedList.length || turnedAway) {
+      out.till = { total, sales, walked: walkedList, turnedAway };
+      // How the money was made, when the server says: the rush was watched landing, the overnight shelf was not.
+      const tagged = sales.filter((x) => x.via);
+      const rush = optNum(till.rush_total ?? till.rush?.total) ?? (tagged.length === sales.length && sales.length
+        ? sales.filter((x) => x.via === "rush").reduce((n, x) => n + x.qty * x.price, 0) : undefined);
+      if (rush != null) { out.till.rush = Math.min(total, rush); out.till.overnight = Math.max(0, total - rush); }
+    }
   }
 
   const works = src.works ?? src.production;
@@ -425,14 +483,21 @@ export function normalizeDawn(raw: any, today = 0): DawnReport | null {
       void: !!(outc && outc.void),
       reward: rw ? { coins: optNum(rw.coins), renown: optNum(rw.renown) } : undefined,
       split: cs ? cs.options.map((o: any) => ({ label: String(o.label ?? o.id), pct: Number(o.pct) || 0, mine: !!o.mine, right: outc ? o.id === outc.option : undefined })) : undefined,
+      rightPct: cs && outc ? optNum(cs.options.find((o: any) => o.id === outc.option)?.pct) : undefined,
+      day: optNum(fc.day),
       splitN: cs ? optNum(cs.n) : undefined,
       good: str(fc.good_name),
+      called: "mine" in fc ? !!mine : undefined,
+      rightN: cs && outc ? optNum(cs.options.find((o: any) => o.id === outc.option)?.n) : undefined,
     };
   }
 
   const er = src.errands;
   const erList = arr<any>(Array.isArray(er) ? er : er?.items);
   if (erList.length) out.errands = erList.map(errandFrom);
+
+  const up = rn?.rank_up;
+  if (up) out.rankUp = str(typeof up === "string" ? up : up?.name ?? up?.to) ?? str(rn?.rank?.name);
 
   const tz = src.teaser;
   if (tz && typeof tz === "object" && tz.title) out.teaser = { title: String(tz.title), detail: str(tz.detail), art: artSlug(str(tz.art)) };
@@ -447,7 +512,8 @@ function cardWeight(r: DawnReport, card: string): number {
     case "till": return r.till && r.till.sales.length ? 9 : 3;
     case "stalls": return r.stalls && r.stalls.sold.length ? 8 : 3;
     case "standing": return 10;
-    case "forecast": return r.forecast?.correct != null ? 7 : 4;
+    // Yesterday's call is the day's learning payoff: your own result all but always makes the cut.
+    case "forecast": return r.forecast?.correct != null || r.forecast?.yours ? 9.5 : 6.5;
     case "movers": return r.movers?.items.some((m) => m.holding) ? 6 : 4;
     case "works": return r.works?.items.some((w) => w.idle || !w.made) ? 7 : 4;
     case "headline": return r.headline?.art ? 5 : 3;
@@ -456,13 +522,14 @@ function cardWeight(r: DawnReport, card: string): number {
 }
 
 /** The cards a report will show, in order. Never more than seven: the open
-    and the closing "start here" always stay, the rest compete on how much
-    there is to say. `short` (demo visitors) is three cards: the money, the
-    standing, and where to begin. */
+    (one tap on the shutters, which is also what lets the sound play) and the
+    closing "start here" always stay, the rest compete on how much there is to
+    say. `short` (demo visitors) is the money, the standing, yesterday's call
+    and where to begin. */
 export function dawnCards(r: DawnReport, opts: { short?: boolean } = {}): string[] {
   if (opts.short) {
     const money = r.till && r.till.sales.length ? "till" : r.stalls && r.stalls.sold.length ? "stalls" : r.till ? "till" : r.stalls ? "stalls" : r.movers ? "movers" : null;
-    return [money, r.standing ? "standing" : null, "first"].filter(Boolean) as string[];
+    return ["open", money, r.standing ? "standing" : null, r.forecast ? "forecast" : null, "first"].filter(Boolean) as string[];
   }
   const middle: string[] = [];
   if (r.till) middle.push("till");
@@ -496,10 +563,11 @@ export function mergedLines(r: DawnReport, cards: string[]): string[] {
   if (r.works && !cards.includes("works") && thinCards(r).includes("works")) {
     const made = r.works.items.reduce((n, w) => n + (w.made ?? 0), 0);
     const idle = r.works.items.filter((w) => w.idle || !w.made).length;
-    lines.push(made > 0 ? `Your works made ${made}${idle ? `, and ${idle} sat idle` : ""}.` : "Your works stood still.");
+    const what = r.works.items.filter((w) => w.made && w.good).map((w) => `${w.made} ${w.good}`);
+    lines.push(made > 0 ? `Your works made ${what.length && what.length <= 3 ? what.join(" and ") : `${made} goods`} overnight${idle ? `, and ${idle} sat idle` : ""}.` : "Your works stood still.");
   }
   if (r.stalls && !cards.includes("stalls") && thinCards(r).includes("stalls")) {
-    lines.push(r.stalls.sold.length ? `Your market stall earned ${r.stalls.earned} coppers.` : "Nothing sold at your market stall.");
+    lines.push(r.stalls.sold.length ? `Your market stall sold ${r.stalls.earned.toLocaleString()} coppers' worth.` : "Nothing sold at your market stall.");
   }
   return lines;
 }

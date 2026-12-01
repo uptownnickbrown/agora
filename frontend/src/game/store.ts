@@ -13,7 +13,10 @@
 import { create } from "zustand";
 import { api, ApiError, worldSocketUrl } from "../api";
 import { haptic, sfx, SfxName } from "../juice";
+import { plainMessage } from "../ui/plain";
+import { dropSheetHistory } from "../ui/Sheet";
 import { artSlug, errandFrom, headlineOf, normalizeDawn, rankOf, variantForEvent, variantOf, RANKS } from "./model";
+import { useMomentHold } from "./moments/hold";
 import { PlaceId, resolvePlace, TownVariant } from "./places";
 import type { GameState, Moment, Signals, Toast, ToastTone, WorldEvent } from "./types";
 
@@ -23,15 +26,7 @@ export function sentence(m: string): string {
   return t ? t[0].toUpperCase() + t.slice(1) : t;
 }
 
-/** Network and server noise in plain words. Everything else passes through (the server's own sentences are already readable). */
-export function plainMessage(m: string): string {
-  const t = (m ?? "").trim();
-  if (/failed to fetch|networkerror|load failed|network request failed|network connection was lost|err_internet/i.test(t)) return "Cannot reach the town right now. Check your connection and try again.";
-  if (/timed? ?out|timeout|aborted|the operation was aborted/i.test(t)) return "The town is slow to answer. Give it a moment and try again.";
-  if (/^(internal server error|bad gateway|service unavailable|gateway time-?out|50\d)\b/i.test(t)) return "The Guild clerk dropped something. Try again in a moment.";
-  if (/unexpected token|is not valid json|json\.parse/i.test(t)) return "The town sent back gibberish. Try again in a moment.";
-  return t;
-}
+export { plainMessage };
 
 export type PlaceParams = Record<string, string>;
 
@@ -70,6 +65,15 @@ export interface GameStore {
   offline: boolean;
   /** playtest only: force a town repaint regardless of the server or the clock */
   devVariant: TownVariant | null;
+  /** Back was pressed while the shop rush is running: ask before leaving the counter */
+  leaveAsk: { to: PlaceId; params: PlaceParams } | null;
+  /** the honours wall (every achievement and trophy, earned or not) */
+  honoursOpen: boolean;
+  /** what the town is doing right now: live trades off the world socket, newest first */
+  live: LiveLine[];
+  /** Coppers the purse is holding back so a moment can count them in (the streak purse, the overnight till). The
+      server has already banked them; every purse on screen shows `coins - purseHeld` until they land. */
+  purseHeld: number;
 
   enter: (wid: string) => void;
   leave: () => void;
@@ -94,10 +98,24 @@ export interface GameStore {
   closePip: () => void;
   markCrierRead: () => void;
   /** Ask the server for the dawn report and stage it. `force` ignores "already seen today". */
-  checkDawn: (force?: boolean) => Promise<boolean>;
+  checkDawn: (force?: boolean, mode?: "cards" | "page") => Promise<boolean>;
+  /** The dawn for this world day has been watched to the end (or skipped) on this device. */
+  dawnPlayed: () => void;
+  /** How many dawns this device has watched (the first two get the full card-by-card ceremony). */
+  dawnsSeen: () => number;
   setDevOpen: (on: boolean) => void;
   setProfileOpen: (on: boolean) => void;
+  setHonoursOpen: (on: boolean) => void;
+  /** Answer the "leave the counter?" question. */
+  answerLeave: (leave: boolean) => void;
+  /** Hold `n` more coppers back from the purse readouts until a moment lands them. */
+  holdPurse: (n: number) => void;
+  /** Let `n` held coppers land in the purse (all of them when omitted). */
+  landPurse: (n?: number) => void;
 }
+
+/** One line of the town's live ticker. */
+export interface LiveLine { id: number; at: number; good: string; qty: number; price: number; who?: string | null; to?: string | null; mine?: boolean; sold?: boolean; town?: boolean }
 
 /* ───────── module-private machinery ───────── */
 
@@ -113,6 +131,12 @@ let primed = false;
 let pollFails = 0;
 let staleToast = false;
 let refreshing: Promise<GameState | null> | null = null;
+let liveSeq = 1;
+/** a place-to-place hop made from inside a sub-view: finished when the browser has stepped back */
+let pendingHop: { place: PlaceId; params: PlaceParams } | null = null;
+let leaveOk = false;
+/** coppers that arrived since this device last looked (first read of a new day); null when it cannot know */
+let awayGain: number | null = null;
 const worldListeners = new Set<(e: WorldEvent) => void>();
 
 const ls = {
@@ -120,6 +144,26 @@ const ls = {
   set(k: string, v: string) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
   num(k: string): number | null { const v = ls.get(k); const n = v == null ? NaN : Number(v); return isFinite(n) ? n : null; },
 };
+
+/** What each rush took today, remembered on this device (the shop front names today's latest finished rush).
+    At the next dawn this is how the till tells "you watched this land" from "this sold while you slept". */
+function noteRush(pid: string, wid: string, day: number, last: any) {
+  if (!last || !last.session_id || !(Number(last.revenue) > 0)) return;
+  const key = `a2_rush_${pid}`;
+  let mem: Record<string, Record<string, number>> = {};
+  try { const raw = JSON.parse(ls.get(key) || "{}"); if (raw && typeof raw === "object") mem = raw; } catch { /* corrupt: start over */ }
+  const stamp = `${wid}:${day}`;
+  if (mem[stamp]?.[last.session_id] === Number(last.revenue)) return;
+  mem[stamp] = { ...(mem[stamp] ?? {}), [String(last.session_id)]: Number(last.revenue) };
+  for (const k of Object.keys(mem)) { const d = Number(k.split(":")[1]); if (!k.startsWith(wid) || d < day - 3) delete mem[k]; }
+  ls.set(key, JSON.stringify(mem));
+}
+function rushTaken(pid: string, wid: string, day: number): number {
+  try {
+    const mem = JSON.parse(ls.get(`a2_rush_${pid}`) || "{}");
+    return Object.values((mem?.[`${wid}:${day}`] ?? {}) as Record<string, number>).reduce((n, v) => n + (Number(v) || 0), 0);
+  } catch { return 0; }
+}
 
 /** "What this means for you", per event painting. Canned on purpose: it is
     shown the moment the news breaks, with no model in the loop. */
@@ -164,9 +208,20 @@ export function hashFor(wid: string | null, view?: string | null, params?: Place
   return q ? `${base}?${q}` : base;
 }
 
-/** History depth we created inside the game: 0 at town, 1 inside a place. */
+/** History depth we created inside the game: 0 at town, 1 inside a place, 2 inside one of its rooms or lanes. */
 function depth(): number {
   return (history.state && typeof history.state.a2 === "number") ? history.state.a2 : 0;
+}
+/** Open sheets each add one entry on top of that (ui/Sheet.tsx). */
+function sheets(): number {
+  return Number(history.state?.a2s) || 0;
+}
+/** Write a place into the address: its own entry, and one more for a room or lane, so Back steps lane, place, town. */
+function writePlace(wid: string, place: PlaceId, params: PlaceParams, how: "push" | "replace") {
+  const deep = Object.keys(params).length > 0;
+  if (how === "push") history.pushState({ a2: 1 }, "", hashFor(wid, place));
+  else history.replaceState({ a2: 1 }, "", hashFor(wid, place));
+  if (deep) history.pushState({ a2: 2 }, "", hashFor(wid, place, params));
 }
 
 /* ───────── the store ───────── */
@@ -175,12 +230,34 @@ export const useGame = create<GameStore>((set, get) => {
   function applyUrl() {
     const { wid, view, params } = parseHash();
     const s = get();
-    if (!s.wid || wid !== s.wid) return;
+    if (!s.wid) return;
+    if (pendingHop) {
+      // We stepped back out of a sub-view so that the hop replaces the place's own entry (Back still lands on town).
+      const hop = pendingHop; pendingHop = null;
+      if (hop.place === "town") history.replaceState({ a2: 0 }, "", hashFor(s.wid, "town"));
+      else writePlace(s.wid, hop.place, hop.params, depth() === 0 ? "push" : "replace");
+      return;
+    }
+    if (wid !== s.wid) {
+      // A hand-edited address. Another world is the app shell's business (App.tsx); gibberish goes back to what is on screen.
+      if (!wid) history.replaceState({ a2: depth() }, "", hashFor(s.wid, s.place, s.params));
+      return;
+    }
     const god = view === "god";
     const place = god ? s.place : resolvePlace(view);
+    // Tidy the address: an old id (study) or a path that goes nowhere (nonsense) shows what is really on screen.
+    if (!god && view && view !== place) {
+      history.replaceState({ a2: place === "town" ? 0 : Math.max(1, depth()) }, "", hashFor(s.wid, place, params));
+    }
+    // Back, mid-rush: the clock would keep running behind a closed door. Stay, and ask.
+    if (!god && s.place === "shop" && place !== "shop" && !leaveOk && useMomentHold.getState().keys.includes("rush")) {
+      history.pushState({ a2: 1 }, "", hashFor(s.wid, "shop", s.params));
+      set({ leaveAsk: { to: place, params } });
+      return;
+    }
     if (place !== s.place || god !== s.instructorView) {
       set({ from: s.place, place, instructorView: god, params });
-      if (place === "town") get().refreshSignals();
+      if (place === "town") { get().refresh(); get().refreshSignals(true); }
     } else if (!god && JSON.stringify(params) !== JSON.stringify(s.params)) {
       // Same place, a different room or lane (a pasted link, the back button).
       set({ params });
@@ -232,6 +309,17 @@ export const useGame = create<GameStore>((set, get) => {
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (!msg || typeof msg.type !== "string") return;
       worldListeners.forEach((fn) => { try { fn(msg!); } catch { /* a listener must not kill the socket */ } });
+      if (msg.type === "trade" && msg.good_id && Number(msg.qty) > 0) {
+        const me = get().state?.player;
+        const sold = !!me && msg.seller === me.id, bought = !!me && msg.buyer === me.id;
+        const line: LiveLine = {
+          id: liveSeq++, at: Date.now(), good: String(msg.good_id), qty: Number(msg.qty), price: Number(msg.price) || 0,
+          who: typeof msg.seller_name === "string" ? msg.seller_name : null,
+          to: typeof msg.buyer_name === "string" ? msg.buyer_name : null,
+          mine: sold || bought, sold, town: !!msg.town,
+        };
+        set({ live: [line, ...get().live].slice(0, 12) });
+      }
       if (msg.type === "day_closed") {
         get().refresh().then(() => { get().refreshSignals(true); });
       }
@@ -275,7 +363,9 @@ export const useGame = create<GameStore>((set, get) => {
       set({ streakCache: next.daily_bonus.streak });
       if (ls.get(key) !== stamp) {
         ls.set(key, stamp);
-        queue.push({ kind: "chest", key: `chest:${stamp}`, streak: next.daily_bonus.streak, coins: next.daily_bonus.coins });
+        queue.push({ kind: "chest", key: `chest:${stamp}`, streak: next.daily_bonus.streak, coins: next.daily_bonus.coins, held: next.daily_bonus.coins > 0 });
+        // The purse arrives when the chest is opened, not before.
+        if (next.daily_bonus.coins > 0) { get().holdPurse(next.daily_bonus.coins); if (awayGain != null) awayGain -= next.daily_bonus.coins; }
       }
     }
 
@@ -294,13 +384,13 @@ export const useGame = create<GameStore>((set, get) => {
         // most are staged and the rest share one card.
         const ordered = [...fresh].sort((a, b) => Number(!!b.trophy) - Number(!!a.trophy));
         const staged = ordered.length > 3 ? ordered.slice(0, 2) : ordered;
-        for (const a of staged) queue.push({ kind: "achievement", key: `ach:${a.id}`, name: a.name, trophy: a.trophy });
+        for (const a of staged) queue.push({ kind: "achievement", key: `ach:${a.id}`, id: a.id, name: a.name, trophy: a.trophy });
         const rest = ordered.slice(staged.length);
         if (rest.length) {
           queue.push({
             kind: "card", key: `ach:more:${rest.map((a) => a.id).join(",")}`,
-            eyebrow: "The trophy wall", title: `And ${rest.length} more honours`,
-            body: `${rest.map((a) => a.name).join(", ")}. They are all on your wall at the shop.`,
+            eyebrow: "The honours wall", title: `And ${rest.length} more honours`,
+            body: `${rest.map((a) => a.name).join(", ")}. They are all on your honours wall: tap your portrait, then Honours.`,
             cta: "Splendid",
           });
         }
@@ -366,7 +456,10 @@ export const useGame = create<GameStore>((set, get) => {
     }
 
     if (seen.length !== before) ls.set(seenKey, JSON.stringify(seen.slice(-60)));
-    if (fresh.length) get().pushMoment(fresh);
+    // A dawn on stage (or waiting) already tells this story on its own page.
+    const told = new Set(get().moments.map((m) => (m.kind === "dawn" ? m.report.headline?.art : null)).filter(Boolean));
+    const play = fresh.filter((m) => !(m.kind === "event" && m.art && told.has(m.art)));
+    if (play.length) get().pushMoment(play);
   }
 
   return {
@@ -389,6 +482,10 @@ export const useGame = create<GameStore>((set, get) => {
     profileOpen: false,
     offline: false,
     devVariant: null,
+    leaveAsk: null,
+    honoursOpen: false,
+    live: [],
+    purseHeld: 0,
 
     enter(wid) {
       const { view, params: q } = parseHash();
@@ -397,14 +494,18 @@ export const useGame = create<GameStore>((set, get) => {
       set({
         wid, status: "loading", state: null, signals: { loadedAt: 0 }, place, from: null, params, placeKey: 0,
         instructorView: view === "god", moments: [], pip: { open: false, mode: "chat" }, devOpen: false, profileOpen: false,
-        crierSeenDay: null, streakCache: null,
+        crierSeenDay: null, streakCache: null, leaveAsk: null, honoursOpen: false, live: [], purseHeld: 0,
       });
-      // Seed history so Back from a deep-linked place lands on the town.
+      awayGain = null;
+      const deep = Object.keys(params).length > 0;
+      // Seed history so Back from a deep-linked lane lands on its place, and Back from a place lands on the town.
       if (place !== "town" && view !== "god" && depth() === 0) {
         history.replaceState({ a2: 0 }, "", hashFor(wid, "town"));
-        history.pushState({ a2: 1 }, "", hashFor(wid, place, params));
+        history.pushState({ a2: 1 }, "", hashFor(wid, place));
+        if (deep) history.pushState({ a2: 2 }, "", hashFor(wid, place, params));
       } else if (view && view !== "god" && resolvePlace(view) !== view) {
-        history.replaceState({ a2: depth() }, "", hashFor(wid, place, params));   // canonicalise v1 ids
+        // An old id (study) or a path that goes nowhere: show the address of what is really on screen.
+        history.replaceState({ a2: place === "town" ? 0 : Math.max(1, depth()) }, "", hashFor(wid, place, params));
       }
       window.addEventListener("popstate", applyUrl);
       window.addEventListener("hashchange", applyUrl);
@@ -448,9 +549,26 @@ export const useGame = create<GameStore>((set, get) => {
               }
             } catch { /* ignore */ }
           }
+          // What the purse held the last time this device looked: at the next dawn, the difference is the money
+          // that arrived unseen, which is what the morning counts in.
+          {
+            const key = `a2_purse_${pid}`;
+            if (!prev || prev.world.day !== next.world.day) {
+              awayGain = null;
+              try {
+                const was = JSON.parse(ls.get(key) || "null");
+                if (was && was.wid === wid && typeof was.coins === "number" && was.day < next.world.day) awayGain = next.player.coins - was.coins;
+              } catch { /* corrupt: unknown */ }
+            }
+            ls.set(key, JSON.stringify({ wid, day: next.world.day, coins: next.player.coins }));
+          }
           set(patch);
           if (staleToast) { staleToast = false; get().notify({ message: "The town is answering again.", tone: "good", sound: false }); }
           pollFails = 0;
+          // An errand ticked (or the chest came ready) since the last look: fetch the list now, not at the next lazy read.
+          if (prev && (prev.errands?.done !== next.errands?.done || prev.errands?.claimable !== next.errands?.claimable || prev.errands?.claimed !== next.errands?.claimed)) {
+            void get().refreshSignals(true);
+          }
           detectMoments(prev, next);
           return next;
         } catch (e) {
@@ -479,12 +597,14 @@ export const useGame = create<GameStore>((set, get) => {
       // v2 sends its own hub flags and errands; v1 needs two extra light reads.
       // (Only ask for endpoints this server has: a 404 is noise in the console.)
       const v2 = state.badges != null;
-      const [crier, boards, puzzle, shop, errands] = await Promise.all([
+      const [crier, boards, puzzle, shop, errands, front, forecast] = await Promise.all([
         api.get(`${base}/crier`).catch(() => null),
         api.get(`${base}/leaderboards`).catch(() => null),
         v2 ? null : api.get(`${base}/puzzle`).catch(() => null),
         api.get(`${base}/shop`).catch(() => null),
         state.errands != null ? api.maybe("GET", `${base}/errands`).catch(() => null) : null,
+        v2 ? api.maybe("GET", `${base}/shop/front`).catch(() => null) : null,
+        v2 && state.badges?.forecast_open != null ? api.maybe("GET", `${base}/forecast`).catch(() => null) : null,
       ]);
       if (get().wid !== wid) return;
       const next: Signals = { loadedAt: Date.now() };
@@ -501,6 +621,26 @@ export const useGame = create<GameStore>((set, get) => {
           stocked: listings.filter((l: any) => (l.qty ?? 0) > 0).length,
           soldYesterday: listings.reduce((n: number, l: any) => n + (Number(l.sold_yesterday) || 0), 0),
         };
+      }
+      if (front && typeof front === "object" && Array.isArray(front.shelves)) {
+        const shelves = front.shelves.map((x: any) => ({
+          good: String(x.good_id), name: String(x.name ?? x.good_id), qty: Number(x.qty) || 0, price: Number(x.price) || 0,
+          going: typeof x.going === "number" ? x.going : null,
+        }));
+        const r = front.rush;
+        next.shop = {
+          listings: shelves.length,
+          stocked: shelves.filter((x: any) => x.qty > 0).length,
+          soldYesterday: next.shop?.soldYesterday ?? front.shelves.reduce((n: number, x: any) => n + (Number(x.yesterday?.sold) || 0), 0),
+          shelves,
+          rush: r && typeof r === "object"
+            ? { used: Number(r.used_today) || 0, limit: Number(r.limit) || 1, available: !!r.available, open: !!r.open_session_id } : undefined,
+        };
+        noteRush(state.player.id, wid, state.world.day, r?.last);
+      }
+      if (forecast && typeof forecast === "object" && forecast.today) {
+        const t = forecast.today;
+        next.call = { open: !!t.id && !t.mine, called: !!t.mine, good: typeof t.good_name === "string" ? t.good_name : null };
       }
       if (boards && Array.isArray(boards.wealth)) next.boards = { wealth: boards.wealth };
       if (errands && Array.isArray(errands.items)) {
@@ -536,17 +676,24 @@ export const useGame = create<GameStore>((set, get) => {
         return;
       }
       sfx.play(place === "town" ? "page" : "whoosh");
+      leaveOk = true; window.setTimeout(() => { leaveOk = false; }, 400);   // a tap in the app is a decision, not a slip
+      const over = sheets();   // an open sheet (the menu, an errand list) sits on top of the stack: step out of it first
       if (place === "town") {
-        // Prefer a real Back so the browser's stack stays one deep.
-        if (depth() > 0 && !opts?.replace) { history.back(); return; }
+        // Prefer a real Back so the browser's stack unwinds to the town's own entry.
+        if (depth() + over > 0 && !opts?.replace) { if (over) dropSheetHistory(); history.go(-(depth() + over)); return; }
         history.replaceState({ a2: 0 }, "", hashFor(s.wid, "town"));
+      } else if (depth() >= 2 || over > 0) {
+        // Hopping out of a lane, a room or a sheet: step back to the entry underneath first, then write the new place there.
+        pendingHop = { place, params };
+        if (over) dropSheetHistory();
+        history.go(-(over + (depth() >= 2 ? 1 : 0)));
       } else if (s.place === "town" && !s.instructorView && !opts?.replace) {
-        history.pushState({ a2: 1 }, "", hashFor(s.wid, place, params));
+        writePlace(s.wid, place, params, "push");
       } else {
-        history.replaceState({ a2: depth() }, "", hashFor(s.wid, place, params));
+        writePlace(s.wid, place, params, "replace");
       }
       set({ from: s.place, place, params, instructorView: false });
-      if (place === "town") get().refreshSignals();
+      if (place === "town") { get().refresh(); get().refreshSignals(true); }
     },
 
     setParams(params) {
@@ -554,7 +701,15 @@ export const useGame = create<GameStore>((set, get) => {
       if (!s.wid || s.place === "town") return;
       const clean: PlaceParams = {};
       for (const [k, v] of Object.entries(params)) if (k && v != null && v !== "") clean[k] = String(v);
-      try { history.replaceState(history.state, "", hashFor(s.wid, s.place, clean)); } catch { /* sandboxed frame: the link is a nicety */ }
+      if (JSON.stringify(clean) === JSON.stringify(s.params)) return;
+      const had = Object.keys(s.params).length > 0, has = Object.keys(clean).length > 0;
+      const d = depth();
+      try {
+        // Walking into a lane or a room is a step Back can undo; walking out of it is that step undone.
+        if (!had && has && d === 1 && !s.instructorView && !sheets()) history.pushState({ a2: 2 }, "", hashFor(s.wid, s.place, clean));
+        else if (had && !has && d >= 2 && !sheets()) history.back();
+        else history.replaceState(history.state, "", hashFor(s.wid, s.place, clean));
+      } catch { /* sandboxed frame: the link is a nicety */ }
       set({ params: clean });
     },
 
@@ -562,7 +717,10 @@ export const useGame = create<GameStore>((set, get) => {
       const s = get();
       if (!s.wid || s.place === "town") return;
       sfx.play("page");
-      try { history.replaceState(history.state, "", hashFor(s.wid, s.place)); } catch { /* ignore */ }
+      try {
+        if (depth() >= 2) history.back();
+        else history.replaceState(history.state, "", hashFor(s.wid, s.place));
+      } catch { /* ignore */ }
       set({ params: {}, placeKey: s.placeKey + 1 });
     },
 
@@ -597,7 +755,11 @@ export const useGame = create<GameStore>((set, get) => {
       else set({ moments: [...cur, ...incoming] });
     },
 
-    nextMoment() { set({ moments: get().moments.slice(1) }); },
+    nextMoment() {
+      const rest = get().moments.slice(1);
+      // Nothing left on stage: whatever was still held back is simply in the purse.
+      set(rest.length ? { moments: rest } : { moments: rest, purseHeld: 0 });
+    },
 
     openPip(mode = "chat") { sfx.play("coo"); set({ pip: { open: true, mode } }); },
     closePip() { set({ pip: { ...get().pip, open: false } }); },
@@ -614,7 +776,7 @@ export const useGame = create<GameStore>((set, get) => {
       }
     },
 
-    async checkDawn(force = false) {
+    async checkDawn(force = false, mode) {
       const s = get();
       if (!s.wid || !s.state) return false;
       const pid = s.state.player.id, day = s.state.world.day, wid = s.wid;
@@ -630,14 +792,77 @@ export const useGame = create<GameStore>((set, get) => {
       catch { return false; }
       if (get().wid !== wid || raw == null) return false;
       const report = normalizeDawn(raw, day);
-      ls.set(key, stamp);
-      if (!report) return false;
-      get().pushMoment({ kind: "dawn", key: `dawn:${stamp}${force ? `:${Date.now()}` : ""}`, report }, { front: true });
+      // Nothing to show: remember that, so we do not ask again all day. A real report is only
+      // marked as seen when it has been watched to the end (see dawnPlayed), so closing the
+      // app half way through brings it back.
+      if (!report) { ls.set(key, stamp); return false; }
+      // What the rush took was watched landing in the purse yesterday: tell it apart from what the shelves sold after dark.
+      if (report.till && report.till.rush == null && report.closedDay != null) {
+        const rush = rushTaken(pid, wid, report.closedDay);
+        if (rush > 0) { report.till.rush = Math.min(report.till.total, rush); report.till.overnight = Math.max(0, report.till.total - rush); }
+      }
+      // The Crier's lead with a painting is told on the morning page, with what it means: it does not also
+      // arrive as an event card a moment later.
+      if (report.headline?.art) {
+        const art = report.headline.art;
+        report.headline.means = EVENT_MEANS[art];
+        const st = get().state!;
+        const seenKey = `a2_events_${pid}`;
+        let seen: string[] = [];
+        try { const rawSeen = JSON.parse(ls.get(seenKey) || "[]"); if (Array.isArray(rawSeen)) seen = rawSeen; } catch { /* start over */ }
+        for (const c of st.world.conditions ?? []) if (artSlug(c.art) === art) seen.push(`${wid}:${c.kind}:${c.since_day ?? ""}`);
+        const lead = headlineOf(st, get().signals);
+        if (lead?.art === art) seen.push(`${wid}:${lead.day ?? ""}:${lead.title}`);
+        if (st.world.headline?.title) seen.push(`${wid}:${st.world.headline.day ?? ""}:${st.world.headline.title}`);
+        ls.set(seenKey, JSON.stringify(Array.from(new Set(seen)).slice(-60)));
+        set({ moments: get().moments.filter((m) => !(m.kind === "event" && m.art === art)) });
+      }
+      // Money that arrived while the player was away is counted in on the page, not before it. A replay
+      // (or a second look on the same day) moves nothing.
+      const fresh = !force && ls.get(key) !== stamp;
+      if (fresh && report.till) {
+        const overnight = report.till.overnight ?? report.till.total;
+        const stalls = report.stalls?.earned ?? 0;
+        // Never stage more than actually arrived unseen, when this device knows what it last saw.
+        const room = Math.max(0, Math.min(get().state!.player.coins - get().purseHeld, awayGain != null ? awayGain : overnight + stalls));
+        const till = Math.min(overnight, room);
+        const st2 = Math.min(stalls, room - till);
+        report.purse = { till, stalls: st2 };
+        if (till + st2 > 0) get().holdPurse(till + st2);
+      } else if (fresh && report.stalls?.earned) {
+        const room = Math.max(0, Math.min(get().state!.player.coins - get().purseHeld, awayGain != null ? awayGain : report.stalls.earned));
+        report.purse = { till: 0, stalls: Math.min(report.stalls.earned, room) };
+        if (report.purse.stalls > 0) get().holdPurse(report.purse.stalls);
+      }
+      get().pushMoment({ kind: "dawn", key: `dawn:${stamp}${force ? `:${Date.now()}` : ""}`, report, replay: !fresh, mode }, { front: true });
       return true;
+    },
+
+    dawnPlayed() {
+      const s = get();
+      if (!s.wid || !s.state) return;
+      const pid = s.state.player.id;
+      const stamp = `${s.wid}:${s.state.world.day}`;
+      if (ls.get(`a2_dawn_${pid}`) !== stamp) {
+        ls.set(`a2_dawn_${pid}`, stamp);
+        ls.set(`a2_dawns_${pid}`, String((ls.num(`a2_dawns_${pid}`) ?? 0) + 1));
+      }
+    },
+    dawnsSeen() {
+      const pid = get().state?.player.id;
+      return pid ? ls.num(`a2_dawns_${pid}`) ?? 0 : 0;
     },
 
     setDevOpen(on) { set({ devOpen: on }); },
     setProfileOpen(on) { set({ profileOpen: on }); },
+    setHonoursOpen(on) { set({ honoursOpen: on }); },
+    holdPurse(n) { if (n > 0) set({ purseHeld: get().purseHeld + Math.round(n) }); },
+    landPurse(n) { set({ purseHeld: n == null ? 0 : Math.max(0, get().purseHeld - Math.round(n)) }); },
+    answerLeave(leave) {
+      const ask = get().leaveAsk;
+      set({ leaveAsk: null });
+      if (leave && ask) get().go(ask.to, { params: ask.params });
+    },
   };
 });
 

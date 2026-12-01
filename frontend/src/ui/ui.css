@@ -142,15 +142,15 @@
 .a2 .a2-chip:active { transform: translateY(3px); box-shadow: 0 0 0 var(--line); }
 .a2 .a2-chip.is-on { background: var(--forest); border-color: #1C3126; color: #FFF6E0; box-shadow: 0 3px 0 #1C3126; }
 .a2 .a2-chip__count {
-  font: 700 12.5px/1 var(--f-ui); min-width: 24px; height: 20px; padding: 0 6px; border-radius: 10px;
+  font: 700 13px/1 var(--f-ui); min-width: 24px; height: 20px; padding: 0 6px; border-radius: 10px;
   background: #EADFC2; color: #4A3B2C; display: grid; place-items: center; font-variant-numeric: tabular-nums;
 }
 .a2 .a2-chip.is-on .a2-chip__count { background: var(--gold); color: #2B2410; }
 
 .a2 .a2-tag {
   display: inline-flex; align-items: center; gap: 4px;
-  font: 700 10px/1 var(--f-ui); letter-spacing: .05em; text-transform: uppercase;
-  padding: 4px 7px; border-radius: 99px;
+  font: 700 13px/1 var(--f-ui); letter-spacing: .01em;
+  padding: 4px 8px; border-radius: 99px;
   background: var(--parch3); color: var(--ink2);
   white-space: nowrap;
 }
@@ -166,7 +166,7 @@
   border-radius: 10px;
   background: var(--terra); color: #FFF6EA;
   border: 1.5px solid var(--terra-d);
-  font: 800 11.5px/1 var(--f-ui); font-variant-numeric: tabular-nums;
+  font: 800 13px/1 var(--f-ui); font-variant-numeric: tabular-nums;
   box-shadow: 0 1.5px 0 var(--terra-d);
 }
 .a2 .a2-badge--gold { background: var(--gold); color: #2F2206; border-color: var(--gold-d); box-shadow: 0 1.5px 0 var(--gold-d); }
@@ -191,7 +191,7 @@
 }
 .a2 .a2-seg__opt img { width: 24px; height: 24px; object-fit: contain; }
 .a2 .a2-seg__opt.is-on { background: var(--cream); color: var(--ink-strong); box-shadow: 0 2px 0 rgba(94, 70, 48, .4), 0 0 0 1.5px rgba(94, 70, 48, .4); }
-.a2 .a2-seg__opt em { font: 800 12px/1 var(--f-display); font-style: normal; background: var(--parch3); padding: 3px 6px; border-radius: 8px; }
+.a2 .a2-seg__opt em { font: 800 13px/1 var(--f-display); font-style: normal; background: var(--parch3); padding: 3px 6px; border-radius: 8px; }
 
 /* ───────── Stepper ───────── */
 .a2 .a2-stepper { display: inline-flex; align-items: center; gap: 10px; }
@@ -338,7 +338,7 @@
   min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px;
   background: var(--forest); color: var(--cream);
   border: 1.5px solid #FFF8E6;
-  font: 800 10px/15px var(--f-ui); text-align: center;
+  font: 800 13px/15px var(--f-ui); text-align: center;
 }
 
 /* ───────── GoodIcon / Art ───────── */
@@ -370,7 +370,7 @@
 .a2-sheet-root .a2-sheet__grab { align-self: center; width: 44px; height: 5px; border-radius: 3px; background: rgba(94, 70, 48, .35); margin-bottom: 2px; flex: none; }
 .a2-sheet-root .a2-sheet__head { display: flex; align-items: center; gap: 10px; flex: none; }
 .a2-sheet-root .a2-sheet__head h3 { margin: 0; font: 800 20px/1.05 var(--f-display); color: var(--ink-strong); }
-.a2-sheet-root .a2-sheet__head p { margin: 3px 0 0; font: 500 12.5px/1.25 var(--f-ui); color: var(--ink2); }
+.a2-sheet-root .a2-sheet__head p { margin: 3px 0 0; font: 500 13px/1.25 var(--f-ui); color: var(--ink2); }
 .a2-sheet-root .a2-sheet__icon { width: 46px; height: 46px; flex: none; display: grid; place-items: center; }
 .a2-sheet-root .a2-sheet__icon img { width: 100%; height: 100%; object-fit: contain; }
 .a2-sheet-root .a2-sheet__body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; gap: 10px; margin: 0 -4px; padding: 2px 4px 4px; }
@@ -446,7 +446,7 @@
 
 /* ───────── Field (text input: only for words, never for numbers) ───────── */
 .a2 .a2-field { display: flex; flex-direction: column; gap: 5px; }
-.a2 .a2-field > span { font: 700 12px/1 var(--f-ui); color: var(--ink2); letter-spacing: .02em; }
+.a2 .a2-field > span { font: 700 13px/1 var(--f-ui); color: var(--ink2); letter-spacing: .02em; }
 .a2 .a2-input {
   width: 100%; height: 48px; padding: 0 14px;
   font: 500 16px/1 var(--f-ui); color: var(--ink-strong);
@@ -470,6 +470,7 @@
 .a2 .a2-ibtn, .a2 .a2-hud__me { position: relative; }
 .a2 .a2-stat::before { inset: -5px -2px; }
 @media (pointer: coarse) {
+  .a2 .a2-stepper--sm .a2-stepper__knob { width: 44px; height: 44px; }
   .a2 .a2-btn--sm { height: 44px; }
   .a2 .a2-chip, .a2 .a2-seg__opt { min-height: 44px; }
 }

@@ -74,8 +74,8 @@ html.a2-on body {
   color: var(--ink-strong);
 }
 .a2-eyebrow {
-  font: 800 10.5px/1 var(--f-ui);
-  letter-spacing: .11em;
+  font: 800 13px/1 var(--f-ui);
+  letter-spacing: .07em;
   text-transform: uppercase;
   color: var(--wood-d);
 }

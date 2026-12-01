@@ -170,11 +170,13 @@ type CoinsOpts = {
   count?: number;
   /** suppress the "+N" float text at the origin */
   quiet?: boolean;
+  /** each coin as it lands: `i` of `n` (a staged purse counts up on these) */
+  onLand?: (i: number, n: number) => void;
   onDone?: () => void;
 };
 
 /** Coins arc from `from` into the purse; each landing ticks, the purse bumps. */
-function coins({ from, amount, to = "purse", count, quiet, onDone }: CoinsOpts) {
+function coins({ from, amount, to = "purse", count, quiet, onLand, onDone }: CoinsOpts) {
   const n = count ?? clamp(Math.round(Math.log2(Math.max(2, Math.abs(amount))) * 1.25), 3, 14);
   const dest = pointOf(to) ? to : null;
   if (!quiet && amount !== 0) {
@@ -183,6 +185,7 @@ function coins({ from, amount, to = "purse", count, quiet, onDone }: CoinsOpts) 
   if (!dest || amount <= 0) {
     // Nowhere to fly (or money leaving): a burst and a single tick still sell it.
     if (amount > 0) { burst({ at: from }); sfx.play("coin"); }
+    for (let i = 0; i < n; i++) onLand?.(i, n);
     onDone?.();
     return;
   }
@@ -193,6 +196,7 @@ function coins({ from, amount, to = "purse", count, quiet, onDone }: CoinsOpts) 
       sfx.play("coin", { n: i });
       if (i % 2 === 0) haptic("coin");
       bump(dest);
+      onLand?.(i, n);
     },
     onDone,
   });
