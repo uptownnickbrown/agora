@@ -106,7 +106,13 @@ async def furnish_visitor(db: AsyncSession, world: World, player: Player) -> Non
     db.add_all(works)
 
     # -- the shop: stocked shelves, real sales history, last night's till ----
-    anchor = {g.id: g.anchor for g in T.GOODS.values()}
+    # Tags follow today's going price (an anchor-priced shelf in a world
+    # whose flour has doubled would sell out to the first shopper as a steal).
+    from .shops import going_map
+
+    goings = await going_map(db, world)
+    anchor = {g.id: int((goings.get(g.id) or {}).get("going") or g.anchor)
+              for g in T.GOODS.values()}
     shelf = [
         (crafted, int(anchor.get(crafted, 40) * 1.1), 5 + rng.randrange(0, 4),
          18 + rng.randrange(0, 18)),
@@ -123,6 +129,24 @@ async def furnish_visitor(db: AsyncSession, world: World, player: Player) -> Non
                          kind="shop_sale", actor_player_id=player.id,
                          payload={"good": good_id, "qty": 2 + rng.randrange(0, 3),
                                   "price": price}))
+        # A week of rushes at tags they were still feeling out: dear days sold
+        # little and sent shoppers away, keen days sold through. These are the
+        # dots on the price ruler (shopfront.history reads them).
+        for back in range(2, min(8, world.world_day + 1)):
+            lean = rng.choice((0.86, 0.94, 1.0, 1.08, 1.18, 1.3))
+            tag = max(2, round(price * lean))
+            sold = max(0, round((7 + rng.randrange(0, 5)) * (1.45 - lean) * 1.6))
+            walked = max(0, round((lean - 0.9) * 14) + rng.randrange(0, 2))
+            if sold:
+                db.add(EconEvent(world_id=world.id, world_day=world.world_day - back,
+                                 kind="shop_sale", actor_player_id=player.id,
+                                 payload={"good": good_id, "qty": sold, "price": tag,
+                                          "via": "rush", "tip": 0}))
+            if walked:
+                db.add(EconEvent(world_id=world.id, world_day=world.world_day - back,
+                                 kind="shop_walkout", actor_player_id=player.id,
+                                 payload={"good": good_id, "qty": walked, "price": tag,
+                                          "via": "rush"}))
 
     # -- streaks worth protecting and a little swagger ------------------------
     db.add(Streak(world_id=world.id, player_id=player.id, kind="puzzle",
@@ -151,6 +175,11 @@ async def furnish_visitor(db: AsyncSession, world: World, player: Player) -> Non
     await renown_svc.award(db, world, player,
                            round(world.world_day * rng.uniform(16, 24)),
                            "demo_furnish")
+
+    # -- the shop kit a merchant of that rank would have hung by now -----------
+    from . import shopkit
+
+    await shopkit.outfit(db, world, player, front=shopkit.best_front_for(player), rng=rng)
 
     # -- a purse in the thick of the class, so there are rivals either side ----
     await _match_the_class(db, world, player, rng)
@@ -269,4 +298,83 @@ async def dress_classmates(db: AsyncSession, world: World) -> int:
                     + rng.randrange(0, 40))
         # Top up to that figure: achievements may already have paid their part.
         await renown_svc.award(db, world, p, deserved - int(p.renown or 0), "seed")
+        # ... and the kit that rank would have hung by now (some doors fuller
+        # than others; anything the merchant bought for themselves is kept).
+        from . import shopkit
+
+        front = shopkit.best_front_for(p) if rng.random() < 0.7 else None
+        await shopkit.outfit(db, world, p, front=front, rng=rng,
+                             fill=rng.choice((0.5, 0.75, 1.0, 1.0)))
     return len(bare)
+
+
+async def open_for_business(db: AsyncSession, world: World) -> dict:
+    """Make sure the street is open when somebody walks in: every classmate
+    who holds goods has at least one stocked shop shelf, and a good share of
+    them have a stall standing in the Market (so the lanes show classmates'
+    faces among the townsfolk, not only townsfolk). Uses the real services, so
+    goods move from packs to shelves and stalls the honest way. Safe to call
+    again. Returns {"stalls", "lanes", "shops"} as the street now stands."""
+    from ..models import DbOrder, Inventory
+    from . import market as market_svc
+    from . import shops as shops_svc
+    from .common import GameError
+    from .worlds import good_unlocked
+
+    seed = (world.config or {}).get("rng_seed", world.id)
+    players = (
+        await db.scalars(select(Player).where(
+            Player.world_id == world.id, ~Player.is_npc, ~Player.is_visitor)
+            .order_by(Player.created_at, Player.merchant_name))
+    ).all()
+    for n, p in enumerate(players):
+        rng = random.Random(f"street:{seed}:{p.merchant_name}:{world.world_day}")
+        held = {i.good_id: i.qty for i in (await db.scalars(select(Inventory).where(
+            Inventory.world_id == world.id, Inventory.player_id == p.id,
+            Inventory.qty > 0))).all() if good_unlocked(world, i.good_id)}
+        shelves = (await db.scalars(select(ShopListing).where(
+            ShopListing.world_id == world.id, ShopListing.player_id == p.id))).all()
+        on_shelf = {l.good_id: l for l in shelves}
+        stalls = (await db.scalars(select(DbOrder).where(
+            DbOrder.world_id == world.id, DbOrder.player_id == p.id,
+            DbOrder.status == "open", DbOrder.side == "sell"))).all()
+        by_value = sorted(held, key=lambda g: (-T.GOODS[g].anchor * held[g], g))
+
+        async def ref(good: str) -> int:
+            return await market_svc.last_close(db, world, good) or T.GOODS[good].anchor
+
+        # A shelf or two, dearest pile first.
+        if not any(l.qty > 0 for l in shelves):
+            for good in by_value[:2]:
+                qty = min(held[good], 4 + rng.randrange(0, 7))
+                if qty < 2:
+                    continue
+                price = max(2, round(await ref(good) * rng.uniform(0.95, 1.22)))
+                try:
+                    await shops_svc.set_listing(db, world, p, good, price,
+                                                qty + (on_shelf[good].qty if good in on_shelf else 0))
+                    held[good] -= qty
+                except GameError:
+                    pass
+        # Two in three keep a stall standing, a little over the going price.
+        if not stalls and n % 3 != 2:
+            for good in sorted(held, key=lambda g: (-held[g], g))[:1]:
+                qty = min(held[good], 3 + rng.randrange(0, 6))
+                if qty < 1:
+                    continue
+                price = max(2, round(await ref(good) * rng.uniform(1.04, 1.16)) + 1)
+                try:
+                    await market_svc.place_order(db, world, p, good, "sell", qty, price,
+                                                 ttl_days=2)
+                except GameError:
+                    pass
+    await db.flush()
+    ids = [p.id for p in players]
+    open_stalls = (await db.execute(select(DbOrder.good_id).where(
+        DbOrder.world_id == world.id, DbOrder.player_id.in_(ids),
+        DbOrder.status == "open", DbOrder.side == "sell"))).all()
+    stocked = (await db.execute(select(ShopListing.player_id).where(
+        ShopListing.world_id == world.id, ShopListing.player_id.in_(ids),
+        ShopListing.qty > 0).distinct())).all()
+    return {"stalls": len(open_stalls), "lanes": len({g for (g,) in open_stalls}),
+            "shops": len(stocked)}

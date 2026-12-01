@@ -32,7 +32,8 @@ from app.services import auth as auth_svc
 from app.services import worlds as worlds_svc
 from app.services.close import run_daily_close
 from app.services.common import GameError
-from app.services.demo_seed import dress_classmates
+from app.services import devkit
+from app.services.demo_seed import dress_classmates, open_for_business
 from app.services.npc import refresh_npc_orders
 from tests.bots import PERSONAS, Bot, class_day, form_cartel
 
@@ -147,8 +148,10 @@ async def main(days: int, suffix: str, demo: bool = False,
                     STUDENT_NAMES[i % len(STUDENT_NAMES)], PASSWORD,
                 )
                 player = await worlds_svc.join_world(db, u, join_code)
+                # shopkeeper: the v2 shop life (stocked shelves, a daily rush,
+                # kit bought from the till) so Shop Row is a street, not a list.
                 bots.append(Bot(player_id=player.id, persona=persona,
-                                rng=random.Random(i * 7)))
+                                shopkeeper=True, rng=random.Random(i * 7)))
             tycoons = [b for b in bots if b.persona == "tycoon"]
             tycoons[0].auction = "glowdye-1"
             tycoons[1].auction = "glowdye-2"
@@ -186,6 +189,13 @@ async def main(days: int, suffix: str, demo: bool = False,
         print("  the morning's trade is on the books")
 
     # Study-style practice backfill: dense heatmap, realistic distribution.
+    # The roster stays with the world, so the dev kit's "close a day" can let
+    # these same classmates play it (services/devkit.play_class).
+    async with factory() as db:
+        async with db.begin():
+            world = await db.get(World, world_id)
+            devkit.remember_class(world, bots, rounds_played=2 if days > 0 else 0)
+
     if days > 0:
         async with factory() as db:
             async with db.begin():
@@ -202,7 +212,10 @@ async def main(days: int, suffix: str, demo: bool = False,
             async with db.begin():
                 world = await db.get(World, world_id)
                 dressed = await dress_classmates(db, world)
-        print(f"  dressed {dressed} classmates (shop names, portraits, renown)")
+                street = await open_for_business(db, world)
+        print(f"  dressed {dressed} classmates (shop names, portraits, renown, kit)")
+        print(f"  open for business: {street['stalls']} stalls in "
+              f"{street['lanes']} lanes, {street['shops']} stocked shops")
 
     async with factory() as db:
         world = await db.get(World, world_id)

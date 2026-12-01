@@ -163,6 +163,35 @@ async def _fulfil(game, me, partner, item) -> None:
         r = await client.post(f"/worlds/{wid}/gather", headers=h,
                               json={"good_id": me["aptitude"], "effort": n})
         assert r.status_code == 200, r.text
+    elif kind in ("rush", "rush_stars"):
+        # Stock a shelf at a steal, open the shop and serve everyone who comes.
+        await _grant(game, me, goods={"grain": 40})
+        r = await client.post(f"/worlds/{wid}/shop", headers=h,
+                              json={"good_id": "grain", "price": 2, "qty": 40})
+        assert r.status_code == 200, r.text
+        out = (await client.post(f"/worlds/{wid}/shop/rush", headers=h)).json()
+        sid = out["session_id"]
+        for _ in range(40):
+            cust = out.get("customer")
+            if out.get("done") or not cust:
+                break
+            action = "ring" if "ring" in cust["actions"] else cust["actions"][0]
+            r = await client.post(f"/worlds/{wid}/shop/rush/act", headers=h,
+                                  json={"session_id": sid, "i": cust["i"], "action": action})
+            assert r.status_code == 200, r.text
+            out = r.json()
+        r = await client.post(f"/worlds/{wid}/shop/rush/finish", headers=h,
+                              json={"session_id": sid})
+        assert r.status_code == 200, r.text
+    elif kind == "visit":
+        ph = hdr(partner["token"])
+        await _grant(game, partner, goods={"wool": 3})
+        r = await client.post(f"/worlds/{wid}/shop", headers=ph,
+                              json={"good_id": "wool", "price": 5, "qty": 3})
+        assert r.status_code == 200, r.text
+        r = await client.post(f"/worlds/{wid}/shops/{partner['player_id']}/buy", headers=h,
+                              json={"good_id": "wool", "qty": 1})
+        assert r.status_code == 200, r.text
     else:
         raise AssertionError(f"no way to fulfil {kind}")
 
@@ -433,6 +462,7 @@ async def test_errands_freeze_on_first_post(game):
     [("check", 1), ("shop", 6), ("effort", 12)],
     [("haggle", 1), ("trade_both", 2), ("revenue", 200)],
     [("fish", 2), ("sell", 6), ("effort", 12)],
+    [("crier", 1), ("visit", 1), ("rush", 1)],      # the v2 shop verbs
 ])
 async def test_errand_progress_comes_from_the_event_log(game, kinds_targets):
     alice, bob = game["students"][0], game["students"][1]
@@ -458,9 +488,11 @@ def test_every_errand_kind_reads_the_ledger():
         gathered={"wool": 9, "grain": 2}, gather_effort=5, crafted=3, craft_effort=6,
         casts=2, fish=3, puzzle_done=1, checks=2, shelf={"wool": 4, "cloth": 2},
         shop_coins=120, shop_sold=4, haggles=1, crier_reads=1, meals=1,
+        rushes=1, rush_stars=4, visits=2,
         sold_qty=5, sold_coins=150, bought_qty=0, bought_coins=0)
     want = {"puzzle": 1, "check": 2, "crier": 1, "haggle": 1, "fish": 2, "meal": 1,
             "sell": 5, "buy": 0, "shop": 6, "trade_both": 1, "craft": 3,
+            "rush": 1, "rush_stars": 4, "visit": 2,
             "effort": 5 + 6 + 2 * T.BALANCE["fishing_effort_cost"], "revenue": 270}
     for kind, expected in want.items():
         assert errands_svc.progress_of({"kind": kind, "target": 1}, led) == expected, kind
@@ -1242,6 +1274,19 @@ async def test_demo_visitor_has_an_identity_a_rank_and_a_dawn(client, session_fa
     assert len(d["works"]["produced"]) == 2 and d["works"]["idle"] == []
     assert d["works"]["upkeep"] > 0
     assert d["worth"]["delta"] > 0 and d["standing"]["pos"] is not None
+    # A Shopkeeper's door: the Fine Front with every slot hung, and a week of
+    # rush tags behind each shelf (the dots on the price ruler).
+    front = (await client.get(f"/worlds/{wid}/shop/front", headers=vh)).json()
+    assert front["front"] == "front_fine"
+    assert front["slots"]["used"] == front["slots"]["open"] == 5
+    assert len(front["shelves"]) == 2
+    for shelf in front["shelves"]:
+        dots = front["history"][shelf["good_id"]]
+        assert len(dots) >= 5 and any(d["sold"] for d in dots)
+    # (a 6-copper raw good has few distinct tags; the crafted shelf shows the spread)
+    spread = [front["history"][s["good_id"]] for s in front["shelves"]]
+    assert max(len({d["price"] for d in dots}) for dots in spread) >= 3
+    assert any(d["walked"] for dots in spread for d in dots)
     # Dropped into the thick of the class, not the bottom of the board.
     standing = me["standing"]
     assert standing["of"] == 5 and standing["pos"] in (2, 3), standing

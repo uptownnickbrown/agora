@@ -58,26 +58,77 @@ async def _closes(db, world, good_id, n=8) -> list[int]:
     return [r.close for r in reversed(rows)]
 
 
+# Price-move thresholds, tuned on the v2 price scale (grain trades at 5-12
+# coppers, tools at 270+). A pure z-score fires on a one-copper wobble of a
+# flat cheap good, and a pure percentage fires on grain going 5 -> 7; so a
+# move must clear an absolute copper floor AND be unusual for that good, and a
+# good that just made the feed stays quiet for a few days (the rolling mean
+# takes that long to catch up, which used to re-post the same spike daily).
+PRICE_MOVE_MIN_COPPERS = 4       # never flag a move smaller than this
+PRICE_MOVE_MIN_SHARE = 0.20      # ... or smaller than a fifth of the recent average
+PRICE_MOVE_STD_FLOOR = 0.06      # treat a dead-flat good as having 6% noise
+PRICE_MOVE_Z = 3.0
+PRICE_MOVE_JUMP = 0.40
+PRICE_MOVE_COOLDOWN_DAYS = 3
+
+
+def price_move(closes: list[int]) -> tuple[str, float, float] | None:
+    """Classify the last close against the ones before it.
+
+    Returns ("price_spike" | "price_crash", z, recent_mean) or None. Pure, so
+    the thresholds can be tested and replayed against recorded price history.
+    """
+    if len(closes) < 4:
+        return None
+    *prev, today = closes
+    mean = statistics.mean(prev)
+    if mean <= 0:
+        return None
+    move = today - mean
+    if abs(move) < max(PRICE_MOVE_MIN_COPPERS, PRICE_MOVE_MIN_SHARE * mean):
+        return None
+    std = max(statistics.pstdev(prev), PRICE_MOVE_STD_FLOOR * mean, 1.5)
+    z = move / std
+    if abs(z) < PRICE_MOVE_Z and abs(move) / mean < PRICE_MOVE_JUMP:
+        return None
+    return ("price_spike" if move > 0 else "price_crash", z, mean)
+
+
+async def _recently_flagged(db, world, kinds: tuple[str, ...], days: int) -> set[tuple[str, str]]:
+    rows = (
+        await db.scalars(
+            select(DetectedMoment).where(
+                DetectedMoment.world_id == world.id,
+                DetectedMoment.kind.in_(kinds),
+                DetectedMoment.world_day >= world.world_day - days,
+                DetectedMoment.world_day < world.world_day)
+        )
+    ).all()
+    return {(m.kind, (m.payload or {}).get("good")) for m in rows}
+
+
 async def _price_moves(db, world) -> list:
     out = []
+    recent = await _recently_flagged(db, world, ("price_spike", "price_crash"),
+                                     PRICE_MOVE_COOLDOWN_DAYS)
     for good_id in T.GOODS:
         if not good_unlocked(world, good_id):
             continue
         closes = await _closes(db, world, good_id)
-        if len(closes) < 4:
+        hit = price_move(closes)
+        if hit is None:
             continue
-        *prev, today = closes
-        mean = statistics.mean(prev)
-        std = statistics.pstdev(prev) or 1
-        z = (today - mean) / std
-        jump = (today - mean) / mean if mean else 0
-        if z > 2.5 or jump > 0.4:
+        kind, z, mean = hit
+        if (kind, good_id) in recent:
+            continue
+        today = closes[-1]
+        if kind == "price_spike":
             out.append(_moment(world, "price_spike", "notable",
                                f"{_cap(good_id)} spiked to {today}, up from a recent "
                                f"average of {mean:.0f}. Worth asking the class whether "
                                f"supply shifted or demand did.",
                                {"good": good_id, "close": today, "z": round(z, 2)}))
-        elif z < -2.5 or jump < -0.4:
+        else:
             out.append(_moment(world, "price_crash", "notable",
                                f"{_cap(good_id)} fell to {today}, down from a recent "
                                f"average of {mean:.0f}. A glut, fading demand, and new "

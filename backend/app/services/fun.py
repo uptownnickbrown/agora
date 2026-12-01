@@ -657,19 +657,14 @@ async def award(db, world, player, achievement_id):
 
 
 async def buy_cosmetic(db: AsyncSession, world: World, player: Player, cosmetic_id: str) -> None:
-    item = COSMETICS["boutique"].get(cosmetic_id)
-    if item is None:
+    """The Boutique's four pieces. The kit registry (services/shopkit) owns
+    pricing rules, rank gates and auto-dressing, so the old and new routes
+    behave the same."""
+    if cosmetic_id not in COSMETICS["boutique"]:
         raise GameError("the Boutique does not stock that")
-    owned = await db.scalar(
-        select(PlayerCosmetic).where(PlayerCosmetic.player_id == player.id,
-                                     PlayerCosmetic.cosmetic_id == cosmetic_id)
-    )
-    if owned:
-        raise GameError("you already own that")
-    adjust_coins(player, -item["price"])  # the coin sink doing its quiet work
-    db.add(PlayerCosmetic(world_id=world.id, player_id=player.id, cosmetic_id=cosmetic_id))
-    await emit(db, world, "cosmetic_bought", {"id": cosmetic_id, "price": item["price"]},
-               actor=player.id)
+    from . import shopkit
+
+    await shopkit.buy(db, world, player, cosmetic_id)
 
 
 # -- the daily streak chest ---------------------------------------------------------

@@ -185,8 +185,14 @@ async def test_preset_apprentice(game):
     assert set(shop) == {"wool", "cloth"}
     assert shop["wool"]["qty"] == 8 and shop["wool"]["price"] > 0
     assert shop["wool"]["sold_total"] == 14 and shop["cloth"]["price"] > shop["wool"]["price"]
-    assert set(state["cosmetics"]) == {"awning_striped", "hat_wayfarer"}
-    assert state["cosmetics_equipped"] == ["awning_striped"]
+    assert set(state["cosmetics"]) == {"awning_striped", "sign_plain", "doormat",
+                                       "hat_wayfarer"}
+    # A Hawker's three slots are full, on the humble front.
+    front = (await client.get(f"/worlds/{wid}/shop/front", headers=hdr(bob["token"]))).json()
+    assert front["front"] == "front_base"
+    assert set(front["equipped"]) == {"awning_striped", "sign_plain", "doormat"}
+    assert front["slots"] == {"open": 3, "used": 3}
+    assert out["front"] == "front_base" and out["slots"] == front["slots"]
     assert {a["id"] for a in state["achievements"]} == {"traveling_merchant", "first_trade"}
     assert state["streaks"]["login"] == 3 and state["streaks"]["puzzle"] == 2
     assert state["daily_bonus"] is None            # the streak is already counted today
@@ -216,7 +222,13 @@ async def test_preset_shopkeeper(game):
     assert set(shop) == {"bread", "flour", "grain", "fish"}
     assert all(l["price"] > 0 and l["qty"] > 0 and l["sold_total"] > 0
                for l in shop.values())
-    assert len(state["cosmetics"]) == 4 and len(state["cosmetics_equipped"]) == 3
+    # A dressed shop: the Fine Front and all five of its slots hung.
+    front = (await client.get(f"/worlds/{wid}/shop/front", headers=hdr(alice["token"]))).json()
+    assert front["front"] == "front_fine" and front["slots"] == {"open": 5, "used": 5}
+    assert set(front["equipped"]) == {"awning_gold", "sign_gilt", "bunting", "lantern",
+                                      "window_box"}
+    assert front["perks"]["walk_ins"] >= 4 and front["perks"]["duration"] == 10
+    assert {"front_fine", "cat", "awning_striped"} <= set(state["cosmetics"])
     ids = {a["id"] for a in state["achievements"]}
     assert len(ids) == 6 and any(i.startswith("trophy:") for i in ids)
     assert state["streaks"]["login"] == 9 and state["streaks"]["login_best"] == 12
@@ -250,8 +262,21 @@ async def test_preset_tycoon_and_a_night_of_it(game):
     assert works["bakery"]["scrubber"] and not works["farm"]["scrubber"]
     shop = (await client.get(f"/worlds/{wid}/shop", headers=h)).json()
     assert len(shop) == 6 and all(l["price"] > 0 and l["qty"] > 0 for l in shop)
-    assert set(state["cosmetics"]) == set(devkit.known_cosmetics())
-    assert set(state["cosmetics_equipped"]) == set(devkit.known_cosmetics())
+    # The whole wardrobe is owned; the Grand Front's ten slots are hung, one
+    # piece to a slot (the real rules: the kit would refuse more).
+    from app.services import shopkit
+
+    assert set(state["cosmetics"]) == set(devkit.known_cosmetics()) | {"front_fine",
+                                                                       "front_grand"}
+    assert set(shopkit.PIECES) <= set(devkit.known_cosmetics())
+    front = (await client.get(f"/worlds/{wid}/shop/front", headers=h)).json()
+    assert front["front"] == "front_grand" and front["slots"] == {"open": 10, "used": 10}
+    places = [shopkit.PIECES[pid]["slot"] for pid in front["equipped"]]
+    assert len(places) == len(set(places)) == 10
+    assert {"awning_gold", "peacock", "fountain_small"} <= set(front["equipped"])
+    assert front["perks"]["forecast"] and front["perks"]["walk_ins"] >= 8
+    kit = (await client.get(f"/worlds/{wid}/shop/kit", headers=h)).json()
+    assert kit  # the wardrobe view reads a fully owned kit without complaint
     assert {a["id"] for a in state["achievements"]} == set(devkit.known_achievements())
     assert len([a for a in state["achievements"] if a["trophy"]]) == 3
     assert state["streaks"] == {"login": 21, "puzzle": 14,

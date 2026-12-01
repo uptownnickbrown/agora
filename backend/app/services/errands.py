@@ -42,7 +42,7 @@ HAGGLE_KINDS = ("haggle_closed", "haggle_walked", "haggle_declined")
 _LEDGER_KINDS = (
     "gathered", "crafted", "fishing_cast", "puzzle_solved", "puzzle_failed",
     "check_answered", "shop_listed", "shop_sale", "crier_read", *HAGGLE_KINDS,
-    *MEAL_KINDS,
+    *MEAL_KINDS, "rush_finished", "shop_visit_bought",
 )
 
 
@@ -64,6 +64,9 @@ class DayLedger:
     haggles: int = 0
     crier_reads: int = 0
     meals: int = 0
+    rushes: int = 0                # rushes run to the closing bell today
+    rush_stars: int = 0
+    visits: int = 0                # purchases from a classmate's shop
     sold_qty: int = 0
     sold_coins: int = 0
     bought_qty: int = 0
@@ -136,6 +139,11 @@ async def day_ledger(db: AsyncSession, world: World, player: Player,
             led.crier_reads += 1
         elif kind in MEAL_KINDS:
             led.meals += 1
+        elif kind == "rush_finished":
+            led.rushes += 1
+            led.rush_stars += _int(p.get("stars"))
+        elif kind == "shop_visit_bought":
+            led.visits += 1
     trades = (
         await db.execute(
             select(DbTrade.seller_player_id, DbTrade.buyer_player_id,
@@ -177,10 +185,15 @@ POOL: tuple[ErrandDef, ...] = (
     ErrandDef("buy", "trade", "market"),
     ErrandDef("shop", "trade", "shop"),
     ErrandDef("trade_both", "trade", "market"),
+    # Shop Row needs classmates with stock on their shelves; by week 2 the
+    # street has filled in.
+    ErrandDef("visit", "trade", "shop", min_week=2),
     ErrandDef("gather", "work", "workshop"),
     ErrandDef("craft", "work", "workshop", min_week=2),
     ErrandDef("effort", "work", "workshop"),
     ErrandDef("revenue", "work", "market"),
+    ErrandDef("rush", "work", "shop"),
+    ErrandDef("rush_stars", "work", "shop", min_week=2),
 )
 _DEF = {d.kind: d for d in POOL}
 SLOTS = ("easy", "trade", "work")
@@ -213,12 +226,15 @@ def _gather_mult(player: Player) -> int:
 
 def _target(d: ErrandDef, rng: random.Random, player: Player, week: int) -> int:
     k = d.kind
-    if k in ("puzzle", "check", "crier", "haggle", "meal"):
+    if k in ("puzzle", "check", "crier", "haggle", "meal", "rush", "visit"):
         return 1
+    if k == "rush_stars":
+        return rng.choice((2, 3))
     if k == "fish":
         return rng.choice((1, 2))
     if k == "sell":
-        return rng.choice((4, 6, 8))
+        # v2: a specialty comes in three to an effort, so a handful is one tap.
+        return rng.choice((6, 8, 10)) if week <= 1 else rng.choice((8, 10, 12))
     if k == "buy":
         return rng.choice((2, 3, 4))
     if k == "shop":
@@ -232,11 +248,15 @@ def _target(d: ErrandDef, rng: random.Random, player: Player, week: int) -> int:
     if k == "effort":
         return rng.choice((12, 15))
     if k == "revenue":
+        # v2 price scale. Week 1 is a pack of raw goods at 5 to 12 coppers; by
+        # week 4 a single rush or a few loaves clears several hundred.
         if week <= 1:
-            return rng.choice((120, 150))
+            return rng.choice((100, 140))
         if week <= 3:
-            return rng.choice((200, 250))
-        return rng.choice((300, 400))
+            return rng.choice((250, 350))
+        if week <= 5:
+            return rng.choice((500, 650))
+        return rng.choice((800, 1000))
     return 1
 
 
@@ -329,6 +349,17 @@ def describe(item: dict) -> tuple[str, str]:
     if k == "trade_both":
         return ("Make one purchase and one sale",
                 "Buy one thing, sell another. That is the whole trade, really.")
+    if k == "visit":
+        return ("Buy something on Shop Row",
+                "Stroll past your classmates' doors and take one thing home. "
+                "It is only polite.")
+    if k == "rush":
+        return ("Open your shop for the rush",
+                "Stock a shelf, hang a tag and serve whoever walks in "
+                "until the bell.")
+    if k == "rush_stars":
+        return (f"Earn {n} stars in a rush",
+                "Stars come from happy customers in a row. Keep the line moving.")
     if k == "gather":
         good = item.get("good")
         if good and good in T.GOODS:
@@ -373,6 +404,12 @@ def progress_of(item: dict, led: DayLedger) -> int:
         return led.shelf_total
     if k == "trade_both":
         return (1 if led.sold_qty else 0) + (1 if led.bought_qty else 0)
+    if k == "visit":
+        return led.visits
+    if k == "rush":
+        return led.rushes
+    if k == "rush_stars":
+        return led.rush_stars
     if k == "gather":
         good = item.get("good")
         return led.gathered.get(good, 0) if good else sum(led.gathered.values())

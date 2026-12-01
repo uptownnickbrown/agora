@@ -97,11 +97,17 @@ async def preset(body: PresetIn, db: DB, world: WorldDep, player: CurrentPlayer)
 
 class CloseIn(BaseModel):
     days: int = 1
+    play: bool = True      # let the seeded classmates play each day first
 
 
 @router.post("/worlds/{world_id}/close")
-async def close(db: DB, world: WorldDep, _: Member, body: CloseIn | None = None):
-    out = await devkit.close_days(db, world, body.days if body else 1)
+async def close(db: DB, world: WorldDep, user: CurrentUser, _: Member,
+                body: CloseIn | None = None):
+    # The caller's own merchant sits the class day out: their day is theirs.
+    me = await db.scalar(
+        select(Player).where(Player.world_id == world.id, Player.user_id == user.id))
+    out = await devkit.close_days(db, world, body.days if body else 1, actor=me,
+                                  play=body.play if body else True)
     from ..bus import bus
 
     for report in out["reports"]:

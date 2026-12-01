@@ -21,6 +21,7 @@ import importlib
 import inspect
 import random
 import re
+import uuid
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -57,9 +58,14 @@ _SLUG_RE = re.compile(r"^[A-Za-z0-9_:.' -]{1,60}$")
 # -- catalog helpers ---------------------------------------------------------------
 
 def known_cosmetics() -> list[str]:
+    """Every cosmetic id: the old boutique and earned pieces plus the whole
+    shop kit (a kit piece is a PlayerCosmetic row; see services/shopkit)."""
+    from . import shopkit
+
     catalog = fun_svc.COSMETICS
-    return (list(catalog.get("boutique", {}))
-            + [c["id"] for c in catalog.get("earned", {}).values()])
+    ids = (list(catalog.get("boutique", {}))
+           + [c["id"] for c in catalog.get("earned", {}).values()])
+    return ids + [pid for pid in shopkit.PIECES if pid not in ids]
 
 
 def known_achievements() -> list[str]:
@@ -191,21 +197,21 @@ PRESETS: dict[str, dict] = {
         "coins": T.BALANCE["starting_coins"], "effort": T.BALANCE["effort_per_day"],
         "renown": 0,
         "goods": {"raw": T.BALANCE["starting_endowment_qty"]},
-        "works": [], "shelves": [], "cosmetics": [], "equipped": [],
+        "works": [], "shelves": [], "cosmetics": [], "equipped": [], "front": None,
         "achievements": [], "streaks": None, "mastery": None,
         "shop_name": None, "portrait": None, "license": False,
     },
     "apprentice": {
         "label": "Apprentice",
-        "blurb": "A week in: first works built, two goods on the shelf, an awning "
-                 "up, a streak begun. Hawker rank.",
+        "blurb": "A week in: first works built, two goods on the shelf, an awning, "
+                 "a painted sign and a doormat out, a streak begun. Hawker rank.",
         "min_week": 2,
         "coins": 420, "effort": 26, "renown": 140,
         "goods": {"raw": 24, "processed": 6, "fish": 3},
         "works": [("raw", 1, 0)],
         "shelves": [("raw", 1.0, 8, 14), ("processed", 1.1, 3, 5)],
-        "cosmetics": ["awning_striped", "hat_wayfarer"],
-        "equipped": ["awning_striped"],
+        "cosmetics": ["awning_striped", "sign_plain", "doormat", "hat_wayfarer"],
+        "equipped": ["awning_striped", "sign_plain", "doormat"], "front": None,
         "achievements": ["traveling_merchant", "first_trade"],
         "streaks": {"login": (3, 3), "puzzle": (2, 2)},
         "mastery": "early",
@@ -222,8 +228,10 @@ PRESETS: dict[str, dict] = {
         "works": [("raw", 2, 2), ("processed", 2, 1), ("finished", 1, 0)],
         "shelves": [("finished", 1.12, 6, 41), ("processed", 1.08, 8, 58),
                     ("raw", 1.0, 10, 96), ("fish", 1.15, 3, 12)],
-        "cosmetics": ["awning_striped", "sign_gilt", "hat_wayfarer", "quill_sage"],
-        "equipped": ["awning_striped", "sign_gilt", "quill_sage"],
+        "cosmetics": ["awning_gold", "awning_striped", "sign_gilt", "bunting", "lantern",
+                      "window_box", "cat", "hat_wayfarer", "quill_sage"],
+        "equipped": ["awning_gold", "sign_gilt", "bunting", "lantern", "window_box"],
+        "front": "front_fine",
         "achievements": ["traveling_merchant", "first_trade", "silver_tongue",
                          "arbitrage_artist", "puzzle_week",
                          "trophy:A Remarkably Smug Trout"],
@@ -248,7 +256,12 @@ PRESETS: dict[str, dict] = {
         "shelves": [("finished", 1.15, 12, 318), ("processed", 1.1, 14, 402),
                     ("raw", 1.0, 16, 655), ("tapestries", 1.2, 4, 87),
                     ("tools", 1.12, 5, 104), ("glowdye", 1.25, 3, 39)],
-        "cosmetics": "*", "equipped": "*", "achievements": "*",
+        # Owns the whole wardrobe; hangs the ten that fill a Magnate's Grand Front.
+        "cosmetics": "*",
+        "equipped": ["awning_gold", "sign_gilt", "bunting", "lantern", "window_box",
+                     "olive_tree", "weather_vane", "display_stand", "fountain_small",
+                     "peacock"],
+        "front": "front_grand", "achievements": "*",
         "streaks": {"login": (21, 30), "puzzle": (14, 19)},
         "mastery": "late",
         "shop_name": "The Gilded Ledger", "portrait": "avatars/a12", "license": True,
@@ -397,13 +410,21 @@ async def apply_preset(db: AsyncSession, world: World, player: Player, name: str
                            price=price, qty=int(qty), sold_total=int(sold_total)))
         stocked.append({"good": good, "price": price, "qty": int(qty)})
 
-    # -- dressing, achievements, trophies -------------------------------------------------------
+    # -- dressing (the shop kit: real slot rules, a front tier), achievements, trophies -------
+    from . import shopkit
+
+    player.renown = int(preset["renown"])       # slots follow rank, so rank comes first
     cosmetics = known_cosmetics() if preset["cosmetics"] == "*" else preset["cosmetics"]
-    equipped = cosmetics if preset["equipped"] == "*" else preset["equipped"]
+    wanted = cosmetics if preset["equipped"] == "*" else preset["equipped"]
     for cosmetic_id in cosmetics:
-        db.add(PlayerCosmetic(world_id=world.id, player_id=player.id,
-                              cosmetic_id=cosmetic_id,
-                              equipped=cosmetic_id in equipped))
+        if cosmetic_id not in shopkit.PIECES:   # an old boutique id with no kit piece
+            db.add(PlayerCosmetic(world_id=world.id, player_id=player.id,
+                                  cosmetic_id=cosmetic_id, equipped=False))
+    await db.flush()
+    dressed = await shopkit.outfit(
+        db, world, player, own=[c for c in cosmetics if c in shopkit.PIECES],
+        hang=list(wanted), front=preset.get("front"))
+    equipped = dressed["equipped"]
     achievements = (known_achievements() if preset["achievements"] == "*"
                     else preset["achievements"])
     earned_day = max(0, world.world_day - 1)
@@ -452,6 +473,7 @@ async def apply_preset(db: AsyncSession, world: World, player: Player, name: str
         "inventory": dict(sorted(target.items())),
         "facilities": built, "shop": stocked,
         "cosmetics": list(cosmetics), "equipped": list(equipped),
+        "front": dressed["front"], "slots": dressed["slots"],
         "achievements": list(achievements),
         "licenses": licensed,
         "streaks": {k: v[0] for k, v in (preset["streaks"] or {}).items()},
@@ -461,23 +483,104 @@ async def apply_preset(db: AsyncSession, world: World, player: Player, name: str
 
 # -- world controls -----------------------------------------------------------------
 
-async def close_days(db: AsyncSession, world: World, days: int) -> dict:
-    """Run the real daily close `days` times in a row."""
+# The seeded class (scripts/seed_midcourse.py) leaves its roster in
+# world.config so a dev close can let those classmates play the day first.
+# Without it a closed day is a ghost town: no classmate bought from your stall,
+# nobody ran a rush, and the dawn report has nothing true to say.
+CLASS_KEY = "class_bots"
+CLASS_PLAYED_KEY = "class_played"      # {"day": world_day, "rounds": sittings done}
+_BOT_FIELDS = ("persona", "facility_plan", "has_license", "auction", "in_cartel",
+               "defector")
+
+
+def class_roster_of(bots) -> list[dict]:
+    """The storable form of a list of tests.bots.Bot."""
+    return [{"player_id": str(b.player_id), **{f: getattr(b, f) for f in _BOT_FIELDS}}
+            for b in bots]
+
+
+def remember_class(world: World, bots, *, rounds_played: int | None = None) -> None:
+    cfg = dict(world.config or {})
+    cfg[CLASS_KEY] = class_roster_of(bots)
+    if rounds_played is not None:
+        cfg[CLASS_PLAYED_KEY] = {"day": world.world_day, "rounds": rounds_played}
+    world.config = cfg
+
+
+def _bots_module():
+    """tests/bots.py when it is on the path (a dev checkout; it is not shipped
+    in the production image, where the dev kit is off anyway)."""
+    try:
+        from tests import bots as bots_mod
+        return bots_mod
+    except Exception:
+        return None
+
+
+async def play_class(db: AsyncSession, world: World, *, actor: Player | None = None,
+                     sittings: int | None = None) -> int:
+    """Let the seeded classmates play (the rest of) today through the real
+    service layer. The acting player is left alone: their day is theirs.
+    Returns how many classmates took a turn (0 when the world has no seeded
+    class or the bots are not importable)."""
+    roster = (world.config or {}).get(CLASS_KEY)
+    bots_mod = _bots_module()
+    if not roster or bots_mod is None:
+        return 0
+    played = (world.config or {}).get(CLASS_PLAYED_KEY) or {}
+    first = int(played.get("rounds", 0)) if played.get("day") == world.world_day else 0
+    last = bots_mod.CLASS_ROUNDS if sittings is None else min(bots_mod.CLASS_ROUNDS, sittings)
+    if first >= last:
+        return 0
+    seed = (world.config or {}).get("rng_seed", world.id)
+    bots, everyone = [], []
+    for i, row in enumerate(roster):
+        try:
+            pid = uuid.UUID(row["player_id"])
+        except (KeyError, ValueError):
+            continue
+        bot = bots_mod.Bot(player_id=pid, shopkeeper=True,
+                           rng=random.Random(f"class:{seed}:{i}:{world.world_day}:{first}"),
+                           **{f: row.get(f) for f in _BOT_FIELDS if f in row})
+        everyone.append(bot)
+        if actor is not None and pid == actor.id:
+            continue
+        if await db.get(Player, pid) is None:
+            continue
+        bots.append(bot)
+    await bots_mod.class_day(db, world, bots, world.world_day + 1, world.current_week,
+                             sittings=sittings, first=first)
+    await db.flush()
+    remember_class(world, everyone, rounds_played=last)
+    turns = sum(len(bots[r::bots_mod.CLASS_ROUNDS]) for r in range(first, last))
+    return turns
+
+
+async def close_days(db: AsyncSession, world: World, days: int, *,
+                     actor: Player | None = None, play: bool = True) -> dict:
+    """Run the real daily close `days` times in a row. With `play` (default)
+    and a seeded class, the classmates finish each day before it closes and
+    play the new day's morning afterwards, so the dawn report and the Market
+    board are true of a town with people in it."""
     from .close import run_daily_close
 
     if not 1 <= days <= 30:
         raise GameError("close between 1 and 30 days at a time")
     reports = []
     for _ in range(days):
+        turns = await play_class(db, world, actor=actor) if play else 0
         r = await run_daily_close(db, world)
         await db.flush()
         reports.append({"closed_day": r.get("world_day"),
                         "produced": r.get("produced", {}),
                         "retail_sold": r.get("retail_sold", 0),
                         "volume": r.get("volume", 0),
-                        "moments": r.get("moments", 0)})
+                        "moments": r.get("moments", 0),
+                        "class_turns": turns})
+    morning = await play_class(db, world, actor=actor, sittings=2) if play else 0
     return {"closed": len(reports), "day": world.world_day,
-            "week": world.current_week, "state": world.state, "reports": reports}
+            "week": world.current_week, "state": world.state, "reports": reports,
+            "class_morning_turns": morning}
 
 
 # Where the economy slice's market tick might live, most specific first. The

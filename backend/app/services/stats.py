@@ -38,7 +38,7 @@ PARTICIPATION_KINDS = {
     "order_placed", "trade", "gathered", "crafted", "shop_listed", "fishing_cast",
     "puzzle_solved", "puzzle_failed", "merchant_completed", "facility_built",
     "facility_upgraded", "check_answered", "tutor_chat", "license_bid",
-    "compact_created", "compact_joined",
+    "compact_created", "compact_joined", "rush_finished",
 }
 PARTICIPATION_DAILY_CAP = 12  # diminishing returns on raw action spam
 

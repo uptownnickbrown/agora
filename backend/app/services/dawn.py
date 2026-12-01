@@ -895,6 +895,10 @@ async def report(db: AsyncSession, world: World, player: Player,
 
     renown_earned, ranked_up = 0, None
     for _, p in await _events(db, world, player, day, ("renown",)):
+        # Back-filled standing (a seeded classmate, the demo visitor, a dev
+        # grant) is history, not something yesterday earned.
+        if p.get("reason") in ("seed", "demo_furnish", "dev", "dev_grant", "dev_preset"):
+            continue
         renown_earned += int(p.get("amount") or 0)
         ranked_up = p.get("rank_up") or ranked_up
     renown_block = {"earned": renown_earned, "total": int(player.renown or 0),

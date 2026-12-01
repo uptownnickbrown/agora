@@ -40,6 +40,10 @@ class Bot:
     auction: str | None = None  # which sealed-bid auction this tycoon enters
     in_cartel: bool = False
     defector: bool = False
+    # v2 shop life (stocked shelves, a daily rush, kit bought from the till).
+    # Off by default so the balance harness (test_semester) plays the economy
+    # it was tuned on; the seeders and the dev kit's class day turn it on.
+    shopkeeper: bool = False
     rng: random.Random = field(default_factory=lambda: random.Random(0))
 
 
@@ -98,18 +102,20 @@ async def sell(db, world, player, good: str, qty: int, rng, *, floor: float = 0.
 
 async def class_day(db: AsyncSession, world: World, bots: list["Bot"], day: int,
                     week: int, *, rounds: int = CLASS_ROUNDS,
-                    sittings: int | None = None, each=None) -> None:
+                    sittings: int | None = None, first: int = 0, each=None) -> None:
     """One day of class: every bot plays once, in `rounds` sittings, and the
     town's flow ticks in between (a day's worth in all, counting the night the
     close credits). Call before run_daily_close.
 
     `sittings` stops early (a morning: the seeders use it so "today" already
-    has deals and stalls when somebody logs in); `each` is an optional
+    has deals and stalls when somebody logs in); `first` skips sittings that
+    were already played (the dev kit finishes a day whose morning the seed
+    played); `each` is an optional
     `async (bot) -> None` run after each bot's turn."""
     dt = (1.0 - T.FLOW_LADDER["overnight_days"]) / rounds
     order = list(bots)
     random.Random(f"class:{day}").shuffle(order)
-    for r in range(rounds if sittings is None else min(rounds, sittings)):
+    for r in range(first, rounds if sittings is None else min(rounds, sittings)):
         for bot in order[r::rounds]:
             await bot_day(db, world, bot, day, week)
             if each is not None:
@@ -256,6 +262,9 @@ async def bot_day(db: AsyncSession, world: World, bot: Bot, day: int, week: int)
                                                  max(3, round(ref * 1.25)), 2))
                 break
 
+    if bot.shopkeeper:
+        await keep_shop(db, world, bot, player, week)
+
     # The coin sink at work: comfortable merchants buy boutique swagger.
     if week >= 3 and player.coins > 500 and rng.random() < 0.08:
         for cid, price in (("peacock", 900), ("fountain_small", 400),
@@ -290,6 +299,103 @@ async def bot_day(db: AsyncSession, world: World, bot: Bot, day: int, week: int)
                                                          list(g["terms"]))
                         if out["finished"]:
                             break
+
+
+# -- v2 shop life (Bot.shopkeeper) -------------------------------------------------------
+
+RUSH_SKILL = {"trader": 0.9, "producer": 0.8, "angler": 0.65, "tycoon": 0.85,
+              "cartelist": 0.6}
+# What a merchant with coins to spare hangs next, cheapest first.
+KIT_LADDER = ("sign_plain", "doormat", "awning_striped", "window_box", "lantern",
+              "awning_green", "bunting", "cat", "weather_vane", "olive_tree",
+              "display_stand", "awning_gold", "cart", "fountain_small")
+
+
+async def keep_shop(db: AsyncSession, world: World, bot: Bot, player: Player,
+                    week: int) -> None:
+    """A classmate's shop day: restock two or three shelves at a tag near the
+    going price, open for the rush most days (and answer Pip afterwards), and
+    now and then spend the till on a piece of kit or a better front."""
+    from app.models import ShopListing
+    from app.services import rush as rush_svc
+    from app.services import shopkit
+
+    rng = bot.rng
+    invs = (await db.scalars(select(Inventory).where(
+        Inventory.world_id == world.id, Inventory.player_id == player.id,
+        Inventory.qty > 0))).all()
+    held = {i.good_id: i.qty for i in invs}
+    shelves = {l.good_id: l for l in (await db.scalars(select(ShopListing).where(
+        ShopListing.world_id == world.id, ShopListing.player_id == player.id))).all()}
+    # Dearest goods first: a shop window wants the good stuff in it.
+    wanted = sorted(set(held) | {g for g, l in shelves.items() if l.qty > 0},
+                    key=lambda g: (-T.GOODS[g].anchor, g))
+    # Each merchant has a temperament: some price keen, some dear, all wobble.
+    temper = 0.92 + (hash_of(player.merchant_name) % 30) / 100.0     # 0.92 .. 1.21
+    stocked = 0
+    for good in wanted:
+        if stocked >= 3:
+            break
+        on_shelf = shelves[good].qty if good in shelves else 0
+        spare = held.get(good, 0) - (4 if T.GOODS[good].tier == "raw" else 0)
+        if on_shelf + max(0, spare) < 2:
+            continue
+        ref = await _close_or(db, world, good, T.GOODS[good].anchor)
+        target = min(on_shelf + max(0, spare), on_shelf + 12, 16)
+        price = max(2, round(ref * temper * rng.uniform(0.94, 1.08)))
+        if await _try(shops_svc.set_listing(db, world, player, good, price, target)):
+            stocked += 1
+
+    if stocked and rng.random() < 0.7:
+        out = await _try(rush_svc.start(db, world, player))
+        guard, sid = 0, None
+        while out and not out.get("done") and out.get("customer") and guard < 60:
+            guard += 1
+            cust = out["customer"]
+            kind = cust["opening"]["kind"]
+            if kind == "buy":
+                action = "ring"
+            elif kind == "offer":
+                action = rng.choice(("take", "halfway", "halfway", "firm"))
+            elif kind == "rival":
+                action = rng.choice(("match", "halfway", "firm"))
+            else:
+                action = "next"
+            sid = out.get("session_id") or sid
+            out = await _try(rush_svc.act(db, world, player, sid, cust["i"], action))
+        if guard:
+            reveal = await _try(rush_svc.finish_session(db, world, player, sid))
+            q = (reveal or {}).get("question")
+            if q and (reveal or {}).get("answered") is None:
+                session = await rush_svc.get_session(db, world, player, sid)
+                right = int(session.question["answer"])
+                skill = RUSH_SKILL.get(bot.persona, 0.7)
+                choice = right if rng.random() < skill else (right + 1) % len(q["choices"])
+                await _try(rush_svc.answer(db, world, player, sid, choice))
+
+    # The till pays for the shop: a better front when rank allows, else one more piece.
+    if player.coins > 400 and rng.random() < 0.25:
+        dress = await shopkit.dressing(db, player)
+        owned = await shopkit.owned_rows(db, player)
+        for fid in shopkit.FRONT_ORDER[1:]:
+            if fid not in owned and player.coins > shopkit.FRONTS[fid]["price"] + 600:
+                if await _try(shopkit.buy_front(db, world, player, fid)):
+                    return
+                break
+        if dress["slots"]["used"] < dress["slots"]["open"]:
+            taken = {shopkit.PIECES[e]["slot"] for e in dress["equipped"]}
+            for pid in KIT_LADDER:
+                piece = shopkit.PIECES[pid]
+                if pid in owned or piece["slot"] in taken:
+                    continue
+                if player.coins > piece["price"] + 300 and \
+                        await _try(shopkit.buy(db, world, player, pid)):
+                    break
+
+
+def hash_of(text: str) -> int:
+    """A stable small hash (Python's own is salted per process)."""
+    return sum((i + 1) * ord(c) for i, c in enumerate(text))
 
 
 async def _count_license_holders(db: AsyncSession, world: World) -> int:
