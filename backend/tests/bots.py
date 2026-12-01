@@ -172,7 +172,8 @@ async def bot_day(db: AsyncSession, world: World, bot: Bot, day: int, week: int)
             if held >= 2:
                 price = await _ask_price(db, world, good, rng)
                 await _try(market_svc.place_order(
-                    db, world, player, good, "sell", held - 1, price, ttl_days=2))
+                    db, world, player, good, "sell", held - _window(bot, held), price,
+                    ttl_days=2))
 
     if bot.persona == "angler" or (week == 6 and bot.persona in ("trader", "cartelist")):
         casts = 6 if week == 6 else 2  # week 6: everyone descends on the commons
@@ -184,7 +185,8 @@ async def bot_day(db: AsyncSession, world: World, bot: Bot, day: int, week: int)
         if fish > 3:
             price = await _ask_price(db, world, "fish", rng)
             await _try(market_svc.place_order(db, world, player, "fish", "sell",
-                                              fish - 2, price, ttl_days=2))
+                                              fish - 1 - _window(bot, fish), price,
+                                              ttl_days=2))
 
     if bot.persona == "tycoon" and week >= 4:
         from app.models import Facility
@@ -200,7 +202,8 @@ async def bot_day(db: AsyncSession, world: World, bot: Bot, day: int, week: int)
         if iron > 1:
             ref = await _close_or(db, world, "iron", T.GOODS["iron"].anchor)
             await _try(market_svc.place_order(db, world, player, "iron", "sell",
-                                              iron - 1, max(2, round(ref)), ttl_days=2))
+                                              iron - _window(bot, iron), max(2, round(ref)),
+                                              ttl_days=2))
 
     if bot.persona == "tycoon" and week >= 5:
         if not bot.has_license:
@@ -303,6 +306,46 @@ async def bot_day(db: AsyncSession, world: World, bot: Bot, day: int, week: int)
 
 # -- v2 shop life (Bot.shopkeeper) -------------------------------------------------------
 
+def _window(bot: "Bot", held: int) -> int:
+    """How many of a made good a merchant keeps back from the Market. The
+    balance harness keeps one (as it always has); a shopkeeper keeps about
+    half, up to six, for the shop window."""
+    if not bot.shopkeeper:
+        return 1
+    return max(1, min(6, held // 2))
+
+
+# What a shopkeeper with no works makes by hand for the window: the first
+# step and, once its recipe unlocks, the finished good.
+WINDOW_CHAINS = {"wool": ("cloth", "garments"), "grain": ("flour", "bread"),
+                 "wood": ("lumber", None)}
+
+
+async def make_for_window(db: AsyncSession, world: World, bot: "Bot", player: Player,
+                          week: int) -> None:
+    """Spend what is left of the day's effort turning a little of the
+    specialty into something worth a shelf (two or three pieces), so Shop Row
+    sells bread, garments and lumber and not only sacks of grain."""
+    chain = WINDOW_CHAINS.get(player.aptitude_good or "")
+    if chain is None or bot.persona == "producer":
+        return                      # producers already make goods at their works
+    first, second = chain
+    if await _inv(db, world, player.id, second or first) >= 4:
+        return                      # the window is already full
+    raw = await _inv(db, world, player.id, player.aptitude_good)
+    need = T.RECIPES[first].inputs[player.aptitude_good]
+    runs = min(raw // need, player.effort // T.RECIPES[first].effort, 3)
+    if runs < 1:
+        return
+    if not await _try(prod_svc.craft(db, world, player, first, runs)):
+        return
+    if second and T.RECIPES[second].unlock_week <= week:
+        runs2 = min(await _inv(db, world, player.id, first),
+                    player.effort // T.RECIPES[second].effort, 3)
+        if runs2 >= 1:
+            await _try(prod_svc.craft(db, world, player, second, runs2))
+
+
 RUSH_SKILL = {"trader": 0.9, "producer": 0.8, "angler": 0.65, "tycoon": 0.85,
               "cartelist": 0.6}
 # What a merchant with coins to spare hangs next, cheapest first.
@@ -321,6 +364,7 @@ async def keep_shop(db: AsyncSession, world: World, bot: Bot, player: Player,
     from app.services import shopkit
 
     rng = bot.rng
+    await make_for_window(db, world, bot, player, week)
     invs = (await db.scalars(select(Inventory).where(
         Inventory.world_id == world.id, Inventory.player_id == player.id,
         Inventory.qty > 0))).all()

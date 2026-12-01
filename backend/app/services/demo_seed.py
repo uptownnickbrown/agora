@@ -37,7 +37,7 @@ from ..models import (
 from ..pedagogy.bank import LEARNING_OBJECTIVES
 from . import profile as profile_svc
 from . import renown as renown_svc
-from .common import get_inventory
+from .common import adjust_coins, get_inventory
 from .fun import award
 
 # aptitude -> (raw producer facility, one processing facility downstream)
@@ -187,6 +187,90 @@ async def furnish_visitor(db: AsyncSession, world: World, player: Player) -> Non
     # -- last night, as the dawn report will tell it ----------------------------
     await _write_yesterday(db, world, player, works, rng)
 
+    # -- the rest of town: a call made yesterday, a catch book with a few
+    #    species in it, and this morning's paper still folded on the step ------
+    await _furnish_new_places(db, world, player, rng)
+
+
+async def _furnish_new_places(db: AsyncSession, world: World, player: Player,
+                              rng: random.Random) -> None:
+    """Pip's Roost, the Docks and the Crier, as a mid-course merchant would
+    find them. Each block is guarded: a visitor without one of them is still a
+    visitor. No coppers move here (the purse is set by _match_the_class)."""
+    from ..models import FishingCatch, Forecast, ForecastPick
+    from . import dawn as dawn_svc
+    from . import forecast as forecast_svc
+    from . import fun as fun_svc
+
+    yesterday = world.world_day - 1
+    # A forecast made yesterday and called right with two feathers, so the
+    # first visit to the Roost opens on a reveal, a class split and a streak.
+    try:
+        row = await db.scalar(select(Forecast).where(
+            Forecast.world_id == world.id, Forecast.world_day == yesterday))
+        option = ((row.outcome or {}).get("option") if row is not None else None)
+        if row is not None and option:
+            key = row.spec.get("key") or {}
+            sound = sorted((cid for cid, k in key.items() if k.get("supports") == option),
+                           key=lambda cid: (-key[cid].get("score", 0), cid))
+            if sound:
+                score = forecast_svc.reason_score(row.spec, sound[0], option)
+                # Paid the way the close pays a right call with two feathers.
+                coins = forecast_svc.COINS_RIGHT[2]
+                adjust_coins(player, coins)
+                got = await renown_svc.award(
+                    db, world, player,
+                    forecast_svc.RENOWN_CALLED + forecast_svc.RENOWN_RIGHT[2],
+                    "demo_furnish")
+                db.add(ForecastPick(
+                    world_id=world.id, forecast_id=row.id, player_id=player.id,
+                    world_day=yesterday, pick=option, confidence=2, reason=sound[0],
+                    because=None, revisions=0, correct=True,
+                    reward={"coins": coins, "renown": got["amount"], "reason_score": score,
+                            "reason_note": ("sound" if score >= 80 else
+                                            "partial" if score >= 40 else "tempting"),
+                            "because_score": None, "streak": 3, "right_streak": 2}))
+                db.add(Streak(world_id=world.id, player_id=player.id, kind="forecast",
+                              count=3, best=4, last_day=yesterday))
+                db.add(Streak(world_id=world.id, player_id=player.id, kind="fc_right",
+                              count=2, best=2, last_day=yesterday))
+    except Exception:  # noqa: BLE001 - furnishing is best effort
+        pass
+
+    # A catch book with a few species in it: three outings over the last
+    # week, mostly shallows, one trip to the deep, one fish let go.
+    try:
+        seen: set[str] = set()
+        outings = {max(0, yesterday - 4): "shallows", max(0, yesterday - 2): "deep",
+                   max(0, yesterday): "shallows"}
+        last = len(outings) - 1
+        for n, (day, water) in enumerate(sorted(outings.items())):
+            fish = []
+            for _ in range(1 if n % 2 else 2):
+                spec = fun_svc._pick_species(water, rng)
+                for _try in range(6):          # prefer a species not yet in the book
+                    if spec["id"] not in seen:
+                        break
+                    spec = fun_svc._pick_species(water, rng)
+                seen.add(spec["id"])
+                lo, hi = spec["range"]
+                fish.append(fun_svc.fish_row(spec, rng.randint(lo // 10, hi // 10) * 10))
+            let_go = 1 if n == last else 0
+            if let_go:
+                fish[0]["released"] = True
+            db.add(FishingCatch(world_id=world.id, player_id=player.id, world_day=day,
+                                fish_qty=len(fish), weight=sum(f["weight"] for f in fish),
+                                trophy=None, water=water, fish=fish, released_qty=let_go))
+    except Exception:  # noqa: BLE001
+        pass
+
+    # Every edition read but this morning's: one unread paper on the step.
+    try:
+        player.crier_read_count = max(0, await dawn_svc.crier_posts(db, world) - 1)
+    except Exception:  # noqa: BLE001
+        pass
+    await db.flush()
+
 
 async def _match_the_class(db: AsyncSession, world: World, player: Player,
                            rng: random.Random) -> None:
@@ -308,13 +392,14 @@ async def dress_classmates(db: AsyncSession, world: World) -> int:
     return len(bare)
 
 
-async def open_for_business(db: AsyncSession, world: World) -> dict:
+async def open_for_business(db: AsyncSession, world: World, *, skip=()) -> dict:
     """Make sure the street is open when somebody walks in: every classmate
     who holds goods has at least one stocked shop shelf, and a good share of
     them have a stall standing in the Market (so the lanes show classmates'
     faces among the townsfolk, not only townsfolk). Uses the real services, so
     goods move from packs to shelves and stalls the honest way. Safe to call
-    again. Returns {"stalls", "lanes", "shops"} as the street now stands."""
+    again. `skip` holds player ids to leave alone (a human at the keyboard runs
+    their own shop). Returns {"stalls", "lanes", "shops"} as the street now stands."""
     from ..models import DbOrder, Inventory
     from . import market as market_svc
     from . import shops as shops_svc
@@ -328,6 +413,8 @@ async def open_for_business(db: AsyncSession, world: World) -> dict:
             .order_by(Player.created_at, Player.merchant_name))
     ).all()
     for n, p in enumerate(players):
+        if p.id in skip:
+            continue
         rng = random.Random(f"street:{seed}:{p.merchant_name}:{world.world_day}")
         held = {i.good_id: i.qty for i in (await db.scalars(select(Inventory).where(
             Inventory.world_id == world.id, Inventory.player_id == p.id,

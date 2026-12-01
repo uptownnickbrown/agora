@@ -549,11 +549,36 @@ async def play_class(db: AsyncSession, world: World, *, actor: Player | None = N
             continue
         bots.append(bot)
     await bots_mod.class_day(db, world, bots, world.world_day + 1, world.current_week,
-                             sittings=sittings, first=first)
+                             sittings=sittings, first=first,
+                             each=lambda bot: _class_call(db, world, bot))
     await db.flush()
     remember_class(world, everyone, rounds_played=last)
     turns = sum(len(bots[r::bots_mod.CLASS_ROUNDS]) for r in range(first, last))
     return turns
+
+
+async def _class_call(db: AsyncSession, world: World, bot) -> None:
+    """A classmate makes today's Call It forecast (most days), so the class
+    split and the streak board are alive on a dev-driven world too."""
+    from . import forecast as forecast_svc
+
+    if bot.rng.random() > 0.8:
+        return
+    try:
+        async with db.begin_nested():
+            row = await forecast_svc.ensure_forecast(db, world)
+            if row is None or row.state != "open":
+                return
+            player = await db.get(Player, bot.player_id)
+            if player is None:
+                return
+            chips = sorted(row.spec["key"].items(),
+                           key=lambda kv: (-kv[1]["score"], kv[0]))
+            cid, key = chips[0] if bot.rng.random() < 0.7 else bot.rng.choice(chips)
+            await forecast_svc.submit(db, world, player, key["supports"],
+                                      bot.rng.choice([1, 2, 2, 3]), cid, None)
+    except Exception:  # noqa: BLE001 - a classmate's call must never break a dev close
+        return
 
 
 async def close_days(db: AsyncSession, world: World, days: int, *,
@@ -578,6 +603,12 @@ async def close_days(db: AsyncSession, world: World, days: int, *,
                         "moments": r.get("moments", 0),
                         "class_turns": turns})
     morning = await play_class(db, world, actor=actor, sittings=2) if play else 0
+    if play and morning:
+        # Half the class has been in; the other half at least unlocks the door,
+        # so Shop Row is a street of open shops the moment the day starts.
+        from .demo_seed import open_for_business
+
+        await open_for_business(db, world, skip={actor.id} if actor else ())
     return {"closed": len(reports), "day": world.world_day,
             "week": world.current_week, "state": world.state, "reports": reports,
             "class_morning_turns": morning}

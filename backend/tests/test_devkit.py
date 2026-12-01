@@ -210,7 +210,7 @@ async def test_preset_shopkeeper(game):
     assert state["world"]["week"] == 4
     me = state["player"]
     assert me["coins"] == 1400 and me["renown"] == 520
-    assert me["rank"]["id"] == "shopkeeper" and me["rank"]["slots"] == 3
+    assert me["rank"]["id"] == "shopkeeper" and me["rank"]["slots"] == 4
     assert me["shop_name"] == "Thimble & Thread" and me["portrait"] == "avatars/a09"
     inv = state["inventory"]
     assert inv["grain"] == 30 and inv["flour"] == 14 and inv["bread"] == 8 + 5
@@ -246,7 +246,7 @@ async def test_preset_tycoon_and_a_night_of_it(game):
     me = state["player"]
     assert me["coins"] == 9500 and me["effort"] == 40
     assert me["renown"] == 3200 and me["rank"]["id"] == "magnate"
-    assert me["rank"]["next_at"] is None and me["rank"]["slots"] == 6
+    assert me["rank"]["next_at"] is None and me["rank"]["slots"] == 8
     assert me["shop_name"] == "The Gilded Ledger"
     assert me["standing"]["pos"] == 1
     assert state["licenses"] == ["glowdye"]

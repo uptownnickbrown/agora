@@ -284,8 +284,13 @@ async def test_tutor_checks_update_mastery_and_gradebook(game):
     client, wid = game["client"], game["world_id"]
     prof, alice = game["instructor"], game["students"][0]
     answered = 0
-    for _ in range(6):
-        r = await client.get(f"/worlds/{wid}/tutor/check", headers=hdr(alice["token"]))
+    # Today's letter is one question; after it, the Study's practice keeps
+    # serving (the daily check is once a day by design).
+    los = ["ch3-equilibrium", "ch3-shortage-surplus", "ch3-demand-vs-qd",
+           "ch3-shift-vs-movement", "ch2-scarcity"]
+    for i in range(6):
+        path = f"/worlds/{wid}/tutor/check" + ("" if i == 0 else f"?lo={los[i % len(los)]}")
+        r = await client.get(path, headers=hdr(alice["token"]))
         check = r.json()
         if check.get("done"):
             break

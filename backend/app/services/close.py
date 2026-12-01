@@ -23,8 +23,10 @@ from ..models import (
     Streak,
     World,
 )
+from . import forecast as forecast_svc
 from . import interventions
 from .common import adjust_coins, emit
+from .crier import build_edition_safe
 from .detectors import run_detectors
 from .fun import award, fishery_regen
 from .licenses import close_auction
@@ -38,6 +40,7 @@ from .worlds import advance_week
 
 async def run_daily_close(db: AsyncSession, world: World) -> dict:
     report: dict = {"world_day": world.world_day}
+    closing_week = world.current_week
     # Stamp the real-world date so the nightly worker can tell "already closed
     # today" from "due" — without it, a manual close on the same day as the
     # cron double-advances the world. (Dict reassigned: JSON change tracking.)
@@ -52,6 +55,7 @@ async def run_daily_close(db: AsyncSession, world: World) -> dict:
     if world.current_week >= 1:
         fishery_regen(world)
     await regen_effort(db, world)
+    await forecast_svc.resolve_today(db, world)
     await _accrue_loans(db, world)
     await _achievement_sweep(db, world)
     moments = await run_detectors(db, world)
@@ -66,8 +70,12 @@ async def run_daily_close(db: AsyncSession, world: World) -> dict:
         if world.current_week < 7:
             await advance_week(db, world)
 
+    # The town paper for the day that just closed (never stops the close).
+    await build_edition_safe(db, world, report["world_day"], week=closing_week)
+
     # Tomorrow's NPC flow posts at the open of the new day.
     await refresh_npc_orders(db, world)
+    await forecast_svc.open_today(db, world)
     await emit(db, world, "daily_close", {"day": report["world_day"]})
     return report
 

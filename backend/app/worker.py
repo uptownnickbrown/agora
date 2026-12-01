@@ -93,6 +93,16 @@ async def daily_market_close(ctx: dict) -> int:
                         continue
                     await run_daily_close(db, world)
                     closed += 1
+                    printed_day = world.world_day - 1
+            # The Crier's lead gets its polish outside the close transaction
+            # (its own session; no key, no budget or an error keeps the template).
+            try:
+                from .services import crier as crier_svc
+
+                await crier_svc.polish_in_background(wid, printed_day)
+            except Exception:  # noqa: BLE001 - the paper never fails the worker
+                logging.getLogger("agora.worker").exception(
+                    "crier polish failed for world %s", wid)
         except Exception:  # noqa: BLE001 - isolate per-world failures
             logging.getLogger("agora.worker").exception(
                 "daily close failed for world %s", wid)

@@ -309,13 +309,15 @@ def test_rank_ladder_math():
     mid = renown_svc.rank_view(200)
     assert mid == {"id": "hawker", "name": "Hawker", "index": 1, "floor": 100,
                    "next_at": 300, "next": "Shopkeeper", "to_next": 100,
-                   "progress": 0.5, "slots": 2}
+                   "progress": 0.5, "slots": 3}
     top = renown_svc.rank_view(5000)
     assert top["id"] == "magnate" and top["next_at"] is None and top["progress"] == 1.0
     assert renown_svc.rank_view(0)["progress"] == 0.0
     assert renown_svc.rank_view(-50)["id"] == "peddler"
     slots = [r.slots for r in renown_svc.RANKS]
-    assert slots == sorted(slots) and len(set(slots)) == 6   # each rank unlocks one
+    assert slots == sorted(slots) and len(set(slots)) == 6   # each rank opens more
+    from app.services import shopkit
+    assert shopkit.RANK_SLOTS == {r.id: r.slots for r in renown_svc.RANKS}
 
 
 async def test_renown_award_logs_and_ranks_up(game):
@@ -330,7 +332,7 @@ async def test_renown_award_logs_and_ranks_up(game):
             assert second["renown"] == 120
             assert second["rank_up"]["from"]["id"] == "peddler"
             assert second["rank_up"]["to"] == {
-                "id": "hawker", "name": "Hawker", "slots": 2,
+                "id": "hawker", "name": "Hawker", "slots": 3,
                 "perk": renown_svc.RANKS[1].perk}
             # Renown never goes down and a zero grant leaves no trace.
             assert (await renown_svc.award(db, world, player, 0, "test"))["amount"] == 0
@@ -488,11 +490,12 @@ def test_every_errand_kind_reads_the_ledger():
         gathered={"wool": 9, "grain": 2}, gather_effort=5, crafted=3, craft_effort=6,
         casts=2, fish=3, puzzle_done=1, checks=2, shelf={"wool": 4, "cloth": 2},
         shop_coins=120, shop_sold=4, haggles=1, crier_reads=1, meals=1,
-        rushes=1, rush_stars=4, visits=2,
+        rushes=1, rush_stars=4, visits=2, forecasts=1, released=2,
         sold_qty=5, sold_coins=150, bought_qty=0, bought_coins=0)
     want = {"puzzle": 1, "check": 2, "crier": 1, "haggle": 1, "fish": 2, "meal": 1,
             "sell": 5, "buy": 0, "shop": 6, "trade_both": 1, "craft": 3,
             "rush": 1, "rush_stars": 4, "visit": 2,
+            "forecast": 1, "land": 3, "release": 2,
             "effort": 5 + 6 + 2 * T.BALANCE["fishing_effort_cost"], "revenue": 270}
     for kind, expected in want.items():
         assert errands_svc.progress_of({"kind": kind, "target": 1}, led) == expected, kind

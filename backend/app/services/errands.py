@@ -25,7 +25,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import template as T
-from ..models import DailyErrand, DbTrade, EconEvent, Player, World
+from ..models import DailyErrand, DbTrade, EconEvent, Forecast, Player, ShopListing, World
 from . import renown as renown_svc
 from .common import GameError, adjust_coins, emit
 
@@ -42,7 +42,8 @@ HAGGLE_KINDS = ("haggle_closed", "haggle_walked", "haggle_declined")
 _LEDGER_KINDS = (
     "gathered", "crafted", "fishing_cast", "puzzle_solved", "puzzle_failed",
     "check_answered", "shop_listed", "shop_sale", "crier_read", *HAGGLE_KINDS,
-    *MEAL_KINDS, "rush_finished", "shop_visit_bought",
+    *MEAL_KINDS, "rush_finished", "shop_visit_bought", "forecast_called",
+    "fishing_release",
 )
 
 
@@ -67,6 +68,8 @@ class DayLedger:
     rushes: int = 0                # rushes run to the closing bell today
     rush_stars: int = 0
     visits: int = 0                # purchases from a classmate's shop
+    forecasts: int = 0             # Call It: today's forecast made
+    released: int = 0              # fish let go at the Docks
     sold_qty: int = 0
     sold_coins: int = 0
     bought_qty: int = 0
@@ -144,6 +147,10 @@ async def day_ledger(db: AsyncSession, world: World, player: Player,
             led.rush_stars += _int(p.get("stars"))
         elif kind == "shop_visit_bought":
             led.visits += 1
+        elif kind == "forecast_called":
+            led.forecasts += 1
+        elif kind == "fishing_release":
+            led.released += _int(p.get("qty"))
     trades = (
         await db.execute(
             select(DbTrade.seller_player_id, DbTrade.buyer_player_id,
@@ -181,6 +188,8 @@ POOL: tuple[ErrandDef, ...] = (
     ErrandDef("haggle", "easy", "caravan"),
     ErrandDef("fish", "easy", "docks"),
     ErrandDef("meal", "easy", "workshop"),
+    ErrandDef("forecast", "easy", "roost"),
+    ErrandDef("release", "easy", "docks"),
     ErrandDef("sell", "trade", "market"),
     ErrandDef("buy", "trade", "market"),
     ErrandDef("shop", "trade", "shop"),
@@ -194,6 +203,7 @@ POOL: tuple[ErrandDef, ...] = (
     ErrandDef("revenue", "work", "market"),
     ErrandDef("rush", "work", "shop"),
     ErrandDef("rush_stars", "work", "shop", min_week=2),
+    ErrandDef("land", "work", "docks"),
 )
 _DEF = {d.kind: d for d in POOL}
 SLOTS = ("easy", "trade", "work")
@@ -208,7 +218,7 @@ def meals_exist() -> bool:
 def _eligible(d: ErrandDef, world: World, week: int) -> bool:
     if week < d.min_week:
         return False
-    if d.kind == "fish":
+    if d.kind in ("fish", "land", "release"):
         rules = world.fishing_rules or {}
         # A closed season or a quota can make a cast count impossible to hit.
         return not rules.get("closed") and rules.get("quota") is None
@@ -226,8 +236,11 @@ def _gather_mult(player: Player) -> int:
 
 def _target(d: ErrandDef, rng: random.Random, player: Player, week: int) -> int:
     k = d.kind
-    if k in ("puzzle", "check", "crier", "haggle", "meal", "rush", "visit"):
+    if k in ("puzzle", "check", "crier", "haggle", "meal", "rush", "visit",
+             "forecast", "release"):
         return 1
+    if k == "land":
+        return rng.choice((1, 2))
     if k == "rush_stars":
         return rng.choice((2, 3))
     if k == "fish":
@@ -349,6 +362,24 @@ def describe(item: dict) -> tuple[str, str]:
     if k == "trade_both":
         return ("Make one purchase and one sale",
                 "Buy one thing, sell another. That is the whole trade, really.")
+    if k == "visit" and item.get("alt"):
+        return ("Buy something on Shop Row or at the Market",
+                "The Row is bare today, so a Market purchase counts just the same.")
+    if k == "forecast" and item.get("alt"):
+        return ("Make a call or answer one of Pip's questions",
+                "No call on the slate today, so one honest answer will do nicely.")
+    if k == "forecast":
+        return ("Call it: make today's forecast",
+                "Up, down or about the same? Pick a side at the Roost and say why. "
+                "A wrong call costs nothing.")
+    if k == "land":
+        return ("Land a fish" if n == 1 else f"Land {n} fish",
+                "Shallows for steady bites, deep water for the big ones. "
+                "A fish makes a fine supper.")
+    if k == "release":
+        return ("Let one fish go",
+                "Catch one, admire it, and slip it back. The harbour remembers "
+                "who looks after it.")
     if k == "visit":
         return ("Buy something on Shop Row",
                 "Stroll past your classmates' doors and take one thing home. "
@@ -405,7 +436,14 @@ def progress_of(item: dict, led: DayLedger) -> int:
     if k == "trade_both":
         return (1 if led.sold_qty else 0) + (1 if led.bought_qty else 0)
     if k == "visit":
-        return led.visits
+        # With `alt` (nothing for sale on the Row) a Market purchase counts too.
+        return led.visits + (min(1, led.bought_qty) if item.get("alt") else 0)
+    if k == "forecast":
+        return led.forecasts + (led.checks if item.get("alt") else 0)
+    if k == "land":
+        return led.fish
+    if k == "release":
+        return led.released
     if k == "rush":
         return led.rushes
     if k == "rush_stars":
@@ -451,6 +489,65 @@ def crates(world: World, player: Player, day: int) -> list[dict]:
     return out
 
 
+# -- errands that can be out of the player's hands ----------------------------------
+# Two errands lean on something the player does not control: Shop Row needs a
+# classmate with stock, and Call It needs an open question. When that is
+# missing the errand gains an "alt" (a second way to finish it), so the chest
+# can never be blocked by an empty street. Once set, an alt stays for the day.
+
+ALT_GO = {"visit": "market", "forecast": "roost"}
+
+
+async def _row_is_bare(db: AsyncSession, world: World, player: Player) -> bool:
+    stocked = await db.scalar(
+        select(ShopListing.id)
+        .join(Player, Player.id == ShopListing.player_id)
+        .where(ShopListing.world_id == world.id, ShopListing.qty > 0,
+               ShopListing.player_id != player.id,
+               Player.is_npc.is_(False), Player.is_visitor.is_(False))
+        .limit(1))
+    return stocked is None
+
+
+async def _no_call_today(db: AsyncSession, world: World) -> bool:
+    row = await db.scalar(select(Forecast).where(
+        Forecast.world_id == world.id, Forecast.world_day == world.world_day))
+    if row is not None:
+        return row.state != "open"
+    from . import forecast as forecast_svc   # late: forecast imports the tutor stack
+    try:
+        return await forecast_svc.choose_spec(db, world) is None
+    except Exception:  # noqa: BLE001 - a broken question is the same as none
+        return True
+
+
+async def with_alts(db: AsyncSession, world: World, player: Player,
+                    items: list[dict], led: DayLedger, day: int) -> list[dict]:
+    """`items` with an "alt" marked on any unfinished errand that cannot be
+    done right now. Read-only; POST paths store the result."""
+    if day != world.world_day:
+        return items
+    out = []
+    for item in items:
+        k = item["kind"]
+        if k in ALT_GO and not item.get("alt") \
+                and progress_of(item, led) < max(1, int(item["target"])):
+            blocked = (await _row_is_bare(db, world, player) if k == "visit"
+                       else await _no_call_today(db, world))
+            if blocked:
+                item = {**item, "alt": True}
+        out.append(item)
+    return out
+
+
+async def _freeze_alts(db: AsyncSession, world: World, player: Player,
+                       row: DailyErrand, led: DayLedger) -> None:
+    items = await with_alts(db, world, player, [dict(i) for i in row.items], led,
+                            row.world_day)
+    if items != list(row.items):
+        row.items = items
+
+
 # -- rows and views ---------------------------------------------------------------
 
 async def _row(db: AsyncSession, world: World, player: Player,
@@ -484,7 +581,8 @@ def _item_view(item: dict, led: DayLedger) -> dict:
         "id": item["id"], "kind": item["kind"], "slot": item.get("slot"),
         "title": title, "detail": detail,
         "target": target, "progress": progress, "done": progress >= target,
-        "go": d.go if d else "market",
+        "go": (ALT_GO[item["kind"]] if item.get("alt") and item["kind"] in ALT_GO
+               else d.go if d else "market"),
         "renown": int(item.get("renown", 0)),
         "collected": bool(item.get("collected")),
     }
@@ -499,6 +597,7 @@ async def view(db: AsyncSession, world: World, player: Player,
         row = await _row(db, world, player, day)
     stored = list(row.items) if row is not None else deal(world, player)
     led = await day_ledger(db, world, player, day)
+    stored = await with_alts(db, world, player, stored, led, day)
     items = [_item_view(i, led) for i in stored]
     all_done = bool(items) and all(i["done"] for i in items)
     claimed = bool(row and row.chest_claimed)
@@ -539,6 +638,7 @@ async def _collect(db: AsyncSession, world: World, player: Player,
     """Pay renown for every finished, uncollected errand in `row`. Returns the
     collected items and the last rank-up (if any)."""
     led = await day_ledger(db, world, player, row.world_day)
+    await _freeze_alts(db, world, player, row, led)
     stored = [dict(i) for i in row.items]
     collected: list[dict] = []
     rank_up = None
@@ -588,6 +688,7 @@ async def claim(db: AsyncSession, world: World, player: Player, crate: int) -> d
         raise GameError("you have already opened today's crate. "
                         "Three more errands tomorrow")
     led = await day_ledger(db, world, player, row.world_day)
+    await _freeze_alts(db, world, player, row, led)
     if not all(_item_view(i, led)["done"] for i in row.items):
         raise GameError("finish all three errands first, then the chest is yours")
 

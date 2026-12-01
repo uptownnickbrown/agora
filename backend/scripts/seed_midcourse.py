@@ -62,6 +62,23 @@ async def bot_tutor_check(db, world, bot: Bot) -> None:
     await answer_check(db, world, player, q.id, str(answer))
 
 
+async def bot_forecast(db, world, bot: Bot) -> None:
+    """Call today's Call It question the way a persona would: the stronger
+    thinkers mostly reach for the sound reason, the rest guess a chip. Builds
+    the class split and each bot's streak so yesterday's result exists at dawn."""
+    from app.services import forecast as forecast_svc
+
+    row = await forecast_svc.ensure_forecast(db, world)
+    if row is None or row.state != "open":
+        return
+    player = await db.get(Player, bot.player_id)
+    chips = sorted(row.spec["key"].items(), key=lambda kv: (-kv[1]["score"], kv[0]))
+    skill = CHECK_SKILL.get(bot.persona, 0.7)
+    cid, key = chips[0] if bot.rng.random() < skill else bot.rng.choice(chips)
+    confidence = bot.rng.choice([1, 2, 2, 3])
+    await forecast_svc.submit(db, world, player, key["supports"], confidence, cid, None)
+
+
 def _mcq_answer(bot: Bot, q, p_correct: float) -> int:
     if bot.rng.random() < p_correct:
         return q.answer
@@ -170,6 +187,8 @@ async def main(days: int, suffix: str, demo: bool = False,
                 async def study(bot: Bot) -> None:
                     if bot.rng.random() < 0.7:
                         await bot_tutor_check(db, world, bot)
+                    if bot.rng.random() < 0.8:
+                        await bot_forecast(db, world, bot)
 
                 # The class plays in sittings with the market ticking between
                 # them, the way a real day delivers the town's flow.

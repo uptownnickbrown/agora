@@ -7,7 +7,10 @@ from fastapi.responses import JSONResponse
 from .api import admin, auth, demo, fun, instructor, market, student, tutor, ws
 from .api import dev as dev_api
 from .api import game as game_api
+from .api import crier as crier_api
+from .api import forecast as forecast_api
 from .api import shop as shop_api
+from .api import guildhall as guildhall_api
 from .config import get_settings
 from .services.common import GameError
 
@@ -79,7 +82,10 @@ app.include_router(ws.router)
 app.include_router(admin.router)
 app.include_router(demo.router)
 app.include_router(game_api.router)
+app.include_router(crier_api.router)
 app.include_router(shop_api.router)
+app.include_router(forecast_api.router)
+app.include_router(guildhall_api.router)
 # Playtest kit: mounted only when settings.env is dev or test.
 dev_api.mount(app)
 

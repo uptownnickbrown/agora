@@ -22,23 +22,23 @@ class Rank:
     id: str
     name: str
     floor: int     # renown needed to hold this rank
-    slots: int     # shop dressing slots the rank unlocks
+    slots: int     # shop dressing slots the rank opens (the shop adds its front's)
     perk: str      # one plain line for the Guild Hall ladder
 
 
 RANKS: tuple[Rank, ...] = (
-    Rank("peddler", "Peddler", 0, 1,
-         "A pack, a patch of cobbles and one spot to dress your shop."),
-    Rank("hawker", "Hawker", 100, 2,
-         "A second dressing slot. People start to know your voice."),
-    Rank("shopkeeper", "Shopkeeper", 300, 3,
-         "A third dressing slot and a proper name over the door."),
-    Rank("trader", "Trader", 700, 4,
-         "A fourth dressing slot. The caravans ask for you by name."),
-    Rank("merchant", "Merchant", 1500, 5,
-         "A fifth dressing slot and a seat near the front of the Guild Hall."),
-    Rank("magnate", "Magnate", 3000, 6,
-         "Every dressing slot. The town sets its clocks by your shutters."),
+    Rank("peddler", "Peddler", 0, 2,
+         "A pack, a patch of cobbles and two spots to dress your shop."),
+    Rank("hawker", "Hawker", 100, 3,
+         "A third dressing spot. People start to know your voice."),
+    Rank("shopkeeper", "Shopkeeper", 300, 4,
+         "A fourth dressing spot and the Fine Front goes on sale."),
+    Rank("trader", "Trader", 700, 5,
+         "A fifth dressing spot and a second rush each day."),
+    Rank("merchant", "Merchant", 1500, 6,
+         "A sixth dressing spot and the Grand Front goes on sale."),
+    Rank("magnate", "Magnate", 3000, 8,
+         "Eight dressing spots. The town sets its clocks by your shutters."),
 )
 
 # What things are worth. Three errands a day pay 10 + 15 + 20, so a steady

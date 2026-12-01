@@ -30,6 +30,7 @@ from ..models import (
 )
 from ..pedagogy import recap as recap_svc
 from ..pedagogy import tutor as tutor_svc
+from ..services import forecast as forecast_svc
 from ..services import compacts as compacts_svc
 from ..services import dawn as dawn_svc
 from ..services import errands as errands_svc
@@ -84,10 +85,6 @@ async def _badges(db, world, player, *, orders, loan, check, errands, dawn) -> d
             PuzzleAttempt.world_id == world.id, PuzzleAttempt.player_id == player.id,
             PuzzleAttempt.world_day == today)
     )
-    answered_today = await db.scalar(
-        select(func.count()).select_from(CheckAttempt).where(
-            CheckAttempt.player_id == player.id, CheckAttempt.world_day == today)
-    )
     haggle_state = await db.scalar(
         select(HaggleSession.state).where(
             HaggleSession.world_id == world.id, HaggleSession.player_id == player.id,
@@ -103,7 +100,7 @@ async def _badges(db, world, player, *, orders, loan, check, errands, dawn) -> d
         "puzzle_open": not puzzle_finished,
         # Pip has a question AND you have not answered one today: the badge
         # clears for the day once you do.
-        "check_ready": check is not None and not answered_today,
+        "check_ready": check is not None,   # today's letter is waiting (None once answered)
         "haggle_open": haggle_state is None or haggle_state == "open",
         "open_stalls": sum(1 for o in orders if o.side == "sell"),
         "open_bids": sum(1 for o in orders if o.side == "buy"),
@@ -113,6 +110,8 @@ async def _badges(db, world, player, *, orders, loan, check, errands, dawn) -> d
         "errands_collectable": errands["collectable"],
         "chest_ready": errands["claimable"],
         "dawn_pending": dawn["pending"],
+        # Call It: there is a question today and this student has not called it.
+        "forecast_open": await forecast_svc.is_open_for(db, world, player),
     }
 
 
@@ -223,6 +222,7 @@ async def world_state(db: DB, world: WorldDep, player: CurrentPlayer):
         "loan": {"outstanding": loan.outstanding} if loan else None,
         "nudge": nudge,
         "licenses": sorted({l.good_id for l in licenses}),
+        # today's letter is waiting: false once it is answered (practice stays in the Study)
         "check_available": check is not None,
         "daily_bonus": daily_bonus,
         "effort_cap": T.BALANCE["effort_cap"],

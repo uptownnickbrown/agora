@@ -32,10 +32,8 @@ FRONTS: dict[str, dict] = {
 }
 FRONT_ORDER = ("front_base", "front_fine", "front_grand")
 
-# Dressing slots by rank (the spec's table; services/renown.Rank.slots is the
-# older one-slot-per-rank count and is not used for the shop).
-RANK_SLOTS = {"peddler": 2, "hawker": 3, "shopkeeper": 4, "trader": 5,
-              "merchant": 6, "magnate": 8}
+# Dressing slots by rank: one table, kept on the rank ladder itself.
+RANK_SLOTS = {r.id: r.slots for r in renown_svc.RANKS}
 
 PERK_ZERO = {"walk_ins": 0, "patience": 0, "duration": 0, "tip_pct": 0, "streak_start": 3,
              "overnight_pct": 0, "charm": 0, "flush": 0, "stretch_pct": 0, "regulars": 0,
@@ -101,6 +99,10 @@ PIECES: dict[str, dict] = {
         _p("display_stand", "Pavement Display Stand", "pavement", "overnight_pct", 15,
            price=240, rank="shopkeeper",
            blurb="Goods on show sell while you sleep."),
+        _p("bench", "Customers' Bench", "pavement", "patience", 4, price=150, rank="hawker",
+           blurb="Somewhere to sit while they make up their minds."),
+        _p("easel", "Chalkboard Easel", "pavement_left", "walk_ins", 1, price=90,
+           blurb="Today's specials in chalk. One more passer-by stops to read."),
         _p("cart", "Old Tam's Supplier Cart", "yard", "caravan", 1, price=350, rank="shopkeeper",
            blurb="The caravans park here. One more big buyer every rush."),
         _p("fountain_small", _BOUTIQUE["fountain_small"]["name"], "yard", "walk_ins", 3,
@@ -333,7 +335,7 @@ async def buy_front(db: AsyncSession, world: World, player: Player, front_id: st
 # Hung first when there is room: the pieces that read from across the street.
 SHOWCASE = ("awning_gold", "sign_gilt", "bunting", "lantern", "window_box", "olive_tree",
             "weather_vane", "display_stand", "fountain_small", "peacock", "cat", "doormat",
-            "cart", "awning_striped", "sign_plain", "awning_green", "awning_blue")
+            "cart", "awning_striped", "sign_plain", "awning_green", "awning_blue", "easel")
 
 
 def best_front_for(player: Player) -> str:

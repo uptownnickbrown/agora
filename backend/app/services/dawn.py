@@ -43,6 +43,7 @@ from ..models import (
     World,
 )
 from . import errands as errands_svc
+from . import forecast as forecast_svc
 from . import faces
 from . import profile as profile_svc
 from . import renown as renown_svc
@@ -831,6 +832,51 @@ async def _streak(db: AsyncSession, world: World, player: Player, day: int,
     return {"count": 0, "coins": 0}
 
 
+async def _edition(db: AsyncSession, world: World, day: int) -> dict | None:
+    """The Crier's edition for the day that closed: just the front-page lead,
+    enough for the morning to say what the paper is shouting about. Read-only
+    (an edition from before the paper existed is built in memory)."""
+    try:
+        from . import crier as crier_svc
+
+        data, _ = await crier_svc.edition_data(db, world, day)
+        lead = (data or {}).get("lead")
+        if not lead:
+            return None
+        return {"day": day, "headline": lead.get("headline"), "lede": lead.get("lede"),
+                "art": lead.get("art"), "good": lead.get("good"),
+                "items": len((data or {}).get("items") or [])}
+    except Exception:  # noqa: BLE001 - the paper never stops the morning
+        return None
+
+
+async def _call(db: AsyncSession, world: World, player: Player) -> dict | None:
+    """Today's Call It question, if one is on the slate, and whether this
+    merchant has called it."""
+    try:
+        row = await forecast_svc.forecast_for(db, world, world.world_day)
+        if row is None or row.state != "open":
+            return None
+        return {"prompt": row.spec.get("prompt"), "kicker": row.spec.get("kicker"),
+                "good": row.good_id,
+                "called": not await forecast_svc.is_open_for(db, world, player)}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _harbour(world: World) -> dict | None:
+    try:
+        from . import docks as docks_svc
+
+        hv = docks_svc.harbour_view(world)
+        rules = world.fishing_rules or {}
+        return {"share": hv["share"], "band": hv["band"], "direction": hv["direction"],
+                "hint": hv["hint"], "closed": bool(rules.get("closed")),
+                "quota": rules.get("quota")}
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _empty_report(world: World) -> dict:
     return {
         "day": None, "week": world.current_week, "today": world.world_day,
@@ -848,6 +894,7 @@ def _empty_report(world: World) -> dict:
         "renown": {"earned": 0, "total": 0, "rank": renown_svc.rank_view(0),
                    "rank_up": None},
         "streak": None, "teaser": None, "errands": None, "effort": None,
+        "forecast": None, "edition": None, "call": None, "harbour": None,
     }
 
 
@@ -935,6 +982,10 @@ async def report(db: AsyncSession, world: World, player: Player,
         "renown": renown_block,
         "streak": await _streak(db, world, player, day, is_latest),
         "teaser": await teaser(db, world) if is_latest else None,
+        "forecast": await forecast_svc.dawn_block(db, world, player, day),
+        "edition": await _edition(db, world, day),
+        "call": await _call(db, world, player) if is_latest else None,
+        "harbour": _harbour(world) if is_latest else None,
         "errands": errands_block,
         "effort": ({"now": player.effort, "cap": T.BALANCE["effort_cap"],
                     "per_day": T.BALANCE["effort_per_day"]} if is_latest else None),

@@ -435,6 +435,12 @@ class FishingCatch(TimestampMixin, Base):
     fish_qty: Mapped[int] = mapped_column(Integer)
     weight: Mapped[int] = mapped_column(Integer)  # decigrams of glory
     trophy: Mapped[str | None] = mapped_column(String(60))
+    # Docks v2: which water, the fish themselves (species, weight, art, whether
+    # each was let go) and how many of them went back into the harbour.
+    water: Mapped[str] = mapped_column(String(10), default="shallows",
+                                       server_default="shallows")
+    fish: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    released_qty: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class HaggleSession(Base):
@@ -653,3 +659,76 @@ class RushSession(TimestampMixin, Base):
     question: Mapped[dict | None] = mapped_column(JSON)            # includes the answer key
     answer_choice: Mapped[int | None] = mapped_column(Integer)
     answer_correct: Mapped[bool | None] = mapped_column(Boolean)
+
+
+# -- the Crier v2: printed editions and stamps (owned by services/crier.py) ------------
+
+class CrierEdition(TimestampMixin, Base):
+    """The town paper for one closed day: lead, items, price table, standings
+    and teaser as one JSON document, built by the close (deterministic from the
+    world seed). `polished` flips once the optional LLM pass has rewritten the
+    lead headline and lede. JSON is always reassigned, never mutated."""
+
+    __tablename__ = "crier_editions"
+    __table_args__ = (UniqueConstraint("world_id", "world_day"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    world_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("worlds.id"), index=True)
+    world_day: Mapped[int] = mapped_column(Integer)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    polished: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+
+
+class CrierStamp(TimestampMixin, Base):
+    """One reaction per student per item of an edition (structured, no text)."""
+
+    __tablename__ = "crier_stamps"
+    __table_args__ = (UniqueConstraint("world_id", "world_day", "item", "player_id"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    world_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("worlds.id"), index=True)
+    world_day: Mapped[int] = mapped_column(Integer)
+    item: Mapped[str] = mapped_column(String(16))     # "lead" | "i1".."i5" | "prices" | "standings"
+    player_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("players.id"))
+    stamp: Mapped[str] = mapped_column(String(12))    # cheer | laugh | gasp | clip
+
+
+# -- Pip v2: Call It, the daily forecast (owned by services/forecast.py) ---------------
+
+class Forecast(TimestampMixin, Base):
+    """One question per world day, the same for the whole class, built from
+    PUBLIC state at the close that opens the day and resolved at the close that
+    ends it. `spec` holds the prompt, options, reason chips (with a hidden key)
+    and explanations; `outcome` is filled at resolution. JSON is reassigned."""
+
+    __tablename__ = "forecasts"
+    __table_args__ = (UniqueConstraint("world_id", "world_day"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    world_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("worlds.id"), index=True)
+    world_day: Mapped[int] = mapped_column(Integer)
+    template: Mapped[str] = mapped_column(String(40))
+    lo_id: Mapped[str] = mapped_column(String(40))
+    good_id: Mapped[str | None] = mapped_column(String(40))
+    state: Mapped[str] = mapped_column(String(10), default="open")   # open | resolved | void
+    spec: Mapped[dict] = mapped_column(JSON, default=dict)
+    outcome: Mapped[dict | None] = mapped_column(JSON)
+
+
+class ForecastPick(TimestampMixin, Base):
+    """A student's call: option, 1-3 feathers, a reason chip and an optional
+    because. Revisable until the close; rewards and evidence are written once,
+    at resolution."""
+
+    __tablename__ = "forecast_picks"
+    __table_args__ = (UniqueConstraint("forecast_id", "player_id"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    world_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("worlds.id"), index=True)
+    forecast_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("forecasts.id"), index=True)
+    player_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("players.id"), index=True)
+    world_day: Mapped[int] = mapped_column(Integer)
+    pick: Mapped[str] = mapped_column(String(8))         # up | same | down
+    confidence: Mapped[int] = mapped_column(Integer, default=1)
+    reason: Mapped[str] = mapped_column(String(8))       # chip id
+    because: Mapped[str | None] = mapped_column(Text)
+    because_score: Mapped[int | None] = mapped_column(Integer)
+    revisions: Mapped[int] = mapped_column(Integer, default=0)
+    correct: Mapped[bool | None] = mapped_column(Boolean)
+    reward: Mapped[dict | None] = mapped_column(JSON)    # {coins, renown, reason_score, ...}
