@@ -6,7 +6,7 @@
      /src/game/places/market/lab.html?scenario=late&good=bread&side=sell    one full-page harness
      <MarketLabSection />                                                    the gallery block (drop into Lab.tsx)
 
-   scenario: fresh | mid | late | thin     good: any good id (omit for the board)     side: sell | buy
+   scenario: fresh | mid | late | thin | rains (the morning a drought ended; shelf=0 drops the shop tag)     good: any good id (omit for the board)     side: sell | buy
    view=curves opens on the staircase      alive=0 freezes the town (steady screenshots)
    beat=mysale | undercut | outbid | sellout | jump (&at=ms) stages that moment      click=<sel>|<sel> taps in turn */
 import React, { useEffect, useState } from "react";
@@ -45,6 +45,13 @@ export function MarketLabPage() {
       },
     });
     setMarketSource(mock);
+    // "rains": this device watched the drought, and this morning it is gone (weather.ts keeps that memory)
+    try {
+      if (sc === "rains") {
+        localStorage.setItem(`a2_mk_spells_${FIXTURE_WID}`, JSON.stringify({ "drought|grain": { seen: mock.setup.day - 1, until: mock.setup.day - 1 } }));
+        localStorage.removeItem(`a2_mk_overseen_${FIXTURE_WID}`);
+      } else localStorage.removeItem(`a2_mk_spells_${FIXTURE_WID}`);
+    } catch { /* private window */ }
     primeLane(q.get("good"), side === "buy" || side === "sell" ? side : undefined, q.get("view") === "curves");
     useGame.setState({
       wid: FIXTURE_WID, status: "ready", offline: true,
@@ -56,7 +63,12 @@ export function MarketLabPage() {
         goods: MOCK_GOODS.map((g) => ({ id: g.id, name: g.name, tier: g.tier, gatherable: g.tier === "raw", license_required: !!g.licence, aptitude: false })),
         licenses: mock.setup.licensed ? MOCK_GOODS.filter((g) => g.licence).map((g) => g.id) : [],
       } as typeof base,
-      signals: { ...fixtureSignals, loadedAt: Date.now() }, place: "market", from: null, crierSeenDay: mock.setup.day, moments: [],
+      signals: {
+        ...fixtureSignals, loadedAt: Date.now(),
+        shop: sc === "rains" && q.get("shelf") !== "0"
+          ? { ...(fixtureSignals.shop ?? { listings: 1, stocked: 1, soldYesterday: 0 }), shelves: [{ good: "bread", name: "Bread", qty: 6, price: 343, going: 171 }] }
+          : fixtureSignals.shop,
+      }, place: "market", from: null, crierSeenDay: mock.setup.day, moments: [],
       refresh: async () => useGame.getState().state,
       refreshSignals: async () => {},
       checkDawn: async () => false,
@@ -79,6 +91,7 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "Board: hot today, your stalls and signs", q: "scenario=mid" },
   { label: "Board, a first morning", q: "scenario=fresh" },
   { label: "Board, late game", q: "scenario=late" },
+  { label: "The morning the drought ended", q: "scenario=rains" },
   { label: "First sale: one tap sells", q: "scenario=fresh&good=wool" },
   { label: "Point at a buyer: sell to them and everyone keener", q: "scenario=mid&good=bread&click=.a2-who--buyer:nth-child(3) .a2-who__in" },
   { label: "Point at a stall: buy from here", q: "scenario=mid&good=garments&side=buy&click=.a2-who--stall:nth-child(2) .a2-who__in" },

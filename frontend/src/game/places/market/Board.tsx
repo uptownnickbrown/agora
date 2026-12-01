@@ -1,15 +1,19 @@
 /* The Market Board: every good in town at a glance. What you hold comes
    first, then the rest by tier, then what has not opened yet. Tap a card to
    walk down that good's lane. */
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { RollNumber } from "../../../juice";
-import { Coin, cx, Empty, GoodIcon, Icon, Loading, Tag } from "../../../ui";
+import { RollNumber, sfx } from "../../../juice";
+import { Coin, cx, Empty, GoodIcon, Icon, Loading, Tag, useIsDesktop } from "../../../ui";
 import { game } from "../../store";
 import { PlaceScene } from "../PlaceScene";
-import { ago, count, fmt, TAGS, TIERS } from "./logic";
+import { ago, count, fmt, listOf, MADE_FROM, OVER, TAGS, TIERS } from "./logic";
 import { Arrow, changeOf, Spark, StallMark } from "./parts";
 import type { Board, BoardGood, CatalogGood, Deal, Side } from "./types";
+import { Ended, firstSight, overTagsFor, reachOf } from "./weather";
+
+/** What is on my shop shelves, as the town's signals report it. */
+export interface Shelf { good: string; name: string; qty: number; price: number; going?: number | null }
 
 export interface OpenOrder { id: string; good_id: string; side: string; qty: number; remaining: number; price: number; expires_day: number }
 
@@ -49,7 +53,7 @@ function moveOf(g: BoardGood): { d: number; pct: number; score: number } | null 
   const pct = Math.abs(d) / Math.max(1, g.last_close);
   if (Math.abs(d) < 3 || pct < 0.08) return null;
   // a move the news explains is the better story, and pennies on a cheap good count for less
-  const explained = g.tags.some((t) => (d > 0 ? PUSH_UP : PUSH_DOWN).includes(t));
+  const explained = g.tags.some((t) => (d > 0 ? PUSH_UP : PUSH_DOWN).includes(t) || (t.startsWith("over:") && OVER[t.slice(5)]?.dir === (d > 0 ? "up" : "down")));
   return { d, pct, score: pct * Math.min(1, Math.abs(d) / 12) * Math.min(1.5, 0.5 + g.volume_today / 6) * (explained ? 2 : 1) };
 }
 function movers(goods: BoardGood[]) {
@@ -57,10 +61,59 @@ function movers(goods: BoardGood[]) {
     .sort((a, b) => b.m.score - a.m.score);
 }
 
-function HotToday({ list, onOpen }: { list: ReturnType<typeof movers>; onOpen: (id: string) => void }) {
+/** Why a good is moving, in one plain sentence, when the town knows: a spell
+    on the good itself, a spell that ended this morning, or a spell on what it
+    is made from (the drought is on grain, and bread is baked from it). */
+function whyOf(g: BoardGood, up: boolean, all: BoardGood[], ended: Ended[]): string | null {
+  const name = g.name.toLowerCase();
+  const tag = g.tags.find((t) => (up ? PUSH_UP : PUSH_DOWN).includes(t) && TAGS[t]);
+  if (tag) return TAGS[tag].line;
+  for (const t of g.tags) {
+    if (!t.startsWith("over:")) continue;
+    const k = t.slice(5), o = OVER[k], e = ended.find((x) => x.tag === k);
+    if (!o || o.dir !== (up ? "up" : "down")) continue;
+    const direct = !e || e.goods.includes(g.id);
+    const src = e && !direct ? listOf(e.goods.map((id) => (all.find((x) => x.id === id)?.name ?? id).toLowerCase())) : "";
+    if (k === "drought") {
+      return direct
+        ? `The drought is over. ${g.name} is coming in again, so sellers are cutting prices to find buyers.`
+        : `The drought is over and ${src} is cheap again, so ${name} costs less to make. Makers are passing it on.`;
+    }
+    if (k === "bumper" && !direct) return `The glut of ${src} is used up, so ${name} costs more to make.`;
+    return o.line;
+  }
+  const seen = new Set<string>();
+  let front = MADE_FROM[g.id] ?? [];
+  while (front.length) {
+    for (const id of front) {
+      const s = all.find((x) => x.id === id);
+      if (!s || seen.has(id)) continue;
+      seen.add(id);
+      const sn = s.name.toLowerCase();
+      if (up && s.tags.includes("drought")) return `${g.name} is made from ${sn}, and the drought has made ${sn} scarce and dear.`;
+      if (!up && s.tags.includes("bumper")) return `${g.name} is made from ${sn}, and there is a glut of ${sn}. Cheaper to make, cheaper to buy.`;
+    }
+    front = front.flatMap((id) => MADE_FROM[id] ?? []).filter((id) => !seen.has(id));
+  }
+  return null;
+}
+
+/** No news explains it: then it is the dealing itself, and that is worth saying. */
+function flowLine(g: BoardGood, up: boolean): string {
+  const n = g.volume_today;
+  if (n >= 12) {
+    return up
+      ? `${n} dealt so far today. That much buying emptied the cheapest stalls, so the rest ask more.`
+      : `${n} dealt so far today. That much selling filled the keenest buyers, so the rest pay less.`;
+  }
+  if (n <= 4) return `Only ${n} dealt today. In a quiet lane, a deal or two can move the price.`;
+  return `${n} dealt so far today, and nothing in the news explains it.`;
+}
+
+function HotToday({ list, all, ended, onOpen }: { list: ReturnType<typeof movers>; all: BoardGood[]; ended: Ended[]; onOpen: (id: string) => void }) {
   const { g, m } = list[0];
   const up = m.d > 0;
-  const tag = g.tags.find((t) => (up ? PUSH_UP : PUSH_DOWN).includes(t) && TAGS[t]);
+  const why = whyOf(g, up, all, ended);
   const pctText = `${Math.round(m.pct * 100)}%`;
   return (
     <section className="a2-hot">
@@ -71,7 +124,7 @@ function HotToday({ list, onOpen }: { list: ReturnType<typeof movers>; onOpen: (
           <small>Hot today</small>
           <b>{g.name} is {up ? "up" : "down"} {Math.abs(m.d)}</b>
           <span>
-            {tag ? TAGS[tag].line : `${g.volume_today} dealt so far today, and nothing in the news explains it.`}
+            {why ?? flowLine(g, up)}
             {g.held > 0 && <> You hold {g.held}.</>}
           </span>
         </span>
@@ -89,6 +142,114 @@ function HotToday({ list, onOpen }: { list: ReturnType<typeof movers>; onOpen: (
               <GoodIcon good={o.id} size={22} />{o.name}<i><Arrow dir={om.d > 0 ? "up" : "down"} />{Math.round(om.pct * 100)}%</i>
             </button>
           ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/* ───────── a spell has ended: news with the same weight as its beginning ───────── */
+
+const SPELL_WORD: Record<string, string> = { drought: "drought pricing", festival: "festival pricing", floor: "the old floor price" };
+
+/** Pip ties the news to something of mine: a shop tag, a stall, a pile in the pack. */
+function pipOn(e: Ended, reach: BoardGood[], shelves: Shelf[], orders: OpenOrder[], onOpen: (id: string, side?: Side, mine?: boolean) => void): { text: string; act?: { label: string; run: () => void } } | null {
+  const o = OVER[e.tag];
+  if (o.dir === "down") {
+    const word = SPELL_WORD[e.tag] ?? "the old price";
+    for (const g of reach) {
+      const name = g.name.toLowerCase();
+      const shelf = shelves.find((x) => x.good === g.id && x.qty > 0 && x.price > g.going * 1.2);
+      if (shelf) {
+        return {
+          text: `Your ${name} tag in the shop still says ${fmt(shelf.price)}. That was ${word}. ${g.name} goes for about ${fmt(g.going)} now.`,
+          act: { label: "Retag it", run: () => game().go("shop") },
+        };
+      }
+    }
+    for (const g of reach) {
+      const stall = orders.find((x) => x.good_id === g.id && x.side === "sell" && x.remaining > 0 && x.price > g.going * 1.12);
+      if (stall) {
+        return {
+          text: `Your ${g.name.toLowerCase()} stall still asks ${fmt(stall.price)}. That was ${word}. Buyers pay about ${fmt(g.going)} now.`,
+          act: { label: "Move it", run: () => onOpen(g.id, "sell", true) },
+        };
+      }
+    }
+    for (const g of reach) {
+      const peak = Math.max(0, ...g.spark.slice(-5));
+      if (g.held > 0 && peak > g.going * 1.15) {
+        return {
+          text: `You hold ${count(g.id, g.held)}. ${g.name} fetched ${fmt(peak)} a few days ago and goes for ${fmt(g.going)} now. ${e.tag === "festival" ? "Fewer buyers about" : "More of it about"}, so each one fetches less.`,
+          act: { label: "Sell some", run: () => onOpen(g.id, "sell") },
+        };
+      }
+    }
+  }
+  if (e.tag === "drought") return { text: "Less of it about pushed the price up. More of it about is bringing it down. Economists call that a shift in supply." };
+  if (e.tag === "bumper") return { text: "More of it about pulled the price down. Less of it about is lifting it again. Economists call that a shift in supply." };
+  if (e.tag === "festival") return { text: "More buyers pushed the price up. Fewer buyers are bringing it down. Economists call that a shift in demand." };
+  if (e.tag === "lull") return { text: "Fewer buyers pulled the price down. Now they are back, and so is the price. Economists call that a shift in demand." };
+  return null;
+}
+
+function Turned({ e, wid, day, goods, shelves, orders, onOpen }: {
+  e: Ended; wid: string | null; day: number; goods: BoardGood[]; shelves: Shelf[]; orders: OpenOrder[];
+  onOpen: (id: string, side?: Side, mine?: boolean) => void;
+}) {
+  const o = OVER[e.tag];
+  const reach = reachOf(e).map((id) => goods.find((g) => g.id === id)).filter((g): g is BoardGood => !!g);
+  const names = reach.map((g) => g.name.toLowerCase());
+  const src = listOf(e.goods.map((id) => (goods.find((g) => g.id === id)?.name ?? id).toLowerCase()));
+  const when = e.day >= day ? "this morning" : "yesterday";
+  const body = !o ? "" : e.tag === "drought"
+    ? `The drought broke ${when}. More ${src} is coming to market, so ${listOf(names)} ${names.length > 1 ? "are" : "is"} sliding back toward ordinary prices.`
+    : e.tag === "festival" ? `The festival ended ${when}. The crowds that bid up ${listOf(names)} have gone home.`
+    : o.line;
+  const pip = o ? pipOn(e, reach, shelves, orders, onOpen) : null;
+  const desk = useIsDesktop();
+  // the morning it happens, the Crier runs an extra, once
+  const key = `${e.tag}:${e.day}`;
+  useEffect(() => {
+    if (!o || !reach.length) return;
+    if (!firstSight(wid, e)) return;
+    sfx.play("chime");
+    if (e.day >= day && !game().offline) {
+      game().pushMoment({ kind: "card", key: `over:${wid}:${key}`, eyebrow: "The Crier · Extra", title: o.title, body, art: o.art.replace("_sm", ""), cta: "To the stalls" });
+    }
+  }, [key]);   // eslint-disable-line react-hooks/exhaustive-deps
+  if (!o || !reach.length) return null;
+  return (
+    <section className={cx("a2-turn", `is-${e.tag}`)} aria-label={o.title}>
+      <div className="a2-turn__top">
+        <img className="a2-turn__art" src={o.art} alt="" onError={(ev) => { ev.currentTarget.style.display = "none"; }} />
+        <div className="a2-turn__txt">
+          <small>{e.day >= day ? "News this morning" : "Since yesterday"}</small>
+          <b>{o.title}</b>
+          <span>{body}</span>
+        </div>
+      </div>
+      <div className="a2-turn__goods">
+        {reach.map((g) => {
+          const ch = changeOf(g.going, g.last_close, g.change_pct);
+          return (
+            <button key={g.id} type="button" className={cx("a2-turn__good", `is-${ch.dir}`)} onClick={() => onOpen(g.id)}
+                    aria-label={`${g.name}, going for ${g.going}. Open the lane.`}>
+              <GoodIcon good={g.id} size={desk ? 34 : 24} />
+              <span>{g.name}</span>
+              <em>
+                <b>{fmt(g.going)}</b>
+                {ch.dir !== "flat" && g.last_close != null && <i><Arrow dir={ch.dir} />{Math.max(1, Math.round((Math.abs(g.going - g.last_close) / Math.max(1, g.last_close)) * 100))}%</i>}
+              </em>
+            </button>
+          );
+        })}
+      </div>
+      {pip && (
+        <div className="a2-turn__pip">
+          <img src="/assets/pip/pip_pointing.png" alt="" />
+          <p><b>Pip</b>{pip.text}</p>
+          {pip.act && <button type="button" className="a2-turn__act" onClick={() => { sfx.play("tap"); pip.act!.run(); }}>{pip.act.label}</button>}
         </div>
       )}
     </section>
@@ -166,12 +327,22 @@ function GoodCard({ g, big, hot, onOpen }: { g: BoardGood; big?: boolean; hot?: 
   );
 }
 
-export function BoardView({ board, error, catalog, deals, orders, onOpen, onRetry }: {
+export function BoardView({ board: raw, error, catalog, deals, orders, ended, shelves, wid, onOpen, onRetry }: {
   board: Board | null; error: string | null; catalog: CatalogGood[] | null; deals: Deal[];
   /** my open stalls and signs, from /state */
   orders: OpenOrder[];
+  /** spells that ended this morning or yesterday (weather.ts) */
+  ended?: Ended[];
+  shelves?: Shelf[];
+  wid?: string | null;
   onOpen: (good: string, side?: Side, mine?: boolean) => void; onRetry: () => void;
 }) {
+  // a spell that just ended tags its goods (and what is made from them) the way a live one does
+  const over = ended ?? [];
+  const board = useMemo(
+    () => (raw && over.length ? { ...raw, goods: raw.goods.map((g) => { const t = overTagsFor(g.id, over); return t.length ? { ...g, tags: t.concat(g.tags) } : g; }) } : raw),
+    [raw, over],
+  );
   if (!board) {
     return (
       <PlaceScene place="market">
@@ -195,7 +366,8 @@ export function BoardView({ board, error, catalog, deals, orders, onOpen, onRetr
     <PlaceScene place="market" sub={`${board.goods.length} goods trading · day ${board.day}${moving ? ` · ${moving} on the move` : ""}`}>
       <div className="a2-board">
         <Ticker deals={deals} names={names} />
-        {hot.length > 0 && <HotToday list={hot} onOpen={onOpen} />}
+        {over.map((e) => <Turned key={`${e.tag}:${e.day}`} e={e} wid={wid ?? null} day={board.day} goods={board.goods} shelves={shelves ?? []} orders={mine} onOpen={onOpen} />)}
+        {hot.length > 0 && <HotToday list={hot} all={board.goods} ended={over} onOpen={onOpen} />}
         <MyStalls orders={mine} board={board} onOpen={onOpen} />
         {news && !hot.length && (
           <button type="button" className="a2-board__news" onClick={() => game().go("crier")}>

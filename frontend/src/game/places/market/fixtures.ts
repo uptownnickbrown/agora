@@ -9,12 +9,13 @@ import type { WorldEvent } from "../../types";
 import type { MarketSource } from "./data";
 import type { Board, BoardGood, CatalogGood, Face, Lane, LaneRow, LaneRules, MyOrder, OrderBody, OrderResult, Side } from "./types";
 
-export type MarketScenario = "fresh" | "mid" | "late" | "thin";
+export type MarketScenario = "fresh" | "mid" | "late" | "thin" | "rains";
 export const MARKET_SCENARIOS: Record<MarketScenario, string> = {
   fresh: "Week 1, a wagon of wool and 200 coppers",
   mid: "Week 3, a drought, a stall of your own",
   late: "Week 6, Crown decrees on every lane",
   thin: "Week 2, lanes with nobody in them",
+  rains: "Week 4, the morning the drought ended",
 };
 
 const FOLK: Face[] = ([
@@ -92,6 +93,14 @@ const SETUPS: Record<MarketScenario, Setup> = {
       { good: "iron", side: "buy", price: 104, qty: 4 }, { good: "tools", side: "sell", price: 352, qty: 1 },
     ],
     news: [{ kind: "news", title: "The Lantern Festival opens tonight.", day: 38 }, { kind: "news", title: "The Crown caps the price of bread at 140.", day: 37 }],
+  },
+  rains: {
+    week: 4, day: 26, coins: 2140, held: { bread: 14, flour: 3, grain: 9, wool: 6 },
+    drift: { flour: 1.05, bread: 1.14, garments: 1.3 },
+    overnight: { grain: 1.5, flour: 1.8, bread: 1.56, garments: 0.8 },
+    tags: { garments: ["festival"] },
+    mine: [{ good: "bread", side: "sell", price: 290, qty: 3 }],
+    news: [{ kind: "market_report", title: "Day 25 Market Close: Garments soar!", day: 25 }],
   },
   thin: {
     week: 2, day: 9, coins: 340, held: { bread: 4, wool: 6, fish: 2 },

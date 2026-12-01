@@ -2,7 +2,7 @@
    chart, and the sheet for a stall or sign of your own. */
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Btn, cx, GoodIcon, Icon, IconBtn, Paper, PriceTag, Sheet } from "../../../ui";
-import { chanceWord, clamp, count, counterparts, fmt, makePlan, ord, queueSpot, rowKey, rulerSpan, unit } from "./logic";
+import { chanceWord, clamp, count, counterparts, fmt, makePlan, nick, ord, queueSpot, rowKey, rulerSpan, unit } from "./logic";
 import { Ruler, RulerMark } from "./parts";
 import type { Lane, MyOrder, Side } from "./types";
 
@@ -44,6 +44,31 @@ function useWidth(ref: React.RefObject<HTMLElement>, fallback = 320) {
   return w;
 }
 
+/** A price that has not moved in days is not "nothing happening": somebody is
+      holding it there. Say who, and what the player could do about it. */
+function steadyLine(lane: Lane): React.ReactNode {
+  const closes = lane.history.map((h) => h.close).filter((c): c is number => c != null);
+  let n = 0;
+  for (let i = closes.length - 1; i >= 0 && closes[i] === lane.going; i--) n += 1;
+  const { high, low } = lane.today;
+  if (n < 3 || (high != null && low != null && high !== low)) return null;
+  const stall = lane.stalls.find((r) => !r.owner.mine), buyer = lane.buyers.find((r) => !r.owner.mine);
+  const name = lane.name;
+  if (stall && stall.owner.kind === "caravan" && stall.price <= lane.going * 1.03) {
+    return (
+      <>{name} has sat at <b>{lane.going}</b> for {n} days. The caravans keep stalls stocked at <b>{stall.price}</b>, so no buyer needs to pay more.
+        {stall.price > 2 && <> Ask <b>{stall.price - 1}</b> and the next buyer comes to you first.</>}</>
+    );
+  }
+  if (stall && buyer) {
+    return (
+      <>{name} has sat at <b>{lane.going}</b> for {n} days: {nick(stall.owner.name)} sells at <b>{stall.price}</b> and the keenest buyer pays <b>{buyer.price}</b>.
+        Whoever gives way first sets the new price.</>
+    );
+  }
+  return <>{name} has sat at <b>{lane.going}</b> for {n} days. The first new stall or buyer will move it.</>;
+}
+
 export function PriceChart({ lane }: { lane: Lane }) {
   const ref = useRef<HTMLDivElement>(null);
   const W = useWidth(ref), H = 132;
@@ -61,13 +86,18 @@ export function PriceChart({ lane }: { lane: Lane }) {
   const line = closes.map((c, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(c.close).toFixed(1)}`).join("");
   const xt = X1;
   const up = lane.last_close != null && lane.going > lane.last_close, down = lane.last_close != null && lane.going < lane.last_close;
+  const steady = steadyLine(lane);
   return (
     <Paper className="a2-lane__chart">
       <div className="a2-lane__charthead">
         <b>{lane.name} these past days</b>
         <span>
-          {lane.last_close != null && <>Yesterday closed at <b>{lane.last_close}</b>. </>}
-          {high != null && low != null ? (high === low ? <>Today every deal was at <b>{high}</b>.</> : <>Today from <b>{low}</b> to <b>{high}</b>.</>) : "No deals yet today."}
+          {steady ?? (
+            <>
+              {lane.last_close != null && <>Yesterday closed at <b>{lane.last_close}</b>. </>}
+              {high != null && low != null ? (high === low ? <>Today every deal was at <b>{high}</b>.</> : <>Today from <b>{low}</b> to <b>{high}</b>.</>) : "No deals yet today."}
+            </>
+          )}
         </span>
       </div>
       <div ref={ref}>

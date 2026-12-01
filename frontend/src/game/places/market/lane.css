@@ -1,8 +1,17 @@
 /* THE BAZAAR LANE: the people you point at, and the dock that confirms it.
    Phone first (360 wide and up); the one layout breakpoint is 900px. */
 
-.a2 .a2-lane { height: 100%; background: var(--parch); --mk-line: #4A3B2C; --mk-up: #3F6A2E; --mk-down: #A8432A; }
-.a2 .a2-lane__first { height: 100%; min-height: 560px; display: flex; flex-direction: column; }
+/* On a phone the lane is two things stacked: everything you look at (it
+   scrolls by itself when the phone is short) and the dock you act with, which
+   never leaves the bottom of the view and never sits under the nav. */
+.a2 .a2-lane { height: 100%; display: flex; flex-direction: column; background: var(--parch); --mk-line: #4A3B2C; --mk-up: #3F6A2E; --mk-down: #A8432A; }
+.a2 .a2-lane__scroll {
+  flex: 1 1 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  scrollbar-width: none; container-type: size;
+}
+.a2 .a2-lane__scroll::-webkit-scrollbar { display: none; }
+.a2 .a2-lane__first { min-height: 100%; min-height: 100cqh; display: flex; flex-direction: column; padding-bottom: 8px; }
+.a2 .a2-lane > .a2-lane__head { flex: none; }
 
 /* ── head ── */
 .a2 .a2-lane__head { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px 6px 8px; }
@@ -34,7 +43,7 @@
 .a2 .a2-lane__sign b { font: 800 15px/1 var(--f-display); color: var(--gold-l); }
 
 /* ── the stage ── */
-.a2 .a2-lane__stagewrap { position: relative; flex: 1 1 auto; min-height: 338px; margin: 0 10px; display: flex; }
+.a2 .a2-lane__stagewrap { position: relative; flex: 1 0 338px; min-height: 338px; margin: 0 10px; display: flex; }
 .a2 .a2-lst {
   --nm: 13px; container-type: size;
   position: relative; flex: 1; min-width: 0; border-radius: 20px; overflow: hidden; isolation: isolate;
@@ -207,6 +216,25 @@
 .a2 .a2-who__tag.is-drag, .a2 .a2-who__sign.is-drag { animation: none; transform: translateX(-50%) scale(1.3); z-index: 9; cursor: grabbing; box-shadow: 0 0 0 3px var(--gold), 0 6px 12px rgba(60, 40, 20, .35); }
 .a2 .a2-who__sign.is-drag { box-shadow: none; filter: drop-shadow(0 0 5px var(--gold)) drop-shadow(0 6px 6px rgba(60, 40, 20, .4)); }
 
+/* one card a person: the rest of their piles are folded behind the tag until they are tapped */
+.a2 .a2-who__nm.is-one { display: flex; flex-direction: column; align-items: center; gap: 1px; }
+.a2 .a2-who__nm.is-one > span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.a2 .a2-who__nm small { flex: none; font: 700 13px/1.1 var(--f-ui); color: var(--terra-d); white-space: nowrap; }
+.a2 .a2-who--buyer .a2-who__nm small { color: #2F5A40; }
+.a2 .a2-who--stall.has-more .a2-who__tag { box-shadow: 3px 3px 0 -1px #FFF9E8, 3px 3px 0 .5px #4A3B2C, 6px 6px 0 -1px #F1E6CB, 6px 6px 0 .5px #4A3B2C; }
+.a2 .a2-who.is-rung .a2-who__nm small { color: var(--ink2); font-weight: 600; }
+.a2 .a2-who.is-rung .a2-mface { filter: saturate(.7); }
+.a2 .a2-who.is-rung .a2-who__face { animation: none; }
+/* the lesson, once: this is somebody you can tap */
+.a2 .a2-who.is-point { z-index: 6; }
+.a2 .a2-who.is-point .a2-mface { animation: a2-who-point 1.05s ease-in-out infinite; }
+.a2 .a2-who.is-point .a2-who__in { animation: a2-who-nod 1.05s var(--spring) infinite; }
+@keyframes a2-who-point {
+  0%, 100% { box-shadow: 0 0 0 1px #4A3B2C, 0 0 0 4px var(--gold), 0 0 0 4px rgba(217, 169, 63, .55); }
+  60% { box-shadow: 0 0 0 1px #4A3B2C, 0 0 0 4px var(--gold), 0 0 0 15px rgba(217, 169, 63, 0); }
+}
+@keyframes a2-who-nod { 0%, 55%, 100% { transform: none; } 25% { transform: translateY(-5px) scale(1.06); } }
+
 /* would deal, dealing, ghost, last bow, undercut, cheer */
 .a2 .a2-who.is-hit .a2-mface, .a2 .a2-who.is-deal .a2-mface { box-shadow: 0 0 0 1px #4A3B2C, 0 0 0 4px var(--gold), 0 0 14px 2px rgba(217, 169, 63, .95); }
 .a2 .a2-who--stall.is-hit .a2-who__in { transform: translateY(3px); }
@@ -268,8 +296,12 @@
 /* ── the dock: it confirms what you pointed at ── */
 .a2 .a2-lane__side { display: contents; }
 .a2 .a2-lane__more:empty { display: none; }
+.a2 .a2-lane__dock { flex: none; position: relative; z-index: 2; }
+/* news about a deal floats over the foot of the stage: nothing under the thumb moves to make room for it */
+.a2 .a2-lane__float { position: absolute; left: 10px; right: 10px; bottom: calc(100% + 6px); display: flex; flex-direction: column; pointer-events: none; }
+.a2 .a2-lane__float > * { pointer-events: auto; }
 .a2 .a2-mdk {
-  flex: none; display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding: 10px 12px 12px;
+  flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px;
   background: var(--cream); border-radius: 22px 22px 0 0; border-top: 1.5px solid var(--line);
   box-shadow: 0 -2px 0 rgba(94, 70, 48, .12), 0 -10px 22px rgba(60, 40, 20, .1);
 }
@@ -312,7 +344,8 @@
 .a2 .a2-mdk__price > svg { width: 16px; height: 16px; flex: none; transform: rotate(90deg); transition: transform .25s var(--spring); color: var(--ink2); }
 .a2 .a2-mdk__price.is-on > svg { transform: rotate(-90deg); }
 
-.a2 .a2-mdk__fine { overflow: hidden; }
+/* the ruler slides out above the row, so the row and the big button stay where the thumb left them */
+.a2 .a2-mdk__fine { overflow: hidden; order: -1; }
 .a2 .a2-mdk__tape { display: flex; align-items: center; gap: 6px; padding-top: 2px; }
 .a2 .a2-mdk__tape .a2-ruler { flex: 1; min-width: 0; height: 46px; }
 .a2 .a2-mdk__nb {
@@ -325,21 +358,20 @@
 .a2 .a2-mdk__end { border: 0; background: none; padding: 4px 0; cursor: pointer; font: 700 13px/1 var(--f-ui); color: var(--gold-d); text-decoration: underline; text-underline-offset: 2px; }
 .a2 .a2-mdk__end:disabled { color: #8A7558; text-decoration: none; cursor: default; }
 
-.a2 .a2-mdk__info { overflow: hidden; }
-.a2 .a2-mdk__note { display: flex; align-items: center; gap: 10px; padding: 7px 11px; border-radius: 11px; font: 600 13px/1.3 var(--f-ui); }
+.a2 .a2-mdk__note {
+  display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 14px; font: 600 13.5px/1.3 var(--f-ui);
+  border: 1.5px solid var(--mk-line); box-shadow: 0 3px 0 rgba(74, 59, 44, .3), 0 8px 18px rgba(60, 40, 20, .18);
+}
 .a2 .a2-mdk__note > span { flex: 1; min-width: 0; }
-.a2 .a2-mdk__note.is-good { background: #DDE9CF; color: #2F4A22; }
-.a2 .a2-mdk__note.is-info { background: var(--parch2); color: var(--ink); }
-.a2 .a2-mdk__note.is-bad { background: #F3D9D2; color: #7A2A1C; }
+.a2 .a2-mdk__note.is-good { background: #E4EFD6; color: #2F4A22; }
+.a2 .a2-mdk__note.is-info { background: #FFF9E8; color: var(--ink); }
+.a2 .a2-mdk__note.is-bad { background: #F8E0D9; color: #7A2A1C; }
 .a2 .a2-mdk__act {
-  flex: none; height: 34px; padding: 0 12px; border-radius: 17px; cursor: pointer; border: 1.5px solid var(--mk-line); background: var(--gold-l); color: #2B2410;
+  position: relative; flex: none; height: 38px; padding: 0 13px; border-radius: 19px; cursor: pointer; border: 1.5px solid var(--mk-line); background: var(--gold-l); color: #2B2410;
   font: 800 13.5px/1 var(--f-ui); box-shadow: 0 2.5px 0 rgba(74, 59, 44, .5); white-space: nowrap; transition: transform var(--t-press), box-shadow var(--t-press);
 }
+.a2 .a2-mdk__act::after { content: ""; position: absolute; inset: -5px -4px; }      /* a 48px target around a 38px pill */
 .a2 .a2-mdk__act:active { transform: translateY(2px); box-shadow: 0 .5px 0 rgba(74, 59, 44, .5); }
-.a2 .a2-mdk__meter { display: flex; align-items: center; gap: 10px; font: 500 13px/1 var(--f-ui); color: var(--ink2); padding: 2px 2px 0; }
-.a2 .a2-mdk__meter > span { flex: none; }
-.a2 .a2-mdk__meter .a2-meter { flex: 1; }
-.a2 .a2-mdk__meter b { flex: none; font: 700 13px/1 var(--f-ui); }
 .a2 .a2-mdk .is-forest { color: #2F5A40; }
 .a2 .a2-mdk .is-gold { color: var(--gold-d); }
 .a2 .a2-mdk .is-terra { color: var(--terra-d); }
@@ -355,6 +387,37 @@
 }
 @keyframes a2-mdk-glint { 0%, 60% { left: -25%; } 90%, 100% { left: 115%; } }
 .a2 .a2-mdk .a2-cta__sub { font-size: 13px; }
+/* a stall or sign that will wait: the button itself says how likely it is to deal today */
+.a2 .a2-cta__odds {
+  flex: none; padding: 5px 10px 6px; border-radius: 13px; font: 800 13px/1 var(--f-ui); letter-spacing: .01em; white-space: nowrap;
+  background: #E4EFD6; color: #2F4A22; animation: a2-mdk-amt .32s var(--spring) 1;
+}
+.a2 .a2-cta__odds.is-gold { background: var(--gold-l); color: #2B2410; }
+.a2 .a2-cta__odds.is-terra { background: #F8DCCB; color: #7A2A1C; }
+.a2 .a2-cta__odds.is-rose { background: #F5D3DA; color: #86304A; }
+.a2 .a2-cta__bar { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: rgba(0, 0, 0, .28); }
+.a2 .a2-cta__bar > i { display: block; height: 100%; background: var(--gold-l); border-radius: 0 3px 3px 0; transition: width .3s var(--out); }
+/* a clean deal is stamped on the button, right where the thumb is: the dock does not grow a line for it */
+.a2 .a2-mdk .a2-cta.is-receipt {
+  color: var(--ink-strong); --lip-c: #CDB88A; filter: none;
+  background: repeating-linear-gradient(#FFFDF4 0 11px, #F8F1DC 11px 12px);
+  box-shadow: 0 5px 0 var(--lip-c), inset 0 0 0 2px rgba(74, 59, 44, .55), 0 10px 18px rgba(60, 40, 20, .16);
+  animation: a2-mdk-receipt .44s cubic-bezier(.2, 1.7, .45, 1) 1;
+}
+.a2 .a2-mdk .a2-cta.is-receipt::after { display: none; }
+.a2 .a2-mdk .a2-cta.is-receipt .a2-cta__main > span:first-child { display: inline-flex; align-items: center; gap: 9px; padding: 3px 0 3px 3px; overflow: visible; }
+.a2 .a2-mdk .a2-cta.is-receipt .a2-cta__amt { color: #2F5A40; }
+.a2 .a2-mdk .a2-cta.is-receipt.a2-cta--terra .a2-cta__amt { color: var(--terra-d); }
+.a2 .a2-mdk .a2-cta.is-receipt .a2-cta__sub { opacity: .8; }
+.a2 .a2-cta__stamp {
+  flex: none; padding: 3px 7px 4px; border: 2.5px solid #2F5A40; border-radius: 6px; color: #2F5A40; transform: rotate(-7deg);
+  font: 800 13px/1 var(--f-display); font-style: normal; letter-spacing: .08em; text-transform: uppercase;
+  animation: a2-mdk-stamp .36s cubic-bezier(.2, 1.7, .5, 1) .08s both;
+}
+.a2 .a2-cta--terra .a2-cta__stamp { border-color: var(--terra-d); color: var(--terra-d); }
+@keyframes a2-mdk-receipt { 0% { transform: scale(.94); } 55% { transform: scale(1.035); } 100% { transform: none; } }
+@keyframes a2-mdk-stamp { from { transform: rotate(-7deg) scale(2.3); opacity: 0; } }
+.a2 .a2-mdk__qv b { display: inline-block; animation: a2-mdk-amt .26s var(--spring) 1; }
 
 /* ── a narrow phone: the same lane, a touch tighter ── */
 @media (max-width: 374px) {
@@ -369,10 +432,15 @@
 
 /* ═════════ desktop ═════════ */
 @media (min-width: 900px) {
-  .a2 .a2-lane { height: auto; min-height: 100%; padding: 16px 24px 40px; }
+  .a2 .a2-lane { display: block; height: auto; min-height: 100%; padding: 16px 24px 40px; }
+  .a2 .a2-lane__scroll { display: contents; }
+  .a2 .a2-lane__dock { display: flex; flex-direction: column; gap: 10px; }
+  .a2 .a2-lane__float { position: static; order: 2; }
+  .a2 .a2-lane__float:empty { display: none; }
+  .a2 .a2-mdk__fine { order: 0; }
   .a2 .a2-lane__first, .a2 .a2-lane__more { max-width: 1120px; margin: 0 auto; }
   .a2 .a2-lane__first {
-    height: auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 400px; column-gap: 20px; row-gap: 10px;
+    height: auto; min-height: 0; padding-bottom: 0; display: grid; grid-template-columns: minmax(0, 1fr) 400px; column-gap: 20px; row-gap: 10px;
     grid-template-areas: "head head" "signs dock" "stage dock"; grid-template-rows: auto auto 1fr; align-items: start;
   }
   .a2 .a2-lane__head { grid-area: head; padding: 0 0 4px; gap: 12px; }
@@ -381,7 +449,7 @@
   .a2 .a2-lane__chg, .a2 .a2-lane__chg small { font-size: 14px; }
   .a2 .a2-lane__curves { height: 42px; font-size: 14px; padding: 0 16px 0 13px; }
   .a2 .a2-lane__signs { grid-area: signs; padding: 0; }
-  .a2 .a2-lane__stagewrap { grid-area: stage; margin: 0; height: clamp(430px, calc(100vh - 250px), 520px); }
+  .a2 .a2-lane__stagewrap { grid-area: stage; margin: 0; flex: none; height: clamp(430px, calc(100vh - 250px), 520px); }
   .a2 .a2-lst { --nm: 14px; border-radius: 24px; }
   .a2 .a2-lst__lane { --cw: 108px; }
   .a2 .a2-lst__cap { padding: 12px 18px 0; }
@@ -434,7 +502,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .a2 .a2-who__tag, .a2 .a2-who__sign, .a2 .a2-who__face, .a2 .a2-who__in, .a2 .a2-who::before, .a2 .a2-who__stamp, .a2 .a2-who__flag, .a2 .a2-who__gain,
-  .a2 .a2-who__pile b, .a2 .a2-who__tag b, .a2 .a2-who__sign b, .a2 .a2-lst__going, .a2 .a2-lst__tick > b i, .a2 .a2-lst__tick > span.is-fresh, .a2 .a2-mdk .a2-cta__amt, .a2 .a2-mdk .a2-cta::after { animation: none !important; }
+  .a2 .a2-who__pile b, .a2 .a2-who__tag b, .a2 .a2-who__sign b, .a2 .a2-lst__going, .a2 .a2-lst__tick > b i, .a2 .a2-lst__tick > span.is-fresh, .a2 .a2-mdk .a2-cta__amt, .a2 .a2-mdk .a2-cta::after,
+  .a2 .a2-cta__odds, .a2 .a2-cta__stamp, .a2 .a2-mdk .a2-cta.is-receipt, .a2 .a2-mdk__qv b, .a2 .a2-who.is-point .a2-mface { animation: none !important; }
+  .a2 .a2-who.is-point .a2-mface { box-shadow: 0 0 0 1px #4A3B2C, 0 0 0 4px var(--gold), 0 0 0 8px rgba(217, 169, 63, .45); }
   .a2 .a2-who__in { transition: none; }
 }
 

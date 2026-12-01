@@ -10,6 +10,7 @@ import { BoardView } from "./Board";
 import { intentFromParams, onIntent, peekIntent, sourceFor, takeIntent, useBoard, useDeals, useLane, usePulse, writeLaneUrl } from "./data";
 import { LaneView } from "./Lane";
 import type { CatalogGood, Side } from "./types";
+import { endedSpells, noteSpells, overTagsFor } from "./weather";
 import "./market.css";
 import "./lane.css";
 
@@ -22,6 +23,8 @@ export function Market() {
   const goods = useGame((s) => s.state?.goods);
   const licenses = useGame((s) => s.state?.licenses);
   const openOrders = useGame((s) => s.state?.open_orders);
+  const conds = useGame((s) => s.state?.world.conditions);
+  const shelves = useGame((s) => s.signals?.shop?.shelves);
   const src = useMemo(() => sourceFor(wid, offline), [wid, offline]);
   const [view, setView] = useState<{ good: string | null; side?: Side; curves?: boolean; mine?: boolean }>(() => peekIntent() ?? intentFromParams(useGame.getState().params) ?? { good: null });
   const [catalog, setCatalog] = useState<CatalogGood[] | null>(null);
@@ -48,6 +51,16 @@ export function Market() {
   useEffect(() => () => { window.clearTimeout(timers.current.lane); window.clearTimeout(timers.current.board); }, []);
 
   usePulse(src, () => { if (goodRef.current) reloadLane(); else reloadBoard(); });
+
+  // Spells of weather, crowds and decrees: remember the ones in force, and
+  // notice the morning one of them is gone (weather.ts).
+  const ended = useMemo(() => (board ? endedSpells(wid, board.day, conds, board.goods) : []), [wid, board, conds]);
+  useEffect(() => { if (board) noteSpells(wid, board.day, conds, board.goods); }, [wid, board, conds]);
+  const laneTold = useMemo(() => {
+    if (!lane || !ended.length) return lane;
+    const extra = overTagsFor(lane.good_id, ended);
+    return extra.length ? { ...lane, tags: extra.concat(lane.tags) } : lane;
+  }, [lane, ended]);
 
   useEffect(() => { if (lane) seed(lane.good_id, lane.recent); }, [lane, seed]);
   // seed the board's tape from the three busiest lanes, once
@@ -89,9 +102,9 @@ export function Market() {
     const gated = !!needs && !(licenses ?? []).includes(good);
     return (
       <LaneView key={good} src={src} good={good} name={board?.goods.find((g) => g.id === good)?.name}
-                lane={lane} error={laneError} side0={view.side} curves0={view.curves} mine0={view.mine} gated={gated} deals={deals}
+                lane={laneTold} error={laneError} side0={view.side} curves0={view.curves} mine0={view.mine} gated={gated} deals={deals}
                 onBack={back} reload={reloadLane} onChanged={changed} />
     );
   }
-  return <BoardView board={board} error={boardError} catalog={catalog} deals={deals} orders={openOrders ?? []} onOpen={open} onRetry={reloadBoard} />;
+  return <BoardView board={board} error={boardError} catalog={catalog} deals={deals} orders={openOrders ?? []} ended={ended} shelves={shelves} wid={wid} onOpen={open} onRetry={reloadBoard} />;
 }

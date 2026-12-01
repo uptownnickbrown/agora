@@ -25,7 +25,7 @@ export const ord = (n: number) => {
 export const first = (name: string) => name.split(" ")[0];
 /** Names as they fit under a stall. */
 export const shortName = (name: string) => name.replace("Grandmother", "Granny");
-const TITLES = /^(Old|Big|Little|Mother|Father|Brother|Sister|Master|Mistress|Professor|Granny|Grandmother|Dusty|Captain|Widow|Uncle|Aunt)$/;
+const TITLES = /^(Old|Big|Little|Mother|Father|Brother|Sister|Master|Mistress|Professor|Granny|Grandmother|Dusty|Captain|Widow|Uncle|Aunt|Mrs?\.?|Lord|Lady)$/;
 /** What you would call them across a counter: "Tam" for Old Tam, "Priya" for Priya N. */
 export const nick = (name: string) => {
   const w = name.split(" ").filter(Boolean);
@@ -46,8 +46,49 @@ export const TAGS: Record<string, { label: string; tone: "gold" | "sage" | "terr
   ceiling: { label: "Price cap", tone: "rose", line: "The Crown has capped this price." },
   floor: { label: "Price floor", tone: "rose", line: "The Crown has set a lowest price." },
   tax: { label: "Taxed", tone: "rose", line: "The Crown takes a cut of every sale." },
-  subsidy: { label: "Subsidy", tone: "sage", line: "The Crown tops up every sale." },
+  subsidy: { label: "Subsidy", tone: "sage", line: "The Crown pays makers a bonus on every one they make." },
 };
+
+/* A spell that has just ended is news too, and it pushes the other way. */
+export const OVER: Record<string, { label: string; tone: "gold" | "sage" | "terra" | "forest" | "rose"; dir: "up" | "down" | null; title: string; art: string; line: string }> = {
+  drought: { label: "Drought over", tone: "sage", dir: "down", title: "The rains are back", art: "/assets/town/rain_sm.webp",
+    line: "The drought is over. More is coming in again, so sellers are cutting prices to find buyers." },
+  festival: { label: "Festival over", tone: "forest", dir: "down", title: "The festival crowds have gone home", art: "/assets/town/day_sm.webp",
+    line: "The festival is over. With fewer buyers about, sellers are coming down." },
+  lull: { label: "Buyers are back", tone: "gold", dir: "up", title: "The quiet spell is over", art: "/assets/town/day_sm.webp",
+    line: "The quiet spell is over. The buyers are back, and paying more." },
+  bumper: { label: "Glut over", tone: "terra", dir: "up", title: "The bumper crop is used up", art: "/assets/town/day_sm.webp",
+    line: "The bumper crop is used up. There is less about, so it costs more again." },
+  ceiling: { label: "Cap lifted", tone: "sage", dir: "up", title: "The Crown lifts its price cap", art: "/assets/events/decree.png",
+    line: "The Crown has lifted its price cap, so stalls are free to ask more." },
+  floor: { label: "Floor lifted", tone: "sage", dir: "down", title: "The Crown lifts its price floor", art: "/assets/events/decree.png",
+    line: "The Crown has lifted its price floor, so stalls are free to ask less." },
+  tax: { label: "Tax lifted", tone: "sage", dir: null, title: "The Crown lifts its tax", art: "/assets/events/decree.png",
+    line: "The Crown tax is gone. Sellers keep every copper again." },
+  subsidy: { label: "Bonus ended", tone: "rose", dir: null, title: "The Crown bonus has ended", art: "/assets/events/decree.png",
+    line: "The Crown bonus has ended. Makers earn only what the buyer pays." },
+};
+for (const [k, o] of Object.entries(OVER)) TAGS[`over:${k}`] = { label: o.label, tone: o.tone, line: o.line };
+
+/* What is made from what (backend/app/template.py). The market only needs it
+   to say why flour and bread move when it is grain the weather touched. */
+export const MADE_FROM: Record<string, string[]> = {
+  flour: ["grain"], lumber: ["wood"], cloth: ["wool"], bread: ["flour"], garments: ["cloth"], medicine: ["herbs"],
+  tapestries: ["cloth"], iron: ["ore"], tools: ["iron", "lumber"], glowdye: ["herbs", "ore"],
+};
+/** Everything made from `good`, at any remove, nearest first: grain gives flour, then bread. */
+export function downstreamOf(good: string): string[] {
+  const out: string[] = [];
+  let front = [good];
+  while (front.length) {
+    const next = Object.keys(MADE_FROM).filter((g) => MADE_FROM[g].some((s) => front.includes(s)) && !out.includes(g) && g !== good);
+    out.push(...next);
+    front = next;
+  }
+  return out;
+}
+/** "grain", "grain and flour", "grain, flour and bread" */
+export const listOf = (words: string[]) => (words.length <= 1 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`);
 
 export const TIERS: { id: string; title: string }[] = [
   { id: "raw", title: "From the land" },
@@ -59,6 +100,8 @@ export const TIERS: { id: string; title: string }[] = [
 /* ───────── reading a lane ───────── */
 
 export const rowKey = (side: Side, r: LaneRow) => `${side}:${r.owner.id ?? r.owner.name}:${r.price}`;
+/** One person, however many piles they have out. */
+export const ownerKey = (o: Face) => `${o.kind}:${o.id ?? o.name}`;
 
 /** Levels of one side with the viewer's own orders taken out (the engine
     never matches you with yourself). */
@@ -93,7 +136,8 @@ const anon = (sell: boolean): Face => ({
 export function queueSpot(lane: Lane, side: Side, price: number): { pos: number; ahead: number } {
   const sell = side === "sell";
   const rows = (sell ? lane.stalls : lane.buyers).filter((r) => !r.owner.mine);
-  const pos = rows.filter((r) => (sell ? r.price <= price : r.price >= price)).length + 1;
+  // a townsperson with three piles at three prices is one place in the line, not three
+  const pos = new Set(rows.filter((r) => (sell ? r.price <= price : r.price >= price)).map((r) => ownerKey(r.owner))).size + 1;
   const ahead = levelsWithoutMine(lane, sell ? "asks" : "bids")
     .filter(([p]) => (sell ? p <= price : p >= price))
     .reduce((n, [, q]) => n + q, 0);
@@ -206,6 +250,34 @@ export function bestInstant(lane: Lane, side: Side, qty: number): number {
     p = row.price;
   }
   return p;
+}
+
+/** A sensible first pile to sell: what the keenest few buyers will take at a
+    fair price (within a seventh of the best offer; on cheap goods, within one
+    copper of it), never more than the pack holds. A pile that would come out
+    smaller than a handful is rounded up to five when five still fetch a
+    decent price. With nobody asking, a handful. */
+export function fairQty(lane: Lane): number {
+  const held = lane.held;
+  if (held <= 1) return 1;
+  const rows = counterparts(lane, "sell");
+  if (!rows.length) return Math.min(5, held);
+  const best = rows[0].price;
+  const least = Math.min(best * 0.86, best - 1) - 0.5;
+  let n = 0;
+  for (const r of rows.slice(0, 4)) {
+    if (r.price < least) break;
+    n += r.qty;
+  }
+  if (n < 5 && held >= 5) {
+    // would the fifth one still go for most of the best price?
+    let seen = 0;
+    for (const r of rows) {
+      seen += r.qty;
+      if (seen >= 5) { if (r.price >= best * 0.7 - 0.5) n = 5; break; }
+    }
+  }
+  return clamp(n, 1, held);
 }
 
 /** The ruler's reach for this lane: far enough down to walk the whole queue,

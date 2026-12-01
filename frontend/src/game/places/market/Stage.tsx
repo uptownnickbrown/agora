@@ -8,7 +8,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { AnimatePresence, motion } from "motion/react";
 import { haptic, reducedMotion, RollNumber, sfx } from "../../../juice";
 import { Coin, cx } from "../../../ui";
-import { clamp, curveGeo, rowKey, shortName, unit } from "./logic";
+import { clamp, curveGeo, nick, ownerKey, rowKey, shortName, unit } from "./logic";
 import type { Plan } from "./logic";
 import { Awning, FaceChip, hueOf } from "./parts";
 import type { Face, Lane, LaneRow, Side } from "./types";
@@ -17,7 +17,8 @@ export type StageView = "lane" | "curves";
 /** One line of talk on the cobbles. `from` is the row the speaker stands in. */
 export interface Say { id: number; face: Face; text: string; from: Side | "me" }
 /** Something that just happened to a row: it shows on the card for a moment. */
-export type RowFlag = "undercut" | "outbid" | "cheer";
+/** "point" is the one-time lesson: this is somebody you can tap. */
+export type RowFlag = "undercut" | "outbid" | "cheer" | "point";
 
 interface Tok {
   key: string; side: Side; row: LaneRow;
@@ -26,6 +27,12 @@ interface Tok {
   hit?: number;
   /** sold out a moment ago: one last bow */
   gone?: boolean;
+  /** every pile this card stands for (a person with several piles is one card until tapped) */
+  keys: string[];
+  /** the dearer (or cheaper) piles folded behind this one */
+  more?: { n: number; qty: number; to: number };
+  /** an unfolded pile: how many of theirs go before this one */
+  after?: number;
 }
 
 function useBox(ref: React.RefObject<HTMLElement>) {
@@ -71,29 +78,63 @@ function useSoldOut(lane: Lane, side: Side): { key: string; row: LaneRow }[] {
 
 /** Everyone in one row, in line order: the people, anyone taking a last bow,
     and the "you'd be here" ghost of the stall or sign the plan would open. */
-function lineUp(rows: LaneRow[], side: Side, plan: Plan | null, me: Face, gone: { key: string; row: LaneRow }[]): Tok[] {
+function lineUp(rows: LaneRow[], side: Side, plan: Plan | null, me: Face, gone: { key: string; row: LaneRow }[], open: string | null | "all"): Tok[] {
   const hits = new Map<string, number>();
   if (plan && plan.side !== side) for (const f of plan.fills) hits.set(rowKey(side, f.row), f.qty);
-  const toks: Tok[] = rows.map((row) => ({ key: rowKey(side, row), side, row, hit: hits.get(rowKey(side, row)) }));
-  for (const g of gone) toks.push({ key: g.key, side, row: g.row, gone: true });
-  if (plan && plan.side === side && plan.rest) {
-    toks.push({ key: `ghost:${side}`, side, ghost: true, row: { owner: { ...me, mine: true }, price: plan.rest.price, qty: plan.rest.qty } });
-  }
   const sell = side === "sell";
-  return toks.map((t, i) => ({ t, i }))
-    .sort((a, b) => (sell ? a.t.row.price - b.t.row.price : b.t.row.price - a.t.row.price) || (a.t.ghost ? 1 : 0) - (b.t.ghost ? 1 : 0) || a.i - b.i)
+  const better = (a: number, b: number) => (sell ? a - b : b - a);
+  // One card a person. Somebody with several piles at several prices shows
+  // their best one, with the rest folded behind it until they are tapped.
+  const toks: Tok[] = [];
+  const heads = new Map<string, Tok>();
+  const seen = new Map<string, number>();
+  for (const row of rows.slice().sort((a, b) => better(a.price, b.price))) {
+    const key = rowKey(side, row), who = ownerKey(row.owner);
+    const head = heads.get(who);
+    const before = seen.get(who) ?? 0;
+    seen.set(who, before + row.qty);
+    if (!head || row.owner.mine || open === "all" || open === who) {
+      const t: Tok = { key, side, row, hit: hits.get(key), keys: [key], after: head && !row.owner.mine ? before : undefined };
+      if (!head) heads.set(who, t);
+      toks.push(t);
+    } else {
+      head.keys.push(key);
+      head.more = { n: (head.more?.n ?? 0) + 1, qty: (head.more?.qty ?? 0) + row.qty, to: row.price };
+      const h = hits.get(key);
+      if (h) head.hit = (head.hit ?? 0) + h;
+    }
+  }
+  for (const g of gone) {
+    // a folded pile that sold leaves quietly; only a card that was showing takes a bow
+    const head = heads.get(ownerKey(g.row.owner));
+    if (head && open !== "all" && open !== ownerKey(g.row.owner) && better(g.row.price, head.row.price) > 0) continue;
+    toks.push({ key: g.key, side, row: g.row, gone: true, keys: [g.key] });
+  }
+  if (plan && plan.side === side && plan.rest) {
+    toks.push({ key: `ghost:${side}`, side, ghost: true, keys: [`ghost:${side}`], row: { owner: { ...me, mine: true }, price: plan.rest.price, qty: plan.rest.qty } });
+  }
+  // The line is in price order; a person's unfolded piles stand right beside
+  // them (a drawer pulled out), each marked as their next pile.
+  const rungs = toks.filter((t) => t.after != null);
+  const main = toks.filter((t) => t.after == null).map((t, i) => ({ t, i }))
+    .sort((a, b) => better(a.t.row.price, b.t.row.price) || (a.t.ghost ? 1 : 0) - (b.t.ghost ? 1 : 0) || a.i - b.i)
     .map((x) => x.t);
+  if (!rungs.length) return main;
+  return main.flatMap((t) => (heads.get(ownerKey(t.row.owner)) === t ? [t, ...rungs.filter((r) => ownerKey(r.row.owner) === ownerKey(t.row.owner))] : [t]));
 }
 
 /* ───────── one person ───────── */
 
 function Who({ t, good, going, dealing, tapped, flag, still, reg, onPick, onRetag }: {
   t: Tok; good: string; going: number; dealing: boolean; tapped: number; flag?: RowFlag; still: boolean;
-  reg: (key: string, el: HTMLElement | null) => void;
+  reg: (keys: string[], el: HTMLElement | null, was: HTMLElement | null) => void;
   onPick: (row: LaneRow, side: Side) => void;
   onRetag: (row: LaneRow, side: Side, price: number, done: boolean) => void;
 }) {
   const o = t.row.owner;
+  const keysRef = useRef(t.keys);
+  keysRef.current = t.keys;
+  const elRef = useRef<HTMLElement | null>(null);
   const stall = t.side === "sell";
   const mine = !!o.mine && !t.ghost;
   const live = !t.ghost && !t.gone;
@@ -144,10 +185,12 @@ function Who({ t, good, going, dealing, tapped, flag, still, reg, onPick, onReta
   } : null;
 
   const label = t.ghost ? "you'd be here" : mine ? (stall ? "Your stall" : "Your sign") : shortName(o.name);
+  const folded = t.more ? `${t.more.n} more pile${t.more.n === 1 ? "" : "s"} ${stall ? "up" : "down"} to ${t.more.to}. ` : "";
   const aria = t.ghost ? undefined
     : mine ? `Your ${stall ? "stall" : "sign"} at ${t.row.price}. Tap to change it, or drag the price tag.`
-    : stall ? `${o.name} sells ${t.row.qty} at ${t.row.price} each. Tap to buy from this stall.`
-    : `${o.name} wants ${t.row.qty} and pays ${t.row.price} each. Tap to sell to them.`;
+    : stall ? `${o.name} sells ${t.row.qty} at ${t.row.price} each. ${folded}Tap to buy from this stall.`
+    : `${o.name} wants ${t.row.qty} and pays ${t.row.price} each. ${folded}Tap to sell to them.`;
+  const gain = !t.hit ? "" : t.more && t.hit > t.row.qty ? `${t.hit}, some at ${stall ? "more" : "less"}` : t.hit === t.row.qty ? `all ${t.hit}` : `${t.hit} of ${t.row.qty}`;
   const tag = (
     <span className={cx(stall ? "a2-who__tag" : "a2-who__sign", dragP != null && "is-drag")} {...(tagDrag ?? {})}>
       <Coin size={14} /><b key={price}>{price}</b>
@@ -157,8 +200,9 @@ function Who({ t, good, going, dealing, tapped, flag, still, reg, onPick, onReta
   return (
     <motion.div
       layout={still ? false : "position"}
-      ref={(el: HTMLDivElement | null) => reg(t.key, el)}
-      className={cx("a2-who", stall ? "a2-who--stall" : "a2-who--buyer", mine && "is-mine", t.ghost && "is-ghost", t.gone && "is-gone",
+      ref={(el: HTMLDivElement | null) => { reg(keysRef.current, el, elRef.current); if (el) elRef.current = el; }}
+      data-who={t.key}
+      className={cx("a2-who", stall ? "a2-who--stall" : "a2-who--buyer", mine && "is-mine", t.ghost && "is-ghost", t.gone && "is-gone", t.after != null && "is-rung", !!t.more && live && "has-more",
         !!t.hit && "is-hit", dealing && "is-deal", flag && `is-${flag}`)}
       initial={still ? false : { opacity: 0, scale: 0.5, y: stall ? -18 : 18 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -177,10 +221,14 @@ function Who({ t, good, going, dealing, tapped, flag, still, reg, onPick, onReta
         </span>
         {stall && <span className="a2-who__counter" />}
         {stall && tag}
-        <span className="a2-who__nm">{label}</span>
-        {!!t.hit && !dealing && t.row.qty > 1 && <span className="a2-who__gain">{t.hit === t.row.qty ? `all ${t.hit}` : `${t.hit} of ${t.row.qty}`}</span>}
+        <span className={cx("a2-who__nm", (t.more || t.after != null) && "is-one")}>
+          {t.more || t.after != null ? <span>{label.length > 11 ? nick(label) : label}</span> : label}
+          {t.more && live && <small>+{t.more.n} {stall ? "dearer" : "lower"}</small>}
+          {t.after != null && live && <small>{stall ? "next pile" : "then pays"}</small>}
+        </span>
+        {!!t.hit && !dealing && (t.row.qty > 1 || t.hit > 1) && <span className="a2-who__gain">{gain}</span>}
         {t.gone && <span className="a2-who__stamp">{stall ? "Sold out" : "Served"}</span>}
-        {flag && flag !== "cheer" && <span className="a2-who__flag">{flag === "undercut" ? "Undercut" : "Outbid"}</span>}
+        {(flag === "undercut" || flag === "outbid") && <span className="a2-who__flag">{flag === "undercut" ? "Undercut" : "Outbid"}</span>}
       </button>
     </motion.div>
   );
@@ -217,9 +265,25 @@ export function Stage({ lane, plan, view, me, deals, say, tapped, flags, quiet, 
   const curves = view === "curves";
   const good = lane.good_id;
 
+  // whose folded piles are spread out along the row: the person last pointed at (point again to fold them away)
+  const [open, setOpen] = useState<{ side: Side; who: string } | null>(null);
+  const tapN = tapped?.n ?? 0;
+  useEffect(() => {
+    if (!tapped) return;
+    const side: Side = tapped.key.startsWith("sell:") ? "sell" : "buy";
+    const row = (side === "sell" ? lane.stalls : lane.buyers).find((r) => rowKey(side, r) === tapped.key);
+    if (!row || row.owner.mine) return;
+    const who = ownerKey(row.owner);
+    setOpen((cur) => (cur && cur.side === side && cur.who === who ? cur : { side, who }));
+  }, [tapN]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const openS = open?.side === "sell" ? open.who : null, openB = open?.side === "buy" ? open.who : null;
+
   const goneS = useSoldOut(lane, "sell"), goneB = useSoldOut(lane, "buy");
-  const S = useMemo(() => lineUp(lane.stalls, "sell", plan, me, goneS), [lane.stalls, plan, me, goneS.map((g) => g.key).join()]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const B = useMemo(() => lineUp(lane.buyers, "buy", plan, me, goneB), [lane.buyers, plan, me, goneB.map((g) => g.key).join()]);    // eslint-disable-line react-hooks/exhaustive-deps
+  const S = useMemo(() => lineUp(lane.stalls, "sell", plan, me, goneS, openS), [lane.stalls, plan, me, openS, goneS.map((g) => g.key).join()]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const B = useMemo(() => lineUp(lane.buyers, "buy", plan, me, goneB, openB), [lane.buyers, plan, me, openB, goneB.map((g) => g.key).join()]);    // eslint-disable-line react-hooks/exhaustive-deps
+  // the staircase wants every step, folded or not
+  const SAll = useMemo(() => (curves ? lineUp(lane.stalls, "sell", plan, me, [], "all") : []), [curves, lane.stalls, plan, me]);
+  const BAll = useMemo(() => (curves ? lineUp(lane.buyers, "buy", plan, me, [], "all") : []), [curves, lane.buyers, plan, me]);
 
   // a mouse cannot swipe a row: on wide screens each row gets a pair of arrows when it runs off the edge
   const [more, setMore] = useState({ sl: false, sr: false, bl: false, br: false });
@@ -251,7 +315,13 @@ export function Stage({ lane, plan, view, me, deals, say, tapped, flags, quiet, 
     </span>
   );
 
-  const reg = (key: string, el: HTMLElement | null) => { if (el) els.current.set(key, el); else els.current.delete(key); };
+  // a card answers for every pile folded behind it, so fx can find "the person" whichever pile dealt
+  const reg = (keys: string[], el: HTMLElement | null, was: HTMLElement | null) => {
+    for (const k of keys) {
+      if (el) els.current.set(k, el);
+      else if (els.current.get(k) === was) els.current.delete(k);
+    }
+  };
 
   // the going price ticks: a soft sound and a flash of colour on the plaque
   const [flash, setFlash] = useState<"up" | "down" | null>(null);
@@ -307,8 +377,8 @@ export function Stage({ lane, plan, view, me, deals, say, tapped, flags, quiet, 
   const row = (list: Tok[], side: Side) => (
     <AnimatePresence initial={false}>
       {list.map((t) => (
-        <Who key={t.key} t={t} good={good} going={lane.going} dealing={deals.has(t.key)} still={still} reg={reg}
-             tapped={tapped && tapped.key === t.key ? tapped.n : 0} flag={flags[t.key]} onPick={onPick} onRetag={onRetag} />
+        <Who key={t.key} t={t} good={good} going={lane.going} dealing={t.keys.some((k) => deals.has(k))} still={still} reg={reg}
+             tapped={tapped && t.keys.includes(tapped.key) ? tapped.n : 0} flag={flags[t.key] ?? t.keys.map((k) => flags[k]).find(Boolean)} onPick={onPick} onRetag={onRetag} />
       ))}
       {!list.length && (
         <motion.p key="none" className="a2-lst__none" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
@@ -390,11 +460,12 @@ export function Stage({ lane, plan, view, me, deals, say, tapped, flags, quiet, 
               {geo.dealsPath && <path d={geo.dealsPath} className="a2-curve__dealt" />}
               <path d={geo.demandPath} pathLength={1} className="a2-curve__demand is-draw" />
               <path d={geo.supplyPath} pathLength={1} className="a2-curve__supply is-draw" />
-              {plan && plan.fills.map((f) => {
-                const st = (plan.side === "sell" ? geo.demand : geo.supply).find((s) => s.price === f.row.price);
+              {/* one mark a step: two people at one price share a step, so their fills are summed (and keyed once) */}
+              {plan && Array.from(plan.fills.reduce((m, f) => m.set(f.row.price, (m.get(f.row.price) ?? 0) + f.qty), new Map<number, number>())).map(([price, qty]) => {
+                const st = (plan.side === "sell" ? geo.demand : geo.supply).find((s) => s.price === price);
                 if (!st) return null;
                 const u = (st.x1 - st.x0) / Math.max(1, st.qty);
-                return <line key={st.key} x1={st.x0} x2={st.x0 + Math.min(st.qty, f.qty) * u} y1={st.y} y2={st.y} className="a2-curve__hit" />;
+                return <line key={st.key} x1={st.x0} x2={st.x0 + Math.min(st.qty, qty) * u} y1={st.y} y2={st.y} className="a2-curve__hit" />;
               })}
               {geo.dealt > 0 && (
                 <text x={(geo.X0 + geo.xc) / 2} y={geo.Y1 + (wide ? 19 : 16)} textAnchor="middle" className="a2-curve__lbl">{geo.dealt} dealt so far</text>
@@ -416,8 +487,8 @@ export function Stage({ lane, plan, view, me, deals, say, tapped, flags, quiet, 
               <span className="is-supply">Supply: the stalls</span>
               <span className="is-demand">Demand: the buyers</span>
             </div>
-            {facesOn(geo.supply, S, "sell")}
-            {facesOn(geo.demand, B, "buy")}
+            {facesOn(geo.supply, SAll, "sell")}
+            {facesOn(geo.demand, BAll, "buy")}
           </motion.div>
         )}
       </AnimatePresence>
