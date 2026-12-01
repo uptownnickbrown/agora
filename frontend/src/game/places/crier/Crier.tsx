@@ -1,20 +1,44 @@
 /* The Crier: the town paper. Opens on the newest edition (or the one named in
    the address: #/{wid}/crier?day=22), marks it read, lets you stamp stories
-   and flip back through the week. */
+   and flip back through the week. Before the first close there is no edition
+   on the server, so the press runs an Opening Day Extra from what the town
+   already knows (opening.ts). */
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { reducedMotion, sfx } from "../../../juice";
 import { Btn, Empty, Loading } from "../../../ui";
-import { game, useGame } from "../../store";
+import { game, onWorldEvent, useGame } from "../../store";
 import { PlaceScene } from "../PlaceScene";
-import { crierApi, emptyTally, errorLine } from "./api";
+import { crierApi, emptyTally, errorLine, withShopNames } from "./api";
 import { BackNumbers } from "./BackNumbers";
-import { Dateline, Lead, Masthead, Pond, PriceTable, Standings, Story, Tomorrow } from "./Paper";
+import { Arrivals, Dateline, Harbour, Lead, Masthead, PriceTable, Standings, Story, Tomorrow } from "./Paper";
 import { stampFeel } from "./Stamps";
-import type { Cover, Edition, StampId } from "./types";
+import type { Cover, Edition, StampId, Tally } from "./types";
+import { STAMP_IDS } from "./types";
 import "./crier.css";
 
 const POLISH_WAIT_MS = 6000;
+
+/* Ink on the Opening Day Extra stays on this device: the extra is printed
+   here, so there is no edition on the server to stamp yet. */
+const inkKey = () => `a2_crier_ink_${game().wid ?? ""}_${game().state?.player.id ?? ""}`;
+function readInk(): Record<string, StampId> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(inkKey()) ?? "{}");
+    const out: Record<string, StampId> = {};
+    for (const k of Object.keys(raw ?? {})) if (STAMP_IDS.includes(raw[k])) out[k] = raw[k];
+    return out;
+  } catch { return {}; }
+}
+function writeInk(ink: Record<string, StampId>) {
+  try { localStorage.setItem(inkKey(), JSON.stringify(ink)); } catch { /* private window: the ink lasts the visit */ }
+}
+function inked(e: Edition): Edition {
+  const ink = readInk();
+  const by: Record<string, Tally> = {};
+  for (const k of Object.keys(ink)) by[k] = { ...emptyTally(), mine: ink[k] };
+  return { ...e, stamps: { ...e.stamps, by_item: by } };
+}
 
 export function Crier() {
   const dayParam = useGame((s) => s.params.day);
@@ -24,6 +48,9 @@ export function Crier() {
   const [err, setErr] = useState<string | null>(null);
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [freshLede, setFreshLede] = useState(false);
+  /** nothing printed and nothing to print an extra from */
+  const [bare, setBare] = useState(false);
+  const names = useRef<Record<string, string>>({});
   const top = useRef<HTMLDivElement>(null);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -34,7 +61,7 @@ export function Crier() {
       // Only the newest edition is "opened" (stored, and eligible for the polish); back numbers are plain reads.
       const next = day === latest ? await api.open(day) : await api.get(day);
       if (!live.current) return;
-      setDir(how); setEd(next); setErr(null); setFreshLede(false);
+      setDir(how); setEd(withShopNames(next, names.current)); setErr(null); setFreshLede(false);
       game().setParams({ day: String(day) });
     } catch (e) {
       if (live.current) setErr(errorLine(e));
@@ -44,14 +71,22 @@ export function Crier() {
   const load = useCallback(async () => {
     setErr(null);
     try {
-      const list = await crierApi().list(14);
+      const api = crierApi();
+      const [list, shops] = await Promise.all([api.list(14), api.shopNames().catch(() => ({}))]);
       if (!live.current) return;
+      names.current = shops;
       setCovers(list.covers);
-      if (list.latest == null) return;
-      const want = Number(dayParam);
-      const day = list.covers.some((c) => c.day === want) ? want : list.latest;
-      await show(day, list.latest, 1);
-      // Opening the paper is reading it: clear the badge.
+      if (list.latest == null) {
+        // Nothing has gone to press yet: run the Opening Day Extra.
+        const extra = await api.opening().catch(() => null);
+        if (!live.current) return;
+        setEd(extra ? inked(extra) : null); setBare(!extra);
+      } else {
+        const want = Number(dayParam);
+        const day = list.covers.some((c) => c.day === want) ? want : list.latest;
+        await show(day, list.latest, 1);
+      }
+      // Opening the paper is reading it, whatever was on the table: clear the badge.
       game().markCrierRead();
       void game().refreshSignals(true);
     } catch (e) {
@@ -61,10 +96,17 @@ export function Crier() {
 
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
 
+  // The day closes while the extra is on the table: the real first edition is out.
+  const special = !!ed?.special;
+  useEffect(() => {
+    if (!special) return;
+    return onWorldEvent((m) => { if ((m as any)?.type === "day_closed") void load(); });
+  }, [special, load]);
+
   // The optional rewrite of the lead lands a few seconds after opening: look once, quietly.
   const latest = covers?.[0]?.day ?? null;
   useEffect(() => {
-    if (!ed || ed.polished || ed.day !== latest) return;
+    if (!ed || ed.special || ed.polished || ed.day !== latest) return;
     const t = window.setTimeout(async () => {
       try {
         const again = await crierApi().get(ed.day);
@@ -108,6 +150,14 @@ export function Crier() {
     guess.total = Object.values(guess.counts).reduce((n, v) => n + v, 0);
     const put = (t: typeof before) => setEd((cur) => (cur && cur.day === day ? { ...cur, stamps: { ...cur.stamps, by_item: { ...cur.stamps.by_item, [item]: t } } } : cur));
     put(guess);
+    if (ed.special) {
+      // the extra's ink is kept here; counts are left out because nobody else can see it
+      const ink = readInk();
+      if (lifting) delete ink[item]; else ink[item] = stamp;
+      writeInk(ink);
+      put({ ...emptyTally(), mine: lifting ? null : stamp });
+      return;
+    }
     setPending((p) => ({ ...p, [item]: true }));
     try {
       const r = await crierApi().stamp(day, item, stamp);
@@ -127,7 +177,7 @@ export function Crier() {
         </Empty>
       );
     }
-    if (covers && covers.length === 0) {
+    if (bare && !ed) {
       return (
         <Empty art="/assets/pip/pip_idle.png" title="The press is warming up" action={<Btn variant="gold" onClick={() => game().go("town")}>Back to town</Btn>}>
           The first edition is printed when the day closes. Come back tomorrow morning and the ink will be dry.
@@ -136,11 +186,12 @@ export function Crier() {
     }
     if (!ed) return <Loading label="Setting the type" />;
     const tallies = ed.stamps.by_item;
+    const onGo = (place: string) => game().go(place);
     return (
       <>
         <div ref={top} className="a2-cr-top" />
         <AnimatePresence mode="wait" initial={false} custom={dir}>
-          <motion.div key={ed.day} className="a2-cr-sheet" custom={dir}
+          <motion.div key={ed.special ?? ed.day} className={ed.special ? "a2-cr-sheet is-extra" : "a2-cr-sheet"} custom={dir}
             variants={{
               enter: (d: number) => ({ opacity: 0, x: reducedMotion() ? 0 : d * -36, rotate: reducedMotion() ? 0 : d * -1.2 }),
               center: { opacity: 1, x: 0, rotate: 0 },
@@ -152,17 +203,19 @@ export function Crier() {
             <div className="a2-cr-front">
               <div className="a2-cr-main">
                 <Lead e={ed} tally={tallies.lead} onPress={press} busy={!!pending.lead} fresh={freshLede} />
-                <div className="a2-cr-side a2-cr-side--wide"><Pond e={ed} /><Tomorrow e={ed} /></div>
+                <div className="a2-cr-side a2-cr-side--wide"><Harbour e={ed} onGo={onGo} /><Tomorrow e={ed} /></div>
+                {ed.arrivals && <Arrivals rows={ed.arrivals} where="wide" />}
               </div>
               <div className="a2-cr-col">
-                {ed.items.map((it) => <Story key={it.id} e={ed} it={it} tally={tallies[it.id]} onPress={press} busy={!!pending[it.id]} />)}
+                {ed.items.map((it) => <Story key={it.id} e={ed} it={it} tally={tallies[it.id]} onPress={press} busy={!!pending[it.id]} onGo={onGo} />)}
               </div>
             </div>
+            {ed.arrivals && <Arrivals rows={ed.arrivals} where="narrow" />}
             <div className="a2-cr-lower">
-              <PriceTable rows={ed.prices} lead={ed.lead.kind === "mover" ? ed.lead.good : null} />
+              <PriceTable rows={ed.prices} lead={ed.lead.kind === "mover" ? ed.lead.good : null} live={!!ed.special} />
               <Standings e={ed} />
               <div className="a2-cr-side a2-cr-side--narrow">
-                <Pond e={ed} />
+                <Harbour e={ed} onGo={onGo} />
                 <Tomorrow e={ed} />
               </div>
             </div>

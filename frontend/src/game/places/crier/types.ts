@@ -36,7 +36,12 @@ export type Lead = {
 };
 
 export type ItemKind =
-  | "rush" | "sellout" | "rank" | "undercut" | "fishery" | "houses" | "mover" | "works" | "busy" | "plain";
+  | "rush" | "sellout" | "rank" | "undercut" | "fishery" | "houses" | "mover" | "works" | "busy" | "plain"
+  /* opening day only (composed here, see opening.ts) */
+  | "arrival" | "purse";
+
+/** A button under a story that takes the reader to the place it is about. */
+export type Cta = { label: string; go: string };
 
 export type Item = {
   id: string;
@@ -46,6 +51,7 @@ export type Item = {
   who: Who | null;
   good: string | null;
   art: string | null;
+  cta?: Cta | null;
 };
 
 export type PriceRow = {
@@ -80,7 +86,12 @@ export type HouseRow = House & { pos: number; prev_pos: number | null; net_worth
 
 export type Teaser = { kind: string; title: string; detail: string; art: string | null; in_days: number };
 
-export type Fishery = { stock: number; capacity: number; pct: number; delta_pct: number };
+export type HarbourBand = "teeming" | "steady" | "thinning" | "scarce" | "bare";
+
+export type Fishery = { stock: number; capacity: number; pct: number; delta_pct: number; band: HarbourBand };
+
+/** One merchant in the opening-day roll of who arrived. */
+export type Arrival = { player_id: string; name: string; shop_name: string; portrait: string | null; house: House | null; you: boolean };
 
 export type Edition = {
   day: number;
@@ -97,6 +108,9 @@ export type Edition = {
   stamps: { kinds: StampKind[]; by_item: Record<string, Tally> };
   nav: { prev: number | null; next: number | null; latest: number };
   polished: boolean;
+  /** "opening": the day-0 extra, composed on this device from live town reads. It cannot be stamped. */
+  special?: "opening";
+  arrivals?: Arrival[];
 };
 
 export type Cover = {
@@ -123,4 +137,8 @@ export type CrierApi = {
   /** the reader opened it: stored if back-dated, polish may start */
   open: (day: number) => Promise<Edition>;
   stamp: (day: number, item: string, stamp: StampId) => Promise<StampResult>;
+  /** before the first close: an opening-day extra built from live reads (null when there is nothing to build it from) */
+  opening: () => Promise<Edition | null>;
+  /** what every shop is called right now, by player id (stored editions can be out of date) */
+  shopNames: () => Promise<Record<string, string>>;
 };

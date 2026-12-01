@@ -5,18 +5,19 @@
 import { api } from "../../../api";
 import { game } from "../../store";
 import { mockCrier } from "./fixtures";
+import { composeOpening } from "./opening";
 import type {
-  Cover, CoverList, CrierApi, Edition, Fishery, House, HouseRow, Item, ItemKind, Lead, LeadKind, MerchantRow, PriceRow,
+  Cover, CoverList, CrierApi, Edition, Fishery, HarbourBand, House, HouseRow, Item, ItemKind, Lead, LeadKind, MerchantRow, PriceRow,
   StampId, StampKind, StampResult, Tally, Teaser, Who,
 } from "./types";
 import { STAMP_IDS } from "./types";
-import { DEFAULT_KINDS } from "./words";
+import { bandOf, DEFAULT_KINDS } from "./words";
 
 const num = (v: unknown, d = 0): number => (typeof v === "number" && isFinite(v) ? v : typeof v === "string" && v.trim() !== "" && isFinite(+v) ? +v : d);
 const str = (v: unknown, d = ""): string => (typeof v === "string" ? v : v == null ? d : String(v));
 const arr = <T = any>(v: unknown): T[] => (Array.isArray(v) ? v : []);
 
-const ITEM_KINDS: ItemKind[] = ["rush", "sellout", "rank", "undercut", "fishery", "houses", "mover", "works", "busy", "plain"];
+const ITEM_KINDS: ItemKind[] = ["rush", "sellout", "rank", "undercut", "fishery", "houses", "mover", "works", "busy", "plain", "arrival", "purse"];
 const LEAD_KINDS: LeadKind[] = ["beat", "mover", "quiet"];
 
 const normHouse = (h: any): House | null => (h && h.name ? { id: str(h.id), key: str(h.key), name: str(h.name), short: str(h.short, str(h.name)), color: str(h.color, "#8A6A48") } : null);
@@ -30,13 +31,19 @@ function normWho(w: any): Who | null {
 function normLead(l: any): Lead {
   return {
     kind: LEAD_KINDS.includes(l?.kind) ? l.kind : "quiet",
-    headline: str(l?.headline, "The square keeps its own counsel"), lede: str(l?.lede), body: arr<string>(l?.body).map(String).filter(Boolean),
+    headline: harbourWords(str(l?.headline, "The square keeps its own counsel")), lede: harbourWords(str(l?.lede)), body: arr<string>(l?.body).map(String).filter(Boolean).map(harbourWords),
     art: l?.art ? str(l.art) : null, good: l?.good ? str(l.good) : null, scripted: !!l?.scripted, polished: !!l?.polished,
   };
 }
 
+/* The Docks call the water "the harbour"; editions printed before that say
+   "the pond" or "the fishery". One name everywhere: set the Docks' word. */
+export const harbourWords = (t: string): string => t
+  .replace(/\b(P|p)ond\b/g, (_m, c) => (c === "P" ? "Harbour" : "harbour"))
+  .replace(/\b(F|f)ishery\b/g, (_m, c) => (c === "F" ? "Harbour" : "harbour"));
+
 const normItem = (it: any, i: number): Item => ({
-  id: str(it?.id, `i${i + 1}`), kind: ITEM_KINDS.includes(it?.kind) ? it.kind : "plain", headline: str(it?.headline), text: str(it?.text),
+  id: str(it?.id, `i${i + 1}`), kind: ITEM_KINDS.includes(it?.kind) ? it.kind : "plain", headline: harbourWords(str(it?.headline)), text: harbourWords(str(it?.text)),
   who: normWho(it?.who), good: it?.good ? str(it.good) : null, art: it?.art ? str(it.art) : null,
 });
 
@@ -56,7 +63,14 @@ const normMerchant = (m: any): MerchantRow => ({
 
 const normHouseRow = (h: any): HouseRow => ({ ...(normHouse(h) ?? { id: "", key: "", name: "House", short: "House", color: "#8A6A48" }), pos: num(h?.pos), prev_pos: h?.prev_pos == null ? null : num(h.prev_pos), net_worth: num(h?.net_worth) });
 
-const normFishery = (f: any): Fishery | null => (f && typeof f.pct === "number" ? { stock: num(f.stock), capacity: num(f.capacity), pct: num(f.pct), delta_pct: num(f.delta_pct) } : null);
+const BANDS: HarbourBand[] = ["teeming", "steady", "thinning", "scarce", "bare"];
+/** The band is the Docks' own word for the harbour; older editions do not carry it, so it is read off the same thresholds. */
+function normFishery(f: any): Fishery | null {
+  if (!f || typeof f.pct !== "number") return null;
+  const stock = num(f.stock), capacity = num(f.capacity);
+  const share = capacity > 0 ? stock / capacity : num(f.pct) / 100;
+  return { stock, capacity, pct: num(f.pct), delta_pct: num(f.delta_pct), band: BANDS.includes(f.band) ? f.band : bandOf(share) };
+}
 const normTeaser = (t: any): Teaser | null => (t && t.title ? { kind: str(t.kind, "none"), title: str(t.title), detail: str(t.detail), art: t.art ? str(t.art) : null, in_days: num(t.in_days, 1) } : null);
 
 export const emptyTally = (): Tally => ({ counts: { cheer: 0, laugh: 0, gasp: 0, clip: 0 }, total: 0, mine: null });
@@ -91,7 +105,7 @@ export function normEdition(raw: any): Edition {
 }
 
 export const normCover = (c: any): Cover => ({
-  day: num(c?.day), no: num(c?.no, num(c?.day)), week: num(c?.week, 1), dateline: str(c?.dateline, `Market Day ${num(c?.day)}`), headline: str(c?.headline), lede: str(c?.lede),
+  day: num(c?.day), no: num(c?.no, num(c?.day)), week: num(c?.week, 1), dateline: str(c?.dateline, `Market Day ${num(c?.day)}`), headline: harbourWords(str(c?.headline)), lede: harbourWords(str(c?.lede)),
   kind: LEAD_KINDS.includes(c?.kind) ? c.kind : "quiet", art: c?.art ? str(c.art) : null, good: c?.good ? str(c.good) : null, items: num(c?.items), stamps: num(c?.stamps),
 });
 
@@ -110,6 +124,51 @@ function realApi(): CrierApi {
     get: async (day) => normEdition(await api.get(`${base()}/editions/${day}`)),
     open: async (day) => normEdition(await api.post(`${base()}/editions/${day}/open`)),
     stamp: async (day, item, stamp) => normResult(await api.post(`${base()}/editions/${day}/stamp`, { item, stamp })),
+    opening: async () => {
+      const w = `/worlds/${game().wid}`;
+      const quiet = (path: string) => api.maybe("GET", `${w}${path}`).catch(() => null);
+      const [posts, boards, shops, board, docks] = await Promise.all([quiet("/crier"), quiet("/leaderboards"), quiet("/shops"), quiet("/market/board"), quiet("/docks")]);
+      return composeOpening({ state: game().state, posts, boards, shops, board, docks });
+    },
+    shopNames: async () => {
+      const rows = await api.maybe("GET", `/worlds/${game().wid}/shops`).catch(() => null);
+      const out: Record<string, string> = {};
+      for (const s of arr(rows)) if (s?.player_id && s?.shop_name) out[str(s.player_id)] = str(s.shop_name);
+      return out;
+    },
+  };
+}
+
+/* ───────── one name for every shop ─────────
+   An edition is stored the night it is printed, so a shop that was renamed
+   since (or had no name yet: "Maya's shop") reads differently in the paper
+   than on Shop Row. The Row is right: take what each shop is called today
+   and set it into the table and the stories. */
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export function withShopNames(e: Edition, names: Record<string, string>): Edition {
+  if (e.special || !Object.keys(names).length) return e;
+  const swaps: [RegExp, string][] = [];
+  const seen = new Set<string>();
+  const note = (id: string, was: string) => {
+    const now = names[id];
+    if (!now || !was || was === now || seen.has(was)) return;
+    seen.add(was);
+    // "Lena's shop" for a shop still called "Lena's" already reads right in a sentence.
+    if (was === `${now} shop`) return;
+    swaps.push([new RegExp(esc(was), "g"), now]);
+  };
+  for (const m of e.standings.merchants) note(m.player_id, m.shop);
+  for (const it of e.items) if (it.who) note(it.who.player_id, it.who.shop);
+  const fix = (t: string) => swaps.reduce((s, [re, now]) => s.replace(re, now), t);
+  return {
+    ...e,
+    lead: swaps.length ? { ...e.lead, headline: fix(e.lead.headline), lede: fix(e.lead.lede), body: e.lead.body.map(fix) } : e.lead,
+    items: e.items.map((it) => ({
+      ...it, headline: fix(it.headline), text: fix(it.text),
+      who: it.who && names[it.who.player_id] ? { ...it.who, shop: names[it.who.player_id], shop_name: names[it.who.player_id] } : it.who,
+    })),
+    standings: { ...e.standings, merchants: e.standings.merchants.map((m) => (names[m.player_id] ? { ...m, shop: names[m.player_id], shop_name: names[m.player_id] } : m)) },
   };
 }
 

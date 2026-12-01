@@ -6,7 +6,8 @@
 
    day=17..24 (24 is the newest, a Festival announced for tomorrow)
    variant=quiet      a quiet-day lead (no mover, no scripted beat)
-   variant=empty      a first morning: the press has nothing to print yet
+   variant=opening    day 0: the Opening Day Extra, printed from live town reads
+   variant=empty      a first morning with nothing to print an extra from
    variant=polish     the optional rewrite of the lead lands six seconds after opening
    slow=800           every call takes this many ms (see the waiting state)
    unseen=1           nothing stamped yet by anyone (lead stamps cleared)                       */
@@ -32,7 +33,7 @@ export function CrierLabPage() {
   useEffect(() => {
     const q = new URLSearchParams(location.search);
     const variant = q.get("variant");
-    resetMockCrier({ empty: variant === "empty", quiet: variant === "quiet", polish: variant === "polish", slow: Number(q.get("slow")) || 0 });
+    resetMockCrier({ empty: variant === "empty", opening: variant === "opening", quiet: variant === "quiet", polish: variant === "polish", slow: Number(q.get("slow")) || 0 });
     const day = Number(q.get("day")) || FIXTURE_LATEST;
     useGame.setState({
       wid: FIXTURE_WID, status: "ready", offline: true, state: fixtureState(),
@@ -55,7 +56,8 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "A decree leads, a rank-up below", q: "day=20" },
   { label: "A drought, the pond in the news", q: "day=18" },
   { label: "A quiet day", q: "day=24&variant=quiet" },
-  { label: "The first morning, nothing printed", q: "variant=empty" },
+  { label: "Day 0: the Opening Day Extra", q: "variant=opening" },
+  { label: "The first morning, nothing to print from", q: "variant=empty" },
   { label: "The optional rewrite lands (wait six seconds)", q: "variant=polish" },
 ];
 

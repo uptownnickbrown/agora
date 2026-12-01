@@ -2,7 +2,9 @@
    see editions.data.ts) laid out as consecutive days, a few stamps already on
    them, and an in-memory server so the Lab can press stamps, flip pages and
    open the paper with no backend. */
+import { normEdition } from "./api";
 import { RAW_EDITIONS } from "./editions.data";
+import { composeOpening, type OpeningReads } from "./opening";
 import type { Cover, CoverList, CrierApi, Edition, StampId, StampResult, Tally } from "./types";
 import { STAMP_IDS } from "./types";
 
@@ -24,7 +26,8 @@ function build(): Record<number, Edition> {
     raw.day = day; raw.no = day; raw.week = weekOf(day);
     raw.dateline = `Market Day ${day}, Week ${raw.week}`;
     raw.nav = { prev: i < ORDER.length - 1 ? day - 1 : null, next: i > 0 ? day + 1 : null, latest: FIXTURE_LATEST };
-    out[day] = raw as Edition;
+    // through the same door as a live edition, so the Lab reads exactly what the game does
+    out[day] = normEdition(raw);
   });
   const latest = out[FIXTURE_LATEST];
   (latest as any).teaser = { kind: "festival", title: "The Lantern Festival opens tomorrow", detail: "Revelers will want bread and wool. Stock up before they do.", art: "events/festival", in_days: 1 };
@@ -55,17 +58,69 @@ export function quietEdition(base: Edition): Edition {
 /** A pretend first morning: the press has nothing to print yet. */
 export const EMPTY_LIST: CoverList = { latest: null, covers: [], kinds: [] };
 
+/* The town on its first morning, as the live reads would describe it (shapes
+   from /state, /crier, /leaderboards, /shops, /market/board and /docks). */
+const H = {
+  lantern: { id: "h-lantern", key: "lantern", name: "House Lantern", short: "Lantern", color: "#D9A93F" },
+  anchor: { id: "h-anchor", key: "anchor", name: "House Anchor", short: "Anchor", color: "#4F7FA8" },
+  quill: { id: "h-quill", key: "quill", name: "House Quill", short: "Quill", color: "#B8475B" },
+  bellows: { id: "h-bellows", key: "bellows", name: "House Bellows", short: "Bellows", color: "#C4623E" },
+};
+const FOLK: [string, string, string, string, keyof typeof H, number][] = [
+  ["p-me", "Maya", "The Merry Shuttle", "avatars/a07", "lantern", 268],
+  ["p-jay", "Jayden", "Jayden's Vape Emporium", "avatars/a03", "lantern", 801],
+  ["p-lena", "Lena F.", "Lena's", "avatars/a05", "anchor", 262],
+  ["p-eth", "Ethan K.", "Wool & Whistle", "avatars/a02", "quill", 259],
+  ["p-zoe", "Zoe M.", "The Brass Button", "avatars/a09", "anchor", 255],
+  ["p-diego", "Diego R.", "Plum & Pennies", "avatars/a11", "bellows", 251],
+  ["p-amara", "Amara O.", "The Quiet Anvil", "avatars/a12", "quill", 248],
+  ["p-jordan", "Jordan P.", "Jordan's", "avatars/a04", "bellows", 244],
+  ["p-priya", "Priya S.", "The Velvet Bolt", "avatars/a08", "lantern", 240],
+];
+export const OPENING_READS: OpeningReads = {
+  state: {
+    world: { day: 0, week: 1, secs_to_close: 36400 },
+    player: { id: "p-me", merchant: "Maya", shop_name: "The Merry Shuttle", portrait: "avatars/a07", house: H.lantern, profile_set: { shop_name: true, portrait: true } },
+  },
+  posts: [{ day: 0, kind: "news", title: "The Agora opens its gates!", body: "Merchants of every stripe arrive this week. The caravans have kept the stalls stocked through the quiet season, and the townsfolk have kept buying: their ledger prices are chalked below. Trade well, neighbors, and mind the pigeons. One of them grades." }],
+  boards: { wealth: [...FOLK].sort((a, b) => b[5] - a[5]).map(([id, name, shop, portrait, h, worth], i) => ({ player_id: id, merchant: name, shop_name: shop, portrait, house: H[h], you: id === "p-me", net_worth: worth, pos: i + 1 })) },
+  shops: FOLK.map(([id, name, shop, portrait, h]) => ({
+    player_id: id, name, shop_name: shop, portrait, house: H[h], me: id === "p-me",
+    shelves: id === "p-jay" ? [{ good_id: "grain", name: "Grain", price: 10, qty: 21 }] : id === "p-me" ? [{ good_id: "wool", name: "Wool", price: 9, qty: 6 }] : [],
+  })),
+  board: {
+    goods: [
+      { id: "fish", name: "Fish", tier: "raw", going: 44, last_close: 44, change_pct: 0, spark: [44, 44, 44], volume_today: 3 },
+      { id: "grain", name: "Grain", tier: "raw", going: 4, last_close: 8, change_pct: -50, spark: [8, 8, 8], volume_today: 65 },
+      { id: "herbs", name: "Herbs", tier: "raw", going: 22, last_close: 22, change_pct: 0, spark: [22, 22, 22], volume_today: 0 },
+      { id: "ore", name: "Ore", tier: "raw", going: 27, last_close: 27, change_pct: 0, spark: [27, 27, 27], volume_today: 0 },
+      { id: "wood", name: "Wood", tier: "raw", going: 6, last_close: 6, change_pct: 0, spark: [6, 6, 6], volume_today: 4 },
+      { id: "wool", name: "Wool", tier: "raw", going: 9, last_close: 8, change_pct: 12.5, spark: [8, 8, 8], volume_today: 11 },
+      { id: "flour", name: "Flour", tier: "intermediate", going: 62, last_close: 62, change_pct: 0, spark: [62, 62, 62], volume_today: 0 },
+      { id: "cloth", name: "Cloth", tier: "intermediate", going: 70, last_close: 70, change_pct: 0, spark: [70, 70, 70], volume_today: 0 },
+      { id: "bread", name: "Bread", tier: "final", going: 150, last_close: 150, change_pct: 0, spark: [150, 150, 150], volume_today: 0 },
+      { id: "garments", name: "Garments", tier: "final", going: 148, last_close: 148, change_pct: 0, spark: [148, 148, 148], volume_today: 0 },
+    ],
+  },
+  docks: {
+    harbour: { stock: 299, capacity: 480, share: 0.623, band: "steady" },
+    hauls: [{ qty: 1, weight: 170, water: "shallows", species: ["copper_minnow"], mine: false, player: { player_id: "p-jay", merchant: "Jayden", shop_name: "Jayden's Vape Emporium", portrait: "avatars/a03" } }],
+  },
+};
+
 function cover(e: Edition, stamps: number): Cover {
   return { day: e.day, no: e.no, week: e.week, dateline: e.dateline, headline: e.lead.headline, lede: e.lead.lede, kind: e.lead.kind, art: e.lead.art, good: e.lead.good, items: e.items.length, stamps };
 }
 
 let world: Record<number, Edition> | null = null;
 let blank = false;
+let extra = false;
 const fresh = () => (world ??= build());
 
-export function resetMockCrier(opts: { empty?: boolean; quiet?: boolean; slow?: number; polish?: boolean } = {}) {
+export function resetMockCrier(opts: { empty?: boolean; opening?: boolean; quiet?: boolean; slow?: number; polish?: boolean } = {}) {
   world = build();
-  blank = !!opts.empty;
+  blank = !!opts.empty || !!opts.opening;
+  extra = !!opts.opening;
   polishing = !!opts.polish;
   opened = false;
   if (opts.quiet) world[FIXTURE_LATEST] = quietEdition(world[FIXTURE_LATEST]);
@@ -118,5 +173,7 @@ export function mockCrier(): CrierApi {
       e.stamps.by_item[item] = t;
       return { day, item, stamp: removed ? null : stamp, removed, ...clone(t) };
     },
+    opening: async () => { await wait(); return extra ? composeOpening(OPENING_READS) : null; },
+    shopNames: async () => ({}),
   };
 }

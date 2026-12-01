@@ -1,17 +1,24 @@
 /* One edition, laid out as a front page: masthead, dateline, the lead with its
    painting, the day's stories in a column, the price table, the merchants'
-   table, the pond, and tomorrow's notice. Pure: it renders an Edition and
-   reports presses; Crier.tsx owns the data. */
+   table, the harbour, and tomorrow's notice. The Opening Day Extra adds the
+   roll of shops that arrived. Pure: it renders an Edition and reports presses;
+   Crier.tsx owns the data. */
 import React from "react";
 import { motion } from "motion/react";
 import { reducedMotion } from "../../../juice";
-import { Art, cx, GoodIcon, Icon, Meter, Portrait } from "../../../ui";
+import { Art, Btn, cx, GoodIcon, Icon, Meter, Portrait } from "../../../ui";
 import { portraitUrl } from "../../model";
 import { InkMark, Stamps } from "./Stamps";
-import type { Edition, HouseRow, Item, MerchantRow, PriceRow, StampId, Tally } from "./types";
-import { artUrl, fmt, KICKER, KIND_ICON, leadArt } from "./words";
+import type { Arrival, Edition, House, HouseRow, Item, MerchantRow, PriceRow, StampId, Tally } from "./types";
+import { artUrl, bandName, fmt, harbourDrift, KICKER, KIND_ICON, leadArt } from "./words";
 
 type Press = (item: string, stamp: StampId, at: Element) => void;
+
+/** A house's painted crest, small enough to sit beside a name. */
+function Crest({ house, size = 18 }: { house: Pick<House, "key" | "name"> | null; size?: number }) {
+  if (!house?.key) return null;
+  return <Art className="a2-cr-crest" src={`/assets/rank/house_${house.key}.webp`} alt="" title={house.name} style={{ width: size, height: size }} />;
+}
 
 /* ───────── masthead and dateline ───────── */
 
@@ -20,6 +27,7 @@ export function Masthead({ e }: { e: Edition }) {
     <header className="a2-cr-mast">
       <img className="a2-cr-mast__orn" src="/assets/crier/masthead.png" alt="" draggable={false} />
       <h2 className="a2-cr-mast__title">{e.masthead.title}</h2>
+      {e.special && <span className="a2-cr-mast__extra" aria-hidden>Extra!</span>}
       {e.masthead.motto && <p className="a2-cr-mast__motto">{e.masthead.motto}</p>}
     </header>
   );
@@ -27,13 +35,23 @@ export function Masthead({ e }: { e: Edition }) {
 
 export function Dateline({ e, onFlip }: { e: Edition; onFlip: (day: number, dir: 1 | -1) => void }) {
   const { prev, next } = e.nav;
+  if (e.special) {
+    return (
+      <div className="a2-cr-date is-solo">
+        <div className="a2-cr-date__mid">
+          <b>{e.dateline}</b>
+          {e.masthead.price_line && <small>{e.masthead.price_line}</small>}
+        </div>
+      </div>
+    );
+  }
   return (
     <nav className="a2-cr-date" aria-label="Editions">
       <button type="button" className="a2-cr-flip" disabled={prev == null} onClick={() => prev != null && onFlip(prev, 1)} aria-label={prev != null ? `Earlier edition, day ${prev}` : "No earlier edition"}>
         <Icon.chevron className="a2-cr-flip__ic is-left" /><span>Day {prev ?? e.day - 1}</span>
       </button>
       <div className="a2-cr-date__mid">
-        <b>{e.dateline}</b>
+        <b>{e.dateline.split(/(?<=,)\s+/).map((part, i) => <span key={i}>{i ? " " : ""}{part}</span>)}</b>
         {e.masthead.price_line && <small>{e.masthead.price_line}</small>}
       </div>
       <button type="button" className="a2-cr-flip is-next" disabled={next == null} onClick={() => next != null && onFlip(next, -1)} aria-label={next != null ? `Later edition, day ${next}` : "This is the latest edition"}>
@@ -82,13 +100,13 @@ export function Lead({ e, tally, onPress, busy, fresh }: { e: Edition; tally?: T
         <SetType key={`${e.day}:${l.headline}`} text={l.headline} className="a2-cr-lead__h" />
         {l.lede && <p className={cx("a2-cr-lead__lede", fresh && "is-fresh")} key={l.lede}>{l.lede}</p>}
         <Stamps item="lead" tally={tally} kinds={e.stamps.kinds} onStamp={onPress} labels busy={busy} />
+        <InkMark stamp={tally?.mine ?? null} />
         {l.body.length > 0 && (
           <div className="a2-cr-lead__body">
             {l.body.map((p, i) => <p key={i}>{p}</p>)}
           </div>
         )}
       </div>
-      <InkMark stamp={tally?.mine ?? null} />
     </article>
   );
 }
@@ -102,10 +120,10 @@ function Face({ it }: { it: Item }) {
   return icon ? <span className="a2-cr-item__good"><Art src={icon} alt="" /></span> : <span className="a2-cr-item__good" />;
 }
 
-export function Story({ e, it, tally, onPress, busy }: { e: Edition; it: Item; tally?: Tally; onPress: Press; busy: boolean }) {
+export function Story({ e, it, tally, onPress, busy, onGo }: { e: Edition; it: Item; tally?: Tally; onPress: Press; busy: boolean; onGo?: (place: string) => void }) {
   const art = artUrl(it.art);
   return (
-    <article className="a2-cr-item" data-kind={it.kind}>
+    <article className={cx("a2-cr-item", it.who?.player_id && e.arrivals?.[0]?.you && e.arrivals[0].player_id === it.who.player_id && "is-yours")} data-kind={it.kind}>
       <div className="a2-cr-item__top">
         <Face it={it} />
         <div className="a2-cr-item__txt">
@@ -115,8 +133,11 @@ export function Story({ e, it, tally, onPress, busy }: { e: Edition; it: Item; t
       </div>
       {art && it.kind === "fishery" && <Art className="a2-cr-item__scene" src={art} alt="" />}
       <p>{it.text}</p>
-      <Stamps item={it.id} tally={tally} kinds={e.stamps.kinds} onStamp={onPress} busy={busy} />
-      <InkMark stamp={tally?.mine ?? null} />
+      <div className="a2-cr-foot">
+        <Stamps item={it.id} tally={tally} kinds={e.stamps.kinds} onStamp={onPress} busy={busy} />
+        <InkMark stamp={tally?.mine ?? null} />
+      </div>
+      {it.cta && onGo && <Btn size="sm" variant="paper" className="a2-cr-item__cta" onClick={() => onGo(it.cta!.go)}>{it.cta.label}<Icon.chevron size={14} /></Btn>}
     </article>
   );
 }
@@ -136,11 +157,11 @@ function Spark({ trail, dir }: { trail: number[]; dir: PriceRow["dir"] }) {
   );
 }
 
-export function PriceTable({ rows, lead }: { rows: PriceRow[]; lead: string | null }) {
+export function PriceTable({ rows, lead, live }: { rows: PriceRow[]; lead: string | null; live?: boolean }) {
   if (!rows.length) return null;
   return (
     <section className="a2-cr-box a2-cr-prices" aria-label="The price table">
-      <h4 className="a2-cr-box__h">The Price Table<small>coppers, at the close</small></h4>
+      <h4 className="a2-cr-box__h">The Price Table<small>{live ? "coppers, right now" : "coppers, at the close"}</small></h4>
       <ul>
         {rows.map((p) => (
           <li key={p.good} className={cx(p.good === lead && "is-lead")} data-dir={p.dir}>
@@ -169,8 +190,8 @@ function MerchantLine({ m }: { m: MerchantRow }) {
   return (
     <li className={cx("a2-cr-who", m.you && "is-you")}>
       <b className="a2-cr-who__pos a2-num">{m.pos}</b>
-      <Portrait name={m.name} src={portraitUrl(m.portrait)} size={36} badge={m.house ? m.house.short.slice(0, 1) : undefined} />
-      <span className="a2-cr-who__name"><b>{m.you ? "You" : m.name}</b><small>{m.shop}</small></span>
+      <Portrait name={m.name} src={portraitUrl(m.portrait)} size={36} />
+      <span className="a2-cr-who__name"><b>{m.you ? "You" : m.name}<Crest house={m.house} size={16} /></b><small>{m.shop}</small></span>
       <Move n={m.move} />
       <span className="a2-cr-who__w a2-num">{fmt(m.net_worth)}</span>
     </li>
@@ -183,7 +204,7 @@ export function Standings({ e }: { e: Edition }) {
   const top = Math.max(1, ...s.houses.map((h) => h.net_worth));
   return (
     <section className="a2-cr-box a2-cr-stand" aria-label="The merchants' table">
-      <h4 className="a2-cr-box__h">The Merchants' Table<small>by wealth at the close</small></h4>
+      <h4 className="a2-cr-box__h">The Merchants' Table<small>{e.special ? "as they arrived" : "by worth at the close"}</small></h4>
       <ol>
         {s.merchants.map((m) => <MerchantLine key={m.player_id} m={m} />)}
         {s.you && (
@@ -209,7 +230,7 @@ function Houses({ rows, top }: { rows: HouseRow[]; top: number }) {
     <div className="a2-cr-houses" aria-label="The houses">
       {rows.map((h) => (
         <div key={h.id} className="a2-cr-house" style={{ "--c": h.color } as React.CSSProperties}>
-          <span className="a2-cr-house__n"><b>{h.short}</b><em className="a2-num">{fmt(h.net_worth)}</em></span>
+          <span className="a2-cr-house__n"><b><Crest house={h} size={18} />{h.short}</b><em className="a2-num">{fmt(h.net_worth)}</em></span>
           <span className="a2-cr-house__bar"><motion.i initial={reducedMotion() ? false : { scaleX: 0 }} whileInView={{ scaleX: 1 }} viewport={{ once: true }}
             transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }} style={{ width: `${Math.max(6, (h.net_worth / top) * 100)}%` }} /></span>
         </div>
@@ -218,23 +239,55 @@ function Houses({ rows, top }: { rows: HouseRow[]; top: number }) {
   );
 }
 
-/* ───────── the pond and tomorrow ───────── */
+/* ───────── the harbour and tomorrow ───────── */
 
-export function Pond({ e }: { e: Edition }) {
+/** The harbour, in the Docks' own words: the same name, the same band, the same "% full". */
+export function Harbour({ e, onGo }: { e: Edition; onGo?: (place: string) => void }) {
   const f = e.fishery;
   if (!f) return null;
-  const tone = f.pct < 35 ? "terra" : f.pct < 60 ? "gold" : "forest";
-  const trend = f.delta_pct >= 1.5 ? "Gaining" : f.delta_pct <= -1.5 ? "Falling" : "Steady";
-  return (
-    <section className="a2-cr-box a2-cr-pond" aria-label="The pond">
-      <h4 className="a2-cr-box__h">The Pond<small>{trend}</small></h4>
-      <div className="a2-cr-pond__row">
-        <Art src="/assets/goods/fish.png" alt="" />
-        <div className="a2-grow">
-          <Meter value={f.pct} max={100} tone={tone} />
-          <p><b className="a2-num">{f.pct}%</b> of the fish it can hold</p>
-        </div>
+  const mood = f.band === "teeming" || f.band === "steady" ? "ok" : f.band === "thinning" ? "warn" : "bad";
+  const drift = harbourDrift(f);
+  const row = (
+    <>
+      <Art src="/assets/goods/fish.png" alt="" />
+      <div className="a2-grow">
+        <Meter value={f.pct} max={100} tone={mood === "ok" ? "forest" : mood === "warn" ? "gold" : "terra"} />
+        <p><b className="a2-num">{f.pct}%</b> full {e.special ? "this morning" : <>at the close · <span data-drift={drift}>{drift}</span></>}</p>
       </div>
+    </>
+  );
+  return (
+    <section className="a2-cr-box a2-cr-pond" aria-label="The harbour">
+      <h4 className="a2-cr-box__h">The Harbour<span className="a2-cr-band" data-mood={mood}>{bandName(f)}</span></h4>
+      {onGo
+        ? <button type="button" className="a2-cr-pond__row is-link" aria-label={`The harbour is ${bandName(f)}, ${f.pct} percent full. Go to the Docks.`} onClick={() => onGo("docks")}>{row}<Icon.chevron className="a2-cr-pond__go" size={18} /></button>
+        : <div className="a2-cr-pond__row">{row}</div>}
+    </section>
+  );
+}
+
+/* ───────── opening day: who set up shop ───────── */
+
+/** Laid out twice, like the harbour box: under the stories on a phone, beside them on a wide page. */
+export function Arrivals({ rows, where }: { rows: Arrival[]; where: "wide" | "narrow" }) {
+  if (!rows.length) return null;
+  const still = reducedMotion();
+  return (
+    <section className={cx("a2-cr-box a2-cr-row", `a2-cr-row--${where}`)} aria-label="Now open on Shop Row">
+      <h4 className="a2-cr-box__h">Now Open on Shop Row<small>{rows.length} {rows.length === 1 ? "sign" : "signs"} hung today</small></h4>
+      <ul>
+        {rows.map((a, i) => (
+          <motion.li key={a.player_id} className={cx("a2-cr-sign", a.you && "is-you")}
+                     initial={still ? false : { opacity: 0, y: 10 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: "0px 0px -8% 0px" }}
+                     transition={{ delay: Math.min(i, 8) * 0.04, duration: 0.3, ease: [0.22, 1, 0.36, 1] }}>
+            <Portrait name={a.name} src={portraitUrl(a.portrait)} size={40} />
+            <span className="a2-cr-sign__txt">
+              <b>{a.shop_name}</b>
+              <small>{a.you ? "That is you" : a.name}<Crest house={a.house} size={15} /></small>
+            </span>
+          </motion.li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -246,7 +299,7 @@ export function Tomorrow({ e }: { e: Edition }) {
   return (
     <aside className={cx("a2-cr-notice", t.kind === "none" && "is-calm")} aria-label="Tomorrow">
       <span className="a2-cr-notice__pin" aria-hidden />
-      <h4 className="a2-cr-box__h">Tomorrow in the Square</h4>
+      <h4 className="a2-cr-box__h">{t.kind === "press" ? "Stop Press" : "Tomorrow in the Square"}</h4>
       {art && <Art className="a2-cr-notice__art" src={art} alt="" />}
       <b>{t.title}</b>
       {t.detail && <p>{t.detail}</p>}

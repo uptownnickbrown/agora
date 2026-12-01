@@ -1,43 +1,28 @@
-/* The stamp box: four rubber stamps under a story. Press one and the page is
-   inked right there (the mark lands on the story with a thud); press it again
-   and it lifts. Counts are everyone's, the ink is yours. */
-import React, { useRef } from "react";
+/* The stamp box: four painted ink stamps under a story (a laurel, a leaping
+   fish, a lantern, a coin). Press one and the page is inked right there: the
+   impression drops onto the story, the paper jolts, there is a soft thud.
+   Press it again and it lifts. Counts are everyone's, the ink is yours. */
+import React from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { fx, haptic, reducedMotion, sfx } from "../../../juice";
 import { cx } from "../../../ui";
 import { normTally } from "./api";
 import type { StampId, StampKind, Tally } from "./types";
 import { STAMP_IDS } from "./types";
-import { STAMP_MARK, STAMP_TONE } from "./words";
+import { STAMP_ART, STAMP_MARK, STAMP_TONE } from "./words";
 
-const base = { width: 24, height: 24, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
-
-/** Four little pictures, drawn here: a horn, a laugh, a gasp, a bookmark. */
-export const Glyph: Record<StampId, (p: { size?: number }) => React.ReactElement> = {
-  cheer: ({ size = 24 }) => (
-    <svg {...base} width={size} height={size}><path d="M4 10v4h3l7 4V6L7 10H4z" /><path d="M17 9.5c1.3.9 1.3 4.1 0 5" /><path d="M19.5 7c2.6 2.2 2.6 7.8 0 10" /></svg>
-  ),
-  laugh: ({ size = 24 }) => (
-    <svg {...base} width={size} height={size}><circle cx="12" cy="12" r="9" /><path d="M8 9.8c.5-.9 1.6-.9 2.1 0M13.9 9.8c.5-.9 1.6-.9 2.1 0" /><path d="M7.8 13.4h8.4c0 3.1-1.9 4.6-4.2 4.6s-4.2-1.5-4.2-4.6z" /></svg>
-  ),
-  gasp: ({ size = 24 }) => (
-    <svg {...base} width={size} height={size}><circle cx="12" cy="12" r="9" /><path d="M7.6 8.4l2.3-1.2M16.4 8.4l-2.3-1.2" /><circle cx="9.3" cy="11" r=".6" fill="currentColor" /><circle cx="14.7" cy="11" r=".6" fill="currentColor" /><ellipse cx="12" cy="16" rx="1.9" ry="2.5" /></svg>
-  ),
-  clip: ({ size = 24 }) => (
-    <svg {...base} width={size} height={size}><path d="M7 4h10v16l-5-4-5 4z" /><path d="M10 8.5h4" /></svg>
-  ),
-};
-
-/** The ink left on a story you have stamped. */
+/** The ink left on a story you have stamped: the painted impression, pressed a little crooked. */
 export function InkMark({ stamp }: { stamp: StampId | null }) {
   const still = reducedMotion();
   return (
     <AnimatePresence>
       {stamp && (
-        <motion.span key={stamp} className="a2-cr-ink" style={{ "--tone": STAMP_TONE[stamp] } as React.CSSProperties} aria-hidden
-                     initial={still ? false : { scale: 2.1, opacity: 0, rotate: -3 }} animate={{ scale: 1, opacity: 0.9, rotate: -9 }}
-                     exit={{ scale: 0.9, opacity: 0 }} transition={{ type: "spring", stiffness: 520, damping: 22, mass: 0.7 }}>
-          <b>{STAMP_MARK[stamp]}</b>
+        <motion.span key={stamp} className="a2-cr-ink" data-stamp={stamp} style={{ "--tone": STAMP_TONE[stamp] } as React.CSSProperties} aria-hidden
+                     initial={still ? false : { scale: 2.6, opacity: 0, rotate: 4, y: -26 }}
+                     animate={still ? { scale: 1, opacity: 1, rotate: -9, y: 0 } : { scale: [2.6, 0.9, 1.04, 1], opacity: [0, 1, 1, 1], rotate: [4, -11, -8, -9], y: [-26, 0, 0, 0] }}
+                     exit={{ scale: 1.25, opacity: 0, y: -10, transition: { duration: 0.16 } }}
+                     transition={{ duration: 0.42, times: [0, 0.46, 0.74, 1], ease: ["easeIn", "easeOut", "easeOut"] }}>
+          <img src={STAMP_ART[stamp]} alt="" draggable={false} />
         </motion.span>
       )}
     </AnimatePresence>
@@ -54,20 +39,18 @@ export function Stamps({ item, tally, kinds, onStamp, labels, busy }: {
   busy?: boolean;
 }) {
   const t = tally ?? normTally(null);
-  const refs = useRef<Record<string, HTMLButtonElement | null>>({});
   return (
-    <div className={cx("a2-cr-stamps", labels && "is-labelled")} role="group" aria-label="Stamp this story">
+    <div className={cx("a2-cr-stamps", labels && "is-labelled", t.mine && "has-mine")} role="group" aria-label="Stamp this story">
       {STAMP_IDS.map((id) => {
         const kind = kinds.find((k) => k.id === id);
         const on = t.mine === id;
         const n = t.counts[id];
-        const G = Glyph[id];
         return (
-          <button key={id} type="button" ref={(el) => { refs.current[id] = el; }} disabled={busy}
+          <button key={id} type="button" disabled={busy}
                   className={cx("a2-cr-stamp", on && "is-on", n > 0 && "has-count")} style={{ "--tone": STAMP_TONE[id] } as React.CSSProperties}
-                  aria-pressed={on} aria-label={`${kind?.label ?? id}${n ? `, ${n}` : ""}`} title={kind?.hint}
+                  aria-pressed={on} aria-label={`${kind?.label ?? STAMP_MARK[id]}${n ? `, ${n}` : ""}`} title={kind?.hint}
                   onClick={(e) => onStamp(item, id, e.currentTarget)}>
-            <span className="a2-cr-stamp__glyph"><G size={20} /></span>
+            <span className="a2-cr-stamp__art"><img src={STAMP_ART[id]} alt="" draggable={false} /></span>
             {labels && <span className="a2-cr-stamp__label">{kind?.label ?? STAMP_MARK[id]}</span>}
             {n > 0 && <span key={n} className="a2-cr-stamp__n a2-num">{n}</span>}
           </button>
@@ -77,11 +60,24 @@ export function Stamps({ item, tally, kinds, onStamp, labels, busy }: {
   );
 }
 
-/** The thud, the buzz and the ink spatter for a stamp that has landed. */
+/** The thud, the buzz, the jolt of the paper and the ink spatter for a stamp that has landed. */
 export function stampFeel(at: Element, stamp: StampId, lifting: boolean) {
-  if (lifting) { sfx.play("tick"); haptic("tap"); return; }
-  sfx.play("stamp");
-  haptic("heavy");
-  fx.burst({ at, kind: "dot", n: 7, dist: 38 });
-  if (stamp === "laugh") sfx.play("pop");
+  if (lifting) { sfx.play("page"); haptic("tap"); return; }
+  const story = at.closest<HTMLElement>(".a2-cr-lead, .a2-cr-item");
+  const land = () => {
+    sfx.play("thud");
+    haptic("heavy");
+    // the spatter lands where the impression does, not under the finger
+    const ink = story?.querySelector<HTMLElement>(".a2-cr-ink");
+    fx.burst({ at: ink ?? at, kind: "dot", n: 8, dist: 44 });
+    if (story && !reducedMotion()) {
+      story.classList.remove("is-thud");
+      void story.offsetWidth;
+      story.classList.add("is-thud");
+    }
+  };
+  if (reducedMotion()) { land(); return; }
+  // the impression takes a beat to fall: the thud belongs to the landing
+  window.setTimeout(land, 190);
+  if (stamp === "laugh") window.setTimeout(() => sfx.play("pop"), 330);
 }

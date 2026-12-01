@@ -36,7 +36,7 @@ export function BackNumbers({ covers, current, onPick }: { covers: Cover[]; curr
   if (rest.length === 0) return null;
   const shown = all ? rest : rest.slice(0, PILE);
   return (
-    <section className="a2-cr-back" aria-label="Back numbers">
+    <section className={cx("a2-cr-back", all && "is-all")} aria-label="Back numbers">
       <h4 className="a2-cr-box__h">Back Numbers<small>flip through the week</small></h4>
       <div className={cx("a2-cr-back__pile", all && "is-all")}>
         <AnimatePresence initial={false}>
@@ -44,7 +44,7 @@ export function BackNumbers({ covers, current, onPick }: { covers: Cover[]; curr
         </AnimatePresence>
       </div>
       {rest.length > PILE && (
-        <button type="button" className="a2-cr-back__more" onClick={() => setAll((v) => !v)}>
+        <button type="button" className="a2-cr-back__more" aria-expanded={all} onClick={() => setAll((v) => !v)}>
           {all ? "Tidy the pile" : `Show the whole pile (${rest.length})`}
         </button>
       )}
