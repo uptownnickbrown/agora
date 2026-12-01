@@ -270,23 +270,25 @@ async def test_caravan_limit_follows_the_going_price(game):
     async with game["session_factory"]() as db:
         async with db.begin():
             world = await db.get(World, uuid.UUID(wid))
-            # Every good the visitor might ask for trades at five times its anchor.
+            # Every good the visitor might ask for trades at twice its anchor: well
+            # away from the anchor, and inside the band the town itself can trade
+            # at (the limit is held to that band, see test_hardening_exploits).
             have = {p.good_id: p for p in (await db.scalars(select(PriceSnapshot).where(
                 PriceSnapshot.world_id == world.id,
                 PriceSnapshot.world_day == world.world_day - 1))).all()}
             for g in T.GOODS.values():
                 if g.id in have:
-                    have[g.id].close = g.anchor * 5
+                    have[g.id].close = g.anchor * 2
                 else:
                     db.add(PriceSnapshot(world_id=world.id, good_id=g.id,
                                          world_day=world.world_day - 1,
-                                         close=g.anchor * 5, volume=10))
+                                         close=g.anchor * 2, volume=10))
     r = await client.get(f"/worlds/{wid}/haggle", headers=hdr(alice["token"]))
     assert r.status_code == 200, r.text
     async with game["session_factory"]() as db:
         s = await db.scalar(select(HaggleSession).where(
             HaggleSession.player_id == uuid.UUID(alice["player_id"])))
-        going = T.GOODS[s.good_id].anchor * 5
+        going = T.GOODS[s.good_id].anchor * 2
         if s.side == "npc_buys":      # pays over the square, never an insult under it
             assert going * 1.15 - 1 <= s.reservation <= going * 1.7 + 1
         else:
