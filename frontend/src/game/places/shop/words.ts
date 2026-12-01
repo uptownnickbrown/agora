@@ -30,6 +30,9 @@ export const goodIcon = (id: string) => `/assets/goods/${id}.png`;
 
 export const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
 export const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
+const TITLES = new Set(["mother", "father", "brother", "sister", "big", "old", "little", "young", "dusty", "mrs.", "mr.", "miss", "master", "mistress", "lord", "lady", "sir", "dame", "professor", "captain", "nan", "aunt", "uncle", "the"]);
+/** What to call a townsperson in a sentence: "Marta", but "Mother Brioche" and "Big Osk" keep both words. */
+export const folkName = (name: string) => (TITLES.has(firstName(name).toLowerCase()) ? name.trim() : firstName(name));
 
 export const TYPE_LABEL: Record<CustomerType, string> = {
   regular: "Regular",
@@ -49,17 +52,30 @@ export const snap = (v: number, step: number) => Math.max(step, Math.round(v / s
 
 /* ───────── perks ───────── */
 
-export interface PerkChip { key: keyof Perks; value: string; label: string; plus: boolean }
+export interface PerkChip { key: keyof Perks; value: string; label: string; plus: boolean; minus: boolean }
 
-/** The four headline chips of the wardrobe (walk-ins, patience, rush length, charm). */
-export function perkChips(p: Perks, base?: Perks | null): PerkChip[] {
-  const up = (k: keyof Perks) => !!base && p[k] > base[k];
-  return [
-    { key: "walk_ins", value: `${10 + p.walk_ins}`, label: "walk-ins", plus: up("walk_ins") },
-    { key: "patience", value: p.patience ? `+${p.patience}s` : "steady", label: "patience", plus: up("patience") },
-    { key: "duration", value: `${60 + p.duration}s`, label: "open for", plus: up("duration") },
-    { key: "charm", value: p.charm ? `+${p.charm}` : "plain", label: "charm", plus: up("charm") },
+/** Which headline number a piece's perk moves. */
+export const PERK_KEY: Record<string, keyof Perks> = {
+  walk_ins: "walk_ins", flush: "walk_ins", regulars: "walk_ins", returning: "walk_ins", caravan: "walk_ins", patience: "patience", duration: "duration",
+  tip_pct: "tip_pct", tips: "tip_pct", streak_start: "streak_start", overnight_pct: "overnight_pct", overnight: "overnight_pct", charm: "charm", stretch_pct: "charm",
+};
+
+/** The headline chips: walk-ins, patience, rush length and charm always; with `all`, tips, overnight and streak when the shop has them.
+    Against a `base`, a chip that moved is marked (a piece being tried on). */
+export function perkChips(p: Perks, base?: Perks | null, all = false): PerkChip[] {
+  const mk = (key: keyof Perks, value: string, label: string): PerkChip => ({ key, value, label, plus: !!base && p[key] > base[key], minus: !!base && p[key] < base[key] });
+  const chips = [
+    mk("walk_ins", `${10 + p.walk_ins}`, "walk-ins"),
+    mk("patience", p.patience ? `+${p.patience}s` : "steady", "patience"),
+    mk("duration", `${60 + p.duration}s`, "open for"),
+    mk("charm", p.charm ? `+${p.charm}%` : "plain", "charm"),
   ];
+  if (all) {
+    if (p.tip_pct || base?.tip_pct) chips.push(mk("tip_pct", `${p.tip_pct}%`, "tips"));
+    if (p.overnight_pct || base?.overnight_pct) chips.push(mk("overnight_pct", `+${p.overnight_pct}%`, "overnight"));
+    if (p.streak_start || base?.streak_start) chips.push(mk("streak_start", `${p.streak_start}`, "streak at"));
+  }
+  return chips;
 }
 
 /** What one piece does, in a short plain line. The server's own words win when it sends them. */

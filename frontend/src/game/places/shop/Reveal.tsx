@@ -155,7 +155,7 @@ export function Reveal({ data, sessionId, onHome, onDress }: {
     <div className="a2-reveal a2-parchment">
       <div className="a2-reveal__inner">
         <header className="a2-reveal__head">
-          <span className="a2-eyebrow">The till, counted</span>
+          <span className="a2-shoplabel">The till, counted</span>
           <div className="a2-reveal__take">
             <Coin size={38} />
             <b className="a2-num"><RollNumber value={data.revenue} from={0} duration={900} /></b>
@@ -183,7 +183,18 @@ export function Reveal({ data, sessionId, onHome, onDress }: {
             <GoodIcon good={good} size={40} />
           </div>
           {goods.length > 1 && (
-            <Seg value={good} onChange={setGood} options={goods.map((g) => ({ id: g, label: goodName(g), count: data.curves[g].budgets.length }))} />
+            goods.length <= 3
+              ? <Seg value={good} onChange={setGood} options={goods.map((g) => ({ id: g, label: goodName(g), count: data.curves[g].budgets.length }))} />
+              : (
+                <div className="a2-reveal__goods" role="tablist">
+                  {goods.map((g) => (
+                    <button type="button" key={g} role="tab" aria-selected={g === good} className={cx("a2-reveal__good", g === good && "is-on")}
+                            onClick={() => setGood(g)}>
+                      <GoodIcon good={g} size={24} /><span>{goodName(g)}</span><b className="a2-num">{data.curves[g].budgets.length}</b>
+                    </button>
+                  ))}
+                </div>
+              )
           )}
           {curve && stage >= 2 && <Chart key={good} curve={curve} people={people} good={good} />}
           {curve && (
@@ -206,7 +217,7 @@ export function Reveal({ data, sessionId, onHome, onDress }: {
 
         {q && (
           <section className={cx("a2-reveal__q", stage >= 3 && "is-on")}>
-            <span className="a2-eyebrow">Pip has one question</span>
+            <span className="a2-shoplabel">Pip has one question</span>
             <p className="a2-reveal__prompt">{q.prompt}</p>
             <div className="a2-reveal__choices">
               {q.choices.map((c, i) => {

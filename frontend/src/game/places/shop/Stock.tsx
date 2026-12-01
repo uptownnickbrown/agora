@@ -91,7 +91,8 @@ function Editor({ line, front, onDone }: { line: Line; front: Front; onDone: (sa
       await shopApi().setShelf(line.good_id, price, qty);
       sfx.play("stamp"); haptic("success");
       fx.burst({ at: foot.current, kind: "spark", n: 14, dist: 80 });
-      game().notify({ message: qty > 0 ? `${count(line.good_id, qty)} on the shelf at ${price}` : `${goodName(line.good_id)} is back in your pack`, tone: "good", sound: false });
+      // said where it happened, not in a toast (a toast sat on top of the Open button's note)
+      fx.floatText({ at: foot.current, text: qty > 0 ? `${count(line.good_id, qty)} out at ${price}` : `${goodName(line.good_id)} back in your pack`, tone: "note", dy: -70, dur: 1400 });
       onDone(true);
     } catch (e) {
       game().notify({ message: errorLine(e), tone: "error" });
@@ -104,7 +105,7 @@ function Editor({ line, front, onDone }: { line: Line; front: Front; onDone: (sa
       <QtyControl good={line.good_id} value={qty} max={max} onChange={setQty} />
       <div className="a2-stock__tag">
         <div className="a2-stock__head">
-          <span className="a2-eyebrow">Your {goodName(line.good_id).toLowerCase()} tag</span>
+          <span className="a2-shoplabel">Your {goodName(line.good_id).toLowerCase()} tag</span>
           {line.going > 0 && <span className="a2-small">Going for about <Coin size={13} /> <b>{line.going}</b> at the Market</span>}
         </div>
         <TagStepper good={line.good_id} value={price} onChange={setPrice} {...range} />
@@ -123,7 +124,7 @@ function Editor({ line, front, onDone }: { line: Line; front: Front; onDone: (sa
 }
 
 export function StockSheet({ open, onClose, front, focus, onSaved }: {
-  open: boolean; onClose: () => void; front: Front; focus?: string | null; onSaved: () => void;
+  open: boolean; onClose: () => void; front: Front; focus?: string | null; onSaved: (good_id: string) => void;
 }) {
   const [good, setGood] = useState<string | null>(focus ?? null);
   useEffect(() => { if (open) setGood(focus ?? null); }, [open, focus]);
@@ -138,14 +139,14 @@ export function StockSheet({ open, onClose, front, focus, onSaved }: {
            icon={line ? <GoodIcon good={line.good_id} size={44} /> : <img src="/assets/ui/icon_basket.png" alt="" width={44} height={44} />}>
       {line ? (
         <Editor key={line.good_id} line={line} front={front}
-                onDone={(saved) => { if (saved) onSaved(); if (focus || saved) onClose(); else setGood(null); }} />
+                onDone={(saved) => { if (saved) onSaved(line.good_id); if (focus || saved) onClose(); else setGood(null); }} />
       ) : lines.length === 0 ? (
         <Empty title="Nothing to sell yet" action={<Btn variant="gold" onClick={() => { onClose(); game().go("workshop"); }}>Go and make something</Btn>}>
           Your pack is empty. Gather or craft at the Workshop, or buy at the Market, then come back and put it out.
         </Empty>
       ) : (
         <div className="a2-stocklist">
-          {shelved.length > 0 && <span className="a2-eyebrow">On your shelves</span>}
+          {shelved.length > 0 && <span className="a2-shoplabel">On your shelves</span>}
           {shelved.map((l) => (
             <button type="button" key={l.good_id} className="a2-stockrow" onClick={() => { sfx.play("tap"); setGood(l.good_id); }}>
               <GoodIcon good={l.good_id} size={44} />
@@ -157,7 +158,7 @@ export function StockSheet({ open, onClose, front, focus, onSaved }: {
               <Icon.chevron />
             </button>
           ))}
-          {pack.length > 0 && <span className="a2-eyebrow">In your pack</span>}
+          {pack.length > 0 && <span className="a2-shoplabel">In your pack</span>}
           {pack.map((l) => (
             <button type="button" key={l.good_id} className="a2-stockrow a2-stockrow--pack" onClick={() => { sfx.play("tap"); setGood(l.good_id); }}>
               <GoodIcon good={l.good_id} size={44} />

@@ -1,16 +1,19 @@
 /* A dressed shopfront: the front tier, every equipped piece hung where
    kit.json says, the shop's name lettered on the fascia, a monogram on the
    hanging sign and today's goods in the window. The box IS the front image
-   (801x1024); signs, the vane and the cart hang outside it, so leave about a
-   quarter of its width free on each side and an eighth above. */
+   (801x1024); signs, the vane and the cart hang outside it, so a Plot leaves
+   about a third of its width free on each side and a fifth above.
+
+   It is alive unless `still`: the awning lifts, the sign creaks, the lantern
+   flickers, the cat blinks, the vane turns and the chimney smokes. */
 import React from "react";
-import { cx } from "../../../ui";
+import { Art, cx } from "../../../ui";
 import { frontArt, pieceArt, placementOf } from "./kit";
 import { goodIcon } from "./words";
 
 export interface FrontPiece { id: string; asset?: string | null }
 
-export function Shopfront({ front, pieces, name, goods, fresh, ghost, className, still, onClick, label }: {
+export function Shopfront({ front, pieces, name, goods, fresh, ghost, className, still, onClick, label, wipeFrom, wipeKey, lit }: {
   front: string;
   pieces: (FrontPiece | string)[];
   name?: string | null;
@@ -21,10 +24,16 @@ export function Shopfront({ front, pieces, name, goods, fresh, ghost, className,
   /** a piece id being tried on but not owned yet: drawn with a soft glow */
   ghost?: string | null;
   className?: string;
-  /** no idle sway (thumbnails, long rows) */
+  /** no idle life (thumbnails, long rows) */
   still?: boolean;
-  onClick?: () => void;
+  onClick?: (e: React.MouseEvent) => void;
   label?: string;
+  /** the front this one replaces: it is wiped away left to right, showing the new one */
+  wipeFrom?: string | null;
+  /** bump to play the wipe again */
+  wipeKey?: number;
+  /** windows glow (an open shop on the Row, or after dark) */
+  lit?: boolean;
 }) {
   const list = pieces.map((p) => (typeof p === "string" ? { id: p } : p));
   // one piece per spot: the last one asked for wins (that is what "try on" means)
@@ -36,13 +45,21 @@ export function Shopfront({ front, pieces, name, goods, fresh, ghost, className,
   const shown = [...bySpot.values()];
   const sign = shown.find((p) => placementOf(p.id, p.asset)?.spot === "sign");
   const text = (name ?? "").trim();
-  const size = text ? Math.min(5.4, 80 / (0.54 * Math.max(8, text.length))) : 5;
+  const size = text ? Math.min(7.4, 79 / (0.55 * Math.max(6, text.length))) : 6;
   const mono = text.replace(/^the\s+/i, "").charAt(0).toUpperCase();
   const Tag: any = onClick ? "button" : "div";
   return (
-    <Tag className={cx("a2-front", still && "a2-front--still", onClick && "a2-front--tap", className)} onClick={onClick}
-         aria-label={label} type={onClick ? "button" : undefined}>
+    <Tag className={cx("a2-front", still && "a2-front--still", onClick && "a2-front--tap", lit && "is-lit", className)} onClick={onClick}
+         aria-label={label} type={onClick ? "button" : undefined} data-front={front}>
       <img className="a2-front__img" src={frontArt(front)} alt="" draggable={false} />
+      {wipeFrom && wipeFrom !== front && (
+        <span className="a2-front__was" key={`${wipeFrom}>${front}#${wipeKey ?? 0}`} aria-hidden>
+          <img className="a2-front__img" src={frontArt(wipeFrom)} alt="" draggable={false} />
+          <i />
+        </span>
+      )}
+      {!still && <span className="a2-front__smoke" aria-hidden><i /><i /><i /></span>}
+      <span className="a2-front__panes" aria-hidden><i /><i /></span>
       {text && <span className="a2-front__fascia"><span style={{ fontSize: `${size}cqw` }}>{text}</span></span>}
       {!!goods?.length && (
         <span className="a2-front__window">
@@ -51,15 +68,20 @@ export function Shopfront({ front, pieces, name, goods, fresh, ghost, className,
       )}
       {shown.map((p) => {
         const pl = placementOf(p.id, p.asset)!;
+        const art = pieceArt(p.id, p.asset);
         const style: React.CSSProperties = {
           left: `${(pl.x - pl.w / 2) * 100}%`, width: `${pl.w * 100}%`, zIndex: pl.z,
           ...(pl.bottom ? { bottom: `${(1 - pl.y) * 100}%` } : { top: `${pl.y * 100}%` }),
         };
         return (
-          <span key={p.id} style={style}
+          <span key={p.id} style={style} data-piece={p.id}
                 className={cx("a2-front__piece", `a2-front__piece--${pl.spot}`, fresh === p.id && "is-fresh", ghost === p.id && "is-ghost")}>
-            <img src={pieceArt(p.id, p.asset)} alt="" draggable={false} />
-            {sign?.id === p.id && mono && <b className={cx("a2-front__mono", p.id === "sign_gilt" && "a2-front__mono--gilt")}>{mono}</b>}
+            <span className="a2-front__life">
+              <img src={art} alt="" draggable={false} />
+              {pl.spot === "doorside" && <i className="a2-front__glow" />}
+              {/\/cat\.webp$/.test(art) && <i className="a2-front__lids" />}
+              {sign?.id === p.id && mono && <b className={cx("a2-front__mono", /sign_gilt/.test(art) && "a2-front__mono--gilt")}>{mono}</b>}
+            </span>
           </span>
         );
       })}
@@ -69,12 +91,38 @@ export function Shopfront({ front, pieces, name, goods, fresh, ghost, className,
 
 /** The street a shopfront stands on: sky, the far row, the kerb. Children are
     laid out along the kerb (one front, or a whole row of them). */
-export function Street({ className, children, tall }: { className?: string; children?: React.ReactNode; tall?: boolean }) {
+export function Street({ className, children, tall, night }: { className?: string; children?: React.ReactNode; tall?: boolean; night?: boolean }) {
   return (
-    <div className={cx("a2-street", tall && "a2-street--tall", className)}>
+    <div className={cx("a2-street", tall && "a2-street--tall", night && "a2-street--night", className)}>
       <div className="a2-street__far" aria-hidden />
       <div className="a2-street__kerb" aria-hidden />
       {children}
+    </div>
+  );
+}
+
+/** One shop's plot on the street: the front with room either side for what hangs
+    off it, and the owner standing by the door post, under their own sign. */
+export function Plot({ children, owner, ownerName, className }: {
+  children: React.ReactNode;
+  /** an avatar slot such as "avatars/a07" */
+  owner?: string | null;
+  ownerName?: string;
+  className?: string;
+}) {
+  const full = owner && /^avatars\/a\d+$/.test(owner) ? `/assets/${owner}_full.webp` : null;
+  return (
+    <div className={cx("a2-plot", className)}>
+      <div className="a2-plot__lot">
+        {children}
+        {full && (
+          // the portraits are painted from the waist up, so the owner stands behind a crate of today's stock
+          <span className="a2-plot__owner">
+            <Art className="a2-plot__who" src={full} alt={ownerName ?? ""} />
+            <img className="a2-plot__crate" src="/assets/ui/crate_1.png" alt="" draggable={false} />
+          </span>
+        )}
+      </div>
     </div>
   );
 }

@@ -26,9 +26,17 @@ export const PLACEMENTS: Record<string, Placement> = {
   weather_vane: P("roof", 3, 0.5, 0.045, 0.24, [451, 512], true),
   display_stand: P("pavement", 9, 0.67, 1.0, 0.3, [512, 508], true),
   cart: P("yard", 9, -0.12, 1.0, 0.34, [512, 490], true),
-  peacock: P("strut", 11, 0.08, 1.0, 0.24, [1, 1], true),
-  fountain_small: P("yard", 9, -0.13, 1.0, 0.36, [1, 1], true),
+  bench: P("pavement", 9, 0.67, 1.0, 0.34, [1, 1], true),
+  easel: P("pavement_left", 9, 0.12, 1.0, 0.14, [1, 1], true),
+  peacock: P("strut", 11, 0.05, 0.995, 0.3, [1, 1], true),
+  fountain: P("yard", 9, -0.1, 1.0, 0.3, [1, 1], true),
+  fountain_small: P("yard", 9, -0.1, 1.0, 0.3, [1, 1], true),
 };
+
+/* Pieces first painted as small icons (assets/cosmetics) that now have a proper painting in the kit: the kit's
+   painting and kit.json's placement win over whatever the server remembers. */
+const REPAINTED: Record<string, string> = { peacock: "/assets/shopkit/peacock.webp", fountain_small: "/assets/shopkit/fountain.webp", fountain: "/assets/shopkit/fountain.webp" };
+const baseOf = (asset?: string | null) => asset?.split("/").pop()?.replace(/\.(png|webp)$/, "") ?? "";
 
 /* What the server's kit says about each piece id (its painting, its spot),
    remembered so a bare id from /shop/front or /shops can be painted. */
@@ -36,10 +44,10 @@ const REG = new Map<string, { asset: string; place: Placement | null; onFront: b
 
 export function registerPieces(pieces: { id: string; asset: string; slot: string; onFront: boolean; place?: { x: number; y: number; w: number; anchor?: string; z?: number } | null }[]) {
   for (const p of pieces) {
-    const base = p.asset.split("/").pop()?.replace(/\.(png|webp)$/, "") ?? "";
+    const base = baseOf(p.asset);
     const known = PLACEMENTS[base] ?? PLACEMENTS[p.id] ?? null;
-    // the server's own placement wins (the peacock, the fountain); otherwise kit.json's
-    const place: Placement | null = p.place ? { x: p.place.x, y: p.place.y, w: p.place.w, bottom: p.place.anchor === "bottom", z: p.place.z ?? 9, spot: p.slot || p.id }
+    // the server's own placement wins for a piece the kit has no painting of; otherwise kit.json's
+    const place: Placement | null = p.place && !(REPAINTED[base] || REPAINTED[p.id]) ? { x: p.place.x, y: p.place.y, w: p.place.w, bottom: p.place.anchor === "bottom", z: p.place.z ?? 9, spot: p.slot || p.id }
       : known ? { ...known, spot: p.slot || known.spot } : null;
     REG.set(p.id, { asset: p.asset, place, onFront: p.onFront });
   }
@@ -48,13 +56,14 @@ export function registerPieces(pieces: { id: string; asset: string; slot: string
 /** Asset path for a piece: the server's `asset` slot when it sends one, else by id. */
 export function pieceArt(id: string, asset?: string | null): string {
   asset = asset || REG.get(id)?.asset;
+  const repaint = REPAINTED[id] ?? REPAINTED[baseOf(asset)];
+  if (repaint) return repaint;
   if (asset) {
     if (asset.startsWith("/")) return asset;
     if (/\.(png|webp)$/.test(asset)) return `/assets/${asset}`;
     return `/assets/${asset}.${asset.startsWith("cosmetics/") ? "png" : "webp"}`;
   }
   if (id === "awning_striped") return "/assets/shopkit/awning_terracotta.webp";
-  if (id === "peacock" || id === "fountain_small") return `/assets/cosmetics/${id}.png`;
   return `/assets/shopkit/${id}.webp`;
 }
 

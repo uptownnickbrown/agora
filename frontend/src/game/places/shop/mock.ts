@@ -11,7 +11,7 @@ import type {
 } from "./types";
 import { count, fmt, goodName, snap, stepFor, TYPE_LABEL, unit } from "./words";
 
-export type MockPreset = "fresh" | "mid" | "late";
+export type MockPreset = "fresh" | "mid" | "late" | "tycoon";
 
 function rng(seed: number) {
   let s = seed | 0;
@@ -91,7 +91,7 @@ interface Session {
   question?: { correct: number };
 }
 
-export interface MockOptions { preset?: MockPreset; seed?: number; latency?: number; coins?: number; /** the nth act and its automatic retry both lose the line, so the retry panel shows */ dropAt?: number; /** seconds a rush runs before perks (default 60) */ duration?: number; /** stretch every customer's patience (hold a beat for a screenshot) */ patienceX?: number; /** the day's rush already used */ shut?: boolean; /** the right choice when a canned reveal is on screen */ answerIndex?: number }
+export interface MockOptions { preset?: MockPreset; seed?: number; latency?: number; coins?: number; /** the nth act and its automatic retry both lose the line, so the retry panel shows */ dropAt?: number; /** seconds a rush runs before perks (default 60) */ duration?: number; /** stretch every customer's patience (hold a beat for a screenshot) */ patienceX?: number; /** the day's rush already used */ shut?: boolean; /** the right choice when a canned reveal is on screen */ answerIndex?: number; /** multiply the first shelf tag (2 = a tag at double the going price) */ tagX?: number }
 
 export interface MockShop extends ShopApi {
   /** peek and poke for the Lab */
@@ -110,10 +110,10 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
   const me = { name: "Maya Okafor", shop_name: "The Woolly Ledger", portrait: "avatars/a07" };
   const st = {
     coins: opts.coins ?? (preset === "fresh" ? 120 : preset === "mid" ? 640 : 2480),
-    rank: preset === "fresh" ? "Peddler" : preset === "mid" ? "Shopkeeper" : "Merchant",
-    front: (preset === "late" ? "front_grand" : "front_base") as FrontId,
-    ownedFronts: new Set<FrontId>(preset === "late" ? ["front_base", "front_fine", "front_grand"] : ["front_base"]),
-    owned: new Set<string>(preset === "fresh" ? [] : preset === "mid" ? ["awning_striped", "sign_plain", "cat", "doormat"] : REGISTRY.filter((d) => d.id !== "peacock" && d.id !== "awning_green").map((d) => d.id)),
+    rank: preset === "fresh" ? "Peddler" : preset === "mid" ? "Shopkeeper" : preset === "tycoon" ? "Magnate" : "Merchant",
+    front: (preset === "late" || preset === "tycoon" ? "front_grand" : "front_base") as FrontId,
+    ownedFronts: new Set<FrontId>(preset === "late" || preset === "tycoon" ? ["front_base", "front_fine", "front_grand"] : ["front_base"]),
+    owned: new Set<string>(preset === "fresh" ? [] : preset === "mid" ? ["awning_striped", "sign_plain", "cat", "doormat"] : preset === "tycoon" ? REGISTRY.map((d) => d.id) : REGISTRY.filter((d) => d.id !== "peacock" && d.id !== "awning_green").map((d) => d.id)),
     equipped: [] as string[],
     shelves: [] as { good_id: string; price: number; qty: number; sold_total: number }[],
     pack: {} as Record<string, number>,
@@ -123,10 +123,13 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
     day: 23,
   };
   st.equipped = preset === "mid" ? ["awning_striped", "sign_plain", "cat"]
-    : preset === "late" ? ["awning_gold", "sign_gilt", "cat", "lantern", "window_box", "bunting"] : [];
+    : preset === "late" ? ["awning_gold", "sign_gilt", "cat", "lantern", "window_box", "bunting"]
+      : preset === "tycoon" ? ["awning_gold", "bunting", "sign_gilt", "lantern", "window_box", "cat", "olive_tree", "weather_vane", "fountain_small", "peacock"] : [];
   if (preset === "fresh") st.pack = { bread: 6, fish: 4 };
   if (preset === "mid") { st.shelves = [{ good_id: "bread", price: 160, qty: 14, sold_total: 61 }, { good_id: "fish", price: 48, qty: 8, sold_total: 22 }]; st.pack = { bread: 5, garments: 3, cloth: 6, fish: 2 }; }
-  if (preset === "late") { st.shelves = [{ good_id: "bread", price: 155, qty: 18, sold_total: 240 }, { good_id: "garments", price: 275, qty: 9, sold_total: 88 }, { good_id: "tools", price: 320, qty: 4, sold_total: 31 }]; st.pack = { bread: 8, garments: 4, tools: 2, cloth: 10, fish: 6 }; }
+  if (preset === "late" || preset === "tycoon") { st.shelves = [{ good_id: "bread", price: 155, qty: 18, sold_total: 240 }, { good_id: "garments", price: 275, qty: 9, sold_total: 88 }, { good_id: "tools", price: 320, qty: 4, sold_total: 31 }]; st.pack = { bread: 8, garments: 4, tools: 2, cloth: 10, fish: 6 }; }
+
+  if (opts.tagX && st.shelves[0]) st.shelves[0].price = snap(st.shelves[0].price * opts.tagX, stepFor(st.shelves[0].price * opts.tagX));
 
   const going = (g: string) => GOING[g] ?? 100;
 
@@ -175,7 +178,7 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
     return { ...s, going: going(s.good_id), rivals: rivalsFor(s.good_id), yesterday: y ? { sold: y.sold, walked: y.walked, price: y.price } : null };
   };
 
-  const slotsNow = () => ({ open: RANK_SLOTS[st.rank] ?? 2, used: st.equipped.length });
+  const slotsNow = () => ({ open: (RANK_SLOTS[st.rank] ?? 2) + (st.ownedFronts.has("front_grand") ? 2 : st.ownedFronts.has("front_fine") ? 1 : 0), used: st.equipped.length });
   const rushLimit = () => (RANK_ORDER.indexOf(st.rank) >= 3 ? 2 : 1);
 
   const front = (): Front => ({
@@ -204,6 +207,8 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
     const caravanOk = RANK_ORDER.indexOf(st.rank) >= 2;
     const picked = pool.filter((f) => f.type !== "caravan" || caravanOk).slice(0, n);
     while (picked.length < n) picked.push(pool[picked.length % pool.length]);
+    // an overpriced Lab shop meets the folk who simply walk first (so that state is one click away)
+    if (opts.tagX) picked.sort((a, b) => Number(a.type === "shopper" || a.type === "flush") - Number(b.type === "shopper" || b.type === "flush"));
     return picked.map((f) => {
       const good_id = goods[Math.floor(rand() * goods.length)] ?? "bread";
       const base = going(good_id) * 1.1, step = stepFor(base);

@@ -4,7 +4,7 @@
 import { api, ApiError } from "../../../api";
 import { game } from "../../store";
 import { PLACEMENTS, registerPieces } from "./kit";
-import { createMockShop, MockOptions } from "./mock";
+import type { MockOptions } from "./mock";
 import type {
   ActResponse, Answer, Curve, Customer, Front, FrontId, Kit, Opening, Perks, Piece, Reveal, RowShop, RushShelf,
   RushStart, Shelf, ShopApi,
@@ -218,6 +218,15 @@ function liveShop(wid: string): ShopApi {
   };
 }
 
+/** The in-memory stand-in, fetched only when a screen runs offline (the Lab), so it never rides in the live shop chunk. */
+function lazyMock(opts: MockOptions): ShopApi {
+  let real: Promise<any> | null = null;
+  const load = () => (real ??= import("./mock").then((m) => m.createMockShop(opts)));
+  const call = (k: string) => (...a: any[]) => load().then((m) => m[k](...a));
+  const names = ["front", "setShelf", "rushStart", "rushAct", "rushGet", "rushFinish", "rushAnswer", "kit", "kitBuy", "kitEquip", "setFront", "shops", "buyFrom", "cannedReveal"];
+  return Object.assign({ mock: true }, Object.fromEntries(names.map((k) => [k, call(k)]))) as unknown as ShopApi;
+}
+
 let cached: { key: string; api: ShopApi } | null = null;
 let mockOptions: MockOptions = {};
 
@@ -228,6 +237,6 @@ export function useMockShop(opts: MockOptions) { mockOptions = opts; cached = nu
 export function shopApi(): ShopApi {
   const s = game();
   const key = s.offline ? "mock" : `live:${s.wid}`;
-  if (!cached || cached.key !== key) cached = { key, api: s.offline ? createMockShop(mockOptions) : liveShop(s.wid ?? "") };
+  if (!cached || cached.key !== key) cached = { key, api: s.offline ? lazyMock(mockOptions) : liveShop(s.wid ?? "") };
   return cached.api;
 }

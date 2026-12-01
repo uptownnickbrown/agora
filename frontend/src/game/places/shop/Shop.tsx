@@ -4,31 +4,25 @@
    which room you are in; each room is its own file. */
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { fx, haptic, sfx } from "../../../juice";
-import { Art, Btn, Coin, cx, GoodIcon, Icon, IconBtn, Loading, Portrait, PriceTag } from "../../../ui";
+import { Btn, Coin, cx, Icon, IconBtn, Loading, Portrait, PriceTag } from "../../../ui";
 import { ApiError } from "../../../api";
 import { portraitUrl, rankOf } from "../../model";
-import { game, useGame } from "../../store";
+import { game, useGame, useVariant } from "../../store";
 import { errorLine, shopApi } from "./api";
 import { Dress } from "./Dress";
+import { judgeShelf, Preflight } from "./Preflight";
 import { recapLine, Reveal } from "./Reveal";
 import { Row } from "./Row";
 import { Rush } from "./Rush";
-import { Shopfront, Street } from "./Shopfront";
+import { Plot, Shopfront, Street } from "./Shopfront";
 import { Pile, StockSheet } from "./Stock";
 import type { Front, Reveal as RevealData, Rival, RushStart, Shelf } from "./types";
-import { count, firstName, fmt, goodName, perkChips } from "./words";
+import { count, fmt, goodName, perkChips } from "./words";
 import "./shop.css";
 
 export type ShopView = "home" | "stock" | "rush" | "reveal" | "dress" | "row";
 
 const LegacyShop = React.lazy(() => import("../legacy").then((m) => ({ default: m.ShopPlace })));
-
-/** The owner, full length, standing by their own door. */
-function Owner({ portrait, name }: { portrait?: string | null; name: string }) {
-  const full = portrait && /^avatars\/a\d+$/.test(portrait) ? `/assets/${portrait}_full.webp` : null;
-  if (!full) return null;
-  return <Art className="a2-shop__owner" src={full} alt={name} />;
-}
 
 /** "Last night: 14 sold, 5 walked", the whole shop in one line. Each shelf says its own. */
 function Overnight({ shelves }: { shelves: Shelf[] }) {
@@ -46,12 +40,13 @@ function Overnight({ shelves }: { shelves: Shelf[] }) {
   );
 }
 
-function ShelfRow({ s, mood, onTap }: { s: Shelf; mood?: "up" | "down" | "flat"; onTap: () => void }) {
+function ShelfRow({ s, mood, fresh, onTap }: { s: Shelf; mood?: "up" | "down" | "flat"; fresh?: boolean; onTap: () => void }) {
   const cheapest = s.rivals[0];
   const bare = s.qty <= 0;
   const y = s.yesterday;
+  const dear = !bare && judgeShelf(s).tone === "warn";
   return (
-    <button type="button" className={cx("a2-shelf", bare && "is-bare")} onClick={onTap}
+    <button type="button" className={cx("a2-shelf", bare && "is-bare", fresh && "is-fresh", dear && "is-dear")} onClick={onTap}
             aria-label={`${goodName(s.good_id)}: ${s.qty} on the shelf at ${s.price}. Change it.`}>
       <span className="a2-shelf__goods">
         <Pile good={s.good_id} n={s.qty} max={9} size={34} />
@@ -63,6 +58,7 @@ function ShelfRow({ s, mood, onTap }: { s: Shelf; mood?: "up" | "down" | "flat";
         <b>{goodName(s.good_id)}</b>
         <small>
           {bare ? "Bare. Tap to put more out."
+            : dear ? <em className="a2-shelf__under">Well over the going price of {s.going}</em>
             : cheapest && cheapest.price < s.price ? <>{cheapest.name} sells at <em className="a2-shelf__under">{cheapest.price}</em></>
               : s.going > 0 ? <>going for about {s.going}</> : <>sold by the tag</>}
           {mood && mood !== "flat" && <span className={cx("a2-shelf__mood", `is-${mood}`)}>{mood === "up" ? <Icon.up /> : <Icon.down />} tomorrow</span>}
@@ -80,18 +76,26 @@ function ShelfRow({ s, mood, onTap }: { s: Shelf; mood?: "up" | "down" | "flat";
   );
 }
 
-export function Shop({ initial }: { initial?: ShopView }) {
+export function Shop({ initial, preflight }: { initial?: ShopView; /** open on the look-over before the bell (the Lab) */ preflight?: boolean }) {
   const wid = useGame((s) => s.wid);
   const state = useGame((s) => s.state);
+  const variant = useVariant();
   const [front, setFront] = useState<Front | null>(null);
   const [failed, setFailed] = useState<{ line: string; old: boolean } | null>(null);
   const [view, setView] = useState<ShopView>(initial && initial !== "stock" && initial !== "rush" && initial !== "reveal" ? initial : "home");
   const [stock, setStock] = useState<{ open: boolean; focus: string | null }>({ open: initial === "stock", focus: null });
+  // A link to another room that arrives while the shop is already open (Shop Row from an errand, Dress from a toast).
+  const mounted = useRef(false);
+  useEffect(() => {
+    if (!mounted.current) { mounted.current = true; return; }
+    if (initial === "home" || initial === "dress" || initial === "row") setView((v) => (v === "rush" || v === "reveal" ? v : initial));
+    else if (initial === "stock") setStock({ open: true, focus: null });
+  }, [initial]);
+  const [pre, setPre] = useState(!!preflight);
   const [start, setStart] = useState<RushStart | null>(null);
   const [reveal, setReveal] = useState<{ data: RevealData; sid: string } | null>(null);
   const [opening, setOpening] = useState(false);
   const [fresh, setFresh] = useState<string | null>(null);
-  const cta = useRef<HTMLDivElement>(null);
   const booted = useRef(false);
 
   const load = useCallback(async () => {
@@ -115,6 +119,7 @@ export function Shop({ initial }: { initial?: ShopView }) {
     setOpening(true);
     try {
       const s = await shopApi().rushStart();
+      setPre(false);
       setStart(s);
       setView("rush");
     } catch (e) {
@@ -139,7 +144,7 @@ export function Shop({ initial }: { initial?: ShopView }) {
     if (initial === "rush") openShop();
     if (initial === "reveal") {
       const api = shopApi() as any;
-      if (typeof api.cannedReveal === "function") api.cannedReveal().then((data: RevealData) => { setReveal({ data, sid: api.state?.session?.id ?? "mock" }); setView("reveal"); load(); });
+      if (typeof api.cannedReveal === "function") api.cannedReveal().then((data: RevealData) => { setReveal({ data, sid: "mock" }); setView("reveal"); load(); });
     }
   }, [front, initial, openShop, load]);
 
@@ -163,10 +168,10 @@ export function Shop({ initial }: { initial?: ShopView }) {
   const goodsOut = front.shelves.filter((s) => s.qty > 0).map((s) => s.good_id);
 
   if (view === "rush" && start) {
-    const rivals: Record<string, Rival[]> = {};
-    for (const s of front.shelves) rivals[s.good_id] = s.rivals;
+    const rivals: Record<string, Rival[]> = {}, going: Record<string, number> = {};
+    for (const s of front.shelves) { rivals[s.good_id] = s.rivals; going[s.good_id] = s.going; }
     return (
-      <Rush key={start.session_id} start={start} equipped={equipped} rivals={rivals}
+      <Rush key={start.session_id} start={start} equipped={equipped} rivals={rivals} going={going}
             onDone={(data, sid) => { setReveal({ data, sid }); setView("reveal"); setStart(null); load(); void game().refresh(); void game().refreshSignals(true); }}
             onLeave={() => { setView("home"); setStart(null); load(); }} />
     );
@@ -190,15 +195,25 @@ export function Shop({ initial }: { initial?: ShopView }) {
   const mood = (g: string) => front.forecast.find((f) => f.good_id === g)?.mood;
   const chips = perkChips(front.perks);
   const openStock = (focus: string | null = null) => { sfx.play("open"); setStock({ open: true, focus }); };
+  const goDress = (e?: React.MouseEvent) => {
+    sfx.play("open"); haptic("tap");
+    if (e) fx.burst({ at: e, kind: "spark", n: 8, dist: 46 });
+    setView("dress");
+  };
   const walkIns = Math.min(18, 10 + front.perks.walk_ins);
+  const dark = variant === "night";
+  const canOpen = !rush.open_session_id && rush.available && !bare;
+  const soldSoFar = front.shelves.reduce((n, s) => n + (s.sold_total ?? 0), 0);
+  const spotsFree = Math.max(0, front.slots.open - front.slots.used);
 
   return (
     <div className="a2-shop">
       <div className="a2-shop__stage">
-        <Street tall>
-          <Owner portrait={front.owner.portrait} name={front.owner.name} />
-          <Shopfront front={front.front} pieces={equipped} name={front.owner.shop_name} goods={goodsOut} fresh={fresh}
-                     label="Dress your shop" onClick={() => { sfx.play("open"); setView("dress"); }} />
+        <Street tall night={dark}>
+          <Plot owner={front.owner.portrait} ownerName={front.owner.name}>
+            <Shopfront front={front.front} pieces={equipped} name={front.owner.shop_name} goods={goodsOut} lit={dark || canOpen}
+                       label="Dress your shop" onClick={goDress} />
+          </Plot>
         </Street>
         <div className="a2-shop__bar">
           <IconBtn label="Back to town" icon={<Icon.back />} onClick={() => game().go("town")} />
@@ -207,6 +222,12 @@ export function Shop({ initial }: { initial?: ShopView }) {
             Shop Row <Icon.chevron />
           </button>
         </div>
+        <button type="button" className={cx("a2-shop__dresschip", spotsFree > 0 && "is-free")} onClick={() => goDress()}>
+          <span className="a2-shop__hooks" aria-hidden>
+            {Array.from({ length: Math.min(10, front.slots.open) }, (_, i) => <i key={i} className={i < front.slots.used ? "is-on" : ""} />)}
+          </span>
+          <span>{spotsFree > 0 ? `${spotsFree} ${spotsFree === 1 ? "spot" : "spots"} to dress` : "Dress the shop"}</span>
+        </button>
       </div>
 
       <div className="a2-shop__deck a2-parchment">
@@ -218,7 +239,7 @@ export function Shop({ initial }: { initial?: ShopView }) {
               <small>{rankName ? `${rankName}. ` : ""}{front.slots.used} of {front.slots.open} spots dressed.</small>
             </span>
             <span className="a2-shop__sold" title="Sold from these shelves so far">
-              <b className="a2-num">{fmt(front.shelves.reduce((n, s) => n + (s.sold_total ?? 0), 0))}</b><small>sold so far</small>
+              <b className="a2-num">{fmt(soldSoFar)}</b><small>sold so far</small>
             </span>
           </header>
 
@@ -238,10 +259,10 @@ export function Shop({ initial }: { initial?: ShopView }) {
 
           <section className="a2-shelves" aria-label="Your shelves">
             <div className="a2-shelves__head">
-              <span className="a2-eyebrow">Your shelves</span>
+              <span className="a2-shoplabel">Your shelves</span>
               <span className="a2-small">{bare ? "Nothing out yet" : `${stocked.reduce((n, s) => n + s.qty, 0)} out, ${packCount} more in your pack`}</span>
             </div>
-            {front.shelves.map((s) => <ShelfRow key={s.good_id} s={s} mood={mood(s.good_id)} onTap={() => openStock(s.good_id)} />)}
+            {front.shelves.map((s) => <ShelfRow key={s.good_id} s={s} mood={mood(s.good_id)} fresh={fresh === s.good_id} onTap={() => openStock(s.good_id)} />)}
             {(front.shelves.length < 4 || bare) && (
               <button type="button" className="a2-shelf a2-shelf--empty" onClick={() => openStock(null)}>
                 <span className="a2-shelf__plank" aria-hidden />
@@ -255,50 +276,49 @@ export function Shop({ initial }: { initial?: ShopView }) {
             )}
           </section>
 
-          <div className="a2-shop__perks" aria-label="What your shop does for you">
+          <button type="button" className="a2-shop__perks" aria-label="What your shop does for you. Dress the shop." onClick={() => goDress()}>
             {chips.map((c) => (
               <span key={c.key} className="a2-perk a2-perk--sm"><b className="a2-num">{c.value}</b><small>{c.label}</small></span>
             ))}
-          </div>
+          </button>
         </div>
 
-        <div className="a2-shop__doors" ref={cta}>
-          <div className="a2-shopdoors">
+        <div className="a2-shop__doors">
+          {rush.open_session_id ? <p className="a2-shop__ctanote">Your doors are still open. The clock is running.</p>
+            : canOpen ? <p className="a2-shop__ctanote"><b>{walkIns} customers</b> on their way. <b>{60 + front.perks.duration} seconds</b> on the clock{rush.limit > 1 ? `, ${rush.limit - rush.used_today} of ${rush.limit} rushes left today` : ""}.</p>
+              : bare && rush.used_today < rush.limit ? <p className="a2-shop__ctanote">{packCount > 0 ? "Put something out, hang a tag on it, then ring the bell." : "Bare shelves cannot open. Gather or craft at the Workshop, or buy at the Market."}</p>
+                : null}
+          <div className="a2-shopdock">
             <button type="button" className="a2-shopdoor" onClick={() => openStock(null)}>
-              <img src="/assets/shopkit/basket.webp" alt="" /><span>Stock and price</span>
+              <img src="/assets/shopkit/basket.webp" alt="" /><span>Stock</span>
             </button>
-            <button type="button" className="a2-shopdoor" onClick={() => { sfx.play("open"); setView("dress"); }}>
-              <img src="/assets/shopkit/sign_gilt.webp" alt="" /><span>Dress the shop</span>
-            </button>
-          </div>
-          {rush.open_session_id ? (
-            <Btn variant="gold" size="lg" block shine busy={opening} onClick={openShop} sound={false}
-                 icon={<img className="a2-shop__bell" src="/assets/ui/bell.png" alt="" />}>Back to the counter</Btn>
-          ) : rush.available && !bare ? (
-            <>
-              <Btn variant="gold" size="lg" block shine busy={opening} sound={false}
-                   onClick={() => { sfx.play("press"); haptic("press"); fx.burst({ at: cta.current, kind: "spark", n: 10, dist: 60 }); openShop(); }}
+            {rush.open_session_id ? (
+              <Btn variant="gold" size="lg" block shine busy={opening} onClick={openShop} sound={false}
+                   icon={<img className="a2-shop__bell" src="/assets/ui/bell.png" alt="" />}>Back to the counter</Btn>
+            ) : canOpen ? (
+              <Btn variant="gold" size="lg" block shine sound={false}
+                   onClick={(e) => { sfx.play("press"); haptic("press"); fx.burst({ at: e, kind: "spark", n: 10, dist: 60 }); setPre(true); }}
                    icon={<img className="a2-shop__bell" src="/assets/ui/bell.png" alt="" />}>Open the shop</Btn>
-              <p className="a2-shop__ctanote">{walkIns} customers on their way. You have {60 + front.perks.duration} seconds{rush.limit > 1 ? `, and ${rush.limit - rush.used_today} of ${rush.limit} rushes left today` : ""}.</p>
-            </>
-          ) : bare && rush.used_today < rush.limit ? (
-            <>
+            ) : bare && rush.used_today < rush.limit ? (
               <Btn variant="gold" size="lg" block shine={packCount > 0} onClick={() => (packCount > 0 ? openStock(null) : game().go("workshop"))}>
                 {packCount > 0 ? "Stock the shelves" : "Go and make something"}
               </Btn>
-              <p className="a2-shop__ctanote">A shop with bare shelves cannot open. {packCount > 0 ? "Put something out, hang a tag on it, then ring the bell." : "Gather or craft at the Workshop, or buy at the Market."}</p>
-            </>
-          ) : (
-            <div className="a2-shop__shut">
-              <b>Shut for today</b>
-              <span>{rush.reason || "You have had your rush. The Row opens again at dawn."} What is left on the shelves sells overnight.</span>
-            </div>
-          )}
+            ) : (
+              <div className="a2-shop__shut">
+                <b>Shut for today</b>
+                <span>{rush.reason || "The Row opens again at dawn."} The shelves sell on overnight.</span>
+              </div>
+            )}
+            <button type="button" className="a2-shopdoor" onClick={() => goDress()}>
+              <img src="/assets/shopkit/sign_gilt.webp" alt="" /><span>Dress</span>
+            </button>
+          </div>
         </div>
       </div>
 
       <StockSheet open={stock.open} focus={stock.focus} front={front} onClose={() => setStock((s) => ({ ...s, open: false }))}
-                  onSaved={() => { load().then((f) => { if (f) { setFresh("__shelf"); setTimeout(() => setFresh(null), 600); } }); void game().refresh(); void game().refreshSignals(true); }} />
+                  onSaved={(g) => { load().then((f) => { if (f) { setFresh(g); setTimeout(() => setFresh((x) => (x === g ? null : x)), 900); } }); void game().refresh(); void game().refreshSignals(true); }} />
+      <Preflight open={pre} front={front} busy={opening} onClose={() => setPre(false)} onGo={openShop} onFixed={load} />
     </div>
   );
 }
