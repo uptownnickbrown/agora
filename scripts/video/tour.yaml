@@ -21,7 +21,11 @@
 #   todo:       what still has to exist before this shot can be made (marks it "to be captured").
 #   size:       desktop | phone. Phone shots are composited into a drawn device over a blurred
 #               painting (`backdrop`, `place: left|center|right`, `scale`, `y`).
-#   camera:     {from: VIEW, to: VIEW, ease: soft|linear|in-out|out|in}
+#   camera:     {from: VIEW, to: VIEW, ease: soft|linear|in-out|out|in, start: 0, end: 1}  (start/end: the part of the shot the move
+#               spans; end: 0.7 moves for 70% of the shot, then holds)
+#   beside:     a desktop capture shown in a window beside a phone shot (a two-up; `beside_box`, `place: 0.2`).
+#   said:       (a beat) the words actually recorded, where they differ from `say`; captions and cues follow them.
+#   hold:       (a beat, own voice) seconds added after the line so its picture can land.
 #               VIEW is `full`, {zoom: 1.3, x: 0.5, y: 0.4} (centre, as fractions of the frame),
 #               or {region: [x0, y0, x1, y1]} (the tightest 16:9 view that holds that box).
 #               Shorthand: `move: push-in | pull-out | hold` with `amount` (default 1 = 8%).
@@ -42,15 +46,19 @@ film:
   poster: {beat: b01_town, at: 4.0}
 
 voice:
-  source: tts               # tts: the synthetic voice below. own: the owner's recordings (voice.py --from-recordings)
-  voice: Sulafat
+  source: own               # own: the owner's recording (voice.py --from-recordings). tts: the synthetic voice below
+  clean: C                  # the clean-up chain for his take (voiceclean.py): original | A | B | C. C is his pick
+  words_model: medium.en    # local Whisper model for word timings (faster-whisper; nothing leaves the machine)
+  max_gap: 0.85             # own voice: his pause between lines, capped at this; a beat's `hold` adds to it
+  min_gap: 0.15
+  voice: Sulafat            # tts only from here down
   style: >-
     A warm, wry storyteller, quietly amused by the small town being described.
     Relaxed documentary narration at an easy, natural pace that keeps moving; plain
     and friendly, with a smile in the voice, never salesy.
   lead: 0.5                 # silence before the first line
-  gap: 0.42                 # between beats (a beat may set its own `gap`)
-  tail: 1.8                 # after the last line
+  gap: 0.42                 # between beats (tts; a beat may set its own `gap`)
+  tail: 1.6                 # after the last line
   max_pause: 0.6            # pauses inside a line longer than this are closed up to it (null to leave them)
   tempo: 1.0                # 1.03 plays the read 3% faster without changing pitch; keep under 1.06
   pronounce: {Agora: "AG-uh-ruh"}   # respelled for the voice only; captions keep the spelling
@@ -67,7 +75,7 @@ captions:
 music:
   file: null                # a bed, e.g. music/bed.wav in this folder; ducked under the voice.
                             # The plan is two masters, one with a bed and one without.
-  gain_db: -20
+  gain_db: -17               # the bed sits about 18 dB under the voice
   duck_db: 8
   fade_in: 1.2
   fade_out: 2.5
@@ -151,6 +159,11 @@ storyboard:
     soften: Under an hour a week.
 
 beats:
+# EDIT 1 (cut to the owner's own read, 2026-12-01). 36 shots, down from 48. `say` is script v4 as the
+# review page knows it; `said` is what he actually read where it differs (captions and cues follow it).
+# `hold` lets a picture land after the line (own voice), on top of his own pause.
+# Camera treatments rotate so no two neighbours share a move: pull-back, pan L-R, pan R-L, tilt down,
+# push-in, locked-off hold, phone in frame, a two-up and a match cut between the town repaints.
   - id: b01_town
     title: The town
     target: 12.1
@@ -158,51 +171,25 @@ beats:
       This is Agora. For seven weeks, your intro microeconomics students run shops in a small
       market town, trade with each other, and learn real economics along the way.
     shots:
-      - id: morning
-        capture: dawn_wide
-        size: desktop
-        camera: {from: full, to: {zoom: 1.12, x: 0.5, y: 0.45}}
-        sees: Sunrise over the town on day 24 of the course.
-        why: Opens on the town at the start of a student's day.
       - id: hub
         capture: town_day
         size: desktop
-        cue: For seven weeks
-        cue_offset: 0.5
-        transition: crossfade
-        transition_s: 0.6
-        camera: {from: full, to: {zoom: 1.75, x: 0.43, y: 0.62}, ease: soft}
-        sees: The town map with today's errands, the Crier and the class standings. The camera moves in toward Shop Row.
-        why: Shows where the seven weeks happen and heads for the shops the line mentions.
+        camera: {from: {zoom: 2.0, x: 0.5, y: 0.5}, to: full, ease: out}
+        sees: 'Starts close on the painted town map and pulls back to the whole Town screen: today''s errands, the Crier and the class standings.'
+        why: A reveal of the town for "This is Agora", held long while the seven weeks are named.
       - id: row
         capture: shop_row_wide
         size: desktop
         cue: run shops
-        cue_offset: -0.3
-        camera: {from: {zoom: 1.3, x: 0.4, y: 0.6}, to: {zoom: 1.4, x: 0.58, y: 0.62}, ease: soft}
-        sees: Shop Row. Each classmate's shopfront has its own name and its own dressing.
-        why: Students running shops, shown as the shops themselves.
-      - id: trade
-        capture: market_deal
-        size: phone
-        cue: trade with each other
-        backdrop: scenes/market_lane.webp
-        camera: {from: {zoom: 1.5, x: 0.5, y: 0.5}, to: {zoom: 1.8, x: 0.5, y: 0.5}}
-        sees: A sale in the bread lane. Three buyers step up, loaves cross the counter and coins fly to the purse.
-        why: Shows one trade from start to finish.
-      - id: curves
-        capture: market_staircase
-        size: phone
-        cue: and learn real economics
-        backdrop: scenes/market_lane.webp
-        camera: {from: {zoom: 1.3, x: 0.5, y: 0.44}, to: {zoom: 1.7, x: 0.5, y: 0.41}}
-        sees: The same lane drawn as a supply and demand staircase, with the buyers and sellers standing on the steps.
-        why: The economics the line promises, in a form an instructor will recognise.
+        cue_offset: -0.35
+        camera: {from: {zoom: 1.32, x: 0.3, y: 0.6}, to: {zoom: 1.32, x: 0.7, y: 0.6}, ease: linear}
+        sees: A slow pan along Shop Row, each classmate's shopfront with its own name and dressing.
+        why: Students running shops in a small market town, as one long left-to-right look down the street.
 
   - id: b02_cost
     title: What it costs
     target: 5.5
-    gap: 0.35
+    widen_pause: 0.75        # a breath between the question and the answer
     say: What does it cost you to teach with Agora? About half an hour a week.
     shots:
       - id: console
@@ -210,9 +197,9 @@ beats:
         size: desktop
         transition: dip
         transition_s: 0.6
-        camera: {from: full, to: {zoom: 1.15, x: 0.5, y: 0.5}}
-        sees: The instructor console. Trade volume, prices and the roster for one class on one page.
-        why: The first screen an instructor would open, shown while the cost question is asked.
+        camera: {move: hold, from: {zoom: 1.08, x: 0.5, y: 0.5}}
+        sees: The instructor console, locked off. Trade volume, prices and the roster for one class on one page.
+        why: The first screen an instructor would open, held still while the cost question is asked and answered.
         todo: No screen shows the half hour itself yet. This is the closest fit, and it will be replaced if a view of the instructor's week is built.
 
   - id: b03_brief
@@ -225,29 +212,23 @@ beats:
       - id: brief
         capture: inst_brief
         size: desktop
-        camera: {from: {zoom: 1.25, x: 0.5, y: 0.5}, to: {zoom: 1.45, x: 0.5, y: 0.62}, ease: soft}
-        sees: The Monday Brief as it arrives. A sixty-second summary of the week, class participation and mastery, and a line on who needs a nudge.
-        why: This is the email the line describes.
+        camera: {from: {zoom: 1.55, x: 0.5, y: 0.32}, to: {zoom: 1.55, x: 0.5, y: 0.7}, ease: in-out}
+        sees: A tilt down the Monday Brief as it arrives, from the header through the week in review to the line on who needs a nudge.
+        why: This is the email the line describes, read top to bottom.
         todo: Will be captured from a week where the brief names a student who needs a nudge, with the stray asterisks in it fixed.
-      - id: topics
-        capture: inst_brief_questions
-        size: desktop
-        cue: what topics
-        camera: {from: {zoom: 1.5, x: 0.48, y: 0.7}, to: {zoom: 1.7, x: 0.46, y: 0.78}}
-        sees: 'Further down the brief, "Misconceptions to address": elasticity drivers at 59 percent and scarcity and choice at 63, each with a note on what the class gets wrong.'
-        why: These are the topics the class is struggling with.
       - id: questions
         capture: inst_brief_questions
         size: desktop
-        cue: and discussion questions
-        camera: {from: {zoom: 1.4, x: 0.5, y: 0.4}, to: {zoom: 1.55, x: 0.5, y: 0.46}}
-        sees: The brief's discussion questions, written from this class's market, such as who actually got bread under the decree.
-        why: Shows the discussion questions and where they come from.
+        cue: what topics
+        cue_offset: -0.25
+        camera: {from: {zoom: 1.9, x: 0.46, y: 0.78}, to: {zoom: 1.3, x: 0.5, y: 0.52}, ease: out}
+        sees: 'Starts on "Misconceptions to address" (elasticity drivers at 59 percent, scarcity and choice at 63) and pulls back to show the discussion questions above them.'
+        why: The topics the class is struggling with, then the questions built from the class's own trades.
 
   - id: b04_shop
     title: The shop
     target: 12.8
-    gap: 1.3                  # the demand-curve reveal holds a moment after the line
+    hold: 1.2                 # the demand-curve reveal lands
     say: >-
       We built every mechanic in Agora around a concrete syllabus concept. Students set prices
       and open their shops, and when the bell rings, they see the demand curve their own
@@ -259,43 +240,34 @@ beats:
         transition: dip
         transition_s: 0.6
         backdrop: scenes/shop_row.webp
-        camera: {from: {zoom: 1.2, x: 0.5, y: 0.4}, to: {zoom: 1.5, x: 0.5, y: 0.36}}
-        sees: A student's shop, The Woolly Ledger, with stocked shelves and the Open the shop button.
-        why: Sets the scene for the mechanic the next lines walk through.
-      - id: set_price
-        capture: shop_stock
-        size: phone
-        cue: Students set prices
-        cue_offset: -0.6
-        backdrop: scenes/shop_counter.webp
-        camera: {from: {zoom: 1.4, x: 0.5, y: 0.56}, to: {zoom: 1.8, x: 0.5, y: 0.58}}
-        sees: Stocking the shelves. Bread is tagged at 155, garments at 275, tools at 320.
-        why: The student sets prices, as the line says.
+        camera: {from: {zoom: 1.15, x: 0.5, y: 0.42}, to: {zoom: 1.5, x: 0.5, y: 0.36}, ease: in-out}
+        sees: A student's shop, The Woolly Ledger, with stocked shelves and the Open the shop button. A slow push in.
+        why: Sets the scene for the mechanic the line walks through.
       - id: haggle
         capture: shop_haggle
         size: phone
-        cue: and open their shops
-        cue_offset: -0.25
+        cue: Students set prices
+        cue_offset: -0.3
         backdrop: scenes/shop_counter.webp
-        camera: {from: {zoom: 1.5, x: 0.5, y: 0.58}, to: {zoom: 1.85, x: 0.5, y: 0.66}}
-        sees: The shop is open. Nan Sorrel will not pay 310 for a loaf, and the student can match the going price of 150 or keep the tag.
-        why: Shows a customer reacting to the price the student chose.
+        camera: {from: {zoom: 1.9, x: 0.5, y: 0.3}, to: {zoom: 1.9, x: 0.5, y: 0.66}, ease: soft}
+        sees: The shop is open. A tilt from Nan Sorrel at the counter down to "No sale" and the price the student set, 310, against a going price of 150.
+        why: Setting a price and opening the shop, with a customer reacting to it.
       - id: reveal
         capture: shop_reveal_wide
         size: desktop
         cue: and when the bell rings
-        cue_offset: 0.3
+        cue_offset: 0.1
         transition: crossfade
         transition_s: 0.5
-        camera: {from: full, to: {zoom: 1.45, x: 0.36, y: 0.68}, ease: soft}
+        camera: {from: {zoom: 1.75, x: 0.32, y: 0.63}, to: {zoom: 1.08, x: 0.5, y: 0.53}, ease: in-out, end: 0.78}
         board: [0.08, 0.92]
-        sees: After the bell. Each customer's budget is a dot, with the tag charged at 150 and the best tag at 172. Pip asks one question about those numbers.
-        why: This is the demand curve the line refers to, drawn from that student's customers.
+        sees: Close on the dots of the demand curve, pulling back to the whole bell screen. Each customer's budget is a dot, the tag charged was 150 and the best tag was 172. Then it holds.
+        why: The demand curve the student's own customers drew, held long enough to read.
 
   - id: b05_thursday
     title: Thursday's lecture
     target: 14.0
-    gap: 1.1                  # let the lesson land
+    hold: 1.0                 # the lesson lands
     say: >-
       Want to teach price ceilings on Thursday? One click on Wednesday starts a drought and caps
       the price of bread. By nightfall the shelves are empty and your students have a shortage
@@ -306,65 +278,52 @@ beats:
         size: desktop
         transition: dip
         transition_s: 0.6
-        camera: {from: {zoom: 1.15, x: 0.5, y: 0.5}, to: {zoom: 1.45, x: 0.62, y: 0.54}}
-        sees: The instructor's interventions panel, open on a price ceiling for bread. The preview says trade will thin and the shortage will show up as unfilled demand.
-        why: Shows the instructor setting up the topic of Thursday's lecture.
-      - id: interventions
-        capture: inst_drought
+        camera: {from: {zoom: 1.45, x: 0.42, y: 0.5}, to: {zoom: 1.45, x: 0.58, y: 0.52}, ease: soft}
+        sees: A pan across the interventions panel, open on a price ceiling for bread, to its preview of a shortage.
+        why: The instructor setting up the topic of Thursday's lecture.
+      - id: day
+        capture: town_day
         size: desktop
         cue: One click on Wednesday
-        cue_offset: -0.1
-        camera: {from: {zoom: 1.3, x: 0.6, y: 0.5}, to: {zoom: 1.5, x: 0.62, y: 0.58}}
-        sees: The same panel on a supply shock for grain, with its preview and the Execute now button.
-        why: The click that starts the drought.
-        todo: Will be captured as the single lesson bundle that starts the drought and the ceiling together once it is built. Today they are two interventions and two clicks.
-      - id: repaint
-        capture: town_day
+        cue_offset: -0.15
+        camera: {from: {zoom: 1.5, x: 0.5, y: 0.56}, to: {zoom: 1.62, x: 0.5, y: 0.57}, ease: linear}
+        sees: The town on an ordinary day.
+        why: The first half of a match cut. The camera keeps moving through the cut, so only the town changes.
+      - id: drought
+        capture: town_drought
         size: desktop
         cue: starts a drought
         cue_offset: -0.1
-        camera: {from: {zoom: 1.5, x: 0.5, y: 0.56}, to: {zoom: 1.75, x: 0.5, y: 0.58}}
-        then:
-          - {capture: town_drought, at: 0.25, fade: 0.7}
-        sees: The town map changes from an ordinary day to the drought.
-        why: Students see the instructor's choice as a change in their town.
-      - id: decree
-        capture: crierp_d20
-        size: phone
-        cue: and caps the price
-        cue_offset: 0.2
-        backdrop: scenes/crier_press.webp
-        camera: {from: {zoom: 1.4, x: 0.5, y: 0.52}, to: {zoom: 1.75, x: 0.5, y: 0.62}}
-        sees: 'The Agora Crier''s front page: "The Royal Granary decrees: bread shall not exceed its old price!"'
-        why: The ceiling reaches students as news in the town paper.
+        camera: {from: {zoom: 1.62, x: 0.5, y: 0.57}, to: {zoom: 1.78, x: 0.5, y: 0.58}, ease: out}
+        sees: Hard cut, same framing, to the same town in drought.
+        why: Students see the instructor's click as a change in their town.
       - id: shelves
         capture: lane_shortage
         size: desktop
         cue: By nightfall
-        cue_offset: 0.3
-        camera: {from: {zoom: 1.4, x: 0.36, y: 0.52}, to: {zoom: 1.6, x: 0.36, y: 0.6}}
-        sees: The bread lane under the cap. No stalls are open and six buyers are waiting at the capped price.
+        cue_offset: -0.2
+        camera: {from: {zoom: 1.68, x: 0.37, y: 0.48}, to: {zoom: 1.45, x: 0.39, y: 0.53}, ease: soft}
+        sees: Close on the empty stalls in the bread lane under the cap, pulling back to the six buyers waiting at the capped price.
         why: Empty shelves and a queue, as the line describes.
       - id: argue
         capture: staircase_cap
         size: desktop
         cue: and your students have
-        camera: {from: {zoom: 1.3, x: 0.36, y: 0.6}, to: {zoom: 1.5, x: 0.34, y: 0.64}}
-        sees: The same market as a diagram, with the cap drawn across supply and demand.
+        camera: {from: {zoom: 1.55, x: 0.48, y: 0.6}, to: {zoom: 1.55, x: 0.3, y: 0.62}, ease: soft}
+        sees: The same market as a diagram, panning right to left along the cap drawn across supply and demand.
         why: The picture the class would argue over.
       - id: moment
         capture: inst_brief_questions
         size: desktop
         cue: You have a teaching moment
-        cue_offset: -0.2
-        camera: {from: {zoom: 1.6, x: 0.47, y: 0.5}, to: {zoom: 1.9, x: 0.45, y: 0.56}}
-        sees: 'A discussion question from the instructor''s brief: "Under the Decree, who actually got bread? What did sellers do with loaves they refused to sell at the capped price?"'
-        why: A question the instructor could open Thursday's class with.
+        cue_offset: -0.25
+        camera: {from: {zoom: 1.72, x: 0.46, y: 0.5}, to: {zoom: 1.85, x: 0.45, y: 0.53}, ease: in-out}
+        sees: 'A discussion question from the brief: "Under the Decree, who actually got bread?" A slow drift in, then it holds.'
+        why: The question Thursday's class could open with, held while the lesson lands.
 
   - id: b06_science
     title: The learning science
     target: 10.6
-    gap: 0.35
     say: >-
       Agora is built on proven learning science: frequent, low-stakes practice with feedback
       on the spot, tailored to each student's specific misunderstandings.
@@ -379,26 +338,18 @@ beats:
         transition: dip
         transition_s: 0.6
         backdrop: scenes/roost.webp
-        camera: {from: {zoom: 1.25, x: 0.5, y: 0.44}, to: {zoom: 1.75, x: 0.5, y: 0.58}, ease: soft}
-        sees: 'Today''s letter from Pip. One question, written from the student''s own week: bread at 150 sold 4 loaves, and at 130 it sold 7.'
+        camera: {from: {zoom: 1.85, x: 0.5, y: 0.3}, to: {zoom: 1.85, x: 0.5, y: 0.6}, ease: in-out}
+        sees: 'A tilt down today''s letter from Pip. One question written from the student''s own week: bread at 150 sold 4 loaves, and at 130 it sold 7.'
         why: One short question a day is the low-stakes practice the line names.
       - id: feedback
         capture: letter_feedback
         size: phone
         cue: with feedback on the spot
+        cue_offset: -0.2
         backdrop: scenes/roost.webp
-        camera: {from: {zoom: 1.6, x: 0.5, y: 0.46}, to: {zoom: 1.9, x: 0.5, y: 0.5}}
-        sees: A wrong answer is marked straight away. The right answer is shown, with how the rest of the class answered.
-        why: Feedback on the spot.
-      - id: tailored
-        capture: letter_again
-        size: phone
-        cue: tailored to each
-        backdrop: scenes/roost.webp
-        camera: {from: {zoom: 1.6, x: 0.5, y: 0.6}, to: {zoom: 1.9, x: 0.5, y: 0.64}}
-        sees: Pip's note on the idea behind the question, and the wax seal for this skill slipping to 83 percent.
-        why: The note that follows a wrong answer.
-        todo: Will be captured once Pip's note speaks to the particular wrong answer the student chose. Today the note is the same whichever wrong answer is picked.
+        camera: {move: hold, from: {zoom: 1.7, x: 0.5, y: 0.47}}
+        sees: Locked off on the answer marked Not quite, with the right answer and how the rest of the class answered.
+        why: Feedback on the spot, held still so it can be read.
 
   - id: b07_mastery
     title: Mastery learning
@@ -411,26 +362,17 @@ beats:
         tighter: true
         text: Mastery learning keeps students focused on the objectives that matter, always knowing where they stand.
     shots:
-      - id: seal
-        capture: letter_seal
-        size: phone
-        backdrop: scenes/roost.webp
-        camera: {from: {zoom: 1.5, x: 0.5, y: 0.6}, to: {zoom: 1.9, x: 0.5, y: 0.68}}
-        sees: After a right answer, the wax seal for the skill fills a little and turns bronze.
-        why: Mastery shown as a seal that fills with each good answer.
       - id: ledger
         capture: roost_ledger
         size: phone
-        cue: focused on the learning objectives
         backdrop: scenes/roost.webp
-        camera: {from: {zoom: 1.4, x: 0.5, y: 0.5}, to: {zoom: 1.7, x: 0.5, y: 0.54}}
-        sees: The student's Ledger of Seals. Twenty-two of twenty-three seals pressed, laid out week by week.
-        why: Where a student sees how they stand on every skill.
+        camera: {from: {zoom: 1.2, x: 0.5, y: 0.47}, to: {zoom: 1.75, x: 0.5, y: 0.52}, ease: in-out}
+        sees: The student's Ledger of Seals, twenty-two of twenty-three pressed, laid out week by week. One long push in.
+        why: Where a student sees how they stand on every objective.
 
   - id: b08_pip
     title: Professor Pip
     target: 10.7
-    gap: 0.3
     say: >-
       A built-in AI tutor named Professor Pip coaches students the way good tutors do. He
       answers their questions on the spot, about their own market and their own numbers.
@@ -447,25 +389,18 @@ beats:
         transition: dip
         transition_s: 0.6
         backdrop: scenes/roost.webp
-        camera: {from: {zoom: 1.25, x: 0.5, y: 0.34}, to: {zoom: 1.5, x: 0.5, y: 0.3}}
-        sees: Pip's Roost. Pip at his desk with today's forecast, today's letter and the ledger of seals.
+        camera: {from: {zoom: 2.15, x: 0.5, y: 0.24}, to: {zoom: 1.3, x: 0.5, y: 0.34}, ease: out}
+        sees: Close on Pip at his desk, pulling back to his Roost with today's forecast, letter and ledger.
         why: Introduces Pip in his own place in the town.
       - id: answer
         capture: roost_chat
         size: phone
         cue: He answers their questions
+        cue_offset: -0.25
         backdrop: scenes/roost.webp
-        camera: {from: {zoom: 1.7, x: 0.5, y: 0.42}, to: {zoom: 1.95, x: 0.5, y: 0.4}}
-        sees: 'A student asks why bread jumped. Pip answers with this market''s figures: yesterday''s close of 132, up from 119.'
-        why: The answer is built from the class's own market.
-      - id: numbers
-        capture: roost_chat
-        size: phone
-        cue: about their own market
-        backdrop: scenes/roost.webp
-        camera: {from: {zoom: 1.7, x: 0.5, y: 0.56}, to: {zoom: 1.95, x: 0.5, y: 0.58}}
-        sees: The student asks whether to hold twelve loaves. Pip talks it through and leaves the choice with them.
-        why: A second answer about the student's own stock.
+        camera: {from: {zoom: 1.9, x: 0.5, y: 0.36}, to: {zoom: 1.9, x: 0.5, y: 0.6}, ease: soft}
+        sees: 'A tilt down the chat. A student asks why bread jumped and Pip answers with this market''s figures (yesterday''s close of 132, up from 119), then talks through whether to hold twelve loaves.'
+        why: Answers built from the class's own market and the student's own stock.
 
   - id: b09_prepared
     title: Thirty objectives
@@ -478,40 +413,30 @@ beats:
         capture: roost_letter
         size: phone
         backdrop: scenes/roost.webp
-        camera: {from: {zoom: 1.3, x: 0.5, y: 0.5}, to: {zoom: 1.6, x: 0.5, y: 0.56}}
-        sees: Today's letter from Pip, sealed and waiting, with one question on the revenue test.
+        camera: {move: hold, from: {zoom: 1.45, x: 0.5, y: 0.5}}
+        sees: Today's letter from Pip, sealed and waiting, with one question on the revenue test. Locked off.
         why: Pip arriving with a question already written.
-      - id: objectives
-        capture: inst_heatmap
-        size: desktop
-        cue: with questions written
-        camera: {from: {zoom: 1.45, x: 0.36, y: 0.64}, to: {zoom: 1.45, x: 0.52, y: 0.64}, ease: soft}
-        sees: The instructor's mastery view, with the learning objectives as columns grouped by week.
-        why: The objectives the questions are written for.
-        todo: Will be captured from a view that lists all thirty objectives by week with their OpenStax chapter labels. This one shows the 18 assessed so far, without chapter labels.
-      - id: bank
-        capture: inst_heatmap
-        size: desktop
-        cue: thirty learning objectives
-        camera: {from: {zoom: 1.5, x: 0.66, y: 0.6}, to: {zoom: 1.8, x: 0.72, y: 0.66}}
-        sees: 'One objective opened up: explain how marginal cost pulls average cost up or down. Below it, six questions from the item bank.'
-        why: The questions behind a single objective.
       - id: openstax
         capture: inst_playbook_open
         size: desktop
-        cue: aligned with OpenStax
-        camera: {from: {zoom: 1.5, x: 0.34, y: 0.5}, to: {zoom: 1.8, x: 0.32, y: 0.58}}
-        sees: This week's lecture playbook, headed "Production and costs (OpenStax Ch. 7)".
-        why: Shows the OpenStax chapter reference in the instructor's own material.
+        cue: learning objectives
+        cue_offset: -0.3
+        camera: {from: {zoom: 1.4, x: 0.38, y: 0.52}, to: {zoom: 1.85, x: 0.31, y: 0.56}, ease: in-out}
+        sees: This week's lecture playbook, pushing in to its heading, "Production and costs (OpenStax Ch. 7)".
+        why: The OpenStax chapter reference in the instructor's own material.
 
   - id: b10_practice
     title: Practice
     target: 13.7
-    gap: 1.1                  # the right answer and the seal get a beat of their own
+    hold: 1.0                 # the right answer and the seal get a beat of their own
     say: >-
       Students can practice any objective for as long as they like, with Pip coaching them
       along the way. When they get one wrong, they get personal, error-specific feedback that
       moves them toward mastery.
+    said: >-
+      Students can practice any objective for as long as they like, with Pip coaching them
+      along the way. When they get one wrong, they get personal, error-specific feedback that
+      moves them towards mastery.
     alternates:
       - label: Tighter
         tighter: true
@@ -525,39 +450,42 @@ beats:
         transition: dip
         transition_s: 0.6
         backdrop: scenes/roost.webp
-        camera: {from: {zoom: 1.3, x: 0.5, y: 0.48}, to: {zoom: 1.7, x: 0.5, y: 0.56}, ease: soft}
-        sees: Practice from the pile. A new question on price controls, written for this student, with a diagram of a price cap.
+        camera: {from: {zoom: 2.0, x: 0.5, y: 0.42}, to: {zoom: 1.4, x: 0.5, y: 0.5}, ease: out}
+        sees: Close on a new question from the pile, on price controls, pulling back to show its diagram of a price cap.
         why: A student choosing to keep practising.
       - id: wrong
         capture: letter_q2wrong
         size: phone
         cue: When they get one wrong
+        cue_offset: -0.2
         backdrop: scenes/roost.webp
-        camera: {from: {zoom: 1.5, x: 0.5, y: 0.4}, to: {zoom: 1.8, x: 0.5, y: 0.5}}
-        sees: The student picks a surplus. It is stamped Not quite, and the right answer is shown.
+        camera: {from: {zoom: 1.9, x: 0.5, y: 0.42}, to: {zoom: 1.9, x: 0.5, y: 0.58}, ease: soft}
+        sees: A tilt down to the wrong answer. The student picked a surplus; it is stamped Not quite and the right answer is shown.
         why: The wrong answer the line describes.
       - id: note
         capture: letter_q2note
         size: phone
         cue: they get personal
+        cue_offset: -0.15
         backdrop: scenes/roost.webp
-        camera: {from: {zoom: 1.6, x: 0.5, y: 0.58}, to: {zoom: 1.9, x: 0.5, y: 0.62}}
-        sees: 'Pip''s note: below the price where the curves cross, buyers want 70 and sellers bring 30, so the gap of 40 is the shortage.'
+        camera: {from: {zoom: 1.6, x: 0.5, y: 0.6}, to: {zoom: 2.05, x: 0.5, y: 0.62}, ease: in}
+        sees: 'Pushing in on Pip''s note: below the price where the curves cross, buyers want 70 and sellers bring 30, so the gap of 40 is the shortage.'
         why: The feedback that follows the wrong answer.
         todo: Will be captured once Pip's note speaks to the particular mistake, here choosing a surplus. Today the note is the same whichever wrong answer is picked.
-      - id: right
-        capture: letter_sealed
+      - id: seal
+        capture: letter_seal
         size: phone
-        cue: that moves them toward mastery
+        cue: that moves them
+        cue_offset: -0.2
         backdrop: scenes/roost.webp
-        camera: {from: {zoom: 1.5, x: 0.5, y: 0.4}, to: {zoom: 1.8, x: 0.5, y: 0.38}}
-        sees: The next try is right and is stamped Correct.
-        why: The student gets there after the feedback.
+        camera: {from: {zoom: 1.9, x: 0.5, y: 0.42}, to: {zoom: 1.9, x: 0.5, y: 0.72}, ease: in-out, end: 0.8}
+        sees: The next try is right. A tilt down from the ticked answer to the wax seal for the skill, fourteen percent gained and turned bronze, then it holds.
+        why: Mastery building after the feedback, held long enough to see the seal.
 
   - id: b11_watch
     title: Watching mastery build
     target: 8.4
-    gap: 0.3
+    hold: 0.8                 # the instructor's heatmap lands
     say: >-
       You and your students can both watch that mastery build, objective by objective, and
       grades sync back to your LMS gradebook.
@@ -572,33 +500,39 @@ beats:
       - id: both
         capture: roost_ledger
         size: phone
-        place: right
-        backdrop: qa/video/captures/inst_heatmap.png
-        blur: 0
-        dim: 0.06
-        camera: {from: full, to: {zoom: 1.12, x: 0.52, y: 0.52}}
-        sees: The student's Ledger of Seals on a phone, set over the instructor's mastery heatmap for the same class.
-        why: Both views of the same mastery, side by side.
-      - id: gradebook
-        capture: inst_gradebook
+        place: 0.2
+        beside: inst_heatmap
+        beside_box: [0.37, 0.14, 0.97, 0.80]
+        backdrop: town/day.webp
+        blur: 18
+        dim: 0.3
+        camera: {from: full, to: {zoom: 1.1, x: 0.56, y: 0.48}, ease: soft}
+        sees: A two-up. The student's Ledger of Seals on the phone beside the instructor's mastery heatmap for the same class.
+        why: Both of you watching the same mastery, side by side.
+      - id: heatmap
+        capture: inst_heatmap
         size: desktop
-        cue: and grades sync back
-        camera: {from: {zoom: 1.12, x: 0.5, y: 0.5}, to: {zoom: 1.3, x: 0.42, y: 0.5}}
-        sees: The gradebook. Participation, mastery and a grade for each student, with an Export CSV link.
-        why: Grades are shown where the instructor collects them.
-        todo: Will be captured to match the LMS line you choose, either the sync screen once it ships or the CSV export.
+        cue: objective by objective
+        cue_offset: -0.25
+        camera: {from: {zoom: 1.35, x: 0.4, y: 0.6}, to: {zoom: 1.35, x: 0.58, y: 0.6}, ease: in-out, end: 0.78}
+        sees: The instructor's mastery heatmap, panning objective by objective across the columns, then holding.
+        why: The instructor's view of mastery building, held.
 
   - id: b12_grades
     title: What grades measure
     target: 4.4
     say: Grades measure real understanding, not wealth in the game.
+    said: These grades measure real understanding, not wealth in the game.
     shots:
       - id: wealth
         capture: inst_gradebook
         size: desktop
-        camera: {from: {zoom: 1.6, x: 0.3, y: 0.42}, to: {zoom: 2.3, x: 0.25, y: 0.37}}
-        sees: The sentence at the top of the gradebook, "In-game wealth is never graded."
+        transition: crossfade
+        transition_s: 0.5
+        camera: {from: {zoom: 1.2, x: 0.42, y: 0.46}, to: {zoom: 2.1, x: 0.26, y: 0.38}, ease: in-out}
+        sees: The gradebook, pushing in to the sentence at its top, "In-game wealth is never graded."
         why: The line is already written on the screen.
+        todo: Will be captured to match the LMS line you choose, either the sync screen once it ships or the CSV export.
 
   - id: b13_back
     title: Why they come back
@@ -614,69 +548,64 @@ beats:
           Why do students come back to Agora? It's fun. Their shop sold out overnight, they're
           one good day from the next level, and a classmate just undercut their bread.
     shots:
-      - id: chest
-        capture: chest
+      - id: rush
+        capture: shop_rush
         size: phone
         transition: dip
         transition_s: 0.6
-        backdrop: town/day.webp
-        camera: {from: {zoom: 1.3, x: 0.5, y: 0.44}, to: {zoom: 1.6, x: 0.5, y: 0.46}}
-        sees: The Guild's chest for a six-day streak, about to be opened.
-        why: A small reward for showing up, under the words "It's fun."
-      - id: dawn
-        capture: dawn_till
-        size: phone
-        cue: Their shop sold out
-        backdrop: scenes/dawn.webp
-        camera: {from: {zoom: 1.4, x: 0.5, y: 0.45}, to: {zoom: 1.8, x: 0.5, y: 0.46}}
-        sees: The dawn report. Overnight the shop sold seven items and took 1,080 coppers, and three customers walked away.
-        why: A student opens the game to find out what happened while they were away.
-        todo: Will be captured on a morning when the shop sold out overnight. This one shows a busy night with three walk-outs.
+        backdrop: scenes/shop_counter.webp
+        camera: {from: {zoom: 1.85, x: 0.5, y: 0.6}, to: {zoom: 1.3, x: 0.5, y: 0.47}, ease: out}
+        sees: The rush. Close on the bell, "Ring it up 155", pulling back to Marta at the counter and the clock running.
+        why: The fun of it, under "It's fun", in place of the streak chest.
       - id: level
         capture: guild_standing
         size: phone
         cue: and they're one good day
+        cue_offset: -0.2
         backdrop: scenes/guild_hall.webp
-        camera: {from: {zoom: 1.5, x: 0.5, y: 0.5}, to: {zoom: 1.85, x: 0.5, y: 0.54}}
-        sees: The Guild Hall. Shopkeeper, 640 renown, and 60 more to reach Trader.
-        why: Shows how close the next level is.
+        camera: {from: {zoom: 1.5, x: 0.5, y: 0.5}, to: {zoom: 2.0, x: 0.5, y: 0.58}, ease: in}
+        sees: The Guild Hall. Shopkeeper, 640 renown, pushing in to "60 more renown to Trader".
+        why: How close the next rank is.
       - id: undercut
         capture: market_undercut
         size: phone
         cue: A classmate just undercut
+        cue_offset: -0.2
         backdrop: scenes/market_lane.webp
-        camera: {from: {zoom: 1.4, x: 0.5, y: 0.4}, to: {zoom: 1.75, x: 0.5, y: 0.42}}
-        sees: The bread lane. A classmate, Lena, has priced at 210 against the student's 214, and the student's stall is stamped Undercut.
-        why: Shows the undercut the line mentions, with the classmate's name on it.
-      - id: dress
-        capture: shop_dress
+        camera: {from: {zoom: 1.85, x: 0.5, y: 0.4}, to: {zoom: 1.85, x: 0.5, y: 0.64}, ease: soft}
+        sees: A tilt down the bread lane. Lena priced at 210 against the student's 214, the stall stamped Undercut, then her note.
+        why: The undercut the line mentions, with the classmate's name on it.
+      - id: better
+        capture: shop_tycoon
         size: phone
-        cue: They want a better shop
+        cue: want a better shop
+        cue_offset: -0.35
         backdrop: scenes/shop_row.webp
-        camera: {from: {zoom: 1.3, x: 0.5, y: 0.46}, to: {zoom: 1.7, x: 0.5, y: 0.56}}
-        sees: Dressing the shop. Six of eight spots are filled, and the peacock is within reach at 900 coppers.
-        why: The next piece of the shop, and what it costs.
+        camera: {move: hold, from: {zoom: 2.0, x: 0.5, y: 0.3}}
+        sees: Locked off, close on a late-game shopfront's fountain, bunting and weathervane.
+        why: The better shop, before the next line pulls back to show all of it.
 
   - id: b14_build
     title: Building the shop
     target: 5.1
-    gap: 1.0                  # stay on the built shop
+    hold: 0.8                 # stay on what they built
     say: They come back to build, but they can't build without learning economics.
     shots:
       - id: built
         capture: shop_tycoon
         size: phone
         backdrop: scenes/shop_row.webp
-        camera: {from: {zoom: 1.4, x: 0.5, y: 0.35}, to: {zoom: 1.7, x: 0.5, y: 0.33}}
-        sees: A late-game shopfront, fully dressed, with a fountain, bunting and a weathervane.
-        why: What a student has built by the end of the course.
+        camera: {from: {zoom: 2.0, x: 0.5, y: 0.3}, to: {zoom: 1.25, x: 0.5, y: 0.4}, ease: in-out}
+        sees: The same shopfront, now pulling back to all of it, fully dressed. The cut from the previous shot is invisible.
+        why: What a student has built by the end of the course, held.
       - id: bench
         capture: bench
         size: phone
-        cue: but they can't build
+        cue: without learning economics
+        cue_offset: -0.3
         backdrop: scenes/workshop.webp
-        camera: {from: {zoom: 1.5, x: 0.5, y: 0.5}, to: {zoom: 1.85, x: 0.5, y: 0.54}}
-        sees: The workshop bench. One flour worth 98 plus two effort makes a loaf worth 209, a gain of 111.
+        camera: {from: {zoom: 1.9, x: 0.5, y: 0.4}, to: {zoom: 1.9, x: 0.5, y: 0.6}, ease: soft, end: 0.75}
+        sees: 'A tilt down the workshop bench: one flour worth 98 plus two effort makes a loaf worth 209, a gain of 111.'
         why: Affording the next piece takes working out a margin like this one.
 
   - id: b15_close
@@ -687,15 +616,16 @@ beats:
       - id: festival
         capture: town_festival
         size: desktop
-        camera: {from: {zoom: 1.7, x: 0.5, y: 0.56}, to: {zoom: 1.5, x: 0.5, y: 0.56}}
-        sees: The town on festival night.
+        camera: {from: {zoom: 1.5, x: 0.55, y: 0.56}, to: {zoom: 1.5, x: 0.48, y: 0.56}, ease: linear}
+        sees: The town on festival night, panning right to left.
         why: Returns to the town for the close.
       - id: end
         card: {title: Agora, line: You bring the students. We'll bring the market., caps: false, line_size: 60, backdrop: town/festival.webp, blur: 2, dim: 0.4}
-        cue: We'll bring the market
-        cue_offset: -0.25
+        cue: you bring the students
+        cue_offset: -0.1
         transition: crossfade
         transition_s: 0.8
         camera: {move: push-in, amount: 0.5}
+        captions: "off"           # the card already says the line
         sees: The name over the festival town, with the closing line beneath it.
         why: This is the frame a paused player will show.

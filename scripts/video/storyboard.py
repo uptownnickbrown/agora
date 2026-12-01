@@ -749,7 +749,8 @@ def main() -> int:
     stem.with_suffix(".html").write_text(page)
     stem.with_suffix(".md").write_text("\n".join(M))
     print(f"{stem.with_suffix('.html').relative_to(ROOT)}  and .md: {summary}; {todo_count} shots to be captured; "
-          f"timed from {'the rendered voice' if all(b['x'] is not None for b in beats if b['text']) else 'the measured pace'} ({v.get('voice', '')})")
+          f"timed from {'the rendered voice' if all(b['x'] is not None for b in beats if b['text']) else 'the measured pace'} "
+          f"({'his own recording' if v.get('source') == 'own' else v.get('voice', '')})")
     for b in beats:
         mine = [s for s in shots if s.beat == b["id"]]
         print(f"  {b['id']:<16} voice {clock(b['start'])}  {b['dur']:5.1f}s  " + "  ".join(

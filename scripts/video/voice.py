@@ -8,12 +8,16 @@
   backend/.venv/bin/python scripts/video/voice.py --estimate            # cost of a full render, no calls made
   backend/.venv/bin/python scripts/video/voice.py --from-recordings     # the owner's own takes from the review page
 
-With --from-recordings nothing is synthesised. The takes marked "use this one" on the review page are
-decoded to 48 kHz mono, given a 70 Hz high-pass and nothing else, cut into beats at the taps made
-while reading (each cut moved to the nearest pause), trimmed, and brought to the same loudness as
-the synthetic lines by gain alone. A beat with its own take uses that instead of the full run.
-Each take's loudness, peak, room noise and clipping are printed with a plain verdict. The lines land
-in qa/video/voice/own/; set `voice.source: own` in tour.yaml and build.py times the film to them.
+With --from-recordings nothing is synthesised and nothing leaves the machine. The take marked "use
+this one" on the review page is decoded to 48 kHz mono, cleaned as a whole by the chain named in
+`voice.clean` (voiceclean.py; default C, the owner's pick), cut into beats at the taps made while
+reading (each cut moved to the nearest pause; untapped beats are cut at the pauses nearest their
+estimated lengths, or at `voice.own_cuts`), and written one WAV per beat with one gain for the whole
+take, so the read keeps its own dynamics. Also written: master.wav (the whole cleaned take at -16
+LUFS), roomtone.wav (for the gaps), timing.json (each line's speech and the natural pause after it),
+words.json (word timings from a local Whisper model when faster-whisper is installed, for exact
+cues and captions). A beat's `widen_pause: 0.8` stretches the longest pause in that line.
+Set `voice.source: own` in tour.yaml and build.py times the film to them.
 
 Provider: Gemini TTS (TTS_MODEL in common.py) through the Interactions API on v1beta. The
 line goes in verbatim; the yaml's `voice.style` plus the beat's optional `direction` go in
@@ -490,6 +494,7 @@ def audition(spec: dict, voices: list[str], beats: list[dict], style: str, full:
 
 
 # ================================================================== the owner's own recordings
+# Everything here is local: the owner's voice is never sent to any service (no --listen, no --verify on it).
 def noise_floor_db(x: np.ndarray, sr: int = SR) -> float:
     """How loud the room is when nobody is speaking: the quietest tenth of 50 ms windows, in dBFS."""
     win = int(0.05 * sr)
@@ -500,33 +505,51 @@ def noise_floor_db(x: np.ndarray, sr: int = SR) -> float:
     return 20 * math.log10(max(float(np.percentile(rms, 10)), 1e-7))
 
 
-def clean(x: np.ndarray, sr: int = SR) -> np.ndarray:
-    """The only clean-up a good voice gets: a 70 Hz high-pass for rumble and handling thumps.
-    No noise reduction, no compression, no de-essing."""
-    from scipy.signal import butter, sosfiltfilt
-
-    return sosfiltfilt(butter(2, 70, "highpass", fs=sr, output="sos"), x).astype(np.float32)
-
-
-def level_voice(x: np.ndarray, sr: int = SR) -> tuple[np.ndarray, float]:
-    """Gain only, to the same loudness as the synthetic lines. If the peaks would pass -1.5 dBTP the
-    line is simply left a little quieter; nothing is limited or squashed."""
-    from common import LINE_LUFS, lufs, true_peak_db
-
-    now = lufs(x, sr)
-    if not math.isfinite(now):
-        return x, now
-    g = LINE_LUFS - now
-    over = true_peak_db(x) + g - (-1.5)
-    if over > 0:
-        g -= over
-    return (x * 10 ** (g / 20)).astype(np.float32), now + g
-
-
 def refine_cut(x: np.ndarray, t: float, window: float = 0.8, sr: int = SR) -> float:
     """Move a tapped beat boundary to the middle of the nearest pause, if there is one close by."""
     near = [((a + b) / 2, b - a) for a, b in silences(x, sr, floor_db=-34.0, min_s=0.14) if abs((a + b) / 2 - t) <= window or a <= t <= b]
     return min(near, key=lambda g: abs(g[0] - t))[0] if near else t
+
+
+def fill_cuts(x: np.ndarray, cuts: dict, beats: list, start: float, end: float) -> None:
+    """Beats the reader did not tap (usually the last ones): share the stretch after the last tap by each
+    line's estimated length and snap every boundary to the nearest pause."""
+    todo = [n for n in beats if n not in cuts]
+    if not todo:
+        return
+    est = [estimate_seconds(t) for _, t in [(n, beats[n]) for n in todo]]
+    seg_start = start
+    gaps = [((a + b) / 2) for a, b in silences(x, SR, floor_db=-34.0, min_s=0.14) if start < (a + b) / 2 < end]
+    for k, n in enumerate(todo):
+        cuts[n] = seg_start
+        if k + 1 < len(todo):
+            want = seg_start + (end - seg_start) * est[k] / sum(est[k:])
+            seg_start = min(gaps, key=lambda g: abs(g - want)) if gaps else want
+
+
+def spans_from_words(x: np.ndarray, words: list[dict], texts: dict) -> dict:
+    """Each beat's speech (start, end) in the take, from local word timings matched to the beats' words
+    (difflib), with the edges moved onto the nearest silence boundary so no syllable is clipped."""
+    import difflib
+
+    norm = lambda w: re.sub(r"[^a-z0-9']", "", w.lower().replace("\u2019", "'"))
+    sw = [(n, w) for n, t in texts.items() for w in t.split()]
+    sm = difflib.SequenceMatcher(None, [norm(w) for _, w in sw], [norm(w["w"]) for w in words], autojunk=False)
+    owner = [None] * len(words)
+    for op, i1, i2, j1, j2 in sm.get_opcodes():
+        for k in range(j1, j2):
+            owner[k] = sw[min(i1 + (k - j1) if op != "insert" else i1, len(sw) - 1)][0]
+    gaps = silences(x, SR, floor_db=-38, min_s=0.06)
+    out = {}
+    for n in texts:
+        ws = [w for w, o in zip(words, owner) if o == n]
+        if not ws:
+            continue
+        s0, e0 = ws[0]["s"], ws[-1]["e"]
+        on = [g[1] for g in gaps if s0 - 0.35 <= g[1] <= s0 + 0.15]
+        off = [g[0] for g in gaps if e0 - 0.15 <= g[0] <= e0 + 0.35]
+        out[n] = (min(on, key=lambda t: abs(t - s0)) if on else s0, min(off, key=lambda t: abs(t - e0)) if off else e0)
+    return out
 
 
 def take_report(name: str, raw: np.ndarray) -> dict:
@@ -545,16 +568,104 @@ def take_report(name: str, raw: np.ndarray) -> dict:
     return rep
 
 
-def from_recordings(spec: dict, review: Path, outdir: Path) -> int:
-    """Turn the takes marked "use this one" on the review page into one levelled WAV per beat."""
+def speech_span(x: np.ndarray, a: float, b: float) -> tuple[float, float]:
+    """Where speech starts and stops between two cuts (relative to the region's own loudest moment)."""
+    seg = x[int(a * SR):int(b * SR)]
+    win = max(1, int(0.01 * SR))
+    env = np.sqrt(np.convolve(seg * seg, np.ones(win) / win, mode="same"))
+    loud = np.flatnonzero(env > max(env.max() * 10 ** (-40 / 20), 1e-6))
+    if not len(loud):
+        return a, b
+    return a + loud[0] / SR, a + loud[-1] / SR
+
+
+def widen_pause(y: np.ndarray, to: float) -> tuple[np.ndarray, float, float]:
+    """Stretch the longest pause inside a line to `to` seconds by looping its own middle (room tone and all).
+    Returns the line, where the pause was, and how much was added."""
+    gaps = [g for g in silences(y, SR, floor_db=-38, min_s=0.12) if g[0] > 0.05 and g[1] < len(y) / SR - 0.05]
+    if not gaps:
+        return y, 0.0, 0.0
+    a, b = max(gaps, key=lambda g: g[1] - g[0])
+    add = to - (b - a)
+    if add <= 0.02:
+        return y, a, 0.0
+    i0, i1 = int((a + 0.3 * (b - a)) * SR), int((a + 0.7 * (b - a)) * SR)
+    piece = y[i0:i1]
+    xf = min(int(0.03 * SR), len(piece) // 3)
+    need, fill = int(add * SR), np.zeros(0, np.float32)
+    while len(fill) < need + xf:
+        if len(fill) >= xf:
+            r = np.linspace(0, 1, xf, dtype=np.float32)
+            fill = np.concatenate([fill[:-xf], fill[-xf:] * (1 - r) + piece[:xf] * r, piece[xf:]])
+        else:
+            fill = piece.copy()
+    fill = fill[:need]
+    mid = int((a + b) / 2 * SR)
+    return np.concatenate([y[:mid], fill, y[mid:]]).astype(np.float32), (a + b) / 2, add
+
+
+def roomtone(y: np.ndarray, seconds: float = 6.0) -> np.ndarray:
+    """A loop of the take's quietest pauses (no breaths), joined with short crossfades."""
+    from voiceclean import pauses
+
+    spans = sorted(pauses(y, min_s=0.35), key=lambda g: float((y[int(g[0] * SR):int(g[1] * SR)] ** 2).mean()))
+    keep = spans[:max(4, len(spans) // 3)]
+    xf = int(0.04 * SR)
+    out = np.zeros(0, np.float32)
+    for a, b in sorted(keep):
+        seg = y[int(a * SR):int(b * SR)]
+        if len(seg) <= 2 * xf:
+            continue
+        if len(out):
+            r = np.linspace(0, 1, xf, dtype=np.float32)
+            out = np.concatenate([out[:-xf], out[-xf:] * (1 - r) + seg[:xf] * r, seg[xf:]])
+        else:
+            out = seg.copy()
+        if len(out) >= seconds * SR:
+            break
+    return out
+
+
+def local_words(take_id: str, x: np.ndarray, outdir: Path, model: str = "medium.en") -> list[dict] | None:
+    """Word timings for the take from a local Whisper model (faster-whisper, CPU). Cached per take.
+    None when faster-whisper is not installed: cues and captions then fall back to the pause model."""
+    cache = outdir / f"words_{take_id}.json"
+    if cache.exists():
+        return json.loads(cache.read_text())
+    try:
+        from faster_whisper import WhisperModel
+        from scipy.signal import resample_poly
+    except ImportError:
+        print("  (faster-whisper is not installed: captions and cues use the pause model instead of word timings)")
+        return None
+    print(f"  transcribing the take locally with {model} for word timings (once per take)...", flush=True)
+    m = WhisperModel(model, device="cpu", compute_type="int8")
+    segs, _ = m.transcribe(resample_poly(x, 1, 3).astype(np.float32), language="en", word_timestamps=True, beam_size=5,
+                           condition_on_previous_text=False, temperature=0.0)
+    words = [{"w": w.word.strip(), "s": round(w.start, 3), "e": round(w.end, 3)} for sg in segs for w in sg.words]
+    cache.write_text(json.dumps(words))
+    return words
+
+
+def from_recordings(spec: dict, review: Path, outdir: Path, ab: bool = False) -> int:
+    """Turn the takes marked "use this one" on the review page into one cleaned, levelled WAV per beat."""
+    import voiceclean as vc
+    from common import LINE_LUFS, MASTER_PEAK_DB
+
     dfile = review / "decisions.json"
     if not dfile.exists():
         print(f"no {dfile}: nothing has been recorded yet", file=sys.stderr)
         return 1
+    v = spec.get("voice") or {}
+    version = str(v.get("clean", "C"))
+    if version not in vc.VERSIONS:
+        print(f"voice.clean is {version!r}; it must be one of {', '.join(vc.VERSIONS)}", file=sys.stderr)
+        return 2
     rec = (json.loads(dfile.read_text()).get("recordings") or {})
     pref = rec.get("preferred") or {}
     beats = [b for b in spec["beats"] if str(b.get("say") or "").strip()]
     by_n = {str(i + 1): b for i, b in enumerate(beats)}
+    pad_in, pad_out = float(v.get("pad_in", 0.08)), float(v.get("pad_out", 0.2))
 
     def pick(rows: list, want: str | None):
         rows = [r for r in rows or [] if not r.get("discarded") and (review / r["file"]).exists()]
@@ -564,54 +675,108 @@ def from_recordings(spec: dict, review: Path, outdir: Path) -> int:
         p = (review / row["file"]).with_suffix(".json")
         return json.loads(p.read_text()) if p.exists() else {}
 
-    lines: dict[str, tuple[np.ndarray, str, str]] = {}          # beat number -> (audio, words read, where it came from)
+    outdir.mkdir(parents=True, exist_ok=True)
+    lines: dict[str, dict] = {}
     reports = []
     full = pick(rec.get("full"), pref.get("full"))
     if full:
-        raw = read_wav(review / full["file"])
+        raw = vc.decode(review / full["file"])
         reports.append(take_report(f"full run {full['id']}", raw))
-        x, meta = clean(raw), side(full)
+        meta = side(full)
         marks = sorted(meta.get("markers") or [], key=lambda m: m["t"])
+        hp = vc.highpass(raw, 80, 2)
+        words = local_words(full["id"], raw, outdir, str(v.get("words_model", "medium.en")))
+        texts = {n: " ".join(str(b.get("said") or b["say"]).split()) for n, b in by_n.items()}
+        from_words = spans_from_words(hp, words, texts) if words else {}
+        cuts = {str(m["beat"]): (0.0 if k == 0 else refine_cut(hp, float(m["t"]))) for k, m in enumerate(marks)}
+        if len(from_words) == len(by_n):          # the words say where every line is: cut in the middle of the pauses
+            o = sorted(from_words, key=lambda n: from_words[n][0])
+            cuts = {n: (0.0 if k == 0 else (from_words[o[k - 1]][1] + from_words[n][0]) / 2) for k, n in enumerate(o)}
+        for n, t in (v.get("own_cuts") or {}).items():          # an editor's override, in seconds of the take
+            cuts[str(n)] = float(t)
+        if len(cuts) < len(by_n) and not from_words:
+            last = max(cuts.values()) if cuts else 0.0
+            nxt = [n for n in by_n if n not in cuts]
+            prev = max((n for n in cuts), key=lambda n: cuts[n], default=None)
+            # the stretch after the last tap holds the last tapped beat and every untapped one after it
+            if prev is not None:
+                del cuts[prev]
+                fill_cuts(hp, cuts, {n: by_n[n].get("said") or by_n[n]["say"] for n in [prev] + nxt}, last, len(raw) / SR)
+            else:
+                fill_cuts(hp, cuts, {n: by_n[n].get("said") or by_n[n]["say"] for n in nxt}, 0.0, len(raw) / SR)
+            print(f"  beats {', '.join(nxt)} had no tap: cut at the nearest pauses to their estimated lengths")
+        order = sorted(cuts, key=lambda n: cuts[n])
+        bounds = [cuts[n] for n in order] + [len(raw) / SR]
+        spans = {n: from_words.get(n) or speech_span(hp, a, b) for n, a, b in zip(order, bounds, bounds[1:])}
+        y, info = vc.process(raw, version, [spans[n] for n in order], final=False)
+        master, lim = vc.finish(y)                                       # the whole take at -16 LUFS, kept for reference
+        write_wav(outdir / "master.wav", master)
+        y, lim = vc.finish(y, target=LINE_LUFS, ceiling=MASTER_PEAK_DB - 3.3)   # mono lines sit 3 dB under the stereo master
         said = {str(e["n"]): e["text"] for e in meta.get("script") or []}
-        cuts = [0.0] + [refine_cut(x, float(m["t"])) for m in marks[1:]] + [len(x) / SR]
-        for m, a, b in zip(marks, cuts, cuts[1:]):
-            if b - a > 0.3:
-                lines[str(m["beat"])] = (x[int(a * SR):int(b * SR)], said.get(str(m["beat"]), ""), f"full run, {a:.1f}s to {b:.1f}s")
-        missing = [n for n in by_n if n not in lines]
-        if missing:
-            print(f"  the full run has no marker for beat{'s' if len(missing) > 1 else ''} {', '.join(missing)} (not reached, or cut when it was recorded)")
+        for k, n in enumerate(order):
+            s0, e0 = spans[n]
+            lo = max(bounds[k], s0 - pad_in) if k else max(0.0, s0 - pad_in)
+            hi = min(bounds[k + 1], e0 + pad_out)
+            lines[n] = {"x": y[int(lo * SR):int(hi * SR)].copy(), "t0": lo, "speech": (s0, e0), "text": said.get(n, ""),
+                        "src": f"full run, {lo:.2f}s to {hi:.2f}s",
+                        "words": [dict(w, s=round(w["s"] - lo, 3), e=round(w["e"] - lo, 3)) for w in words or []
+                                  if s0 - 0.15 <= w["s"] < e0 + 0.05] if words else None}
+        (outdir / f"take_{version}.json").write_text(json.dumps({"take": full["id"], "version": version, "info": info,
+                                                                  "cuts": {n: cuts[n] for n in order}}, indent=1, default=str))
+        if ab:
+            vc.write_ab(review / full["file"], [spans[n] for n in order])
     for n, rows in (rec.get("beats") or {}).items():
         row = pick(rows, (pref.get("beats") or {}).get(n))
         if row and n in by_n:
-            raw = read_wav(review / row["file"])
-            reports.append(take_report(f"beat {n} {row['id']}", raw))
+            raw1 = vc.decode(review / row["file"])
+            reports.append(take_report(f"beat {n} {row['id']}", raw1))
+            y1, _ = vc.process(raw1, version, [speech_span(raw1, 0.0, len(raw1) / SR)], final=False)
+            y1, _ = vc.finish(trim_silence(y1, SR, lead=pad_in, tail=pad_out), target=LINE_LUFS, ceiling=MASTER_PEAK_DB - 3.3)
             meta = side(row)
-            lines[n] = (clean(raw), ((meta.get("script") or [{}])[0]).get("text", ""), "its own take")
+            lines[n] = {"x": y1, "t0": None, "speech": None, "text": ((meta.get("script") or [{}])[0]).get("text", ""),
+                        "src": "its own take", "words": None}
     if not lines:
         print("no usable takes: record a full run or a line on the review page first", file=sys.stderr)
         return 1
-    outdir.mkdir(parents=True, exist_ok=True)
-    manifest = {}
-    print("takes:")
+    manifest, timing, wordmap = {}, {}, {}
+    print(f"takes (clean-up version {version}):")
     for r in reports:
         print(f"  {r['take']:<34} {r['seconds']:6.1f}s  {r['lufs']:6.1f} LUFS  peak {r['true_peak_db']:5.1f} dB  room {r['noise_floor_db']:6.1f} dB  "
               f"clipped {r['clipped_samples']}  -> {r['verdict']}")
     print("lines:")
     total = 0.0
-    for n in sorted(lines, key=int):
-        seg, text, src = lines[n]
-        b = by_n.get(n)
+    order = sorted(lines, key=int)
+    for k, n in enumerate(order):
+        L, b = lines[n], by_n.get(n)
         if b is None:
             continue
-        y, got = level_voice(trim_silence(seg, SR, lead=0.06, tail=0.25))
-        write_wav(outdir / f"{b['id']}.wav", y)
-        manifest[b["id"]] = " ".join((text or say_text(b)).split())
-        total += len(y) / SR
-        differs = "" if not text or " ".join(text.split()) == say_text(b) else "  (the words read differ from tour.yaml)"
-        print(f"  {n:>2} {b['id']:<16} {len(y) / SR:6.2f}s  {got:6.1f} LUFS  from {src}{differs}")
+        x = L["x"]
+        fi, fo = int(0.006 * SR), int(0.05 * SR)
+        x[:fi] *= np.linspace(0, 1, fi, dtype=np.float32)
+        x[-fo:] *= np.linspace(1, 0, fo, dtype=np.float32) ** 2
+        wd = L["words"]
+        if b.get("widen_pause"):
+            x, at, add = widen_pause(x, float(b["widen_pause"]))
+            if wd and add:
+                wd = [dict(w, s=round(w["s"] + (add if w["s"] > at else 0), 3), e=round(w["e"] + (add if w["s"] > at else 0), 3)) for w in wd]
+        write_wav(outdir / f"{b['id']}.wav", x)
+        text = " ".join(str(b.get("said") or L["text"] or say_text(b)).split())
+        manifest[b["id"]] = text
+        if wd:
+            wordmap[b["id"]] = wd
+        nxt = lines.get(order[k + 1]) if k + 1 < len(order) else None
+        if L["speech"] and nxt and nxt["speech"]:
+            timing[b["id"]] = {"speech_in": round(L["speech"][0] - L["t0"], 3), "speech_out": round(L["speech"][1] - L["t0"] + (len(x) - len(L["x"])) / SR, 3),
+                               "natural_gap": round(nxt["speech"][0] - L["speech"][1], 3)}
+        total += len(x) / SR
+        print(f"  {n:>2} {b['id']:<16} {len(x) / SR:6.2f}s  from {L['src']}" + (f"  (pause widened to {b['widen_pause']}s)" if b.get("widen_pause") else ""))
     (outdir / "lines.json").write_text(json.dumps(manifest, indent=1))
+    (outdir / "timing.json").write_text(json.dumps(timing, indent=1))
+    (outdir / "words.json").write_text(json.dumps(wordmap, indent=1))
     (outdir / "report.json").write_text(json.dumps(reports, indent=1))
-    print(f"{len(manifest)} of {len(by_n)} beats, {total:.1f}s of speech, written to {outdir}")
+    if full:
+        write_wav(outdir / "roomtone.wav", roomtone(y))
+    print(f"{len(manifest)} of {len(by_n)} beats, {total:.1f}s of speech, written to {outdir} (clean-up {version}; master.wav is the whole take at -16 LUFS)")
     print("to build with them, set voice.source: own in tour.yaml (build.py then times every shot to these lines)")
     return 0
 
@@ -636,6 +801,7 @@ def main() -> int:
     ap.add_argument("--from-recordings", action="store_true",
                     help="use the takes recorded on the review page: cut, clean lightly and level them into qa/video/voice/own/")
     ap.add_argument("--review-dir", help="where decisions.json and recordings/ live (default qa/video)")
+    ap.add_argument("--ab", action="store_true", help="with --from-recordings: also write every clean-up version to qa/video/audio_ab/")
     a = ap.parse_args()
 
     spec = load_tour(Path(a.spec) if a.spec else None)
@@ -646,7 +812,7 @@ def main() -> int:
 
     if a.from_recordings:
         review = Path(a.review_dir) if a.review_dir else VOICE_DIR.parent
-        return from_recordings(spec, review, (review / "voice" / "own") if a.review_dir else VOICE_DIR / "own")
+        return from_recordings(spec, review, (review / "voice" / "own") if a.review_dir else VOICE_DIR / "own", ab=a.ab)
 
     if a.estimate:
         beats = pick_beats(spec, a.beats)

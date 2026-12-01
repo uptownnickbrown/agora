@@ -345,13 +345,26 @@ class Stage:
             scr_h = round(scr_w * sh / sw)
             dev_h = scr_h
         dev_w = scr_w + 2 * bez
-        cx = round({"left": 0.3, "center": 0.5, "right": 0.7}[spec.get("place", "center")] * cw)
+        pl = spec.get("place", "center")
+        cx = round((float(pl) if isinstance(pl, (int, float)) else {"left": 0.3, "center": 0.5, "right": 0.7}[pl]) * cw)
         # sits a little high, which leaves the lower-third caption band clear
         x0, y0 = cx - dev_w // 2, round(float(spec.get("y", defaults.get("phone_y", 0.46))) * ch) - dev_h // 2
         r_out = 0.15 * dev_w if self.kind == "phone" else 16 * s
         r_in = max(2.0, r_out - bez)
         base = soft_backdrop(asset(spec.get("backdrop", defaults.get("backdrop", "town/day.webp"))), cw, ch,
                              float(spec.get("blur", 16)), float(spec.get("dim", 0.2))).convert("RGBA")
+        if spec.get("beside"):
+            # a two-up: a desktop screen in a window beside the phone (e.g. the instructor's view of the same class)
+            bx0, by0, bx1, by1 = (float(c) for c in spec.get("beside_box", [0.36, 0.16, 0.97, 0.80]))
+            side = Image.open(CAPTURES / f"{spec['beside']}.png").convert("RGB")
+            ww = round((bx1 - bx0) * cw)
+            wh = round(ww * side.height / side.width)
+            wx, wy = round(bx0 * cw), round((by0 + by1) / 2 * ch - wh / 2)
+            wm = rr_mask(ww, wh, 14 * s)
+            sh2 = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+            sh2.paste((18, 12, 6, 150), (wx, wy + round(18 * s)), wm)
+            base.alpha_composite(sh2.filter(ImageFilter.GaussianBlur(24 * s)))
+            base.paste(side.resize((ww, wh), Image.LANCZOS).convert("RGBA"), (wx, wy), wm)
         body = rr_mask(dev_w, dev_h, r_out)
         shadow = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
         shadow.paste((18, 12, 6, 165), (x0, y0 + round(26 * s)), body)
@@ -381,9 +394,10 @@ class Aligner:
     """Where in a rendered line each character is spoken. Sentence ends are pinned to the line's
     longest pauses when they pair up plausibly; everything between is spread by letter count."""
 
-    def __init__(self, text: str, x: np.ndarray | None, dur: float | None = None):
+    def __init__(self, text: str, x: np.ndarray | None, dur: float | None = None, words: list | None = None):
         self.text = text
         self.dur = len(x) / SR if x is not None else float(dur or 1.0)
+        self.wa = self._word_anchors(text, words) if words else None
         n = len(text)
         w = np.array([1.0 if c.isalnum() else (0.25 if c == " " else (1.6 if c in ",;" else 0.0)) for c in text])
         cum = np.concatenate(([0.0], np.cumsum(w)))
@@ -402,8 +416,31 @@ class Aligner:
         anchors.append((n, self.dur, self.dur))
         self.anchors, self.cum = anchors, cum
 
+    @staticmethod
+    def _word_anchors(text: str, words: list) -> list | None:
+        """(char index, seconds) pairs from word timings of the actual read, matched to the text's words."""
+        import difflib
+
+        norm = lambda w: re.sub(r"[^a-z0-9']", "", w.lower())
+        toks = [(m.start(), m.end(), norm(m.group(0))) for m in re.finditer(r"\S+", text)]
+        sm = difflib.SequenceMatcher(None, [t[2] for t in toks], [norm(w["w"]) for w in words], autojunk=False)
+        out = []
+        for blk in sm.get_matching_blocks():
+            for k in range(blk.size):
+                (c0, c1, _), w = toks[blk.a + k], words[blk.b + k]
+                out += [(c0, float(w["s"])), (c1, float(w["e"]))]
+        out.sort()
+        mono = []
+        for c, t in out:                                  # keep time increasing with the text
+            if not mono or (c > mono[-1][0] and t >= mono[-1][1]):
+                mono.append((c, t))
+        return mono if len(mono) >= 4 else None
+
     def time(self, ci: int) -> float:
         ci = min(max(ci, 0), len(self.text))
+        if self.wa:
+            cs, ts = zip(*self.wa)
+            return float(np.interp(ci, cs, ts))
         for (c0, _, t0), (c1, t1, _) in zip(self.anchors, self.anchors[1:]):
             if ci <= c1:
                 span = self.cum[c1] - self.cum[c0]
@@ -509,6 +546,7 @@ class Shot:
     layers: list = field(default_factory=list)       # [(source, stage, at seconds, fade seconds)]
     cam: Camera | None = None
     missing: bool = False
+    speed: float = 0.0
     _still: np.ndarray | None = None
     _canvas: dict = field(default_factory=dict)
 
@@ -559,8 +597,11 @@ def plan(spec: dict, draft: bool, warnings: list[str]) -> dict:
     # ---- voice times
     beats, t = [], lead
     said = json.loads((vdir / "lines.json").read_text()) if (vdir / "lines.json").exists() else {}
+    timing = json.loads((vdir / "timing.json").read_text()) if own and (vdir / "timing.json").exists() else {}
+    wordmap = json.loads((vdir / "words.json").read_text()) if own and (vdir / "words.json").exists() else {}
+    min_gap, max_gap = float(v.get("min_gap", 0.15)), float(v.get("max_gap", 0.85))
     for i, b in enumerate(spec["beats"]):
-        text = " ".join(str(b.get("say") or "").split())
+        text = " ".join(str((b.get("said") if own else None) or b.get("say") or "").split())
         wav = vdir / f"{b['id']}.wav"
         fresh = text and wav.exists() and (said.get(b["id"]) == text or own)     # the wav says today's words
         if fresh and own and said.get(b["id"]) != text:
@@ -570,11 +611,19 @@ def plan(spec: dict, draft: bool, warnings: list[str]) -> dict:
             warnings.append(f"{b['id']}: " + ("the voice line on disk is for an older wording" if wav.exists() else "no voice line yet")
                             + "; timed from its estimate (run voice.py)")
         dur = len(x) / SR if x is not None else float(b.get("target") or b.get("hold") or (estimate_seconds(text) if text else 4.0))
-        if x is not None and b.get("target") and abs(dur - float(b["target"])) > 0.15 * float(b["target"]):
+        if x is not None and not own and b.get("target") and abs(dur - float(b["target"])) > 0.15 * float(b["target"]):
             warnings.append(f"{b['id']}: line runs {dur:.1f}s against a target of {float(b['target']):.1f}s")
         beats.append({"id": b["id"], "text": text, "x": x, "start": t, "dur": dur, "spec": b,
-                      "al": Aligner(text, x, dur) if text else None})
-        t += dur + (float(b.get("gap", gap)) if i < len(spec["beats"]) - 1 else tail)
+                      "al": Aligner(text, x, dur, wordmap.get(b["id"]) if x is not None else None) if text else None})
+        if i == len(spec["beats"]) - 1:
+            t += dur + tail
+        elif own and x is not None and b["id"] in timing and spec["beats"][i + 1]["id"] in timing:
+            # his own rhythm: the next line starts after the pause he left (long pauses capped), plus any hold
+            me, nx = timing[b["id"]], timing[spec["beats"][i + 1]["id"]]
+            pause = min(max(me["natural_gap"], min_gap), max_gap) + float(b.get("hold", 0))
+            t += me["speech_out"] + pause - nx["speech_in"]
+        else:
+            t += dur + float(b.get("gap", gap)) + (float(b.get("hold", 0)) if own else 0.0)
     total_s = t
     total = int(round(total_s * fps))
 
@@ -641,6 +690,12 @@ def plan(spec: dict, draft: bool, warnings: list[str]) -> dict:
         enlarge = W / (bw / sh.cam.zmax)
         if enlarge > SOFT_ZOOM and not draft and not sh.missing:
             warnings.append(f"{sh.id}: zoom {sh.cam.zmax:.2f} enlarges the source {enlarge:.2f}x; capture larger or zoom less")
+        n = max(2, sh.hi - sh.lo)                     # how fast the frame edges travel, in output pixels per frame
+        boxes = [window(st.cw, st.ch, sh.cam.view((k + 0.5) / n), W / H) for k in range(n)]
+        speed = max((max(abs(a1 - a0) for a0, a1 in zip(b0, b1)) * W / (b1[2] - b1[0]) for b0, b1 in zip(boxes, boxes[1:])), default=0.0)
+        sh.speed = speed
+        if speed > 10 * W / 1920:
+            warnings.append(f"{sh.id}: the camera moves {speed * 1920 / W:.0f} px a frame at 1080p; slow it or lengthen the shot")
         src0 = sh.layers[0][0]
         if isinstance(src0, Frames) and src0.available < (sh.e - sh.b) / fps - 0.05:
             warnings.append(f"{sh.id}: clip has {src0.available:.1f}s after clip_in for a {(sh.e - sh.b) / fps:.1f}s shot; "
@@ -731,7 +786,8 @@ def render(p: dict, n0: int, n1: int, captions: list, sink, progress: bool = Tru
             f = paper + (f - paper) * (k * k * (3 - 2 * k))
         tt = n / fps
         on = nxt if (nxt is not None and n >= nxt.b) else a          # the shot that owns this frame
-        where = str(on.spec.get("captions", "bottom"))               # bottom | top | off, per shot
+        where = on.spec.get("captions", "bottom")                    # bottom | top | off, per shot
+        where = "off" if where is False else str(where)              # YAML reads a bare off as false
         for (c0, c1, rgb, alpha, x, y) in captions:
             if where != "off" and c0 - 0.02 <= tt < c1:
                 k = min(1.0, (tt - c0 + 0.02) / 0.14, (c1 - tt) / 0.12)
@@ -780,6 +836,28 @@ def mix(spec: dict, p: dict, warnings: list[str]) -> tuple[np.ndarray, dict]:
         if tail_n > 0:
             env[-tail_n:] = _ramp(tail_n, False)
         duck[lo:hi] = np.maximum(duck[lo:hi], env)
+    v = spec.get("voice") or {}
+    rt_path = VOICE_DIR / "own" / "roomtone.wav"
+    if str(v.get("source", "tts")) == "own" and v.get("room_tone", True) and rt_path.exists():
+        # his room under the gaps, so the film never drops to digital silence between lines
+        rt = read_wav(rt_path)
+        if len(rt) > SR:
+            xf = int(0.2 * SR)
+            loop = rt.copy()
+            while len(loop) < n_total + xf:
+                r = _ramp(xf, True)
+                loop = np.concatenate([loop[:-xf], loop[-xf:] * (1 - r) + rt[:xf] * r, rt[xf:]])
+            pres = np.zeros(n_total, np.float32)
+            for b in p["beats"]:
+                if b["x"] is not None:
+                    a = int(round(b["start"] * SR))
+                    pres[a:a + len(b["x"])] = 1.0
+            k = int(0.06 * SR)
+            pres = np.convolve(pres, np.ones(k, np.float32) / k, mode="same")
+            fill = loop[:n_total] * (1.0 - np.clip(pres, 0, 1))
+            fi = int(float((spec.get("film") or {}).get("fade_in", 0.6)) * SR)
+            fill[:fi] *= _ramp(fi, True)
+            bus += fill[:, None]
     m = spec.get("music") or {}
     if m.get("file"):
         path = next((c for c in (HERE / str(m["file"]), ROOT / str(m["file"]), Path(str(m["file"]))) if c.exists()), None)
@@ -926,8 +1004,12 @@ def build(a) -> int:
     stem.parent.mkdir(parents=True, exist_ok=True)
     cache = CACHE / "build"
     cache.mkdir(parents=True, exist_ok=True)
-    key = (Path(a.spec).stem if a.spec else "tour") + ("_draft" if a.draft else "")     # one render per spec, any number of encodes
-    master, wav = cache / f"{key}.master.mkv", cache / f"{key}.mix.wav"
+    if a.music:                                   # a bed for this build only (e.g. the with-music variant)
+        spec.setdefault("music", {})["file"] = a.music
+    cfg = spec.get("captions") or {}
+    burn = cfg.get("burn", True) if a.captions is None else a.captions
+    key = (Path(a.spec).stem if a.spec else "tour") + ("_draft" if a.draft else "") + ("_cap" if burn else "")  # one render per picture
+    master, wav = cache / f"{key}.master.mkv", cache / f"{stem.name}.mix.wav"
     warnings: list[str] = []
     p = plan(spec, a.draft, warnings)
     W, H, fps, total = p["W"], p["H"], p["fps"], p["total"]
@@ -939,8 +1021,6 @@ def build(a) -> int:
             raise BuildError(f"empty range {a.range}")
 
     # captions: cards for the picture, cues for the .vtt
-    cfg = spec.get("captions") or {}
-    burn = cfg.get("burn", True) if a.captions is None else a.captions
     cards, cues = [], []
     for b in p["beats"]:
         if not b["text"]:
@@ -959,13 +1039,13 @@ def build(a) -> int:
     plan_out = {"seconds": round(total / fps, 2), "size": [W, H], "fps": fps,
                 "beats": [{"id": b["id"], "voice_at": round(b["start"], 2), "voice_s": round(b["dur"], 2)} for b in p["beats"]],
                 "shots": [{"id": s.id, "from": round(s.b / fps, 2), "to": round(s.e / fps, 2), "transition": s.transition,
-                           "missing": s.missing} for s in p["shots"]]}
+                           "missing": s.missing, "px_per_frame": round(s.speed * 1920 / W, 1)} for s in p["shots"]]}
     stem.with_suffix(".plan.json").write_text(json.dumps(plan_out, indent=1))
     print(f"plan: {total / fps:.1f}s, {len(p['shots'])} shots, {len(cues)} caption cards"
           + (f", {sum(s.missing for s in p['shots'])} placeholders" if any(s.missing for s in p["shots"]) else ""))
     if a.plan:
         for s in plan_out["shots"]:
-            print(f"  {s['from']:7.2f} - {s['to']:7.2f}  {s['id']}{'  (missing)' if s['missing'] else ''}")
+            print(f"  {s['from']:7.2f} - {s['to']:7.2f}  {s['to'] - s['from']:5.2f}s  {s['px_per_frame']:5.1f} px/f  {s['id']}{'  (missing)' if s['missing'] else ''}")
         for w in warnings:
             print(f"  note: {w}")
         return 0
@@ -990,6 +1070,10 @@ def build(a) -> int:
         print(f"rendered {n1 - n0} frames in {time.time() - t0:.0f}s")
     elif not master.exists():
         raise BuildError(f"nothing rendered yet at {master}")
+    else:                                         # the picture is reused; the sound is mixed again (a bed may have changed)
+        bus, astats = mix(spec, p, warnings)
+        write_wav(wav, bus)
+        print(f"mix: {astats['lufs']} LUFS, true peak {astats['true_peak_db']} dB")
 
     if a.encode_only:           # the cached master may be a --range render
         n0, n1 = 0, int(round(float(probe(master)["seconds"]) * fps))
@@ -1026,6 +1110,7 @@ def main() -> int:
     ap.add_argument("--no-webm", action="store_true")
     ap.add_argument("--encode-only", action="store_true", help="skip rendering; re-encode the cached master")
     ap.add_argument("--label", help='burn a corner tag into every frame, e.g. --label "Draft"')
+    ap.add_argument("--music", help="a music bed for this build (overrides music.file in the yaml)")
     ap.add_argument("--plan", action="store_true", help="print the cut list and stop")
     ap.add_argument("--check", metavar="FILE", help="report on a finished film and write a contact sheet")
     ap.add_argument("--frames", type=int, default=12, help="frames on the --check sheet")

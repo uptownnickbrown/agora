@@ -10,7 +10,10 @@ generated voiceover. Six small tools and one spec:
 | `review_server.py` | Serves that page on localhost and keeps the answers in `qa/video/decisions.json`. |
 | `voice.py` | Each beat's line to a WAV with Gemini TTS; auditions; machine listening checks. |
 | `capture.py` | Playwright captures of the running app: stills and frame sequences, desktop and phone. |
-| `build.py` | Pans, push-ins, phone-in-frame, crossfades, captions, mix, MP4 + WebM + poster. |
+| `build.py` | Pans, push-ins, tilts, phone-in-frame, two-ups, crossfades, captions, mix, MP4 + WebM + poster. |
+| `voiceclean.py` | Clean-up chains for the owner's own recording, and the measurements that judge them. Local only. |
+| `music.py` | A quiet synthesised music bed (harp and pad), licence-free, timed to land on the end card. |
+| `edit_page.py` | A review page for a rendered edit: player, shot list with timecodes, notes that save to the review server. |
 | `test_pipeline.yaml` | A 15 second proof of the whole path, same schema as `tour.yaml`. |
 | `common.py` | Paths, loudness tools (BS.1770), WAV I/O, the spend ledger. |
 
@@ -61,11 +64,57 @@ If the upload fails the take stays in the tab with a retry button. Then:
 
 ```
 $PY scripts/video/voice.py --from-recordings      # qa/video/voice/own/<beat>.wav, with a report per take
+$PY scripts/video/voice.py --from-recordings --ab # also every clean-up version side by side in qa/video/audio_ab/
 ```
 
-cuts the preferred full run at his taps (each cut moved to the nearest pause), swaps in any
-single-line takes, applies a 70 Hz high-pass and nothing else, and levels each line by gain
-alone. Set `voice.source: own` in `tour.yaml` and `build.py` times every shot to his lines.
+Nothing about his voice leaves the machine: no hosted transcription, no listening model (`--listen`
+and `--verify` are for the synthetic voice only). The preferred full run is decoded to 48 kHz mono
+(the two channels averaged; ffmpeg's own Opus downmix sums them 3 dB hot), cleaned as one piece by
+the chain named in `voice.clean`, and transcribed locally with faster-whisper (`voice.words_model`,
+cached per take in `voice/own/words_<take>.json`). The word timings place every beat: each cut sits in
+the middle of the pause between two lines, so a missed or early tap does not matter (without
+faster-whisper the taps are used, each moved to the nearest pause, and untapped beats are cut at the
+pauses nearest their estimated lengths; `voice.own_cuts` overrides any cut, in seconds of the take).
+One gain levels the whole take, so the read keeps its own dynamics. Written to `voice/own/`: a WAV per
+beat, `master.wav` (the whole cleaned take at -16 LUFS), `roomtone.wav` (his quietest pauses, laid
+under the gaps by `build.py`), `timing.json` (each line's speech and the pause he left after it),
+`words.json` (word timings per line, which `build.py` uses for cues and captions). A beat's
+`widen_pause: 0.75` stretches the longest pause in that line with its own room tone, and `said:`
+holds the words he actually read where they differ from `say` (captions follow `said`). Set
+`voice.source: own` and `build.py` times the film to his lines: the next line starts after the pause
+he left (capped at `voice.max_gap`), plus the beat's `hold`.
+
+### The clean-up chains (`voiceclean.py`)
+
+All versions finish the same way: levelled to -16 LUFS integrated, true peak limited at -1.8 dBTP.
+Every version needs about 6 dB of peak control on the loudest syllables to get there (the take's
+peaks sit 23 dB over its loudness), done by a fast compressor before the limiter.
+
+- **original**: 70 Hz high-pass (2nd-order Butterworth, zero phase); per-beat levelling (each beat 70% of
+  the way to the median beat loudness, at most 4 dB, gain glides in the pauses); peak control (1 ms
+  peaks more than 13 dB over the loudness, 4:1, 1 ms attack, 60 ms release); finish.
+- **A**: 80 Hz high-pass (2nd-order Butterworth forward and back, 24 dB/oct); plosive control (the band
+  under 160 Hz turned down only during a detected pop: a 10 dB rise within 20 ms standing 8 dB or more
+  over the 200-2000 Hz band, pulled back to 3 dB under that band, at most 18 dB, held at least 60 ms,
+  5 ms look-ahead, 40 ms release); de-esser (4.5-12 kHz only, STFT 512/128, 3:1 above the take's median
+  sibilant level + 6 dB, at most 4 dB, 25 ms release); per-beat levelling; compression 2:1, 6 dB soft knee,
+  10 ms attack, 150 ms release, threshold set for about 3 dB on the loudest words; peak control; finish.
+- **B**: A with dereverberation straight after the high-pass: WPE (nara_wpe; STFT 1024/256, 20 taps,
+  delay 3, 3 iterations), then late-reverb suppression (Lebart 2001 model: RT60 0.25 s, 50 ms boundary,
+  Wiener gain with a -5 dB floor, smoothed over 3 bins and 3 frames).
+- **C (in use; the owner's pick)**: mouth-click repair on the raw take first (8-20 kHz jumps of 26 dB or
+  more over the +-10 ms median that last at most 2.5 ms inside words or 8 ms in pauses and fall 20 dB
+  within 15 ms; only the band above 2 kHz of those milliseconds is rebuilt by least-squares AR
+  interpolation from the 12 ms around it; two passes); 80 Hz high-pass; WPE as B; late-reverb
+  suppression at RT60 0.3 s with a -9 dB floor; stationary noise reduction (noise spectrum from the
+  take's own pauses, decision-directed Wiener gain, at most 10 dB); then A's plosive control, de-esser,
+  levelling, compression and peak control; finish. On his take it repaired 122 clicks (the one he heard
+  in the first "Agora" at 1.81 s, and others at 0.91 s and 1.55 s); the word's loudness moved 0.03 dB.
+
+`$PY scripts/video/voiceclean.py --measure FILE` prints the numbers the comparison used: loudness, true
+peak, room tone in the pauses, the room tail 40 and 80 ms after word endings, a blind RT60, low-band
+energy at the pops, 8-16 kHz balance, consonant burst strength, pause kurtosis (musical noise) and the
+click count.
 
 The answers file, `qa/video/decisions.json`, has this shape: `version` is 2, `script` names
 the script the answers were given against (`v4`) and `beat_count` is its number of beats
@@ -191,9 +240,25 @@ Captions are cut into cards at sentence ends and joining words, timed from the l
 pauses. Burned in, they sit in the lower third, which is also where a phone's buttons are:
 give a phone shot `captions: top` or `captions: off`, or let the browser draw the `.vtt`.
 
-Music: put a bed at `scripts/video/music/bed.wav` (or any path) and set `music.file`. It is
-looped if short, faded in and out, and ducked `duck_db` under the voice. The master is
-levelled to -16 LUFS with true peak at -1.5 dBTP.
+Music: set `music.file` or pass `--music FILE` for one build. It is looped if short, faded in and
+out, and ducked `duck_db` under the voice. `music.py --seconds S --land T` synthesises a quiet bed
+(qa/video/music/bed.wav) whose last chord lands at T. With the owner's voice, his room tone fills the
+gaps between lines so the film never drops to digital silence. The master is levelled to -16 LUFS
+with true peak at -1.5 dBTP. `--encode-only` reuses the rendered picture and mixes the sound again,
+so a with-music copy costs one encode. Burned-in captions render a picture of their own (cached
+separately). `--plan` prints each shot's length and how fast its camera moves (more than about 10
+pixels a frame at 1080p is flagged).
+
+### Edit 1 (the owner's read)
+
+```
+$PY scripts/video/voice.py --from-recordings
+$PY scripts/video/build.py --out qa/video/agora_tour_edit1 --label Draft --no-captions --no-webm
+$PY scripts/video/build.py --out qa/video/agora_tour_edit1_captions --label Draft --captions --no-webm
+$PY scripts/video/music.py --seconds 121.4 --land 117.43
+$PY scripts/video/build.py --out qa/video/agora_tour_edit1_music --label Draft --no-captions --no-webm --encode-only --music qa/video/music/bed.wav
+$PY scripts/video/edit_page.py --stem qa/video/agora_tour_edit1      # qa/video/edit1.html, at http://localhost:8790/edit1.html
+```
 
 ## File size
 
