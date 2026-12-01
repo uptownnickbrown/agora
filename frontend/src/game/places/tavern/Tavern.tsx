@@ -4,7 +4,7 @@
    as a coloured banner, mistakes are wax pips, and the finish is a card. */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Btn, Icon, Paper, Portrait, Tag, cx, Eyebrow } from "../../../ui";
+import { Empty, plainMessage, Btn, Icon, Paper, Portrait, Tag, cx, Eyebrow } from "../../../ui";
 import { fx, haptic, reducedMotion, sfx } from "../../../juice";
 import { portraitUrl } from "../../model";
 import { game, useGame } from "../../store";
@@ -103,7 +103,7 @@ export function Tavern() {
   if (error && !data) {
     return (
       <PlaceScene place="tavern" narrow>
-        <Paper tone="solid"><p className="a2-body" style={{ margin: 0 }}>{error}</p><Btn variant="gold" onClick={reload} style={{ marginTop: 12 }}>Try again</Btn></Paper>
+        <Empty art="/assets/pip/pip_concerned.png" title="The board fell off its nail" action={<Btn variant="gold" onClick={reload}>Try again</Btn>}>{plainMessage(error)}</Empty>
       </PlaceScene>
     );
   }
@@ -249,7 +249,7 @@ function Finish({ data, gained }: { data: Threads; gained: number | null }) {
             </li>
           ))}
           {you && !streaks.some((r) => r.you) && (
-            <li className="a2-gh-person is-you"><span className="a2-gh-pos">{you.pos}</span><Portrait name={you.merchant} src={portraitUrl(you.portrait)} size={36} /><div className="a2-gh-person__who"><b><span>You</span></b></div><div className="a2-gh-person__val">{you.value} days</div></li>
+            <li className="a2-gh-person is-you"><span className="a2-gh-pos">{you.pos}</span><Portrait name={you.merchant} src={portraitUrl(you.portrait)} size={36} /><div className="a2-gh-person__who"><b><span>You</span></b></div><div className="a2-gh-person__val">{you.value} {you.value === 1 ? "day" : "days"}</div></li>
           )}
         </ul>
         <p className="a2-small" style={{ margin: "10px 0 0" }}>A fresh board is posted after tonight's close.</p>

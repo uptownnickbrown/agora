@@ -28,6 +28,10 @@ export interface MockOpts {
   low?: boolean;
   /** a slow network, in ms */
   lag?: number;
+  /** a classmate (and you) carry the longest names the game allows */
+  long?: boolean;
+  /** the world day (default 24) */
+  day?: number;
 }
 
 const HOUSES = [
@@ -39,7 +43,7 @@ const HOUSES = [
   { id: "h-bellows", key: "bellows", name: "House Bellows", short: "Bellows", color: "#C4633E" },
 ];
 const FOLK: [string, string, string, number, number][] = [
-  ["Aisha Bello", "Bello & Daughters", "a02", 4120, 1210], ["Jonah Whitfield", "Whitfield Wool", "a05", 3688, 980],
+  ["Aisha Bello", "Bello & Daughters", "a02", 4120, 4210], ["Jonah Whitfield", "Whitfield Wool", "a05", 3688, 980],
   ["Diego Santos", "Santos Fine Loaves", "a03", 3252, 842], ["Maya Okafor", "The Woolly Ledger", "a07", 3140, 640],
   ["Priya Raman", "Copper & Crumb", "a11", 3076, 702], ["Tomas Lindqvist", "The Mended Kettle", "a09", 2710, 455],
   ["Lena Fischer", "Wool & Whistle", "a06", 2480, 520], ["Sam Kowalski", "Sparrow & Sons", "a14", 2210, 388],
@@ -150,8 +154,10 @@ export function makeMock(o: MockOpts = {}): Source {
   };
 
   const boards = () => {
-    const rows = FOLK.map(([merchant, shop, a, worth, ren], i) => {
-      const you = merchant === me;
+    const rows = FOLK.map(([m0, s0, a, worth, ren], i) => {
+      const you = m0 === me;
+      const merchant = o.long && i === 1 ? "Bartholomew Featherstonehaugh" : m0;
+      const shop = o.long && (i === 1 || i === 4) ? "Bartholomew Featherstonehaug" : s0;
       return { player_id: "p" + i, merchant, shop_name: you ? (g().state?.player.shop_name ?? shop) : shop, portrait: `avatars/${a}`, you,
                house: HOUSES[i % 6], worth: you ? (g().state?.player.net_worth ?? worth) : worth, ren: you ? renown : ren };
     });
@@ -282,10 +288,10 @@ export function mockState(o: MockOpts = {}, week = 4) {
   const renown = o.renown ?? 640;
   const r = rankFor(renown);
   return fixtureState({
-    world: { week, day: 24 },
-    player: { coins: o.coins ?? 640, renown, shop_name: "The Woolly Ledger", portrait: "avatars/a07", net_worth: 3140,
+    world: { week, day: o.day ?? 24 },
+    player: { coins: o.coins ?? 640, renown, shop_name: o.long ? "Bartholomew Featherstonehaug" : "The Woolly Ledger", portrait: "avatars/a07", net_worth: 3140,
               rank: { id: RANKS[r][0], name: RANKS[r][1], index: r } as any,
-              house: { id: "h-lantern", key: "lantern", name: "House Lantern", short: "Lantern", color: "#D9A93F" },
+              house: { id: "h-ledger", key: "ledger", name: "House Ledger", short: "Ledger", color: "#8A6A48" },
               standing: { pos: 4, of: 12, ahead: { merchant: "Diego Santos", gap: 112 }, behind: { merchant: "Priya Raman", gap: 64 } } },
     loan: o.loan ? { outstanding: o.loan } : null,
   } as any);

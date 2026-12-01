@@ -1,9 +1,21 @@
 import React, { useState } from "react";
-import { Btn, Coin, Eyebrow, Paper, Sheet } from "../../../ui";
+import { Btn, Coin, Eyebrow, Paper, Seg, Sheet } from "../../../ui";
 import { RollNumber, fx, haptic, sfx } from "../../../juice";
 import { game, useGame } from "../../store";
 import { say, source } from "./source";
+import { Charters } from "./Charters";
 import { LOAN } from "./words";
+
+/** The fourth door: the Guild's ledger (your page, the loan) and its charters (licences, compacts). */
+export function BooksRoom({ start = "ledger" }: { start?: "ledger" | "charters" }) {
+  const [tab, setTab] = useState<"ledger" | "charters">(start);
+  return (
+    <>
+      <Seg value={tab} onChange={setTab} options={[{ id: "ledger", label: "Your page" }, { id: "charters", label: "Charters" }]} />
+      {tab === "ledger" ? <Books /> : <Charters />}
+    </>
+  );
+}
 
 export function Books() {
   const state = useGame((s) => s.state)!;
@@ -61,7 +73,7 @@ export function Books() {
               <li><span>4</span><span>One loan at a time. Nothing here touches your grade.</span></li>
             </ul>
             <Btn variant={canAsk ? "gold" : "paper"} block disabled={!canAsk} onClick={() => setAsk(true)}>Ask for a fresh start</Btn>
-            {why && <p className="a2-gh-note">{why}</p>}
+            {why && <p className="a2-gh-fine">{why}</p>}
           </div>
         </Paper>
       </div>

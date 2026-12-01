@@ -1,41 +1,44 @@
-/* The Guild Hall: six rooms. Your standing, the Houses, the Standings, the
-   Errands board, the Guild's books and the Charters (compacts and Crown
-   licences). Replaces every v1 form in this place. */
-import React, { useEffect, useMemo, useState } from "react";
+/* The Guild Hall: a painted room with four doors. The Hall itself (your
+   medallion, the notice board with today's errands and the chest, and where
+   you stand), the Standings, the Houses, and the Guild's books (loans and
+   charters). Guildmaster Orla keeps the hall and says what is waiting. */
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, cx, Empty, Btn } from "../../../ui";
+import { haptic, sfx } from "../../../juice";
 import { errandsOf, rankOf } from "../../model";
 import { useGame } from "../../store";
 import { PlaceScene } from "../PlaceScene";
-import { Books } from "./Books";
-import { Charters } from "./Charters";
+import { BooksRoom } from "./Books";
 import { getBoards, getErrands, getRanks } from "./data";
-import { Errands } from "./Errands";
+import { Hall } from "./Hall";
 import { useLoad } from "./hooks";
 import { Houses } from "./Houses";
-import { Standing } from "./Standing";
 import { Standings } from "./Standings";
+import { orlaLine, orlaQuip } from "./words";
 import "./guild.css";
 
-export type RoomId = "standing" | "houses" | "standings" | "errands" | "books" | "charters";
-const ROOMS: { id: RoomId; label: string; icon: string }[] = [
-  { id: "standing", label: "Standing", icon: "" },
-  { id: "houses", label: "Houses", icon: "/assets/ui/icon_banner.png" },
+export type RoomId = "hall" | "standings" | "houses" | "books";
+const DOORS: { id: RoomId; label: string; icon: string }[] = [
+  { id: "hall", label: "The Hall", icon: "" },
   { id: "standings", label: "Standings", icon: "/assets/ui/icon_trophy.png" },
-  { id: "errands", label: "Errands", icon: "/assets/ui/icon_star.png" },
+  { id: "houses", label: "Houses", icon: "/assets/ui/icon_banner.png" },
   { id: "books", label: "The books", icon: "/assets/ui/icon_book.png" },
-  { id: "charters", label: "Charters", icon: "/assets/ui/icon_license.png" },
 ];
-const isRoom = (v: unknown): v is RoomId => ROOMS.some((r) => r.id === v);
+/** Older links (the Today tray, toasts, the tour) still name the six old rooms. */
+const ALIAS: Record<string, RoomId> = { standing: "hall", errands: "hall", ladder: "hall", charters: "books", licences: "books" };
+const roomOf = (v: unknown): RoomId | null =>
+  typeof v !== "string" ? null : DOORS.some((r) => r.id === v) ? (v as RoomId) : ALIAS[v] ?? null;
 
-export function Guild({ initial }: { initial?: RoomId }) {
+export function Guild({ initial }: { initial?: string }) {
   const state = useGame((s) => s.state)!;
   const signals = useGame((s) => s.signals);
   const crierSeen = useGame((s) => s.crierSeenDay);
   const param = useGame((s) => s.params.room);
   const setParams = useGame((s) => s.setParams);
   const go = useGame((s) => s.go);
-  const [room, setRoom] = useState<RoomId>(() => (isRoom(param) ? param : initial ?? "standing"));
-  useEffect(() => { if (isRoom(param)) setRoom(param); }, [param]);
+  const [room, setRoom] = useState<RoomId>(() => roomOf(param) ?? roomOf(initial) ?? "hall");
+  const [focus, setFocus] = useState<string | null>(() => (typeof param === "string" ? param : initial ?? null));
+  useEffect(() => { const r = roomOf(param); if (r) { setRoom(r); setFocus(param as string); } }, [param]);
 
   const boards = useLoad(getBoards, []);
   const ranks = useLoad(getRanks, [state.player.coins === undefined]);
@@ -44,37 +47,62 @@ export function Guild({ initial }: { initial?: RoomId }) {
   const rank = rankOf(state);
   const rankId = ranks.data?.rank.id ?? rank.id;
 
-  const pick = (id: RoomId) => {
-    setRoom(id);
-    setParams(id === "standing" ? {} : { room: id });
+  const pick = (id: RoomId, sub?: string) => {
+    setRoom(id); setFocus(sub ?? null);
+    setParams(id === "hall" && !sub ? {} : { room: sub ?? id });
     if (id === "standings" || id === "houses") boards.reload();
-    if (id === "errands") errands.reload();
+    if (id === "hall") errands.reload();
   };
-  // A badge on Errands: rewards waiting, or the chest.
-  const waiting = (errands.data ? errands.data.collectable + (errands.data.chest.claimable ? 1 : 0) : view.chestReady ? 1 : 0);
+
+  // What is waiting on the notice board: renown to collect, or the chest.
+  const e = errands.data;
+  const chestReady = e ? e.chest.claimable : view.chestReady;
+  const collectable = e ? e.collectable : 0;
+  const left = e ? e.items.filter((x) => !x.done).length : Math.max(0, view.of - view.done);
+  const waiting = chestReady ? 1 : collectable;
   const epilogue = state.world.week >= 7 || state.world.state === "epilogue";
 
-  const rooms = useMemo(() => ROOMS.map((r) => (r.id === "standing" ? { ...r, icon: `/assets/rank/${rankId}.webp` } : r)), [rankId]);
+  const doors = useMemo(() => DOORS.map((r) => (r.id === "hall" ? { ...r, icon: `/assets/rank/${rankId}.webp` } : r)), [rankId]);
+
+  // Guildmaster Orla: one line about what is waiting, and a quip when poked.
+  const first = (state.player.merchant || "merchant").split(" ")[0];
+  const [quip, setQuip] = useState<string | null>(null);
+  const [poke, setPoke] = useState(0);
+  const quipTimer = useRef<number | null>(null);
+  useEffect(() => () => { if (quipTimer.current) window.clearTimeout(quipTimer.current); }, []);
+  const line = quip ?? orlaLine({ first, chestReady, collectable, left, claimed: e ? e.chest.claimed : view.claimed, loaded: !!e, magnate: rankId === "magnate" });
+  const pokeOrla = () => {
+    sfx.play("coo"); haptic("tap");
+    setPoke((n) => n + 1); setQuip(orlaQuip(poke));
+    if (quipTimer.current) window.clearTimeout(quipTimer.current);
+    quipTimer.current = window.setTimeout(() => setQuip(null), 5200);
+  };
 
   return (
-    <PlaceScene place="guild" sub="Rank, houses, standings and the Guild's books.">
+    <PlaceScene place="guild" className="a2-gh-scene" sub={<span className="a2-gh-orla__says" key={line}>{line}</span>}
+                bandExtra={
+                  <button type="button" className="a2-gh-orla" key={poke} onClick={pokeOrla} aria-label="Guildmaster Orla">
+                    <img src="/assets/folk/guildmaster.webp" alt="" draggable={false} />
+                  </button>
+                }>
       <div className="a2-gh">
-        <nav className="a2-gh__rooms" aria-label="Rooms in the Guild Hall">
-          {rooms.map((r) => (
-            <button key={r.id} type="button" className={cx("a2-gh__room", room === r.id && "is-on")} onClick={() => pick(r.id)} aria-current={room === r.id}>
+        <nav className="a2-gh__doors" aria-label="Rooms in the Guild Hall">
+          {doors.map((r) => (
+            <button key={r.id} type="button" className={cx("a2-gh__door", room === r.id && "is-on")} onClick={() => pick(r.id)} aria-current={room === r.id}>
               <img src={r.icon} alt="" draggable={false} />
               <span>{r.label}</span>
-              {r.id === "errands" && waiting > 0 && <Badge count={waiting} tone="gold" />}
+              {r.id === "hall" && room !== "hall" && waiting > 0 && <Badge count={chestReady ? undefined : waiting} tone="gold" />}
             </button>
           ))}
         </nav>
         <div className="a2-gh__pane" key={room}>
-          {room === "standing" && <Standing ranks={ranks.data} boards={boards.data} goTo={pick} epilogue={epilogue} onStory={() => go("recap")} />}
-          {room === "houses" && <Houses boards={boards.data} error={boards.error} reload={boards.reload} />}
+          {room === "hall" && (
+            <Hall ranks={ranks.data} boards={boards.data} errands={errands.data} focus={focus}
+                  reloadErrands={() => { errands.reload(); ranks.reload(); }} goTo={pick} epilogue={epilogue} onStory={() => go("recap")} />
+          )}
           {room === "standings" && <Standings boards={boards.data} error={boards.error} reload={boards.reload} />}
-          {room === "errands" && <Errands data={errands.data} reload={() => { errands.reload(); ranks.reload(); }} />}
-          {room === "books" && <Books />}
-          {room === "charters" && <Charters />}
+          {room === "houses" && <Houses boards={boards.data} error={boards.error} reload={boards.reload} />}
+          {room === "books" && <BooksRoom start={focus === "charters" || focus === "licences" ? "charters" : "ledger"} />}
         </div>
       </div>
     </PlaceScene>

@@ -24,3 +24,54 @@ export const GOOD_NAME: Record<string, string> = {
   grain: "grain", wool: "wool", wood: "wood", cloth: "cloth", bread: "bread", fish: "fish", garments: "garments",
 };
 export const goodName = (id: string) => GOOD_NAME[id] ?? id.replace(/_/g, " ");
+
+/* ───────── Guildmaster Orla ───────── */
+export function orlaLine(o: { first: string; chestReady: boolean; collectable: number; left: number; claimed: boolean; loaded: boolean; magnate: boolean }): string {
+  if (o.chestReady) return `All three done, ${o.first}. Your crate is waiting on the board.`;
+  if (o.collectable > 0) return `There is renown on the board with your name on it, ${o.first}.`;
+  if (o.claimed) return "A day well spent. The board is fresh at dawn.";
+  if (o.loaded && o.left > 0) return o.left === 1 ? "One errand left on the board. The chest is listening." : `${o.left} errands left on the board today.`;
+  if (o.magnate) return "Magnate. The hall goes quiet when you walk in.";
+  return "Your medallion, the notice board and who is ahead of you.";
+}
+const QUIPS = [
+  "Mind the banners. Lantern has been insufferable all week.",
+  "I have kept these books for forty years. Nobody has ever balanced them by staring.",
+  "The chest does not open for flattery. I have tried.",
+  "Renown is what the town says about you when you have left the room.",
+  "Yes, the keys are heavy. No, you may not hold them.",
+];
+export const orlaQuip = (n: number) => QUIPS[Math.abs(n) % QUIPS.length];
+
+/* ───────── past the top of the ladder: Magnate stars ─────────
+   The ladder ends at Magnate (3,000). Past it, every 500 renown adds a star
+   to the medallion, and each star opens a title to wear. Stars are counted
+   from renown, so they need nothing new from the server; the title you wear
+   is remembered on this device until the server keeps it (see NOTES). */
+export const MAGNATE_AT = 3000;
+export const STAR_EVERY = 500;
+export const STAR_TITLES = [
+  "Magnate",
+  "Magnate of the Long Table",
+  "Keeper of the Golden Ledger",
+  "Patron of the Square",
+  "Friend of Every Pigeon",
+  "The Town's Own Legend",
+];
+export function starsOf(renown: number) {
+  const past = Math.max(0, renown - MAGNATE_AT);
+  const stars = Math.floor(past / STAR_EVERY);
+  const nextAt = MAGNATE_AT + (stars + 1) * STAR_EVERY;
+  return { stars, nextAt, toNext: nextAt - renown, progress: (past % STAR_EVERY) / STAR_EVERY };
+}
+
+/* ───────── the house race's finish line ─────────
+   template.py: the Market Wars run from day 1 to day 5 of week 7, and the
+   house worth the most when they end is named champion (services/close). */
+export const DAYS_PER_WEEK = 7;
+export const WARS_WEEK = 7;
+export const WARS_START_DAY = (WARS_WEEK - 1) * DAYS_PER_WEEK + 1;
+export const WARS_END_DAY = (WARS_WEEK - 1) * DAYS_PER_WEEK + 5;
+
+/** A fish's weight the way the Docks say it (docks/words.ts lb): hundredths of a pound in, "34.6 lb" out. */
+export const lb = (w: number) => `${(w / 100).toFixed(1)} lb`;

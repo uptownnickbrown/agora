@@ -5,8 +5,9 @@
      <GuildLabSection />                                                        the gallery block (drop into Lab.tsx)
 
    place:    guild | tavern | caravan | ring           week=1..7 (default 4)
-   guild:    room=standing|houses|standings|errands|books|charters
-             renown=N  coins=N  loan=N  errands=none|partial|ready|claimed  low=1 (you sit outside the top twenty)
+   guild:    room=hall|standings|houses|books (old names still land: errands -> the Hall's board, charters -> the books)
+             renown=N (3000+ is a Magnate, 3500+ has stars)  coins=N  loan=N  errands=none|partial|ready|claimed
+             low=1 (you sit outside the top twenty)  long=1 (28-letter names)  day=N
              auction=none|open|bid|results  compacts=1
    tavern:   puzzle=fresh|mid|solved|lost   classResult=1
    caravan:  visit=buys|sells|done|walked   route=fresh|done (week=1 shows the route)
@@ -50,6 +51,7 @@ export function GuildLabPage() {
       route: oneOf(q.get("route"), ["fresh", "done"] as const, "fresh"),
       puzzle: oneOf(q.get("puzzle"), ["fresh", "mid", "solved", "lost"] as const, "fresh"),
       classResult: q.get("classResult") === "1", low: q.get("low") === "1", lag: q.has("lag") ? Number(q.get("lag")) : undefined,
+      long: q.get("long") === "1", day: q.has("day") ? Number(q.get("day")) : undefined,
     };
     setSource(makeMock(o));
     useGame.setState({
@@ -68,19 +70,19 @@ export function GuildLabPage() {
 }
 
 const SHOTS: { label: string; q: string }[] = [
-  { label: "Guild: your standing, a Trader", q: "place=guild&renown=710" },
-  { label: "Guild: a brand-new Peddler", q: "place=guild&renown=0&coins=120" },
-  { label: "Guild: the Houses", q: "place=guild&room=houses" },
+  { label: "Guild: the Hall, a Trader mid-day", q: "place=guild&renown=710" },
+  { label: "Guild: a brand-new Peddler", q: "place=guild&renown=0&coins=120&errands=none" },
+  { label: "Guild: errands done, chest at the head of the board", q: "place=guild&errands=ready" },
+  { label: "Guild: chest opened", q: "place=guild&errands=claimed" },
+  { label: "Guild: a Magnate with two stars", q: "place=guild&renown=4120&errands=claimed" },
+  { label: "Guild: the Houses and the House Cup", q: "place=guild&room=houses" },
+  { label: "Guild: Houses, the Market Wars are on", q: "place=guild&room=houses&week=7&day=45" },
   { label: "Guild: the Standings", q: "place=guild&room=standings" },
-  { label: "Guild: Standings, you outside the top twenty", q: "place=guild&room=standings&low=1" },
-  { label: "Guild: errands, mid-day", q: "place=guild&room=errands&errands=partial" },
-  { label: "Guild: errands done, chest waiting", q: "place=guild&room=errands&errands=ready" },
-  { label: "Guild: chest opened", q: "place=guild&room=errands&errands=claimed" },
+  { label: "Guild: Standings with 28-letter names", q: "place=guild&room=standings&long=1" },
   { label: "Guild: the books, comfortable", q: "place=guild&room=books" },
   { label: "Guild: the books, broke", q: "place=guild&room=books&coins=12" },
   { label: "Guild: the books, with a loan", q: "place=guild&room=books&coins=40&loan=118" },
   { label: "Guild: charters, week 4 (both gates)", q: "place=guild&room=charters&week=4" },
-  { label: "Guild: charters, week 6 (licence open)", q: "place=guild&room=charters&week=6&auction=open" },
   { label: "Guild: charters, week 7 (compacts)", q: "place=guild&room=charters&week=7&auction=results&compacts=1" },
   { label: "Tavern: a fresh board", q: "place=tavern&puzzle=fresh" },
   { label: "Tavern: halfway", q: "place=tavern&puzzle=mid" },
@@ -92,7 +94,7 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "Caravan: they walked", q: "place=caravan&visit=walked" },
   { label: "Caravan: week 1 trade route", q: "place=caravan&week=1&visit=buys" },
   { label: "Caravan: route complete", q: "place=caravan&week=1&route=done&visit=done" },
-  { label: "Ring: the bell rings in week 5", q: "place=ring&week=3" },
+  { label: "Ring: the practice lot, before week 5", q: "place=ring&week=3" },
   { label: "Ring: a sealed bid to place", q: "place=ring&week=5&auction=open" },
   { label: "Ring: bid sealed", q: "place=ring&week=5&auction=bid" },
   { label: "Ring: who bid what", q: "place=ring&week=6&auction=results" },

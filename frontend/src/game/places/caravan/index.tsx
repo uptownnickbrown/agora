@@ -10,7 +10,7 @@ import { Route } from "./Route";
 export function Caravan() {
   const week1 = useGame((s) => s.state?.world.week === 1 || s.state?.world.state === "onboarding");
   return (
-    <PlaceScene place="caravan" sub={week1 ? "A trade route is leaving, and a traveller wants a word." : undefined}>
+    <PlaceScene place="caravan" className="a2-cv-place" sub={week1 ? "A trade route is leaving, and a traveller wants a word." : undefined}>
       <div className={week1 ? "a2-cv-cols" : undefined}>
         <Haggle />
         {week1 && <Route />}

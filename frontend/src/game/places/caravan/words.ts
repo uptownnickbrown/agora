@@ -37,3 +37,72 @@ export function verdict(side: Visit["side"], left: number, whole: number): strin
   if (r <= 0.2) return side === "npc_buys" ? "A good deal, with a little left behind." : "A good deal, though you could have paid a little less.";
   return side === "npc_buys" ? "They would gladly have paid more. Next time, test the ceiling." : "You paid well over their floor. Next time, start lower.";
 }
+
+/* ───────── reading their answers ─────────
+   services/fun.haggle_offer answers a refused offer with "close" (within 15%
+   of their hidden limit) or "far". That is real information, and the rope
+   draws it: each "no" narrows where the limit can be. The sums below use the
+   server's own test, so "Play safe" is never a promise the server breaks. */
+export const CLOSE_WITHIN = 0.15;
+const isClose = (price: number, limit: number) => Math.abs(price - limit) / Math.max(1, limit) <= CLOSE_WITHIN;
+
+export type Band = { lo: number | null; hi: number | null };
+/** Where their limit can still be, given every refused offer and what they said about it. */
+export function bandOf(side: Visit["side"], offers: number[], heard: { price: number; hint: "close" | "far" }[]): Band {
+  let lo: number | null = null, hi: number | null = null;
+  const up = (n: number) => { lo = lo == null ? n : Math.max(lo, n); };
+  const down = (n: number) => { hi = hi == null ? n : Math.min(hi, n); };
+  for (const p of offers) {
+    const hint = heard.find((h) => h.price === p)?.hint;
+    if (side === "npc_buys") {
+      // refused because you asked more than their ceiling: the ceiling is under p
+      down(p - 1);
+      let near = p;                                   // the lowest ceiling that would still have been "close"
+      while (near - 1 >= 1 && isClose(p, near - 1)) near--;
+      if (hint === "close" && near <= p - 1) up(near);
+      if (hint === "far") down(near - 1);
+    } else {
+      // refused because you offered less than their floor: the floor is over p
+      up(p + 1);
+      let near = p;                                   // the highest floor that would still have been "close"
+      while (isClose(p, near + 1)) near++;
+      if (hint === "close" && near >= p + 1) down(near);
+      if (hint === "far") up(near + 1);
+    }
+  }
+  if (lo != null && hi != null && lo > hi) return side === "npc_buys" ? { lo: null, hi } : { lo, hi: null };
+  if (hi != null && hi < 1) hi = 1;
+  return { lo, hi };
+}
+
+/** What the last answer means, in one plain line under the rope. */
+export function bandLine(side: Visit["side"], b: Band, name: string): string {
+  if (side === "npc_buys") {
+    if (b.lo != null && b.hi != null) return b.lo === b.hi ? `${name} will pay ${b.lo} and not a copper more. Ask ${b.lo} and it is done.`
+      : `${name}'s limit is somewhere from ${b.lo} to ${b.hi}. Ask ${b.lo} and it is a sure thing. Ask more and you are gambling.`;
+    if (b.hi != null) return `${name} will not pay ${b.hi + 1}. The limit is ${b.hi} or under, and you do not know how far under.`;
+    return "";
+  }
+  if (b.lo != null && b.hi != null) return b.lo === b.hi ? `${name} will take ${b.hi} and not a copper less. Offer ${b.hi} and it is done.`
+    : `${name}'s floor is somewhere from ${b.lo} to ${b.hi}. Offer ${b.hi} and it is a sure thing. Offer less and you are gambling.`;
+  if (b.lo != null) return `${name} will not sell for ${b.lo - 1}. The floor is ${b.lo} or over, and you do not know how far over.`;
+  return "";
+}
+
+/** The visitor points at the going price, once, after a first offer that was nowhere near. */
+export function pointLine(side: Visit["side"], going: number, price: number): string | null {
+  if (side === "npc_buys") return price > going ? `The square pays about ${going}. I pay better than that, but not ${price}.` : null;
+  return price < going ? `The square asks about ${going}. I sell under that, but not for ${price}.` : null;
+}
+
+const LAST: Record<string, string> = {
+  mirela: "One more number, merchant. Then the camels and I are leaving.",
+  tam: "Last go, friend. Make it a good one.",
+  alms: "One more offer. Patience is a virtue, and mine is nearly spent.",
+  sable: "Last word. The road will not wait for me.",
+  vex: "One more. I have outlasted quicker hagglers than you.",
+};
+export const lastWord = (portrait: string) => LAST[portrait] ?? "One more offer, and then I walk.";
+
+/** "Sable the Spice Runner" -> "Sable", "Brother Alms of the Abbey" -> "Brother Alms". */
+export const shortName = (visitor: string) => visitor.split(/\s+(?:the|of)\s+/)[0] || visitor;
