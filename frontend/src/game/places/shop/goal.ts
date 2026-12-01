@@ -56,3 +56,37 @@ export function nextGoal(kit: Kit | null, coins: number, rank: RankView): Goal |
   const anyLeft = kit.pieces.some((p) => !p.owned && !p.earned_by) || kit.fronts.some((f) => !f.owned);
   return anyLeft ? null : { kind: "done", owned: c.owned, total: c.total };
 }
+
+/* ───────── the price ladder ───────── */
+
+/** One thing still for sale at the kit maker's: a piece or a finer building. */
+export interface Rung {
+  kind: "piece" | "front"; id: string; name: string; art: string; price: number; line: string;
+  /** why it cannot be bought yet even with the coppers (a rank), or null */
+  locked: string | null;
+  where: Piece["where"] | "building";
+  reach: boolean; togo: number; /** 0..1 of the price in the purse */ progress: number;
+}
+
+/** Everything still for sale, cheapest first: the ladder a purse climbs. Earned pieces are not on it. */
+export function ladder(kit: Kit, coins: number): Rung[] {
+  const mk = (kind: Rung["kind"], id: string, name: string, art: string, price: number, line: string, locked: string | null, where: Rung["where"]): Rung =>
+    ({ kind, id, name, art, price, line, locked, where, reach: price <= coins && !locked, togo: Math.max(0, price - coins), progress: Math.max(0, Math.min(1, coins / Math.max(1, price))) });
+  return [
+    ...kit.pieces.filter((p) => !p.owned && !p.earned_by && (p.price ?? 0) > 0).map((p) => mk("piece", p.id, p.name, pieceArt(p.id, p.asset), p.price ?? 0, perkLine(p.perk, p.perk_text), p.locked, p.where)),
+    ...kit.fronts.filter((f) => !f.owned && f.price > 0).map((f) => mk("front", f.id, f.name ?? FRONT_NAME[f.id], frontArt(f.id), f.price, f.perk_text ? `${f.perk_text.charAt(0).toUpperCase()}${f.perk_text.slice(1)}` : "More spots to dress", f.locked ?? null, "building")),
+  ].sort((a, b) => a.price - b.price || a.name.localeCompare(b.name));
+}
+
+/** The thing to dream about, past the next purchase: the next building if there is one, else a showpiece well up the ladder. */
+export function farGoal(kit: Kit, coins: number, near: Goal | null): Rung | null {
+  const rungs = ladder(kit, coins);
+  const nearId = near && (near.kind === "piece" || near.kind === "front") ? near.id : null;
+  const nearPrice = near && (near.kind === "piece" || near.kind === "front") ? near.price : 0;
+  const rest = rungs.filter((r) => r.id !== nearId && r.price > Math.max(coins, nearPrice));
+  const front = rest.find((r) => r.kind === "front");
+  const far = rest.find((r) => r.price >= Math.max(nearPrice * 1.8, coins * 1.5));
+  // the building is the milestone unless a showpiece sits closer to "a week or two away"
+  if (front && (!far || front.price <= far.price * 2.5)) return front;
+  return far ?? rest[rest.length - 1] ?? null;
+}

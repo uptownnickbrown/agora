@@ -5,10 +5,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fx, haptic, sfx } from "../../../juice";
 import { Btn, Coin, cx, Icon, IconBtn, Loading, Sheet } from "../../../ui";
+import { honourForPiece } from "../../hud/honours";
 import { rankOf } from "../../model";
 import { game, useGame } from "../../store";
 import { errorLine, shopApi } from "./api";
-import { collection, nextGoal } from "./goal";
+import { collection, farGoal, ladder, nextGoal, Rung } from "./goal";
 import { frontArt, pieceArt } from "./kit";
 import { Plot, Shopfront, Street } from "./Shopfront";
 import type { Front, FrontId, FrontTier, Kit, Perks, Piece } from "./types";
@@ -17,20 +18,49 @@ import { fmt, FRONT_NAME, PERK_KEY, perkChips, perkLine, WALK_IN_CAP } from "./w
 type CardState = "out" | "owned" | "locked" | "buy" | "dear";
 const stateOf = (p: Piece): CardState => (p.equipped ? "out" : p.owned ? "owned" : p.locked ? "locked" : p.affordable ? "buy" : "dear");
 
+/** Where a piece is seen, for the ones that do not hang on the shopfront. */
+const WHERE: Record<string, { tag: string; line: string } | undefined> = {
+  counter: { tag: "Inside your shop", line: "It sits at your counter, where every customer in the rush sees it." },
+  lane: { tag: "Your Market stall", line: "It dresses your stall in the Market lanes, where the whole town walks past." },
+  owner: { tag: "Worn by you", line: "A keepsake you wear behind the counter." },
+};
+const OUT: Record<string, string> = { counter: "Inside the shop", lane: "At your stall", owner: "Wearing it", front: "Out front" };
+
 function PieceCard({ p, on, onPick }: { p: Piece; on: boolean; onPick: () => void }) {
   const state = stateOf(p);
+  const earned = !!p.earned_by;
   return (
-    <button type="button" className={cx("a2-kit__card", `a2-kit__card--${state}`, on && "is-on")} onClick={onPick} aria-pressed={on}>
-      <span className="a2-kit__art"><img src={pieceArt(p.id, p.asset)} alt="" draggable={false} /></span>
+    <button type="button" className={cx("a2-kit__card", `a2-kit__card--${state}`, on && "is-on", earned && "is-earned")} onClick={onPick} aria-pressed={on}>
+      <span className="a2-kit__art"><img src={pieceArt(p.id, p.asset)} alt="" draggable={false} />{earned && p.owned && <img className="a2-kit__seal" src="/assets/ui/seal_gold.png" alt="Earned" draggable={false} />}</span>
       <span className="a2-kit__words">
         <b>{p.name}</b>
         <small>{perkLine(p.perk, p.perk_text)}</small>
         <span className="a2-kit__state">
-          {state === "out" && <><Icon.check /> Out front</>}
-          {state === "owned" && "In the chest"}
+          {state === "out" && <><Icon.check /> {OUT[p.where] ?? "Out front"}</>}
+          {state === "owned" && (earned ? "Earned. In the chest" : "In the chest")}
           {state === "locked" && <><Icon.lock /> {p.locked}</>}
           {(state === "buy" || state === "dear") && <><Coin size={15} /> {fmt(p.price ?? 0)}</>}
         </span>
+      </span>
+    </button>
+  );
+}
+
+/** One rung of the price ladder: what it is, what it does, what it costs, and how far the purse is from it. */
+function RungRow({ r, on, onPick, rushes }: { r: Rung; on: boolean; onPick: () => void; /** what one rush took lately, to say how far away a rung is */ rushes?: number }) {
+  const away = !r.reach && !r.locked && rushes && rushes > 0 ? Math.ceil(r.togo / rushes) : 0;
+  return (
+    <button type="button" className={cx("a2-krung", r.reach && "is-reach", r.locked && "is-locked", r.kind === "front" && "a2-krung--front", on && "is-on")} onClick={onPick} aria-pressed={on}>
+      <span className="a2-krung__art"><img src={r.art} alt="" draggable={false} /></span>
+      <span className="a2-krung__words">
+        <b>{r.name}</b>
+        <small>{r.line}{WHERE[r.where] ? <em>{WHERE[r.where]!.tag}</em> : r.where === "building" ? <em>The building</em> : null}</small>
+        {r.locked && <span className="a2-krung__lock"><Icon.lock /> {r.locked}</span>}
+      </span>
+      <span className="a2-krung__price">
+        <b className="a2-num"><Coin size={16} />{fmt(r.price)}</b>
+        <small>{r.reach ? "you can buy this" : r.locked ? (r.togo > 0 ? `and ${fmt(r.togo)} more coppers` : "the coppers are ready") : away > 0 && away <= 30 ? `${fmt(r.togo)} to go, about ${away} ${away === 1 ? "rush" : "rushes"}` : `${fmt(r.togo)} to go`}</small>
+        {!r.reach && <i className="a2-krung__meter" aria-hidden><em style={{ width: `${Math.round(r.progress * 100)}%` }} /></i>}
       </span>
     </button>
   );
@@ -91,6 +121,16 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
 
   /* the one next thing, said honestly: only what could really be put out, else whatever opens the next spot */
   const goal = useMemo(() => nextGoal(kit, coins, rank), [kit, coins, rank.renown, rank.name]); // eslint-disable-line react-hooks/exhaustive-deps
+  /* the ladder: everything still for sale, cheapest first, with the purse marked on it; and the thing to dream about past the next purchase */
+  const rungs = useMemo(() => (kit ? ladder(kit, coins) : []), [kit, coins]);
+  const dream = useMemo(() => (kit ? farGoal(kit, coins, goal) : null), [kit, coins, goal]);
+  const below = rungs.filter((r) => r.price <= coins).length;
+  const lastRush = front.rush.last?.revenue ?? 0;
+  const rent = kit?.rent ?? front.rent?.per_day ?? null;
+  const pickRung = (r: Rung) => {
+    if (r.kind === "piece") { const p = pieces.find((x) => x.id === r.id); if (p) tryOn(p); }
+    else { const f = kit?.fronts.find((x) => x.id === r.id); if (f) tryTier(f); }
+  };
   const have = kit ? collection(kit) : null;
   const allOwned = !!have && have.owned >= have.total && have.fronts >= have.frontsTotal;
   // a walk-in piece on a shop that is already a full house adds nobody
@@ -195,10 +235,11 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
 
   const groups: { key: string; title: string; note?: string; list: Piece[] }[] = [
     { key: "chest", title: "In the chest", note: "Yours. Tap to put out.", list: pieces.filter((p) => stateOf(p) === "owned") },
-    { key: "shop", title: "At the kit maker's", note: "Tap to try it on.", list: pieces.filter((p) => ["buy", "dear"].includes(stateOf(p))).sort((a, b) => (a.price ?? 0) - (b.price ?? 0)) },
-    { key: "out", title: "Out front", list: out },
-    { key: "locked", title: "Still to earn", list: pieces.filter((p) => stateOf(p) === "locked") },
+    { key: "out", title: "Dressed today", list: out },
   ].filter((g) => g.list.length > 0);
+  /* earned, never sold: the feats that hand them over */
+  const earned = pieces.filter((p) => !!p.earned_by);
+  const top = rank.known && !rank.next ? rank.prestige ?? null : null;
 
   const rings = Math.min(10, Math.max(slots.open, out.length));
   const locked = Math.max(0, Math.min(2, 10 - rings));
@@ -213,6 +254,12 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                        wipeFrom={wipe?.from ?? null} wipeKey={wipe?.key} />
           </Plot>
         </Street>
+        {sel && WHERE[sel.where] && (
+          <div className="a2-dress__aside" key={sel.id}>
+            <img src={pieceArt(sel.id, sel.asset)} alt="" draggable={false} />
+            <span><b>{WHERE[sel.where]!.tag}</b>{WHERE[sel.where]!.line}</span>
+          </div>
+        )}
         <div className="a2-shop__bar">
           <IconBtn label="Back to your shop" icon={<Icon.back />} onClick={onBack} />
           <span className="a2-spacer" />
@@ -224,7 +271,7 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
         </div>
       </div>
 
-      <div className="a2-dress__deck a2-parchment">
+      <div className="a2-dress__deck a2-parchment" data-perch-avoid>
         <div className="a2-dress__inner">
           <div className="a2-hooks" ref={hooks} aria-label={`${slots.used} of ${slots.open} spots dressed`}>
             <div className="a2-hooks__row">
@@ -288,24 +335,64 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                   </span>
                 </button>
               )}
-              {goal && (goal.kind === "piece" || goal.kind === "front") && (
-                <button type="button" className={cx("a2-goal", goal.reach && "is-reach")}
-                        onClick={() => {
-                          if (goal.kind === "piece") { const p = pieces.find((x) => x.id === goal.id); if (p && pick !== p.id) tryOn(p); }
-                          else { const f = kit.fronts.find((x) => x.id === goal.id); if (f && tryFront !== f.id) tryTier(f); }
-                        }}>
-                  <span className="a2-goal__art"><img src={goal.art} alt="" draggable={false} /></span>
-                  <span className="a2-goal__words">
-                    <small>{goal.reach ? "Within reach right now" : "Next to save for"}</small>
-                    <b>{goal.name}</b>
-                    <em>{goal.line}</em>
-                    <span className="a2-goal__meter" aria-hidden><i style={{ width: `${Math.round(goal.progress * 100)}%` }} /></span>
+              {((goal && (goal.kind === "piece" || goal.kind === "front")) || dream) && (
+                <div className="a2-goals" aria-label="What you are saving for">
+                  <div className="a2-goals__head">
+                    <span className="a2-shoplabel">Saving for</span>
+                    <span className="a2-small">Your purse <b className="a2-num">{fmt(coins)}</b>{rent ? <>. Rent tonight <b className="a2-num">{fmt(rent)}</b></> : null}</span>
+                  </div>
+                  <div className="a2-goals__pair">
+                    {goal && (goal.kind === "piece" || goal.kind === "front") && (
+                      <button type="button" className={cx("a2-goal a2-goal--pair", goal.reach && "is-reach")}
+                              onClick={() => {
+                                if (goal.kind === "piece") { const p = pieces.find((x) => x.id === goal.id); if (p && pick !== p.id) tryOn(p); }
+                                else { const f = kit.fronts.find((x) => x.id === goal.id); if (f && tryFront !== f.id) tryTier(f); }
+                              }}>
+                        <span className="a2-goal__art"><img src={goal.art} alt="" draggable={false} /></span>
+                        <span className="a2-goal__words">
+                          <small>{goal.reach ? "Within reach now" : "Next"}</small>
+                          <b>{goal.name}</b>
+                          <em>{goal.line}</em>
+                        </span>
+                        <span className="a2-goal__foot">
+                          <b className="a2-num"><Coin size={16} />{fmt(goal.price)}</b>
+                          <small>{goal.reach ? "Try it on" : lastRush > 0 && Math.ceil(goal.togo / lastRush) <= 30 ? `${fmt(goal.togo)} to go: about ${Math.ceil(goal.togo / lastRush)} ${Math.ceil(goal.togo / lastRush) === 1 ? "rush" : "rushes"}` : `${fmt(goal.togo)} to go`}</small>
+                          <span className="a2-goal__meter" aria-hidden><i style={{ width: `${Math.round(goal.progress * 100)}%` }} /></span>
+                        </span>
+                      </button>
+                    )}
+                    {dream && (
+                      <button type="button" className="a2-goal a2-goal--pair a2-goal--dream" onClick={() => pickRung(dream)}>
+                        <span className="a2-goal__art"><img src={dream.art} alt="" draggable={false} /></span>
+                        <span className="a2-goal__words">
+                          <small>{dream.kind === "front" ? "The big one" : "After that"}</small>
+                          <b>{dream.name}</b>
+                          <em>{dream.line}</em>
+                        </span>
+                        <span className="a2-goal__foot">
+                          <b className="a2-num"><Coin size={16} />{fmt(dream.price)}</b>
+                          <small>{dream.locked ? dream.locked : lastRush > 0 && Math.ceil(dream.togo / lastRush) <= 60 ? `about ${Math.ceil(dream.togo / lastRush)} rushes away` : `${fmt(dream.togo)} to go`}</small>
+                          <span className="a2-goal__meter" aria-hidden><i style={{ width: `${Math.round(dream.progress * 100)}%` }} /></span>
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {top && (
+                <div className="a2-kprestige" aria-label="Prestige">
+                  <img className="a2-kprestige__medal" src="/assets/rank/magnate.webp" alt="" draggable={false} />
+                  <span className="a2-kprestige__words">
+                    <small>The top of the ladder, and still climbing</small>
+                    <b>{top.title ?? "Magnate"}</b>
+                    <span className="a2-kprestige__stars" aria-label={`${top.stars} prestige ${top.stars === 1 ? "star" : "stars"}`}>
+                      {Array.from({ length: Math.min(6, Math.max(top.stars, 0) + 1) }, (_, i) => <img key={i} className={i < top.stars ? "is-on" : "is-next"} src="/assets/ui/icon_star.png" alt="" draggable={false} />)}
+                    </span>
+                    <em>{fmt(top.toNext)} renown to the next star{top.nextTitle && top.nextTitle !== top.title ? `, and the title ${top.nextTitle}` : ""}{top.stars === 0 && earned.some((p) => p.earned_by?.startsWith("prestige") && !p.owned) ? ". The first star hangs the Trophy Shelf." : "."}</em>
+                    <span className="a2-goal__meter" aria-hidden><i style={{ width: `${Math.round(top.progress * 100)}%` }} /></span>
                   </span>
-                  <span className="a2-goal__price">
-                    <b className="a2-num"><Coin size={18} />{fmt(goal.price)}</b>
-                    <small>{goal.reach ? "Try it on" : `${fmt(goal.togo)} to go`}</small>
-                  </span>
-                </button>
+                </div>
               )}
 
               {groups.map((g) => (
@@ -320,11 +407,59 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                 </React.Fragment>
               ))}
 
+              {rungs.length > 0 && (
+                <>
+                  <div className="a2-dress__sect">
+                    <h2 className="a2-h">The kit maker's ladder</h2>
+                    <span className="a2-small">{below > 0 ? `${below} within your purse, ${rungs.length - below} to save for` : `${rungs.length} to save for. Tap one to try it on.`}</span>
+                  </div>
+                  <div className="a2-kladder">
+                    {rungs.map((r, i) => (
+                      <React.Fragment key={`${r.kind}${r.id}`}>
+                        {i === below && (
+                          <div className="a2-kladder__purse" role="separator" aria-label={`Your purse: ${coins} coppers`}>
+                            <i /><span><Coin size={16} /> Your purse <b className="a2-num">{fmt(coins)}</b></span><i />
+                          </div>
+                        )}
+                        <RungRow r={r} rushes={lastRush} on={r.kind === "piece" ? pick === r.id : tryFront === r.id} onPick={() => pickRung(r)} />
+                      </React.Fragment>
+                    ))}
+                    {below === rungs.length && (
+                      <div className="a2-kladder__purse" role="separator"><i /><span><Coin size={16} /> Your purse <b className="a2-num">{fmt(coins)}</b></span><i /></div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {earned.length > 0 && (
+                <>
+                  <div className="a2-dress__sect">
+                    <h2 className="a2-h">Earned, never sold</h2>
+                    <span className="a2-small">No purse buys these.</span>
+                  </div>
+                  <div className="a2-kit a2-kit--earned">
+                    {earned.map((p) => {
+                      const feat = honourForPiece(p.id);
+                      return p.owned ? <PieceCard key={p.id} p={p} on={pick === p.id} onPick={() => tryOn(p)} /> : (
+                        <button type="button" key={p.id} className={cx("a2-kit__card a2-kit__card--locked is-earned", pick === p.id && "is-on")} onClick={() => tryOn(p)} aria-pressed={pick === p.id}>
+                          <span className="a2-kit__art"><img src={pieceArt(p.id, p.asset)} alt="" draggable={false} /></span>
+                          <span className="a2-kit__words">
+                            <b>{p.name}</b>
+                            <small>{perkLine(p.perk, p.perk_text)}</small>
+                            <span className="a2-kit__state"><img className="a2-kit__ribbon" src="/assets/ui/ribbon.png" alt="" draggable={false} />{feat?.name ? `For the honour "${feat.name}"` : p.earn_hint ?? p.locked ?? "Earned by a feat"}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
               {kit.fronts.length > 0 && (
                 <>
                   <div className="a2-dress__sect">
                     <h2 className="a2-h">The building</h2>
-                    <span className="a2-small">A finer front has more spots to dress.</span>
+                    <span className="a2-small">A finer front has more spots to dress, and a dearer rent.</span>
                   </div>
                   <div className="a2-fronts">
                     {kit.fronts.map((f) => {
@@ -337,6 +472,7 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                           <small>
                             {mine ? "In use" : f.owned ? "Yours" : f.locked ? <><Icon.lock /> {f.locked}</> : <><Coin size={14} /> {fmt(f.price)}</>}
                           </small>
+                          {f.rent != null && <em className="a2-fronts__rent">rent {fmt(f.rent)} a night</em>}
                         </button>
                       );
                     })}
@@ -355,7 +491,8 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                   <b>{sel.name}</b>
                   <span className="a2-small">
                     {sel.blurb ? `${sel.blurb} ` : ""}<strong>{perkLine(sel.perk, sel.perk_text)}.</strong>
-                    {swaps ? ` Takes the place of ${swaps.name.toLowerCase()}.` : ""}{sel.locked && !sel.owned ? ` ${sel.locked}.` : ""}
+                    {swaps ? ` Takes the place of ${swaps.name.toLowerCase()}.` : ""}{sel.locked && !sel.owned ? ` ${sel.locked.replace(/\.$/, "")}.` : ""}
+                    {sel.earned_by && !sel.owned ? " It cannot be bought." : ""}
                     {full && !sel.locked ? " Every spot is dressed, so something comes down for it." : ""}
                     {wasted > 0 ? (wasted >= walkAdd ? ` Your shop is already a full house at ${WALK_IN_CAP} walk-ins, so this brings nobody new.` : ` The street tops out at ${WALK_IN_CAP} walk-ins, so only ${walkAdd - wasted} of these can come.`) : ""}
                   </span>
@@ -364,6 +501,7 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                   : sel.owned ? (full
                     ? <Btn variant="gold" shine busy={busy} onClick={() => { sfx.play("open"); setSwap({ id: sel.id, drop: null }); }} sound={false}>Swap it in</Btn>
                     : <Btn variant="gold" shine busy={busy} onClick={() => equip(sel, true)} sound={false}>Put it out</Btn>)
+                    : sel.earned_by ? <Btn variant="paper" onClick={() => game().setHonoursOpen?.(true)}>See the honours</Btn>
                     : sel.locked ? <Btn variant="paper" disabled icon={<Icon.lock />}>Locked</Btn>
                       : (sel.price ?? 0) > coins ? <Btn variant="paper" disabled>{fmt((sel.price ?? 0) - coins)} short</Btn>
                         : full ? <Btn variant="gold" shine busy={busy} onClick={() => { sfx.play("open"); setSwap({ id: sel.id, drop: null }); }} sound={false} icon={<Coin size={20} />}>Buy {fmt(sel.price ?? 0)}</Btn>
@@ -374,7 +512,11 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
               <>
                 <div className="a2-grow">
                   <b>{tier.name ?? FRONT_NAME[tier.id]}</b>
-                  <span className="a2-small">{tier.owned ? "Already yours. Move back in whenever you like." : `${tier.perk_text ? `${tier.perk_text} ` : ""}Everything you have hung moves across with you.`}</span>
+                  <span className="a2-small">
+                    {tier.owned ? "Already yours. Move back in whenever you like." : `${tier.perk_text ? `${tier.perk_text.charAt(0).toUpperCase()}${tier.perk_text.slice(1)}. ` : ""}Everything you have hung moves across with you.`}
+                    {tier.rent != null && rent != null && tier.rent !== rent && !tier.current ? <strong> Rent goes from {fmt(rent)} to {fmt(tier.rent)} a night.</strong> : null}
+                    {tier.locked && !tier.owned ? ` ${tier.locked}.` : ""}
+                  </span>
                 </div>
                 {tier.owned ? <Btn variant="gold" busy={busy} onClick={() => takeFront(tier)} sound={false}>Move in</Btn>
                   : tier.locked ? <Btn variant="paper" disabled icon={<Icon.lock />}>Locked</Btn>

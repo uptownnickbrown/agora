@@ -6,12 +6,15 @@
 import { useGame } from "../../store";
 import { PLACEMENTS } from "./kit";
 import type {
-  ActResponse, Answer, Customer, Mood, CustomerType, Front, FrontId, FrontTier, HistoryDay, Kit, Opening, Perks, Piece,
-  Reveal, RevealCustomer, RowShop, RushAction, RushShelf, RushStart, Shelf, ShopApi,
+  ActResponse, Answer, Cheers, Customer, Mood, CustomerType, Front, FrontId, FrontTier, HistoryDay, Kit, Opening, Pays, Perks, Piece, Regular,
+  Reveal, RevealCustomer, RowShop, RushAction, RushShelf, RushStart, Shelf, ShopApi, Standing, Tell,
 } from "./types";
+import { HAGGLE_TELLS, PURSE_TELLS, pushPrices, ROOM, TEMPER_TELLS } from "./tells";
 import { count, fmt, goodName, snap, stepFor, TYPE_LABEL, unit } from "./words";
 
 export type MockPreset = "fresh" | "mid" | "late" | "tycoon";
+
+const hashOf = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h | 0; };
 
 function rng(seed: number) {
   let s = seed | 0;
@@ -27,31 +30,68 @@ const GOING: Record<string, number> = { bread: 150, garments: 262, fish: 46, clo
 const RANK_SLOTS: Record<string, number> = { Peddler: 2, Hawker: 3, Shopkeeper: 4, Trader: 5, Merchant: 6, Magnate: 8 };
 const RANK_ORDER = ["Peddler", "Hawker", "Shopkeeper", "Trader", "Merchant", "Magnate"];
 
-type Def = Pick<Piece, "id" | "name" | "asset" | "price" | "earned_by" | "perk" | "blurb">;
+type Def = Pick<Piece, "id" | "name" | "asset" | "price" | "earned_by" | "perk" | "blurb"> & { slot: string; where?: Piece["where"]; rank?: string; earn_hint?: string };
+const D = (id: string, name: string, slot: string, kind: string, value: number, price: number | null, blurb: string, x: Partial<Def> = {}): Def =>
+  ({ id, name, slot, asset: `shopkit/${id}`, price, perk: { kind, value }, blurb, ...x });
+/* The price ladder, as services/shopkit.py has it: cheap early pieces, four-figure showpieces late, and a few that are earned, never sold. */
 const REGISTRY: Def[] = [
-  { id: "awning_striped", name: "Striped awning", asset: "shopkit/awning_terracotta", price: 80, perk: { kind: "walk_ins", value: 2 }, blurb: "Shade pulls people off the street." },
-  { id: "sign_plain", name: "Hanging sign", asset: "shopkit/sign_plain", price: 60, perk: { kind: "walk_ins", value: 1 }, blurb: "So they know whose shop it is." },
-  { id: "doormat", name: "Wheat doormat", asset: "shopkit/doormat", price: 90, perk: { kind: "regulars", value: 1 }, blurb: "A regular comes back every day." },
-  { id: "window_box", name: "Window box", asset: "shopkit/window_box", price: 140, perk: { kind: "charm", value: 3 }, blurb: "Geraniums soften a hard bargain." },
-  { id: "bunting", name: "Bunting", asset: "shopkit/bunting", price: 160, perk: { kind: "streak_start", value: 2 }, blurb: "A walk-out no longer wipes your streak." },
-  { id: "lantern", name: "Brass lantern", asset: "shopkit/lantern", price: 180, perk: { kind: "duration", value: 10 }, blurb: "Light to trade by after the bell." },
-  { id: "cat", name: "Biscuit the cat", asset: "shopkit/cat", price: 220, perk: { kind: "patience", value: 3 }, blurb: "Nobody leaves while Biscuit is purring." },
-  { id: "sign_gilt", name: "Gilt sign", asset: "shopkit/sign_gilt", price: 150, perk: { kind: "flush", value: 1 }, blurb: "Gold leaf draws heavy purses." },
-  { id: "awning_green", name: "Green awning", asset: "shopkit/awning_green", price: 120, perk: { kind: "walk_ins", value: 2 }, blurb: "The same shade in forest stripes." },
-  { id: "awning_gold", name: "Gold awning", asset: "shopkit/awning_gold", price: 260, perk: { kind: "walk_ins", value: 3 }, blurb: "Seen from the far end of the Row." },
-  { id: "display_stand", name: "Display stand", asset: "shopkit/display_stand", price: 240, perk: { kind: "overnight_pct", value: 15 }, blurb: "Goods on the pavement sell while you sleep." },
-  { id: "olive_tree", name: "Olive tree", asset: "shopkit/olive_tree", price: 300, perk: { kind: "tip_pct", value: 5 }, blurb: "Happy customers leave a little extra." },
-  { id: "weather_vane", name: "Pigeon vane", asset: "shopkit/weather_vane", price: 260, perk: { kind: "forecast", value: 1 }, blurb: "Points at tomorrow's mood." },
-  { id: "fountain_small", name: "Fountain", asset: "cosmetics/fountain_small", price: 400, perk: { kind: "walk_ins", value: 3 }, blurb: "People linger. Lingerers buy." },
-  { id: "peacock", name: "Peacock", asset: "cosmetics/peacock", price: 900, perk: { kind: "tip_pct", value: 10 }, blurb: "Absurd. Irresistible." },
-  { id: "cart", name: "Old Tam's cart", asset: "shopkit/cart", earned_by: "Earn 5 stars in one rush", perk: { kind: "overnight_pct", value: 10 }, blurb: "Tam parks where the trade is." },
+  D("basket", "Wicker Bread Basket", "counter", "stretch_pct", 2, 90, "A heaped basket on the counter makes a firm price sound fair.", { where: "counter" }),
+  D("sign_plain", "Painted Sign", "sign", "charm", 2, 120, "Your name over the door. Shoppers trust a shop with a name."),
+  D("doormat", "Wheat-Sheaf Doormat", "step", "regulars", 1, 160, "A regular who remembers you pops in every day."),
+  D("easel", "Chalkboard Easel", "pavement_left", "walk_ins", 1, 200, "Today's specials in chalk. One more passer-by stops to read."),
+  D("stall_terracotta", "Terracotta Market Stall", "stall", "overnight_pct", 5, 220, "A proper canopy in the lane. People ask where your shop is.", { where: "lane" }),
+  D("awning_striped", "Striped Awning", "awning", "walk_ins", 2, 280, "Stripes catch the eye from the far end of the street.", { asset: "shopkit/awning_terracotta" }),
+  D("window_box", "Geranium Window Box", "sill", "stretch_pct", 3, 300, "Pretty enough that shoppers forgive a few coppers."),
+  D("lantern", "Brass Lantern", "doorside", "duration", 10, 360, "Ten more seconds of light, and trade."),
+  D("stall_green", "Green Market Stall", "stall", "overnight_pct", 5, 350, "The same stall under a forest canopy.", { where: "lane" }),
+  D("awning_green", "Green Awning", "awning", "walk_ins", 2, 400, "Forest stripes. The same pull, a calmer look."),
+  D("awning_blue", "Slate Awning", "awning", "walk_ins", 2, 400, "Harbour blue and cream."),
+  D("shelf", "Stockroom Shelf", "wall", "overnight_pct", 10, 480, "Three more shelves of goods on show after dark.", { where: "counter" }),
+  D("bench", "Customers' Bench", "pavement", "patience", 4, 520, "Somewhere to sit while they make up their minds."),
+  D("bunting", "Festival Bunting", "eaves", "streak_start", 2, 640, "Pennants make a crowd feel like a party. Stars come sooner."),
+  D("cat", "Biscuit the Shop Cat", "pet", "patience", 3, 720, "Nobody walks out while the cat is being stroked."),
+  D("weather_vane", "Pigeon Weather Vane", "roof", "forecast", 1, 850, "Points toward tomorrow's mood in town."),
+  D("olive_tree", "Olive Tree", "corner", "tip_pct", 8, 1000, "Cheerful customers leave a little extra."),
+  D("display_stand", "Pavement Display Stand", "pavement", "overnight_pct", 15, 1150, "Goods on show sell while you sleep."),
+  D("scales", "Gilded Merchant's Scales", "counter", "charm", 6, 1250, "Honest weights in plain view. Shoppers trust the tag.", { where: "counter", rank: "Hawker" }),
+  D("sign_gilt", "Gilt Sign", "sign", "flush", 1, 1400, "Gold leaf draws a big spender every rush.", { rank: "Hawker" }),
+  D("awning_gold", "Gilded Awning", "awning", "walk_ins", 3, 1600, "Gold stripes. Three more people wander in.", { rank: "Hawker" }),
+  D("cart", "Old Tam's Supplier Cart", "yard", "caravan", 1, 2000, "The caravans park here. One more big buyer every rush.", { rank: "Shopkeeper" }),
+  D("stall_gold", "Gilded Market Stall", "stall", "overnight_pct", 12, 2400, "The stall the whole lane notices. They follow it home to your shop.", { where: "lane", rank: "Shopkeeper" }),
+  D("fountain_small", "Courtyard Fountain", "yard", "walk_ins", 3, 3000, "Water music and a place to rest. Three more walk-ins.", { asset: "shopkit/fountain", rank: "Shopkeeper" }),
+  D("peacock", "Strutting Peacock", "pet", "tip_pct", 15, 4200, "Customers adore it and pay for the privilege.", { rank: "Trader" }),
+  D("trophy_shelf", "Trophy Shelf", "wall", "regulars", 2, null, "Three brass cups on the wall. People come back to a shop like that.", { where: "counter", earned_by: "prestige:1", earn_hint: "Earn your first prestige star" }),
+  D("hat_wayfarer", "Wayfarer's Hat", "hat", "patience", 2, null, "Earned on the road. Customers wait a little longer for a well-travelled face.", { where: "owner", asset: "cosmetics/hat_wayfarer", earned_by: "traveling_merchant", earn_hint: "Finish a run with the Traveling Merchant" }),
+  D("rod_gilded", "Gilded Rod", "rod", "tip_pct", 5, null, "A master angler's keepsake. Tips come easier.", { where: "owner", asset: "cosmetics/rod_gilded", earned_by: "master_angler", earn_hint: "Land fifty fish at the Docks" }),
 ];
-const PIECE_RANK: Record<string, string> = { fountain_small: "Shopkeeper", peacock: "Trader", awning_gold: "Hawker", weather_vane: "Hawker" };
-const FRONTS: { id: FrontId; price: number; rank: string }[] = [
-  { id: "front_base", price: 0, rank: "Peddler" },
-  { id: "front_fine", price: 600, rank: "Shopkeeper" },
-  { id: "front_grand", price: 1800, rank: "Merchant" },
+const FRONTS: { id: FrontId; price: number; rank: string; rent: number; name: string; perk_text: string; blurb: string }[] = [
+  { id: "front_base", price: 0, rank: "Peddler", rent: 10, name: "Humble Front", perk_text: "where everyone starts", blurb: "Plank door, one good window and a lot of promise." },
+  { id: "front_fine", price: 1800, rank: "Hawker", rent: 35, name: "Fine Front", perk_text: "+1 dressing slot, +1 walk-in", blurb: "Fresh paint, a proper cornice and room for one more piece." },
+  { id: "front_grand", price: 7500, rank: "Shopkeeper", rent: 80, name: "Grand Front", perk_text: "+2 dressing slots, +2 walk-ins", blurb: "Carved stone and brass. The whole street looks up." },
 ];
+
+const TOUCHY_P: Record<CustomerType, number> = { regular: 0.2, thrifty: 0.55, flush: 0.1, shopper: 0.6, caravan: 0.35 };
+const UPSELL_P: Record<CustomerType, number> = { regular: 0.4, thrifty: 0.3, flush: 0.45, shopper: 0.3, caravan: 0 };
+const MEMORY_NOTE: Record<string, string> = {
+  fair: "You rang them up at the tag.", treat: "They got a bargain and knew it.", pushed: "They paid a little over the tag.", soured: "You asked for more than they had.",
+  stormed: "They walked out over a push.", haggled: "You settled after a haggle.", pair: "They took two for a little less.", too_dear: "Your tag was over their purse.",
+};
+const MEMORY_LINE: Record<Standing, string[]> = {
+  fond: ["Back again! You have always been fair with me.", "My favourite shop. You never try anything clever."],
+  warm: ["You were fair with me last time, so here I am again.", "Me again. The price was honest, so the walk is worth it."],
+  wary: ["I remember last time. You asked for more than the tag.", "Back, against my better judgement. The tag is the price today, yes?"],
+  new: [],
+};
+const COACH: Record<string, string> = {
+  welcome: "Your grand opening! I will stand at your elbow for this one. Watch their hands, not just their words.",
+  ring: "Easy one to start. Your tag is inside their purse, so ring it up.",
+  push: "See that purse? There is room in it. Try asking for a little more than the tag.",
+  upsell: "This one might take two if you shave the price. More sold, a little less on each.",
+  offer: "Your tag is over their purse, so they are haggling. Meeting halfway is the safe middle.",
+  rival: "They have seen it cheaper elsewhere. Match the price to keep the sale, or let them go.",
+  walk: "Too dear for this one, and that is fine. You can nudge the tag for the next customer.",
+};
+const standingWord = (n: number): Standing => (n >= 2 ? "fond" : n === 1 ? "warm" : n < 0 ? "wary" : "new");
 
 const FOLK: { name: string; portrait: string; type: CustomerType; hello: string }[] = [
   { name: "Big Osk", portrait: "folk/docker", type: "regular", hello: "Morning! Something for the docks." },
@@ -83,15 +123,45 @@ const CLASS: { id: string; name: string; shop: string; portrait: string; rank: s
   { id: "p-jonah", name: "Jonah Okoro", shop: "Okoro Ironmongers", portrait: "avatars/a11", rank: "Trader", front: "front_fine", kit: ["awning_blue", "lantern", "display_stand", "cart"], shelves: [["tools", 305, 3], ["fish", 48, 0]] },
 ];
 
-interface Dealt { c: Omit<Customer, "opening" | "i">; budget: number; opening?: Opening; outcome?: "bought" | "walked" | "bare"; paid?: number | null; seen?: number }
+interface Dealt {
+  c: Omit<Customer, "opening" | "i" | "tells">; budget: number; opening?: Opening; outcome?: "bought" | "walked" | "bare"; paid?: number | null; seen?: number;
+  /** walks out over a failed push */
+  touchy: boolean;
+  /** what a second unit is worth to them, as a share of the first */
+  second: number;
+  upsell: boolean;
+  /** honest tells (the grand opening, and the Lab's scripted cast) */
+  plain?: boolean;
+  script?: "ring" | "push" | "upsell";
+  memory?: { visits: number; standing: number; note: string } | null;
+  tells?: Tell[]; coach?: string | null;
+  ask?: number | null; push?: "landed" | "missed" | "walked" | null; ups?: "took" | "declined" | null; soldQty?: number;
+}
 
 interface Session {
   id: string; dealt: Dealt[]; at: number; started: number; duration: number; streak: number; best: number; stars: number;
   revenue: number; units: number; walked: number; tips: number; open: boolean; startStock: Record<string, number>; answered?: boolean;
   question?: { correct: number };
+  grand: boolean; token: boolean;
 }
 
-export interface MockOptions { preset?: MockPreset; seed?: number; latency?: number; coins?: number; /** the nth act and its automatic retry both lose the line, so the retry panel shows */ dropAt?: number; /** seconds a rush runs before perks (default 60) */ duration?: number; /** stretch every customer's patience (hold a beat for a screenshot) */ patienceX?: number; /** the day's rush already used */ shut?: boolean; /** the right choice when a canned reveal is on screen */ answerIndex?: number; /** multiply the first shelf tag (2 = a tag at double the going price) */ tagX?: number }
+/** A scripted first customer for the Lab: `cast=deep,tight,touchy,upsell,fond,wary,blank,offer,rival`. */
+export type CastRole = "deep" | "plenty" | "some" | "tight" | "touchy" | "upsell" | "fond" | "warm" | "wary" | "blank" | "offer" | "rival" | "pair";
+
+export interface MockOptions {
+  preset?: MockPreset; seed?: number; latency?: number; coins?: number;
+  /** the nth act and its automatic retry both lose the line, so the retry panel shows */ dropAt?: number;
+  /** seconds a rush runs before perks (default 60) */ duration?: number;
+  /** stretch every customer's patience (hold a beat for a screenshot) */ patienceX?: number;
+  /** the day's rush already used */ shut?: boolean;
+  /** the right choice when a canned reveal is on screen */ answerIndex?: number;
+  /** multiply the first shelf tag (2 = a tag at double the going price) */ tagX?: number;
+  /** bell tokens held (default by preset) */ tokens?: number;
+  /** the merchant has never run a rush: the next one is the grand opening */ grand?: boolean;
+  /** free rushes already used today (the token door) */ spent?: boolean;
+  /** the first customers, scripted */ cast?: CastRole[];
+  /** the stamp for today already given */ cheered?: boolean;
+}
 
 export interface MockShop extends ShopApi {
   /** peek and poke for the Lab */
@@ -108,26 +178,47 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
   const fail = (message: string, status = 400) => Object.assign(new Error(message), { status });
 
   const me = { name: "Maya Okafor", shop_name: "The Woolly Ledger", portrait: "avatars/a07" };
+  const ownedBy: Record<MockPreset, string[]> = {
+    fresh: [],
+    mid: ["awning_striped", "sign_plain", "cat", "doormat", "basket"],
+    late: ["basket", "sign_plain", "doormat", "easel", "stall_terracotta", "awning_striped", "window_box", "lantern", "shelf", "bench", "bunting", "cat", "weather_vane", "olive_tree", "scales", "sign_gilt", "awning_gold", "rod_gilded"],
+    tycoon: REGISTRY.map((d) => d.id),
+  };
   const st = {
     coins: opts.coins ?? (preset === "fresh" ? 120 : preset === "mid" ? 640 : 2480),
     rank: preset === "fresh" ? "Peddler" : preset === "mid" ? "Shopkeeper" : preset === "tycoon" ? "Magnate" : "Merchant",
     front: (preset === "late" || preset === "tycoon" ? "front_grand" : "front_base") as FrontId,
     ownedFronts: new Set<FrontId>(preset === "late" || preset === "tycoon" ? ["front_base", "front_fine", "front_grand"] : ["front_base"]),
-    owned: new Set<string>(preset === "fresh" ? [] : preset === "mid" ? ["awning_striped", "sign_plain", "cat", "doormat"] : preset === "tycoon" ? REGISTRY.map((d) => d.id) : REGISTRY.filter((d) => d.id !== "peacock" && d.id !== "awning_green").map((d) => d.id)),
+    owned: new Set<string>(ownedBy[preset]),
     equipped: [] as string[],
     shelves: [] as { good_id: string; price: number; qty: number; sold_total: number }[],
     pack: {} as Record<string, number>,
-    rushesUsed: 0,
+    rushesUsed: opts.spent ? 9 : 0,
+    tokenRushes: 0,
+    tokens: opts.tokens ?? (preset === "fresh" ? 0 : preset === "mid" ? 1 : 2),
+    everRushed: !(opts.grand ?? preset === "fresh"),
+    openingDay: false,
     lastRush: null as Front["rush"]["last"],
     session: null as Session | null,
-    day: 23,
+    day: preset === "fresh" ? 1 : 23,
+    /** the book of regulars: standing by name */
+    book: {} as Record<string, { visits: number; standing: number; note: string; good: string; units: number }>,
+    cheers: { "p-aisha": { today: 3, week: 11 }, "p-diego": { today: 1, week: 6 }, "p-priya": { today: 0, week: 2 }, me: { today: preset === "fresh" ? 0 : 2, week: preset === "fresh" ? 0 : 5 } } as Record<string, { today: number; week: number }>,
+    gave: (opts.cheered ? { to: "p-aisha", stamp: "window" } : null) as { to: string; stamp: string } | null,
   };
   st.equipped = preset === "mid" ? ["awning_striped", "sign_plain", "cat"]
-    : preset === "late" ? ["awning_gold", "sign_gilt", "cat", "lantern", "window_box", "bunting"]
-      : preset === "tycoon" ? ["awning_gold", "bunting", "sign_gilt", "lantern", "window_box", "cat", "olive_tree", "weather_vane", "fountain_small", "peacock"] : [];
+    : preset === "late" ? ["awning_gold", "sign_gilt", "cat", "lantern", "window_box", "bunting", "scales"]
+      : preset === "tycoon" ? ["awning_gold", "bunting", "sign_gilt", "lantern", "window_box", "olive_tree", "weather_vane", "fountain_small", "peacock", "trophy_shelf"] : [];
   if (preset === "fresh") st.pack = { bread: 6, fish: 4 };
   if (preset === "mid") { st.shelves = [{ good_id: "bread", price: 160, qty: 14, sold_total: 61 }, { good_id: "fish", price: 48, qty: 8, sold_total: 22 }]; st.pack = { bread: 5, garments: 3, cloth: 6, fish: 2 }; }
-  if (preset === "late" || preset === "tycoon") { st.shelves = [{ good_id: "bread", price: 155, qty: 18, sold_total: 240 }, { good_id: "garments", price: 275, qty: 9, sold_total: 88 }, { good_id: "tools", price: 320, qty: 4, sold_total: 31 }]; st.pack = { bread: 8, garments: 4, tools: 2, cloth: 10, fish: 6 }; }
+  if (preset === "late" || preset === "tycoon") { st.shelves = [{ good_id: "bread", price: 175, qty: 18, sold_total: 240 }, { good_id: "garments", price: 310, qty: 9, sold_total: 88 }, { good_id: "tools", price: 365, qty: 4, sold_total: 31 }]; st.pack = { bread: 8, garments: 4, tools: 2, cloth: 10, fish: 6 }; }
+  if (preset !== "fresh") {
+    st.book = {
+      "Big Osk": { visits: 5, standing: 2, note: "fair", good: "bread", units: 6 }, "Wren": { visits: 3, standing: 1, note: "pair", good: "bread", units: 5 },
+      "Mrs. Plumley": { visits: 2, standing: 1, note: "pushed", good: "bread", units: 3 }, "Old Fennick": { visits: 2, standing: -1, note: "soured", good: "fish", units: 1 },
+      "Dusty Col": { visits: 1, standing: 0, note: "haggled", good: "bread", units: 1 },
+    };
+  }
 
   if (opts.tagX && st.shelves[0]) st.shelves[0].price = snap(st.shelves[0].price * opts.tagX, stepFor(st.shelves[0].price * opts.tagX));
 
@@ -145,18 +236,19 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
   };
 
   const perks = (ids = st.equipped): Perks => {
-    const p: Perks = { walk_ins: 0, patience: 0, duration: 0, tip_pct: 0, streak_start: 0, overnight_pct: 0, charm: 0 };
+    const p: Perks = { walk_ins: st.front === "front_grand" ? 2 : st.front === "front_fine" ? 1 : 0, patience: 0, duration: 0, tip_pct: 0, streak_start: 0, overnight_pct: 0, charm: 0 };
     for (const id of ids) {
       const perk = REGISTRY.find((d) => d.id === id)?.perk;
       if (!perk) continue;
-      if (perk.kind === "walk_ins" || perk.kind === "flush" || perk.kind === "regulars") p.walk_ins += perk.value;
+      if (perk.kind === "walk_ins" || perk.kind === "flush" || perk.kind === "regulars" || perk.kind === "caravan") p.walk_ins += perk.value;
       else if (perk.kind === "patience") p.patience += perk.value;
       else if (perk.kind === "duration") p.duration += perk.value;
       else if (perk.kind === "tip_pct") p.tip_pct += perk.value;
       else if (perk.kind === "streak_start") p.streak_start = perk.value;
       else if (perk.kind === "overnight_pct") p.overnight_pct += perk.value;
-      else if (perk.kind === "charm") p.charm += perk.value;
+      else if (perk.kind === "charm" || perk.kind === "stretch_pct") p.charm += perk.value;
     }
+    p.walk_ins = Math.min(8, p.walk_ins); p.tip_pct = Math.min(25, p.tip_pct);
     return p;
   };
 
@@ -164,7 +256,7 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
     .map((s) => ({ name: c.shop, portrait: c.portrait, price: s[1] }))).sort((a, b) => a.price - b.price).slice(0, 3);
 
   const history = (g: string): HistoryDay[] => {
-    const r = rng(g.length * 977 + 31), base = going(g), step = stepFor(base);
+    const r = rng(g.length * 977 + 31), base = going(g) * 1.12, step = stepFor(base);
     return Array.from({ length: preset === "fresh" ? 0 : 12 }, (_, k) => {
       const price = snap(base * (0.86 + r() * 0.36), step), n = 10 + Math.floor(r() * 4);
       const share = Math.max(0.08, Math.min(1, 1.08 - (price / base - 0.9) * 2.4 + (r() - 0.5) * 0.14));
@@ -179,20 +271,38 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
   };
 
   const slotsNow = () => ({ open: (RANK_SLOTS[st.rank] ?? 2) + (st.ownedFronts.has("front_grand") ? 2 : st.ownedFronts.has("front_fine") ? 1 : 0), used: st.equipped.length });
-  const rushLimit = () => (RANK_ORDER.indexOf(st.rank) >= 3 ? 2 : 1);
+  const baseLimit = () => (RANK_ORDER.indexOf(st.rank) >= 3 ? 2 : 1);
+  /** free rushes today: the base, or two on the day of the grand opening */
+  const freeLimit = () => (!st.everRushed || st.openingDay ? Math.max(2, baseLimit()) : baseLimit());
+  const freeLeft = () => Math.max(0, freeLimit() - (st.rushesUsed - st.tokenRushes));
+  const canToken = () => st.tokens > 0 && st.tokenRushes < 2;
 
-  const front = (): Front => ({
-    owner: { ...me, rank: st.rank },
-    front: st.front, equipped: [...st.equipped], slots: slotsNow(), perks: perks(),
-    shelves: st.shelves.map(shelfView),
-    stockable: Object.entries(st.pack).filter(([, n]) => n > 0).map(([good_id, held]) => ({ good_id, held, going: going(good_id) })),
-    rush: {
-      available: st.rushesUsed < rushLimit() && st.shelves.some((s) => s.qty > 0),
-      used_today: st.rushesUsed, limit: rushLimit(), open_session_id: st.session?.open ? st.session.id : null, last: st.lastRush,
-    },
-    history: Object.fromEntries(st.shelves.map((s) => [s.good_id, history(s.good_id)])),
-    forecast: st.equipped.includes("weather_vane") ? st.shelves.map((s, k) => ({ good_id: s.good_id, mood: (["up", "flat", "down"] as const)[k % 3] })) : [],
-  });
+  const regularsView = (): Regular[] => Object.entries(st.book).sort((a, b) => b[1].standing - a[1].standing || b[1].visits - a[1].visits).map(([name, b]) => ({
+    name, portrait: FOLK.find((f) => f.name === name)?.portrait ?? null, visits: b.visits, units: b.units, standing: standingWord(b.standing), last_good: b.good,
+    last_day: st.day - 1, note: MEMORY_NOTE[b.note] ?? null,
+  }));
+
+  const front = (): Front => {
+    const stocked = st.shelves.some((s) => s.qty > 0), left = freeLeft(), tok = canToken();
+    const spentOut = left <= 0 && !tok;
+    return {
+      owner: { ...me, rank: st.rank },
+      front: st.front, equipped: [...st.equipped], slots: slotsNow(), perks: perks(),
+      shelves: st.shelves.map(shelfView),
+      stockable: Object.entries(st.pack).filter(([, n]) => n > 0).map(([good_id, held]) => ({ good_id, held, going: going(good_id) })),
+      rush: {
+        available: !spentOut && stocked,
+        reason: spentOut ? (st.tokens > 0 ? "You have had your rush for today and rung two bell tokens. The rope rests until tomorrow." : "You have had your rush for today. Tomorrow brings fresh faces, and a bell token from the errands chest rings an extra one.") : !stocked ? "Your shelves are bare. Stock a good and set its tag, then open the shop." : null,
+        used_today: st.rushesUsed, limit: freeLimit(), open_session_id: st.session?.open ? st.session.id : null, last: st.lastRush,
+        free_left: left, needs_token: stocked && left <= 0 && tok,
+        tokens: { held: st.tokens, cap: 3, per_day: 2, used_today: st.tokenRushes, can_use: tok, waiting: st.tokens > 0 && preset === "mid" && st.rushesUsed === 0 ? ["chest"] : [] },
+        grand_opening: !st.everRushed, encore: st.rushesUsed > 0 && left > 0, regulars: regularsView(),
+      },
+      rent: { per_day: FRONTS.find((f) => f.id === st.front)?.rent ?? 10, starts: "when the shop first has goods on a shelf" },
+      history: Object.fromEntries(st.shelves.map((s) => [s.good_id, history(s.good_id)])),
+      forecast: st.equipped.includes("weather_vane") ? st.shelves.map((s, k) => ({ good_id: s.good_id, mood: (["up", "flat", "down"] as const)[k % 3] })) : [],
+    };
+  };
 
   /* ───────── the rush ───────── */
 
@@ -200,53 +310,142 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
   const stockOf = (g: string) => st.shelves.find((s) => s.good_id === g)?.qty ?? 0;
   const rushShelves = (): RushShelf[] => st.shelves.map(({ good_id, price, qty }) => ({ good_id, price, qty }));
 
-  function deal(): Dealt[] {
+  function deal(grand: boolean): Dealt[] {
     const p = perks(), n = Math.min(18, 10 + p.walk_ins);
     const goods = st.shelves.filter((s) => s.qty > 0).map((s) => s.good_id);
     const pool = [...FOLK].sort(() => rand() - 0.5);
-    const caravanOk = RANK_ORDER.indexOf(st.rank) >= 2;
+    const caravanOk = RANK_ORDER.indexOf(st.rank) >= 2 && !grand;
     const picked = pool.filter((f) => f.type !== "caravan" || caravanOk).slice(0, n);
     while (picked.length < n) picked.push(pool[picked.length % pool.length]);
     // an overpriced Lab shop meets the folk who simply walk first (so that state is one click away)
     if (opts.tagX) picked.sort((a, b) => Number(a.type === "shopper" || a.type === "flush") - Number(b.type === "shopper" || b.type === "flush"));
-    return picked.map((f) => {
+    if (grand) {
+      // the tutorial leans on three friendly faces: a local, a deep purse, a local who might take two
+      const order = ["regular", "flush", "regular"] as const;
+      order.forEach((t, k) => { const j = picked.findIndex((f, idx) => idx >= k && f.type === t); if (j > k) [picked[k], picked[j]] = [picked[j], picked[k]]; });
+    }
+    const out = picked.map((f): Dealt => {
       const good_id = goods[Math.floor(rand() * goods.length)] ?? "bread";
-      const base = going(good_id) * 1.1, step = stepFor(base);
-      const spread = f.type === "thrifty" ? 0.78 + rand() * 0.2 : f.type === "flush" ? 1.12 + rand() * 0.3
-        : f.type === "caravan" ? 0.98 + rand() * 0.22 : f.type === "shopper" ? 0.9 + rand() * 0.16 : 0.86 + rand() * 0.34;
-      const budget = snap(base * spread * (1 + p.charm / 100), step);
+      // the rush crowd pays a clear premium over the Market (services/rushfolk.py RETAIL_PREMIUM)
+      const base = going(good_id) * 1.3, step = stepFor(base);
+      const spread = f.type === "thrifty" ? 0.7 + rand() * 0.24 : f.type === "flush" ? 1.08 + rand() * 0.36
+        : f.type === "caravan" ? 0.94 + rand() * 0.26 : f.type === "shopper" ? 0.84 + rand() * 0.2 : 0.8 + rand() * 0.42;
+      const known = st.book[f.name];
+      const memory = known && known.standing !== 0 && f.type !== "caravan" && !grand ? { visits: known.visits, standing: known.standing, note: known.note } : null;
+      const budget = snap(base * spread * (1 + p.charm / 100) * (memory ? (memory.standing > 0 ? 1 + 0.04 * memory.standing : 0.95) : 1), step);
       const qty = f.type === "caravan" ? 3 + Math.floor(rand() * 3) : f.type === "flush" && rand() < 0.6 ? 2 : 1;
       return {
-        c: { name: f.name, portrait: f.portrait, type: f.type, type_label: TYPE_LABEL[f.type], good_id, qty, patience_s: ((f.type === "flush" ? 7 : 9) + p.patience) * (opts.patienceX ?? 1), tag: 0 },
-        budget,
+        c: { name: f.name, portrait: f.portrait, type: f.type, type_label: TYPE_LABEL[f.type], good_id, qty, patience_s: ((f.type === "flush" ? 8 : 10) + p.patience) * (opts.patienceX ?? 1), tag: 0, returning: !!memory },
+        budget, touchy: memory ? memory.standing < 0 : rand() < TOUCHY_P[f.type], second: 0.5 + rand() * 0.45, upsell: qty === 1 && rand() < UPSELL_P[f.type], memory,
       };
     });
+    if (grand) {
+      (["ring", "push", "upsell"] as const).forEach((script, k) => {
+        const d = out[k]; if (!d) return;
+        const tag = tagOf(d.c.good_id), fair = Math.ceil(going(d.c.good_id) * 1.3 * 1.15);
+        d.budget = Math.max(d.budget, Math.ceil(Math.min(tag, fair) * [1.1, 1.45, 1.22][k]));
+        d.touchy = false; d.plain = true; d.script = script; d.c.qty = 1; d.upsell = script === "upsell";
+        if (script === "upsell") d.second = 0.98;
+      });
+    }
+    // the Lab's scripted cast: each role bends one of the first customers
+    (opts.cast ?? []).forEach((role, k) => {
+      const d = out[k]; if (!d) return;
+      const tag = tagOf(d.c.good_id);
+      d.plain = true; d.c.qty = 1; d.memory = null; d.c.returning = false; d.upsell = false; d.touchy = false;
+      const who = (t: CustomerType) => { const f = FOLK.find((x) => x.type === t && !out.slice(0, k).some((o) => o.c.name === x.name)) ?? FOLK[0]; d.c.name = f.name; d.c.portrait = f.portrait; d.c.type = f.type; d.c.type_label = TYPE_LABEL[f.type]; };
+      if (role === "deep") { who("flush"); d.budget = Math.ceil(tag * 1.5); }
+      else if (role === "plenty") { who("regular"); d.budget = Math.ceil(tag * 1.24); }
+      else if (role === "some") { who("regular"); d.budget = Math.ceil(tag * 1.09); }
+      else if (role === "tight") { who("thrifty"); d.budget = Math.ceil(tag * 1.01); }
+      else if (role === "touchy") { who("thrifty"); d.budget = Math.ceil(tag * 1.03); d.touchy = true; }
+      else if (role === "blank") { who("regular"); d.budget = Math.ceil(tag * 1.2); d.plain = false; (d as any).blank = true; }
+      else if (role === "upsell" || role === "pair") { who("regular"); d.budget = Math.ceil(tag * 1.2); d.upsell = true; d.second = role === "pair" ? 0.98 : 0.3; }
+      else if (role === "fond" || role === "warm" || role === "wary") {
+        const name = role === "fond" ? "Big Osk" : role === "warm" ? "Wren" : "Old Fennick", f = FOLK.find((x) => x.name === name)!;
+        d.c.name = f.name; d.c.portrait = f.portrait; d.c.type = f.type; d.c.type_label = TYPE_LABEL[f.type]; d.c.returning = true;
+        d.memory = { visits: role === "fond" ? 5 : role === "warm" ? 3 : 2, standing: role === "fond" ? 2 : role === "warm" ? 1 : -1, note: role === "fond" ? "fair" : role === "warm" ? "pair" : "soured" };
+        d.budget = Math.ceil(tag * (role === "wary" ? 1.04 : 1.22)); d.touchy = role === "wary";
+      } else if (role === "offer") { who("thrifty"); d.budget = Math.floor(tag * 0.93); }
+      else if (role === "rival") { who("shopper"); d.budget = Math.floor(tag * 0.99); }
+    });
+    return out;
   }
 
-  function opening(d: Dealt): Opening {
+  const pickOf = <T,>(list: T[], key: string): T => list[Math.abs(hashOf(key)) % list.length];
+
+  function tellsFor(d: Dealt, o: Opening, T: number, i: number): Tell[] {
+    const out: Tell[] = [];
+    if (d.memory) {
+      const word = standingWord(d.memory.standing), note = MEMORY_NOTE[d.memory.note] ?? "";
+      out.push({ id: `regular_${word}`, about: "memory", text: note ? `Visit ${d.memory.visits + 1}. Last time: ${note}` : `Visit ${d.memory.visits + 1}.` });
+    }
+    const key = `${d.c.name}:${i}`;
+    if (o.kind === "buy") {
+      const room = (d.budget - T) / Math.max(1, T);
+      let k = room < 0.05 ? 0 : room < 0.15 ? 1 : room < 0.35 ? 2 : 3;
+      let bucket: keyof typeof PURSE_TELLS = ROOM[k];
+      const u = d.plain ? 0 : Math.abs(hashOf(key + "u") % 100) / 100;
+      // tells are honest most of the time, one step off now and then, and sometimes there is nothing to read
+      if ((d as any).blank || u > 0.9) bucket = "blank";
+      else if (u > 0.78) { k = Math.max(0, Math.min(3, k + (hashOf(key + "s") % 2 ? 1 : -1))); bucket = ROOM[k]; }
+      if (d.c.name === "Little Pim") bucket = "tight";
+      const [id, text] = pickOf(PURSE_TELLS[bucket], key + "p");
+      out.push({ id, about: "purse", text });
+      if (d.plain || Math.abs(hashOf(key + "t") % 100) < 75) {
+        const [tid, ttext] = pickOf(TEMPER_TELLS[d.touchy ? "touchy" : "easy"], key + "m");
+        if (!(d as any).blank) out.push({ id: tid, about: "temper", text: ttext });
+      }
+    } else if (o.kind === "offer" || o.kind === "rival") {
+      const low = o.offer ?? T, mid = Math.ceil((T + low) / 2);
+      const bucket = T <= d.budget * 1.04 ? "firm" : mid <= d.budget ? "middle" : "floor";
+      const [id, text] = pickOf(HAGGLE_TELLS[bucket], key + "h");
+      out.push({ id, about: "purse", text });
+    }
+    return out;
+  }
+
+  function opening(d: Dealt, i: number): Opening {
     const g = d.c.good_id, T = tagOf(g), B = d.budget, step = stepFor(T), u = unit(g);
     const qty = Math.min(d.c.qty, stockOf(g));
     const each = qty > 1 ? " each" : "";
-    if (qty <= 0) return { kind: "walk", line: `No ${goodName(g).toLowerCase()} left? Then I am off.` };
-    if (T <= B) {
-      const steal = B >= T * 1.16;
-      return { kind: "buy", mood: steal ? "steal" : "happy", line: steal ? `${T}${each}? That is a gift. Yes please.` : qty > 1 ? `${count(g, qty)} at ${T}. Wrap them up.` : `${T} for a ${u}. Fair enough.` };
+    let o: Opening;
+    if (qty <= 0) o = { kind: "walk", line: `No ${goodName(g).toLowerCase()} left? Then I am off.` };
+    else if (T <= B) {
+      const steal = T <= B * 0.75;
+      const mem = d.memory ? pickOf(MEMORY_LINE[standingWord(d.memory.standing)], d.c.name) : null;
+      o = {
+        kind: "buy", mood: steal ? "steal" : null, push: pushPrices(T),
+        upsell: d.upsell && qty === 1 && stockOf(g) >= 2 && Math.floor(T * 0.9) < T ? { qty: 2, price: Math.floor(T * 0.9), total: 2 * Math.floor(T * 0.9) } : null,
+        line: mem ?? (steal ? `${T}${each}? That is a gift. Yes please.` : qty > 1 ? `${count(g, qty)} at ${T}. Wrap them up.` : pickOf([`${T} for a ${u}. Fair enough.`, `Just the ${goodName(g).toLowerCase()}, thanks. ${T}, is it?`, d.c.type === "thrifty" ? `Hm. ${T}? ...Fine. I counted twice.` : d.c.type === "flush" ? "Money is for spending. Ring me up." : `One ${u}, please.`], d.c.name + i)),
+      };
+    } else {
+      const cheapest = rivalsFor(g)[0];
+      if (d.c.type === "shopper" && cheapest && cheapest.price < T && cheapest.price <= B) {
+        o = { kind: "rival", rival: cheapest, offer: cheapest.price, halfway: snap((cheapest.price + T) / 2, step), line: `${cheapest.name} has ${goodName(g).toLowerCase()} for ${cheapest.price}, friend. Match it?` };
+      } else if (d.c.name === "Lord Pettibone" || T > B * 1.45) o = { kind: "walk", line: `${T}? I think not.` };
+      else {
+        const offer = Math.max(step, Math.min(snap(B * 0.93, step), T - step));
+        o = { kind: "offer", offer, halfway: snap((offer + T) / 2, step), line: `Would you take ${offer}${each}?` };
+      }
     }
-    const cheapest = rivalsFor(g)[0];
-    if (d.c.type === "shopper" && cheapest && cheapest.price < T && cheapest.price <= B) {
-      return { kind: "rival", rival: cheapest, offer: cheapest.price, halfway: snap((cheapest.price + T) / 2, step), line: `${cheapest.name} has ${goodName(g).toLowerCase()} for ${cheapest.price}, friend. Match it?` };
-    }
-    if (d.c.name === "Lord Pettibone" || T > B * 1.45) return { kind: "walk", line: `${T}? I think not.` };
-    const offer = Math.max(step, Math.min(snap(B * 0.93, step), T - step));
-    return { kind: "offer", offer, halfway: snap((offer + T) / 2, step), line: `Would you take ${offer}${each}?` };
+    d.tells = tellsFor(d, o, T, i);
+    const ses = st.session;
+    d.coach = ses?.grand ? (d.script ? (o.kind === "buy" ? COACH[d.script === "upsell" && !o.upsell ? "ring" : d.script] : COACH.walk)
+      : (o.kind !== "buy" && !ses.dealt.slice(0, i).some((x) => x.opening?.kind === o.kind) ? COACH[o.kind] : null)) : null;
+    return o;
   }
 
   const view = (ses: Session): Customer | null => {
     const d = ses.dealt[ses.at];
     if (!d) return null;
-    d.opening = d.opening ?? opening(d);
+    d.opening = d.opening ?? opening(d, ses.at);
     d.seen = tagOf(d.c.good_id);
-    return { i: ses.at, ...d.c, tag: d.seen, qty: Math.max(1, Math.min(d.c.qty, stockOf(d.c.good_id))), opening: d.opening };
+    return {
+      i: ses.at, ...d.c, tag: d.seen, qty: Math.max(1, Math.min(d.c.qty, stockOf(d.c.good_id))), opening: d.opening, tells: d.tells ?? [], coach: d.coach ?? null,
+      regular: d.memory ? { visits: d.memory.visits, standing: standingWord(d.memory.standing), note: MEMORY_NOTE[d.memory.note] ?? null } : null,
+      actions: d.opening.kind === "buy" ? ["ring", "push", ...(d.opening.upsell ? ["upsell"] : []), "next"] : d.opening.kind === "walk" ? ["next"] : [d.opening.kind === "rival" ? "match" : "take", "halfway", "firm", "next"],
+    };
   };
 
   const remaining = (ses: Session) => Math.max(0, ses.duration - (Date.now() - ses.started) / 1000);
@@ -255,54 +454,103 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
     if (!ses.open) return;
     ses.open = false;
     st.rushesUsed += 1;
-    st.lastRush = { revenue: ses.revenue, units: ses.units, walked: ses.walked, stars: ses.stars, best_streak: ses.best, renown: 10 + ses.stars * 5, session_id: ses.id, answered: !!ses.answered };
+    if (ses.token) st.tokenRushes += 1;
+    if (ses.grand) { st.everRushed = true; st.openingDay = true; }
+    // the book remembers how each face was treated
+    for (const d of ses.dealt) {
+      if (!d.outcome || d.c.type === "caravan") continue;
+      const was = st.book[d.c.name];
+      let note = "", delta = 0;
+      if (d.outcome === "bought") {
+        if (d.push === "landed") note = "pushed"; else if (d.push === "missed") { note = "soured"; delta = -1; } else if (d.ups === "took") { note = "pair"; delta = 1; }
+        else if (d.opening?.kind !== "buy") note = "haggled"; else { note = "fair"; delta = 1; }
+      } else if (d.outcome === "walked") { if (d.push === "walked") { note = "stormed"; delta = -2; } else if (was) { note = "too_dear"; delta = was.standing > 0 ? -1 : 0; } else continue; }
+      else continue;
+      st.book[d.c.name] = { visits: (was?.visits ?? 0) + 1, standing: Math.max(-2, Math.min(3, (was?.standing ?? 0) + delta)), note, good: d.c.good_id, units: (was?.units ?? 0) + (d.soldQty ?? 0) };
+      (d as any).was = was ? standingWord(was.standing) : null;
+    }
+    st.lastRush = { revenue: ses.revenue, units: ses.units, walked: ses.walked, stars: ses.stars, best_streak: ses.best, renown: 2 + ses.stars * 3, session_id: ses.id, answered: !!ses.answered, grand_opening: ses.grand, edge_pct: marketOf(ses)?.edge_pct ?? null };
   }
 
-  function act(ses: Session, action: RushAction): ActResponse {
+  function act(ses: Session, action: RushAction, ask?: number): ActResponse {
     const d = ses.dealt[ses.at], o = d.opening!, g = d.c.good_id, T = d.seen ?? tagOf(g), B = d.budget;
     const shelf = st.shelves.find((s) => s.good_id === g);
-    const qty = Math.min(d.c.qty, shelf?.qty ?? 0);
-    let price: number | null = null, line = "";
+    let qty = Math.min(d.c.qty, shelf?.qty ?? 0);
+    let price: number | null = null, line = "", mood: Mood = "walk";
+    let push: "landed" | "missed" | "walked" | null = null, ups: "took" | "declined" | null = null, asked: number | null = null;
     if (qty <= 0) { d.outcome = "bare"; line = "Empty shelf. A pity."; }
-    else if (action === "ring" && o.kind === "buy") { price = T; line = o.mood === "steal" ? "Bless you. I will tell my sister." : "Much obliged."; }
-    else if ((action === "take" && o.kind === "offer") || (action === "match" && o.kind === "rival")) { price = o.offer!; line = "Done. Pleasure doing business."; }
+    else if (action === "ring" && o.kind === "buy") { price = T; mood = o.mood === "steal" ? "steal" : "happy"; line = o.mood === "steal" ? "Bless you. I will tell my sister." : pickOf(["Much obliged.", "Lovely. See you tomorrow!", "A pleasure doing business."], d.c.name); }
+    else if (action === "push" && o.kind === "buy") {
+      asked = ask ?? o.push?.nudge ?? T + 1;
+      if (asked <= T || asked > (o.push?.max ?? T * 1.5)) throw fail(`Name a price between ${T + 1} and ${o.push?.max ?? Math.floor(T * 1.5)} coppers.`);
+      if (asked <= B && d.c.name !== "Little Pim") { push = "landed"; price = asked; mood = "happy"; line = pickOf([`${asked}? Oh, go on then.`, "A touch more than the tag says. Fine, it is worth it.", d.c.type === "flush" ? `${asked}? Of course. I was not counting.` : `Cheeky. But yes, ${asked}.`], d.c.name + "pl"); }
+      else if (d.touchy) { push = "walked"; line = pickOf([`${asked}? When the tag says ${T}? Good day to you.`, "I do not shop where the price climbs while I stand here.", `${asked}?! The cheek. I am leaving, and I am telling the neighbours.`], d.c.name + "pw"); }
+      else { push = "missed"; price = T; mood = "grumble"; line = pickOf([`${asked}? The tag says ${T}, and ${T} is what you get.`, `No, no. ${T}, like it says. And I will remember that.`, `The tag says ${T}. I will pay ${T}, and I will sulk about it.`], d.c.name + "pm"); }
+    } else if (action === "upsell" && o.kind === "buy" && o.upsell) {
+      const each = o.upsell.price;
+      if (B * d.second >= 2 * each - T && (shelf?.qty ?? 0) >= 2) { ups = "took"; price = each; qty = 2; mood = "happy"; line = pickOf([`Two at ${each}? You have talked me into it.`, "Go on, I will take the pair."], d.c.name + "ut"); }
+      else { ups = "declined"; price = T; mood = "happy"; line = pickOf(["Just the one, thanks. One is plenty.", "Kind of you, but one will do me."], d.c.name + "ud"); }
+    }
+    else if ((action === "take" && o.kind === "offer") || (action === "match" && o.kind === "rival")) { price = o.offer!; mood = "grumble"; line = "Done. Pleasure doing business."; }
     else if (action === "halfway" && (o.kind === "offer" || o.kind === "rival")) {
       const mid = o.halfway ?? Math.round((o.offer! + T) / 2);
-      if (mid <= B) { price = mid; line = `${mid}. We meet in the middle.`; } else line = "Too rich for me. Good day.";
+      if (mid <= B) { price = mid; mood = "grumble"; line = `${mid}. We meet in the middle.`; } else line = "Too rich for me. Good day.";
     } else if (action === "firm" && (o.kind === "offer" || o.kind === "rival")) {
-      if (T <= B * 1.04) { price = T; line = "You drive a hard bargain. Fine."; } else line = o.kind === "rival" ? "Then I will walk to the other shop." : "Then I will keep my coins.";
+      if (T <= B * 1.04) { price = T; mood = "grumble"; line = "You drive a hard bargain. Fine."; } else line = o.kind === "rival" ? "Then I will walk to the other shop." : "Then I will keep my coins.";
     } else line = o.kind === "walk" ? "Good day to you." : "I cannot stand here all day.";
 
-    let coins = 0, tip = 0, mood: Mood = "walk", star = false;
+    let coins = 0, tip = 0, star = false;
+    const before = ses.streak;
     if (price != null && shelf) {
-      tip = perks().tip_pct && B >= price * 1.1 ? Math.round((price * qty * perks().tip_pct) / 100) : 0;
-      coins = price * qty + tip;
+      const tipPct = perks().tip_pct + ((d.memory?.standing ?? 0) >= 2 ? 5 : 0);
+      tip = tipPct && (mood === "happy" || mood === "steal") && !push ? Math.max(1, Math.round((price * qty * tipPct) / 100)) : 0;
+      coins = price * qty;
       shelf.qty -= qty; shelf.sold_total += qty;
-      st.coins += coins;
-      ses.revenue += coins; ses.units += qty; ses.tips += tip; ses.streak += 1; ses.best = Math.max(ses.best, ses.streak);
-      if (ses.streak >= 3 && ses.streak % 2 === 1) { ses.stars += 1; star = true; }
-      mood = B >= price * 1.16 ? "steal" : B >= price * 1.04 ? "happy" : "grumble";
-      d.outcome = "bought"; d.paid = price;
+      st.coins += coins + tip;
+      ses.revenue += coins; ses.units += qty; ses.tips += tip;
+      if (push === "missed") ses.streak = 0;
+      else {
+        ses.streak += 1; ses.best = Math.max(ses.best, ses.streak);
+        const from = perks().streak_start || 3;
+        if (ses.streak >= from && (ses.streak - from) % 2 === 0) { ses.stars += 1; star = true; }
+      }
+      d.outcome = "bought"; d.paid = price; d.soldQty = qty;
     } else {
       if (!d.outcome) d.outcome = "walked";
-      d.paid = null; ses.walked += 1; ses.streak = Math.min(ses.streak, perks().streak_start ? 1 : 0);
+      d.paid = null; ses.walked += 1; ses.streak = 0; mood = "walk";
     }
+    d.ask = asked; d.push = push; d.ups = ups;
     ses.at += 1;
     const soldOut = st.shelves.every((s) => s.qty <= 0), noMore = ses.at >= ses.dealt.length, bell = remaining(ses) <= 0;
     const done = soldOut || noMore || bell;
     if (done) close(ses);
     sync();
     return {
-      result: { sold: price != null, qty: price != null ? qty : 0, price: price ?? 0, coins, mood, line, tip },
+      result: {
+        sold: price != null, qty: price != null ? qty : 0, price: price ?? 0, coins, mood, line, tip, push, asked,
+        extra: push === "landed" && price != null ? (price - T) * qty : 0, upsell: ups, streak_broken: (push === "missed" || push === "walked") && before > 0,
+      },
       streak: ses.streak, stars: ses.stars, star, shelves: rushShelves(), customer: done ? null : view(ses), done,
       reason: done ? (soldOut ? "sold_out" : noMore ? "no_more" : "bell") : null, remaining_s: remaining(ses),
     };
+  }
+
+  /** what the Market's waiting buyers would have paid for the units this rush sold */
+  function marketOf(ses: Session): Reveal["market"] {
+    let would = 0, took = 0, units = 0;
+    for (const d of ses.dealt) {
+      if (d.outcome !== "bought" || !d.soldQty) continue;
+      would += Math.round(going(d.c.good_id) * 0.97) * d.soldQty; took += (d.paid ?? 0) * d.soldQty; units += d.soldQty;
+    }
+    return would > 0 ? { would_pay: would, took, units, edge: took - would, edge_pct: Math.round(((took - would) * 100) / would) } : null;
   }
 
   function reveal(ses: Session): Reveal {
     const seenAll = ses.dealt.filter((d) => d.outcome);
     const customers: RevealCustomer[] = seenAll.map((d) => ({
       name: d.c.name, portrait: d.c.portrait, type: d.c.type, good_id: d.c.good_id, qty: d.c.qty, budget: d.budget, outcome: d.outcome!, paid: d.paid ?? null,
+      room: d.outcome === "bought" && d.paid != null ? d.budget - d.paid : null, ask: d.ask ?? null, push: d.push ?? null, upsell: d.ups ?? null,
+      returning: !!d.memory, touchy: d.touchy, tells: (d.tells ?? []).map((t) => t.text),
     }));
     const curves: Reveal["curves"] = {};
     for (const g of new Set(customers.map((c) => c.good_id))) {
@@ -314,7 +562,8 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
         const q = Math.min(stock, mine.filter((c) => c.budget >= p).reduce((n, c) => n + c.qty, 0));
         if (p * q > best.revenue) best = { price: p, revenue: p * q };
       }
-      curves[g] = { budgets, your_tag: tagOf(g), sweet_spot: best, your_revenue: mine.reduce((n, c) => n + (c.paid ?? 0) * (c.outcome === "bought" ? c.qty : 0), 0) };
+      const took = seenAll.filter((d) => d.c.good_id === g && d.outcome === "bought").reduce((n, d) => n + (d.paid ?? 0) * (d.soldQty ?? 0), 0);
+      curves[g] = { budgets, your_tag: tagOf(g), sweet_spot: best, your_revenue: took, beat_single_tag: took > best.revenue && best.revenue > 0, market_unit: Math.round(going(g) * 0.97), going: going(g) };
     }
     const top = Object.entries(curves).sort((a, b) => b[1].budgets.length - a[1].budgets.length)[0];
     let question: Reveal["question"] = null;
@@ -337,40 +586,60 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
         context: `${c.budgets.length} people wanted ${goodName(g).toLowerCase()}.`,
       };
     }
-    return { revenue: ses.revenue, units: ses.units, walked: ses.walked, stars: ses.stars, best_streak: ses.best, renown: 10 + ses.stars * 5, tips: ses.tips, customers, curves, question, answered: (ses as any).pick ?? null };
+    const pushed = seenAll.filter((d) => d.push);
+    const changed: Regular[] = seenAll.filter((d) => st.book[d.c.name] && (d as any).was !== undefined && (d as any).was !== standingWord(st.book[d.c.name].standing) && !((d as any).was == null && st.book[d.c.name].standing === 0)).map((d) => {
+      const b = st.book[d.c.name], was = (d as any).was as Standing | null;
+      const order: Record<string, number> = { wary: -1, new: 0, warm: 1, fond: 2 };
+      return { name: d.c.name, portrait: d.c.portrait, visits: b.visits, standing: standingWord(b.standing), note: MEMORY_NOTE[b.note] ?? null, last_good: b.good, change: was == null ? "new" : order[standingWord(b.standing)] > order[was] ? "up" : "down" };
+    });
+    return {
+      revenue: ses.revenue, units: ses.units, walked: ses.walked, stars: ses.stars, best_streak: ses.best, renown: 2 + ses.stars * 3, tips: ses.tips, customers, curves, question, answered: (ses as any).pick ?? null,
+      pushes: { tried: pushed.length, landed: pushed.filter((d) => d.push === "landed").length, missed: pushed.filter((d) => d.push === "missed").length, walked: pushed.filter((d) => d.push === "walked").length,
+                extra: pushed.filter((d) => d.push === "landed").reduce((n, d) => n + ((d.paid ?? 0) - (d.seen ?? 0)) * (d.soldQty ?? 1), 0) },
+      upsells: { offered: seenAll.filter((d) => d.opening?.upsell).length, tried: seenAll.filter((d) => d.ups).length, took: seenAll.filter((d) => d.ups === "took").length },
+      surplus_left: customers.reduce((n, c) => n + (c.outcome === "bought" && c.paid != null ? Math.max(0, c.budget - c.paid) : 0), 0),
+      market: marketOf(ses), regulars: changed, grand_opening: ses.grand, encore: freeLeft() > 0,
+      bell_token: (ses as any).bell ?? null, unmet: Math.max(0, ses.dealt.length - seenAll.length),
+    };
   }
 
-  function start(): Session {
-    const dealt = deal();
+  function start(token = false): Session {
+    const grand = !st.everRushed;
     const ses: Session = {
-      id: `mock-${Math.floor(rand() * 1e9).toString(36)}`, dealt, at: 0, started: Date.now(), duration: (opts.duration ?? 60) + perks().duration,
+      id: `mock-${Math.floor(rand() * 1e9).toString(36)}`, dealt: [], at: 0, started: Date.now(), duration: (opts.duration ?? 60) + perks().duration,
       streak: 0, best: 0, stars: 0, revenue: 0, units: 0, walked: 0, tips: 0, open: true,
-      startStock: Object.fromEntries(st.shelves.map((s) => [s.good_id, s.qty])),
+      startStock: Object.fromEntries(st.shelves.map((s) => [s.good_id, s.qty])), grand, token,
     };
     st.session = ses;
+    ses.dealt = deal(grand);
+    if (token) st.tokens -= 1;
     return ses;
   }
 
   const startView = (ses: Session, resumed = false): RushStart => ({
     session_id: ses.id, duration_s: ses.duration, remaining_s: remaining(ses), customers_total: ses.dealt.length,
     shelves: rushShelves(), perks: perks(), customer: view(ses), streak: ses.streak, stars: ses.stars, revenue: ses.revenue, resumed,
+    grand_opening: ses.grand, token_spent: ses.token, coach: ses.grand ? COACH.welcome : null,
   });
 
   /* ───────── the kit ───────── */
 
-  const rankAtLeast = (r?: string) => !r || RANK_ORDER.indexOf(st.rank) >= RANK_ORDER.indexOf(r);
+  const rankAtLeast = (r?: string | null) => !r || RANK_ORDER.indexOf(st.rank) >= RANK_ORDER.indexOf(r);
 
   const kit = (): Kit => ({
     pieces: REGISTRY.map((d): Piece => {
-      const owned = st.owned.has(d.id), need = PIECE_RANK[d.id];
-      const locked = owned ? null : d.earned_by ? d.earned_by : !rankAtLeast(need) ? `Opens at ${need}` : null;
-      return { ...d, onFront: true, slot: PLACEMENTS[d.id]?.spot ?? d.id, owned, equipped: st.equipped.includes(d.id), affordable: !owned && !locked && (d.price ?? 0) <= st.coins, locked };
+      const owned = st.owned.has(d.id);
+      const locked = owned ? null : d.earned_by ? d.earn_hint ?? "Earned, not bought" : !rankAtLeast(d.rank) ? `Needs rank ${d.rank}` : null;
+      const where = d.where ?? "front";
+      return { ...d, where, onFront: where === "front", rank: d.rank ?? null, earn_hint: d.earn_hint ?? null, owned, equipped: st.equipped.includes(d.id), affordable: d.price != null && d.price <= st.coins, locked };
     }),
-    slots: slotsNow(), front: st.front, perks: perks(),
+    slots: slotsNow(), front: st.front, perks: perks(), rent: FRONTS.find((f) => f.id === st.front)?.rent ?? 10,
     fronts: FRONTS.map((f): FrontTier => ({
-      ...f, owned: st.ownedFronts.has(f.id), locked: st.ownedFronts.has(f.id) || rankAtLeast(f.rank) ? null : `Opens at ${f.rank}`, current: f.id === st.front,
+      id: f.id, name: f.name, price: f.price, rank: f.rank, rent: f.rent, perk_text: f.perk_text, blurb: f.blurb,
+      owned: st.ownedFronts.has(f.id), locked: st.ownedFronts.has(f.id) || rankAtLeast(f.rank) ? null : `Needs rank ${f.rank}`, current: f.id === st.front,
     })),
   });
+  const slotOf = (id: string) => REGISTRY.find((d) => d.id === id)?.slot ?? id;
 
   let acts = 0;
   adopt();
@@ -379,8 +648,10 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
     const ses = st.session?.open ? st.session : start();
     while (ses.open) {
       view(ses);
-      const k = ses.dealt[ses.at].opening!.kind;
-      act(ses, k === "buy" ? "ring" : k === "walk" ? "next" : ses.at % 3 === 0 ? "halfway" : ses.at % 3 === 1 ? "firm" : k === "rival" ? "match" : "take");
+      const o = ses.dealt[ses.at].opening!, k = o.kind;
+      // a mixed hand: mostly rung up, a nudge now and then, a bold ask once, and the pair when it is offered
+      if (k === "buy") { if (o.upsell && ses.at % 2 === 0) act(ses, "upsell"); else if (ses.at % 4 === 1) act(ses, "push", o.push?.nudge); else if (ses.at % 7 === 3) act(ses, "push", o.push?.bold); else act(ses, "ring"); }
+      else act(ses, k === "walk" ? "next" : ses.at % 3 === 0 ? "halfway" : ses.at % 3 === 1 ? "firm" : k === "rival" ? "match" : "take");
     }
     return ses;
   };
@@ -388,7 +659,7 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
     const ses = playOut(); close(ses); reveal(ses);
     ses.answered = true; (ses as any).pick = { choice: ((ses.question?.correct ?? 0) + 1) % 4, correct: false };
     if (st.lastRush) st.lastRush.answered = true;
-    st.rushesUsed = 9;
+    st.rushesUsed = 9; st.tokens = opts.tokens ?? 0;
   }
 
   const api: MockShop = {
@@ -405,14 +676,16 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
       st.shelves = st.shelves.filter((s) => s.qty > 0 || s.sold_total > 0);
       sync();
     },
-    async rushStart() {
+    async rushStart(o) {
       await wait(0, latency * 1.4);
       if (st.session?.open) return startView(st.session, true);
       if (!st.shelves.some((s) => s.qty > 0)) throw fail("Your shelves are bare. Put something out first.");
-      if (st.rushesUsed >= rushLimit()) throw fail("You have had your rush for today. The Row opens again at dawn.");
-      return startView(start());
+      const left = freeLeft();
+      if (left <= 0 && !canToken()) throw fail("You have had your rush for today. Tomorrow brings fresh faces, and a bell token from the errands chest rings an extra one.");
+      if (left <= 0 && !o?.use_token) throw fail(`You have had your free rush for today. Ring a bell token to open again: you hold ${st.tokens}.`);
+      return startView(start(left <= 0));
     },
-    async rushAct({ session_id, i, action, tag }) {
+    async rushAct({ session_id, i, action, tag, price }) {
       acts += 1;
       await wait(0);
       if (opts.dropAt && (acts === opts.dropAt || acts === opts.dropAt + 1)) throw Object.assign(new TypeError("Failed to fetch"), {});
@@ -420,7 +693,9 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
       if (!ses || ses.id !== session_id || !ses.open) throw fail("That rush is over.", 409);
       if (i !== ses.at) throw fail("That customer has already gone.", 409);
       if (tag) { const s = st.shelves.find((x) => x.good_id === tag.good_id); if (s) s.price = tag.price; }
-      return act(ses, action);
+      // the purse in the Lab's HUD follows the mock at once: hold a named price back so it cannot give the answer away
+      if (action === "push" || action === "upsell") await new Promise((r) => setTimeout(r, 420));
+      return act(ses, action, price);
     },
     async rushFinish(session_id) {
       await wait(0, latency * 1.5);
@@ -439,6 +714,7 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
         correct: ok, correct_index: right,
         explanation: ok ? "That is it. What you take is the tag times the number who pay it, and the dots show both at once."
           : "Count the dots at or above each line. What you take is the tag times the number who would still pay it.",
+        why_wrong: ok ? null : "That would hold if every buyer had the same purse. The dots show they do not.",
         mastery: { before: 0.42, after: ok ? 0.58 : 0.46 },
       };
     },
@@ -453,11 +729,10 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
       await wait(0);
       const p = kit().pieces.find((x) => x.id === id);
       if (!p || p.owned) throw fail("That is already yours.");
-      if (p.locked) throw fail(p.locked);
+      if (p.locked) throw fail(`${p.locked} first.`);
       if ((p.price ?? 0) > st.coins) throw fail("Not enough coppers for that yet.");
       st.coins -= p.price ?? 0; st.owned.add(id); sync();
-      const spot = PLACEMENTS[id]?.spot;
-      const free = st.equipped.length < slotsNow().open && !st.equipped.some((x) => PLACEMENTS[x]?.spot === spot);
+      const free = st.equipped.length < slotsNow().open && !st.equipped.some((x) => slotOf(x) === p.slot);
       if (free) st.equipped.push(id);
       return { auto_equipped: free };
     },
@@ -465,26 +740,28 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
       await wait(0, latency * 0.6);
       if (!st.owned.has(id)) throw fail("Buy it first.");
       if (!on) { st.equipped = st.equipped.filter((x) => x !== id); return; }
-      const spot = PLACEMENTS[id]?.spot;
-      st.equipped = st.equipped.filter((x) => x !== id && PLACEMENTS[x]?.spot !== spot);
-      if (st.equipped.length >= slotsNow().open) throw fail(`Every spot is taken. ${st.rank}s get ${slotsNow().open}.`);
+      const spot = slotOf(id);
+      st.equipped = st.equipped.filter((x) => x !== id && slotOf(x) !== spot);
+      if (st.equipped.length >= slotsNow().open) throw fail("All your dressing slots are full. Take something down first.");
       st.equipped.push(id);
     },
     async setFront(id) {
       await wait(0);
       const f = FRONTS.find((x) => x.id === id)!;
       if (!st.ownedFronts.has(id)) {
-        if (!rankAtLeast(f.rank)) throw fail(`Opens at ${f.rank}.`);
+        if (!rankAtLeast(f.rank)) throw fail(`Needs rank ${f.rank} first.`);
         if (f.price > st.coins) throw fail("Not enough coppers for that yet.");
         st.coins -= f.price; st.ownedFronts.add(id); sync();
       }
       st.front = id;
     },
     shops: () => wait<RowShop[]>([
-      { player_id: "me", name: me.name, shop_name: me.shop_name, portrait: me.portrait, rank: st.rank, house: "Heron", front: st.front, equipped: [...st.equipped], shelves: rushShelves(), open: st.shelves.some((s) => s.qty > 0), you: true },
-      ...CLASS.map((c): RowShop => ({
+      { player_id: "me", name: me.name, shop_name: me.shop_name, portrait: me.portrait, rank: st.rank, house: "Heron", front: st.front, equipped: [...st.equipped], shelves: rushShelves(), open: st.shelves.some((s) => s.qty > 0), you: true, limits: { left_today: 0, per_day: 8, bands: {} } },
+      ...CLASS.map((c, k): RowShop => ({
         player_id: c.id, name: c.name, shop_name: c.shop, portrait: c.portrait, rank: c.rank, house: null, front: c.front, equipped: c.kit,
         shelves: c.shelves.map(([good_id, price, qty]) => ({ good_id, price, qty })), open: c.shelves.some((s) => s[2] > 0),
+        // one pair has traded up to the Guild's limit today, and one tag sits over the band
+        limits: { left_today: c.id === "p-jonah" ? 0 : k === 1 ? 3 : 8, per_day: 8, bands: Object.fromEntries(c.shelves.map(([g]) => [g, [Math.ceil(going(g) * 0.56), Math.floor(going(g) * (c.id === "p-sam" && g === "bread" ? 1.05 : 1.79))] as [number, number]])) },
       })),
     ]),
     async buyFrom(player_id, good_id, qty) {
@@ -495,6 +772,45 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
       if (cost > st.coins) throw fail("Not enough coppers for that.");
       shelf[2] -= qty; st.coins -= cost; st.pack[good_id] = (st.pack[good_id] ?? 0) + qty; sync();
       return { coins: -cost, qty, price: shelf[1] };
+    },
+    async pays(): Promise<Pays> {
+      await wait(0);
+      const ids = [...new Set([...st.shelves.map((s) => s.good_id), ...Object.keys(st.pack).filter((g) => st.pack[g] > 0)])];
+      const last = st.session && !st.session.open ? marketOf(st.session) : null;
+      const yours = last ? { rushes: 1, units: last.units, took: last.took, market_would_pay: last.would_pay, edge_pct: last.edge_pct }
+        : preset === "fresh" ? null : { rushes: 3, units: 31, took: preset === "mid" ? 4460 : 6890, market_would_pay: preset === "mid" ? 3790 : 5650, edge_pct: preset === "mid" ? 18 : 22 };
+      return {
+        goods: ids.map((g) => {
+          const ref = going(g), one = Math.round(ref * 0.97), suggest = snap(ref * 1.2, stepFor(ref * 1.2)), shelf = st.shelves.find((s) => s.good_id === g);
+          const edge = Math.round(((suggest - one) * 100) / one), tag = shelf?.price ?? null;
+          const share = (p: number) => Math.max(4, Math.min(97, Math.round(60 - ((p - suggest) / suggest) * 190)));
+          return {
+            good_id: g, going: ref, tag, on_shelf: shelf?.qty ?? 0, held: st.pack[g] ?? 0, suggest, can_pay_pct: 60, tag_can_pay_pct: tag ? share(tag) : null, market_one: one, edge_pct: edge,
+            line: `The Market pays ${one} for ${goodName(g).toLowerCase()} right now. About 6 in 10 of your walk-ins can pay ${suggest}: ${edge}% more on every one you sell here.`,
+          };
+        }),
+        yours: yours ? {
+          ...yours,
+          line: `Your last ${yours.units} units over the counter took ${fmt(yours.took)} coppers. The Market would have paid ${fmt(yours.market_would_pay)} for them: ${(yours.edge_pct ?? 0) > 0 ? `the shop earned you ${yours.edge_pct}% more.` : (yours.edge_pct ?? 0) < 0 ? `the Market would have paid ${Math.abs(yours.edge_pct ?? 0)}% more. Try a dearer tag.` : "it came out even."}`,
+        } : null,
+        note: "Walk-ins pay more than the Market because they want it now and from you. The Market takes any amount at once; the shop sells to the people who walk in.",
+      };
+    },
+    async cheers(): Promise<Cheers> {
+      await wait(0);
+      return {
+        day: st.day, stamps: [{ id: "window", label: "Lovely window" }, { id: "fair", label: "Fair prices" }, { id: "cheer", label: "Cheering you on" }],
+        // the Lab's own window is keyed by the fixture player, as the server keys it by player id
+        shops: Object.fromEntries(Object.entries(st.cheers).filter(([, v]) => v.week > 0).map(([k, v]) => [k === "me" ? useGame.getState().state?.player.id ?? "me" : k, v])), mine: { left_today: st.gave ? 0 : 1, gave: st.gave },
+      };
+    },
+    async cheer(player_id, stamp) {
+      await wait(0, latency * 1.2);
+      if (player_id === "me") throw fail("A stamp for your own window? The Guild clerk is looking at you.");
+      if (st.gave) throw fail("You have used today's stamp. The Guild gives out a fresh one at dawn.");
+      st.gave = { to: player_id, stamp };
+      const c = (st.cheers[player_id] ??= { today: 0, week: 0 }); c.today += 1; c.week += 1;
+      return { today: c.today, left_today: 0 };
     },
     async cannedReveal(tag) {
       if (!st.shelves.some((s) => s.qty > 0)) st.shelves = [{ good_id: "bread", price: 150, qty: 14, sold_total: 0 }];

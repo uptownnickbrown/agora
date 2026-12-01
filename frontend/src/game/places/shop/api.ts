@@ -6,8 +6,8 @@ import { game } from "../../store";
 import { PLACEMENTS, registerPieces } from "./kit";
 import type { MockOptions } from "./mock";
 import type {
-  ActResponse, Answer, Curve, Customer, Front, FrontId, Kit, Opening, Perks, Piece, Reveal, RowShop, RushShelf,
-  RushStart, Shelf, ShopApi,
+  ActResponse, Answer, BellTokens, Cheers, Curve, Customer, Front, FrontId, Kit, Opening, Pays, Perks, Piece, Regular, Reveal, RowShop, RushShelf,
+  RushStart, Shelf, ShopApi, Standing, Tell,
 } from "./types";
 import { TYPE_LABEL } from "./words";
 
@@ -25,6 +25,24 @@ export function normPerks(p: any): Perks {
     walk_ins: num(o.walk_ins) + num(o.flush) + num(o.regulars) + num(o.caravan), patience: num(o.patience),
     duration: dur >= 45 ? dur - 60 : dur,
     tip_pct: num(o.tip_pct), streak_start: num(o.streak_start), overnight_pct: num(o.overnight_pct), charm: num(o.charm) + num(o.stretch_pct),
+  };
+}
+
+const standing = (v: unknown): Standing => (v === "fond" || v === "warm" || v === "wary" ? v : typeof v === "number" ? (v >= 2 ? "fond" : v === 1 ? "warm" : v < 0 ? "wary" : "new") : "new");
+const pushHow = (v: unknown) => (v === "landed" || v === "missed" || v === "walked" ? v : null);
+const upsellHow = (v: unknown) => (v === "took" || v === "declined" ? v : null);
+
+export function normTokens(t: any): BellTokens | null {
+  if (!t || typeof t !== "object") return null;
+  const held = num(t.held ?? t.tokens), per = num(t.per_day, 2), used = num(t.used_today);
+  return { held, cap: num(t.cap, 3), per_day: per, used_today: used, can_use: t.can_use != null ? !!t.can_use : held > 0 && used < per, waiting: arr(t.waiting).map(String) };
+}
+
+export function normRegular(r: any): Regular {
+  return {
+    persona: r?.persona ?? null, name: str(r?.name, "A regular"), portrait: r?.portrait ?? null, visits: num(r?.visits), units: num(r?.units),
+    standing: standing(r?.standing), last_day: r?.last_day != null ? num(r.last_day) : null, last_good: r?.last_good ?? null, note: r?.note ? str(r.note) : null,
+    change: r?.change === "new" || r?.change === "up" || r?.change === "down" ? r.change : null,
   };
 }
 
@@ -63,8 +81,13 @@ export function normFront(raw: any): Front {
       last: last ? {
         session_id: last.session_id != null ? String(last.session_id) : null, revenue: num(last.revenue), units: num(last.units), walked: num(last.walked),
         stars: num(last.stars), best_streak: num(last.best_streak), renown: num(last.renown?.gained ?? last.renown), answered: last.answered !== false,
+        grand_opening: !!last.grand_opening, edge_pct: last.edge_pct != null ? num(last.edge_pct) : null,
       } : null,
+      free_left: rush.free_left != null ? num(rush.free_left) : null, needs_token: !!rush.needs_token, tokens: normTokens(rush.tokens),
+      grand_opening: !!rush.grand_opening, encore: !!rush.encore, regulars: arr(rush.regulars).map(normRegular),
+      open_remaining_s: rush.open_remaining_s != null ? num(rush.open_remaining_s) : null,
     },
+    rent: o.rent && typeof o.rent === "object" && num(o.rent.per_day) > 0 ? { per_day: num(o.rent.per_day), starts: o.rent.starts ? str(o.rent.starts) : null } : null,
     history,
     forecast: arr(o.forecast).map((f) => ({ good_id: str(f?.good_id), mood: f?.mood === "up" || f?.mood === "down" ? f.mood : "flat" as const })).filter((f) => f.good_id),
   };
@@ -73,12 +96,16 @@ export function normFront(raw: any): Front {
 function normOpening(o: any): Opening {
   const kind = o?.kind === "offer" || o?.kind === "rival" || o?.kind === "walk" ? o.kind : "buy";
   const rival = o?.rival ? { name: str(o.rival.name, "another shop"), price: num(o.rival.price), portrait: o.rival.portrait ?? null } : null;
+  const push = kind === "buy" && o?.push && num(o.push.nudge) > 0 ? { nudge: num(o.push.nudge), bold: num(o.push.bold, num(o.push.nudge)), max: num(o.push.max, num(o.push.bold, num(o.push.nudge))) } : null;
+  const upsell = kind === "buy" && o?.upsell && num(o.upsell.price) > 0 ? { qty: Math.max(2, num(o.upsell.qty, 2)), price: num(o.upsell.price), total: num(o.upsell.total, num(o.upsell.price) * Math.max(2, num(o.upsell.qty, 2))) } : null;
   return {
     kind, line: str(o?.line), mood: o?.mood ?? null, rival,
     offer: o?.offer != null ? num(o.offer) : kind === "rival" && rival ? rival.price : null,
-    halfway: o?.halfway != null ? num(o.halfway) : null,
+    halfway: o?.halfway != null ? num(o.halfway) : null, push, upsell,
   };
 }
+
+const normTells = (v: unknown): Tell[] => arr(v).map((t): Tell => ({ id: str(t?.id), about: t?.about === "temper" || t?.about === "memory" ? t.about : "purse", text: str(t?.text) })).filter((t) => t.text);
 
 export function normCustomer(c: any): Customer | null {
   if (!c) return null;
@@ -86,6 +113,8 @@ export function normCustomer(c: any): Customer | null {
   return {
     i: num(c.i), name: str(c.name, "A customer"), portrait: c.portrait ?? null, type, type_label: str(c.type_label, TYPE_LABEL[type]),
     good_id: str(c.good_id ?? c.good), qty: Math.max(1, num(c.qty, 1)), patience_s: Math.max(3, num(c.patience_s, 8)), tag: num(c.tag), opening: normOpening(c.opening),
+    tells: normTells(c.tells), returning: !!c.returning, coach: c.coach ? str(c.coach) : null, coach_action: c.coach_action ? str(c.coach_action) : null, actions: Array.isArray(c.actions) ? c.actions.map(String) : null,
+    regular: c.regular && typeof c.regular === "object" ? { visits: num(c.regular.visits), standing: standing(c.regular.standing), note: c.regular.note ? str(c.regular.note) : null } : null,
   };
 }
 
@@ -99,6 +128,7 @@ export function normStart(r: any): RushStart {
     session_id: String(r?.session_id ?? r?.id ?? ""), duration_s: num(r?.duration_s, 60), remaining_s: left(r),
     customers_total: num(r?.customers_total, 10), shelves: normRushShelves(r?.shelves), perks: normPerks(r?.perks), customer: normCustomer(r?.customer),
     streak: num(r?.streak), stars: num(r?.stars), revenue: num(r?.revenue), resumed: !!r?.resumed,
+    grand_opening: !!r?.grand_opening, token_spent: !!r?.token_spent, coach: r?.coach ? str(r.coach) : null,
   };
 }
 
@@ -109,6 +139,7 @@ export function normAct(r: any): ActResponse {
     result: x ? {
       sold, qty: num(x.qty, sold ? 1 : 0), price: num(x.price), coins: num(x.coins, num(x.price) * num(x.qty, 1)),
       mood: x.mood === "steal" || x.mood === "happy" || x.mood === "grumble" ? x.mood : sold ? "happy" : "walk", line: str(x.line), tip: num(x.tip),
+      push: pushHow(x.push), asked: x.asked != null ? num(x.asked) : null, extra: num(x.extra), upsell: upsellHow(x.upsell), streak_broken: !!x.streak_broken,
     } : null,
     streak: num(r?.streak), stars: num(r?.stars), star: typeof (x?.star ?? r?.star) === "boolean" ? !!(x?.star ?? r?.star) : undefined,
     shelves: normRushShelves(r?.shelves), customer: normCustomer(r?.customer), done: !!r?.done || !r?.customer,
@@ -123,6 +154,8 @@ export function normReveal(r: any): Reveal {
     curves[g] = {
       budgets: arr(c.budgets).map((b) => num(b)).sort((a, b) => b - a), your_tag: num(c.your_tag),
       sweet_spot: { price: num(c.sweet_spot?.price), revenue: num(c.sweet_spot?.revenue) }, your_revenue: num(c.your_revenue),
+      beat_single_tag: !!c.beat_single_tag, your_units: c.your_units != null ? num(c.your_units) : undefined,
+      market_unit: c.market_unit != null && num(c.market_unit) > 0 ? num(c.market_unit) : null, going: c.going != null ? num(c.going) : null,
     };
   }
   const q = r?.question;
@@ -132,15 +165,57 @@ export function normReveal(r: any): Reveal {
     // `paid` arrives as the total for that customer; the chart wants it per unit
     customers: arr(r?.customers).map((c) => {
       const qty = Math.max(1, num(c?.qty, 1)), bought = c?.outcome === "bought";
+      // an upsell sells two to someone who came for one: the server says how many really went
+      const sold = Math.max(1, num(c?.sold_qty, qty));
       return {
         name: str(c?.name, "A customer"), portrait: c?.portrait ?? null, type: c?.type ?? "regular", good_id: str(c?.good_id ?? c?.good), qty,
         budget: num(c?.budget), outcome: bought || c?.outcome === "bare" ? c.outcome : "walked",
-        paid: bought && c?.paid != null ? Math.round(num(c.paid) / qty) : null,
+        paid: bought && c?.paid != null ? (c?.unit != null && num(c.unit) > 0 ? num(c.unit) : Math.round(num(c.paid) / sold)) : null,
+        room: bought && c?.room != null ? num(c.room) : null, ask: c?.ask != null ? num(c.ask) : null, push: pushHow(c?.push), upsell: upsellHow(c?.upsell),
+        returning: !!c?.returning, touchy: !!c?.touchy, tells: arr(c?.tells).map((t) => str(typeof t === "object" && t ? t.text : t)).filter(Boolean),
       };
     }),
     curves,
     question: q && arr(q.choices).length ? { id: String(q.id ?? ""), lo_id: q.lo_id ?? null, prompt: str(q.prompt), choices: arr(q.choices).map((c) => str(typeof c === "object" && c ? c.text ?? c.label : c)), context: typeof q.context === "string" ? q.context : null } : null,
-    answered: r?.answered && typeof r.answered === "object" ? { choice: num(r.answered.choice, -1), correct: !!r.answered.correct } : null,
+    answered: r?.answered && typeof r.answered === "object" ? {
+      choice: num(r.answered.choice, -1), correct: !!r.answered.correct, correct_index: r.answered.correct_index != null ? num(r.answered.correct_index) : null,
+      explanation: r.answered.explanation ? str(r.answered.explanation) : null, why_wrong: r.answered.why_wrong ? str(r.answered.why_wrong) : null,
+    } : null,
+    pushes: r?.pushes && typeof r.pushes === "object" ? { tried: num(r.pushes.tried), landed: num(r.pushes.landed), missed: num(r.pushes.missed), walked: num(r.pushes.walked), extra: num(r.pushes.extra) } : null,
+    upsells: r?.upsells && typeof r.upsells === "object" ? { offered: num(r.upsells.offered), tried: num(r.upsells.tried), took: num(r.upsells.took) } : null,
+    surplus_left: r?.surplus_left != null ? num(r.surplus_left) : null,
+    market: r?.market && typeof r.market === "object" && num(r.market.would_pay) > 0
+      ? { would_pay: num(r.market.would_pay), took: num(r.market.took), units: num(r.market.units), edge: r.market.edge != null ? num(r.market.edge) : null, edge_pct: r.market.edge_pct != null ? num(r.market.edge_pct) : null } : null,
+    regulars: arr(r?.regulars).map(normRegular),
+    grand_opening: !!r?.grand_opening, encore: !!r?.encore,
+    bell_token: r?.bell_token && typeof r.bell_token === "object" && num(r.bell_token.granted) > 0 ? { granted: num(r.bell_token.granted), tokens: num(r.bell_token.tokens), cap: num(r.bell_token.cap, 3), reason: r.bell_token.reason ?? null } : null,
+    unmet: num(r?.unmet),
+  };
+}
+
+export function normPays(r: any): Pays | null {
+  if (!r || typeof r !== "object" || !Array.isArray(r.goods)) return null;
+  const y = r.yours;
+  return {
+    goods: arr(r.goods).map((g) => ({
+      good_id: str(g?.good_id), going: num(g?.going), tag: g?.tag != null ? num(g.tag) : null, on_shelf: num(g?.on_shelf), held: num(g?.held),
+      suggest: num(g?.suggest), can_pay_pct: num(g?.can_pay_pct), tag_can_pay_pct: g?.tag_can_pay_pct != null ? num(g.tag_can_pay_pct) : null,
+      market_one: num(g?.market?.one ?? g?.market_one), edge_pct: g?.edge_pct != null ? num(g.edge_pct) : null, line: str(g?.line),
+    })).filter((g) => g.good_id && g.suggest > 0),
+    yours: y && typeof y === "object" && num(y.market_would_pay) > 0
+      ? { rushes: num(y.rushes), units: num(y.units), took: num(y.took), market_would_pay: num(y.market_would_pay), edge_pct: y.edge_pct != null ? num(y.edge_pct) : null, line: str(y.line) } : null,
+    note: r.premium_note ? str(r.premium_note) : null,
+  };
+}
+
+export function normCheers(r: any): Cheers | null {
+  if (!r || typeof r !== "object" || !Array.isArray(r.stamps)) return null;
+  const shops: Cheers["shops"] = {};
+  for (const k of Object.keys(r.shops ?? {})) shops[k] = { today: num(r.shops[k]?.today), week: num(r.shops[k]?.week) };
+  const gave = r.mine?.gave;
+  return {
+    day: num(r.day), stamps: arr(r.stamps).map((s) => ({ id: str(s?.id), label: str(s?.label, str(s?.id)) })).filter((s) => s.id), shops,
+    mine: { left_today: num(r.mine?.left_today), gave: gave && typeof gave === "object" ? { to: str(gave.to), stamp: str(gave.stamp) } : null },
   };
 }
 
@@ -151,7 +226,9 @@ function normPiece(p: any): Piece {
   const asset = layer && PLACEMENTS[layer] && !p?.place ? `shopkit/${layer}` : str(p?.asset ?? p?.icon) || (layer ? `shopkit/${layer}` : "");
   return {
     id: str(p?.id), name: str(p?.name, str(p?.id)), slot: str(p?.slot, str(p?.id)), asset,
-    onFront: p?.where !== "owner", place: p?.place ?? null, perk_text: p?.perk_text ?? null,
+    onFront: p?.where == null || p.where === "front", where: p?.where === "owner" || p?.where === "counter" || p?.where === "lane" ? p.where : "front",
+    rank: rankName(p?.rank), earn_hint: p?.earn_hint ? str(p.earn_hint) : null,
+    place: p?.place ?? null, perk_text: p?.perk_text ?? null,
     price: p?.price != null ? num(p.price) : null, earned_by: p?.earned_by ?? null, perk, blurb: p?.blurb ?? null,
     owned: !!p?.owned, equipped: !!p?.equipped, affordable: !!p?.affordable, locked: p?.locked ? str(p.locked) : null,
   };
@@ -163,8 +240,9 @@ export function normKit(k: any): Kit {
   return {
     pieces,
     slots: { open: num(k?.slots?.open, 2), used: num(k?.slots?.used) }, front: frontId(k?.front),
-    fronts: arr(k?.fronts).map((f) => ({ id: frontId(f?.id), name: f?.name, price: num(f?.price), rank: rankName(f?.rank), owned: !!f?.owned, current: f?.current ?? f?.id === k?.front, locked: f?.locked ? str(f.locked) : null, perk_text: f?.blurb ?? f?.perk_text ?? null })),
+    fronts: arr(k?.fronts).map((f) => ({ id: frontId(f?.id), name: f?.name, price: num(f?.price), rank: rankName(f?.rank), owned: !!f?.owned, current: f?.current ?? f?.id === k?.front, locked: f?.locked ? str(f.locked) : null, perk_text: f?.perk_text ?? f?.blurb ?? null, rent: f?.rent != null ? num(f.rent) : null, blurb: f?.blurb ?? null })),
     perks: k?.perks ? normPerks(k.perks) : undefined,
+    rent: k?.rent != null ? num(k.rent) : null,
   };
 }
 
@@ -173,6 +251,10 @@ function normShops(v: any): RowShop[] {
     player_id: String(s?.player_id ?? s?.id ?? ""), name: str(s?.name ?? s?.merchant, "A classmate"), shop_name: str(s?.shop_name, `${str(s?.name, "A")}'s shop`),
     portrait: s?.portrait ?? null, rank: rankName(s?.rank), house: typeof s?.house === "string" ? s.house : s?.house?.name ?? null,
     front: frontId(s?.front), equipped: arr<string>(s?.equipped).map(String), shelves: normRushShelves(s?.shelves), open: s?.open !== false, you: !!(s?.me ?? s?.you),
+    limits: s?.limits && typeof s.limits === "object" ? {
+      left_today: num(s.limits.left_today), per_day: num(s.limits.per_day, 8),
+      bands: Object.fromEntries(Object.entries(s.limits.bands ?? {}).filter(([, b]) => Array.isArray(b) && b.length >= 2).map(([g, b]) => [g, [num((b as any)[0]), num((b as any)[1])] as [number, number]])),
+    } : null,
   }));
 }
 
@@ -194,11 +276,20 @@ export const isStale = (e: unknown) => {
 
 function liveShop(wid: string): ShopApi {
   const base = `/worlds/${wid}`;
+  /* Whether this town speaks the stage 4 shop (bell tokens, rent, /shop/pays, cheers). The shop payload itself says so, which
+     saves an older server two requests it could only answer with a 404 every time the shop opens. */
+  let speaks: Promise<boolean> | null = null;
+  const readFront = () => {
+    const raw = api.get(`${base}/shop/front`);
+    speaks = raw.then((r) => r?.rush?.tokens !== undefined || r?.rent !== undefined, () => false);
+    return raw;
+  };
+  const stage4 = () => speaks ?? (readFront().catch(() => null), speaks!);
   return {
     mock: false,
-    front: async () => normFront(await api.get(`${base}/shop/front`)),
+    front: async () => normFront(await readFront()),
     setShelf: async (good_id, price, qty) => { await api.post(`${base}/shop`, { good_id, price, qty, stock_qty: qty }); },
-    rushStart: async () => normStart(await api.post(`${base}/shop/rush`, {})),
+    rushStart: async (opts) => normStart(await api.post(`${base}/shop/rush`, opts?.use_token ? { use_token: true } : {})),
     rushAct: async (body) => normAct(await api.post(`${base}/shop/rush/act`, body)),
     rushGet: async (session_id) => {
       const r = await api.get(`${base}/shop/rush/${session_id}`);
@@ -207,7 +298,7 @@ function liveShop(wid: string): ShopApi {
     rushFinish: async (session_id) => normReveal(await api.post(`${base}/shop/rush/finish`, { session_id })),
     rushAnswer: async (session_id, choice): Promise<Answer> => {
       const r = await api.post(`${base}/shop/rush/answer`, { session_id, choice });
-      return { correct: !!r?.correct, explanation: str(r?.explanation), mastery: r?.mastery ?? null, correct_index: r?.correct_index ?? null };
+      return { correct: !!r?.correct, explanation: str(r?.explanation), mastery: r?.mastery ?? null, correct_index: r?.correct_index ?? null, why_wrong: r?.why_wrong ? str(r.why_wrong) : null };
     },
     kit: async () => normKit(await api.get(`${base}/shop/kit`)),
     kitBuy: async (id) => { const r = await api.post(`${base}/shop/kit/buy`, { id }); return { auto_equipped: r?.auto_equipped !== false }; },
@@ -215,6 +306,12 @@ function liveShop(wid: string): ShopApi {
     setFront: async (id) => { await api.post(`${base}/shop/front`, { id }); },
     shops: async () => normShops(await api.get(`${base}/shops`)),
     buyFrom: async (player_id, good_id, qty) => (await api.post(`${base}/shops/${player_id}/buy`, { good_id, qty })) ?? {},
+    pays: async () => ((await stage4()) ? normPays(await api.maybe("GET", `${base}/shop/pays`)) : null),
+    cheers: async () => ((await stage4()) ? normCheers(await api.maybe("GET", `${base}/shops/cheers`)) : null),
+    cheer: async (player_id, stamp) => {
+      const r = await api.post(`${base}/shops/${player_id}/cheer`, { stamp });
+      return { today: num(r?.shop?.today, 1), left_today: num(r?.left_today) };
+    },
   };
 }
 
@@ -223,7 +320,7 @@ function lazyMock(opts: MockOptions): ShopApi {
   let real: Promise<any> | null = null;
   const load = () => (real ??= import("./mock").then((m) => m.createMockShop(opts)));
   const call = (k: string) => (...a: any[]) => load().then((m) => m[k](...a));
-  const names = ["front", "setShelf", "rushStart", "rushAct", "rushGet", "rushFinish", "rushAnswer", "kit", "kitBuy", "kitEquip", "setFront", "shops", "buyFrom", "cannedReveal"];
+  const names = ["front", "setShelf", "rushStart", "rushAct", "rushGet", "rushFinish", "rushAnswer", "kit", "kitBuy", "kitEquip", "setFront", "shops", "buyFrom", "pays", "cheers", "cheer", "cannedReveal"];
   return Object.assign({ mock: true }, Object.fromEntries(names.map((k) => [k, call(k)]))) as unknown as ShopApi;
 }
 

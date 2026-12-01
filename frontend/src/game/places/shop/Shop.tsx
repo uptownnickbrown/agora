@@ -9,9 +9,11 @@ import { ApiError } from "../../../api";
 import { portraitUrl, rankOf } from "../../model";
 import { game, useGame, useVariant } from "../../store";
 import { errorLine, shopApi } from "./api";
+import { BellRope, BellRow, BellSheet } from "./Bells";
 import { Dress } from "./Dress";
 import { Goal, nextGoal } from "./goal";
 import { GoodDots, remember, useShopMemory } from "./memory";
+import { PaysCard } from "./Pays";
 import { practiceRush, RushDriver } from "./practice";
 import { PracticeDoor } from "./PracticeDoor";
 import { lookOver, Preflight } from "./Preflight";
@@ -21,8 +23,8 @@ import { Row } from "./Row";
 import { Rush } from "./Rush";
 import { Plot, Shopfront, Street } from "./Shopfront";
 import { Pile, StockSheet } from "./Stock";
-import type { Front, HistoryDay, Kit, Reveal as RevealData, Rival, RushShelf, RushStart, Shelf } from "./types";
-import { shelfVerdict } from "./verdict";
+import type { Front, HistoryDay, Kit, Pays, Reveal as RevealData, Rival, RushShelf, RushStart, Shelf } from "./types";
+import { noteSensible, shelfVerdict } from "./verdict";
 import { count, fmt, goodName, perkChips } from "./words";
 import "./shop.css";
 
@@ -135,6 +137,12 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
   const mem = useShopMemory();
   const [front, setFront] = useState<Front | null>(null);
   const [kit, setKit] = useState<Kit | null>(null);
+  const [pays, setPays] = useState<Pays | null>(null);
+  /** stamps classmates have left on this window */
+  const [stamps, setStamps] = useState<{ today: number; week: number } | null>(null);
+  const [bells, setBells] = useState(false);
+  /** the shop payload has been re-read since the last rush closed, so what it says about the next rush can be trusted */
+  const [settled, setSettled] = useState(true);
   const [failed, setFailed] = useState<{ line: string; old: boolean } | null>(null);
   const [view, setView] = useState<ShopView>(initial && initial !== "stock" && initial !== "rush" && initial !== "reveal" ? initial : "home");
   const [stock, setStock] = useState<{ open: boolean; focus: string | null }>({ open: initial === "stock", focus: null });
@@ -144,6 +152,7 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
     if (!mounted.current) { mounted.current = true; return; }
     if (initial === "home" || initial === "dress" || initial === "row") setView((v) => (v === "rush" || v === "reveal" ? v : initial));
     else if (initial === "stock") setStock({ open: true, focus: null });
+    else if (initial == null) setView((v) => (v === "dress" || v === "row" ? "home" : v));
   }, [initial]);
   const [pre, setPre] = useState(!!preflight);
   const [start, setStart] = useState<RushStart | null>(null);
@@ -173,8 +182,15 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
     }
   }, []);
   const loadKit = useCallback(() => { shopApi().kit().then(setKit).catch(() => { /* the home runs without the saving-for chip */ }); }, []);
+  // the town's own comparison of the counter and the Market; an older server has none, and the home runs without it
+  const loadPays = useCallback(() => { shopApi().pays().then((p) => { noteSensible(p); setPays(p); }).catch(() => {}); }, []);
+  const loadStamps = useCallback(() => {
+    shopApi().cheers().then((c) => { const me = game().state?.player.id; setStamps(c ? c.shops[me ?? ""] ?? c.shops.me ?? null : null); }).catch(() => {});
+  }, []);
 
-  useEffect(() => { setFront(null); setKit(null); if (!wid) return; load(); loadKit(); }, [load, loadKit, wid]);
+  useEffect(() => { setFront(null); setKit(null); setPays(null); noteSensible(null); if (!wid) return; load(); loadKit(); loadPays(); loadStamps(); }, [load, loadKit, loadPays, loadStamps, wid]);
+  // the room is part of the address, so Back steps room, shop, town and a reload keeps the room
+  useEffect(() => { game().setParams?.(view === "dress" || view === "row" ? { room: view } : {}); }, [view]);
   // each room starts at its top, whatever the last one was scrolled to
   useEffect(() => { document.querySelector(".a2-main .a2-view")?.scrollTo({ top: 0 }); }, [view]);
 
@@ -192,7 +208,8 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
     if (opening) return;
     setOpening(true);
     try {
-      const s = await shopApi().rushStart();
+      // the free rushes come first; past them the bell rope is rung (the button said so before it was pressed)
+      const s = await shopApi().rushStart(front?.rush.needs_token && !front.rush.open_session_id ? { use_token: true } : undefined);
       shelved.current = s.resumed ? undefined : s.shelves.filter((x) => x.qty > 0).map((x) => x.good_id);
       setPre(false);
       setPractice(null);
@@ -203,7 +220,7 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
       game().notify({ message: errorLine(e, "The shop would not open. Try again."), tone: "error", sound: false });
       load();
     } finally { setOpening(false); }
-  }, [opening, load]);
+  }, [opening, load, front?.rush.needs_token, front?.rush.open_session_id]);
 
   const keep = useCallback((sid: string, data: RevealData) => { if (sid && sid !== "mock") remember(sid, data, game().state?.world.day ?? 0); }, []);
 
@@ -283,7 +300,8 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
               setStart(null);
               if (pr) { setReveal({ data, sid, practice: pr }); setView("reveal"); return; }
               keep(sid, data);
-              setReveal({ data, sid, shelved: shelved.current }); setView("reveal"); load(); loadKit(); void game().refresh(); void game().refreshSignals(true);
+              setSettled(false);
+              setReveal({ data, sid, shelved: shelved.current }); setView("reveal"); load().then(() => setSettled(true)); loadKit(); loadPays(); void game().refresh(); void game().refreshSignals(true);
             }}
             onLeave={() => { setView("home"); setStart(null); setPractice(null); load(); }} />
     );
@@ -295,6 +313,8 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
               practice={pr ? { real: pr.real, tags: pr.tags } : undefined}
               tags={pr ? pr.tags : tagsNow}
               onPractice={(tags) => goAgain(pr ? pr.real : reveal.data, pr ? pr.realSid : reveal.sid, tags)}
+              next={pr || !settled ? undefined : { rush: front.rush, stocked: front.shelves.some((x) => x.qty > 0), busy: opening }}
+              onAgain={pr ? undefined : openShop} onStock={() => { setView("home"); setPractice(null); load(); setStock({ open: true, focus: null }); }}
               onHome={() => { setView("home"); setPractice(null); load(); }} onDress={() => { setView("dress"); setPractice(null); load(); }} />
     );
   }
@@ -322,16 +342,21 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
   const walkIns = Math.min(18, 10 + front.perks.walk_ins);
   const dark = variant === "night";
   const canOpen = !rush.open_session_id && rush.available && !bare;
+  const tokens = rush.tokens;
+  /** the free rushes are spent and the doors open again on a bell token */
+  const onToken = canOpen && rush.needs_token;
+  const grand = canOpen && rush.grand_opening;
+  const freeLeft = rush.free_left ?? Math.max(0, rush.limit - rush.used_today);
   const soldSoFar = front.shelves.reduce((n, s) => n + (s.sold_total ?? 0), 0);
   const spotsFree = Math.max(0, front.slots.open - front.slots.used);
   const look = lookOver(front, mem.dots, today);
   const goal = nextGoal(kit, coins, rank);
   const firstEver = !rush.last && rush.used_today === 0 && Object.values(front.history).every((h) => h.length === 0);
-  const spent = !rush.open_session_id && !canOpen && !(bare && rush.used_today < rush.limit);
+  const spent = !rush.open_session_id && !canOpen && !(bare && (freeLeft > 0 || !!tokens?.can_use));
   const canPractice = spent && !!rush.last?.session_id && (rush.last.units + (rush.last.walked ?? 0)) > 0;
   const secsLeft = openLeft ? Math.max(0, Math.ceil((openLeft.until - Date.now()) / 1000)) : null;
   const ringBell = (e: React.MouseEvent) => {
-    sfx.play("press"); haptic("press"); fx.burst({ at: e, kind: "spark", n: 10, dist: 60 });
+    sfx.play(onToken ? "bell" : "press"); haptic("press"); fx.burst({ at: e, kind: "spark", n: onToken ? 16 : 10, dist: 60 });
     // shelves in order: the bell rings straight away. Anything worth a second look gets the look-over first.
     if (look.clear) openShop(); else setPre(true);
   };
@@ -352,6 +377,17 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
             Shop Row <Icon.chevron />
           </button>
         </div>
+        <div className="a2-shop__side">
+          {tokens && <BellRope tokens={tokens} onTap={() => { sfx.play("open"); setBells(true); }} />}
+          {stamps && stamps.week > 0 && (
+            <button type="button" className={cx("a2-shop__stamps", stamps.today > 0 && "is-today")} onClick={() => { sfx.play("whoosh"); setView("row"); }}
+                    aria-label={`${stamps.today} ${stamps.today === 1 ? "stamp" : "stamps"} on your window today, ${stamps.week} this week. Walk the Row.`}>
+              <img src="/assets/ui/stamp_lantern.png" alt="" draggable={false} />
+              <b className="a2-num">{stamps.today > 0 ? stamps.today : stamps.week}</b>
+              <small>{stamps.today > 0 ? "today" : "this week"}</small>
+            </button>
+          )}
+        </div>
         <button type="button" className={cx("a2-shop__dresschip", spotsFree > 0 && "is-free")} onClick={() => goDress()}>
           <span className="a2-shop__hooks" aria-hidden>
             {Array.from({ length: Math.min(10, front.slots.open) }, (_, i) => <i key={i} className={i < front.slots.used ? "is-on" : ""} />)}
@@ -366,7 +402,7 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
             <Portrait name={front.owner.name} src={portraitUrl(front.owner.portrait)} size={46} ring={rank.known ? rank.progress : undefined} />
             <span className="a2-grow">
               <h1 className="a2-h">{front.owner.shop_name}</h1>
-              <small>{rankName ? `${rankName}. ` : ""}{front.slots.used} of {front.slots.open} spots dressed.</small>
+              <small>{rankName ? `${rankName}. ` : ""}{front.slots.used} of {front.slots.open} spots dressed.{front.rent ? <> Rent <b className="a2-num">{fmt(front.rent.per_day)}</b> a night.</> : null}</small>
             </span>
             <span className="a2-shop__sold" title="Sold from these shelves so far">
               <b className="a2-num">{fmt(soldSoFar)}</b><small>sold so far</small>
@@ -379,13 +415,15 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
               <img src={rush.last.answered === false ? "/assets/pip/pip_talking.png" : "/assets/ui/bell.png"} alt="" />
               <span className="a2-grow">
                 <b>{rush.last.answered === false ? "Pip has a question about your rush" : "Today's rush"}</b>
-                <small>{recapLine({ revenue: rush.last.revenue, units: rush.last.units, walked: rush.last.walked ?? 0, stars: rush.last.stars })}</small>
+                <small>{recapLine({ revenue: rush.last.revenue, units: rush.last.units, walked: rush.last.walked ?? 0, stars: rush.last.stars })}{rush.last.edge_pct != null && rush.last.edge_pct > 0 ? `. ${rush.last.edge_pct}% over the Market.` : ""}</small>
               </span>
               {rush.last.session_id && <Icon.chevron />}
             </button>
           )}
 
-          {firstEver && !bare && (
+          {pays && pays.goods.length > 0 && !bare && <PaysCard pays={pays} onPick={(g) => openStock(g)} />}
+
+          {firstEver && !bare && !(pays && pays.goods.length > 0) && (
             <div className="a2-shop__pip" role="note">
               <img src="/assets/pip/pip_pointing.png" alt="" draggable={false} />
               <p><b>The Market is quick. The shop is where people pay for convenience.</b> Walk-ins often pay over the going price. After the bell you see what each would have paid.</p>
@@ -421,14 +459,16 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
             ))}
           </button>
 
-          <Regulars />
+          <Regulars book={rush.regulars} />
         </div>
 
         <div className="a2-shop__doors">
           {rush.open_session_id ? <p className="a2-shop__ctanote">Your doors are still open. The clock is running.</p>
-            : canOpen ? <p className="a2-shop__ctanote"><b>{walkIns} customers</b> on their way. <b>{60 + front.perks.duration} seconds</b> on the clock{rush.limit > 1 ? `, ${rush.limit - rush.used_today} of ${rush.limit} rushes left today` : ""}.</p>
-              : bare && rush.used_today < rush.limit ? <p className="a2-shop__ctanote">{packCount > 0 ? "Put something out, hang a tag on it, then ring the bell." : "Bare shelves cannot open. Gather or craft at the Workshop, or buy at the Market."}</p>
-                : <p className="a2-shop__ctanote"><b>Shut for today.</b> {rush.limit > 1 ? "Both rushes are spent." : "Today's rush is spent."} Fresh faces at dawn, and the shelves sell on overnight.</p>}
+            : grand ? <p className="a2-shop__ctanote"><b>Your grand opening.</b> Pip stands at your elbow for this one, and a second rush is on the house today.</p>
+              : onToken ? <p className="a2-shop__ctanote">Today's free {rush.limit > 1 ? "rushes are" : "rush is"} spent. <b>A bell token opens the doors again</b>: you hold {tokens?.held ?? 1}.</p>
+                : canOpen ? <p className="a2-shop__ctanote"><b>{walkIns} customers</b> on their way. <b>{60 + front.perks.duration} seconds</b> on the clock{rush.encore ? ". This one is on the house too" : rush.limit > 1 ? `, ${freeLeft} of ${rush.limit} rushes left today` : ""}.</p>
+                  : bare && !spent ? <p className="a2-shop__ctanote">{packCount > 0 ? "Put something out, hang a tag on it, then ring the bell." : "Bare shelves cannot open. Gather or craft at the Workshop, or buy at the Market."}</p>
+                    : <p className="a2-shop__ctanote"><b>Shut for today.</b> {tokens && tokens.held > 0 ? "Two bells rung is the day's limit." : tokens ? <>A bell token would open it again. <button type="button" className="a2-linkbtn" onClick={() => { sfx.play("open"); setBells(true); }}>Where do bells come from?</button></> : rush.limit > 1 ? "Both rushes are spent. Fresh faces at dawn." : "Today's rush is spent. Fresh faces at dawn, and the shelves sell on overnight."}</p>}
           <div className="a2-shopdock">
             <button type="button" className="a2-shopdoor" onClick={() => openStock(null)}>
               <img src="/assets/shopkit/basket.webp" alt="" /><span>Stock</span>
@@ -438,10 +478,13 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
                    icon={<img className="a2-shop__bell" src="/assets/ui/bell.png" alt="" />}>
                 {secsLeft === 0 ? "Count the till" : <>Back to the till{secsLeft != null && <span className="a2-shop__secs a2-num">{secsLeft}s</span>}</>}
               </Btn>
+            ) : onToken ? (
+              <Btn variant="gold" size="lg" block shine busy={opening} sound={false} onClick={ringBell} className="a2-shop__tokenbtn"
+                   icon={<BellRow held={1} cap={1} size={34} spend />}><span className="a2-shop__tokenlabel"><b>Open again</b><small>rings a bell token</small></span></Btn>
             ) : canOpen ? (
               <Btn variant="gold" size="lg" block shine busy={opening} sound={false} onClick={ringBell}
-                   icon={<img className="a2-shop__bell" src="/assets/ui/bell.png" alt="" />}>{look.clear ? "Ring the bell" : "Open the shop"}</Btn>
-            ) : bare && rush.used_today < rush.limit ? (
+                   icon={<img className="a2-shop__bell" src="/assets/ui/bell.png" alt="" />}>{grand ? "Grand opening" : rush.encore ? "Ring it again" : look.clear ? "Ring the bell" : "Open the shop"}</Btn>
+            ) : bare && !spent ? (
               <Btn variant="gold" size="lg" block shine={packCount > 0} onClick={() => (packCount > 0 ? openStock(null) : game().go("workshop"))}>
                 {packCount > 0 ? "Stock the shelves" : "Go and make something"}
               </Btn>
@@ -462,8 +505,9 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
       </div>
 
       <StockSheet open={stock.open} focus={stock.focus} front={front} onClose={() => setStock((s) => ({ ...s, open: false }))}
-                  onSaved={(g) => { load().then((f) => { if (f) { setFresh(g); setTimeout(() => setFresh((x) => (x === g ? null : x)), 900); } }); void game().refresh(); void game().refreshSignals(true); }} />
+                  onSaved={(g) => { loadPays(); load().then((f) => { if (f) { setFresh(g); setTimeout(() => setFresh((x) => (x === g ? null : x)), 900); } }); void game().refresh(); void game().refreshSignals(true); }} />
       <Preflight open={pre} front={front} busy={opening} onClose={() => setPre(false)} onGo={openShop} onFixed={load} />
+      <BellSheet open={bells} onClose={() => setBells(false)} tokens={tokens} />
       <Sheet open={!!door} onClose={() => setDoor(null)} title="A practice rush" label="A practice rush" sub="Today's crowd, one more time"
              icon={<img src="/assets/ui/bell.png" alt="" width={44} height={44} />}>
         {door && <PracticeDoor reveal={door.real} tags={tagsNow} going={goingNow} onGo={(tags) => goAgain(door.real, door.sid, tags)} className="a2-dry--sheet" />}

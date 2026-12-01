@@ -51,7 +51,8 @@ export function tidyPrompt(prompt: string, names: string[]): string {
 }
 
 export const TYPE_LABEL: Record<CustomerType, string> = {
-  regular: "Regular",
+  // "a regular" now means a face who comes back and remembers; an ordinary townsperson is a local
+  regular: "Local",
   thrifty: "Penny-pincher",
   flush: "Big spender",
   shopper: "Shopping around",

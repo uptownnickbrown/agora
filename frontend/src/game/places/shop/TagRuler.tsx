@@ -66,7 +66,7 @@ export function TagStepper({ good, value, onChange, lo, hi, step, size = "lg", n
   );
 }
 
-export interface TagContext { good: string; going: number; rivals: Rival[]; history: HistoryDay[]; today?: number; /** what each of the last rush crowd would have paid */ crowd?: number[] }
+export interface TagContext { good: string; going: number; rivals: Rival[]; history: HistoryDay[]; today?: number; /** what each of the last rush crowd would have paid */ crowd?: number[]; /** the tag most walk-ins can pay, when the town says */ suggest?: number | null }
 
 /** The nearest price this shop has actually tried, with how it went. */
 export function nearestTried(history: HistoryDay[], value: number): HistoryDay | null {
@@ -135,7 +135,18 @@ export function TagRuler({ ctx, value, onChange, lo, hi, step }: {
                          style={{ left: `${pct(d.price)}%`, background: `color-mix(in srgb, var(--sage-d) ${Math.round(share * 100)}%, var(--terra))` }} />;
           })}
           {(ctx.crowd ?? []).map((b, i) => (b >= lo && b <= hi ? <span key={`c${i}`} className={cx("a2-tagruler__crowd", b >= value && "is-in")} style={{ left: `${pct(b)}%` }} /> : null))}
-          {ctx.going > 0 && <span className="a2-tagruler__going" style={{ left: `${pct(ctx.going)}%` }}><i /><em>going price {ctx.going}</em></span>}
+          {(() => {
+            // The Market mark and the walk-ins mark share one line under the rail. When they sit close together they
+            // share one label, so the two words never stack on each other (or on the line of text below the rail).
+            const folk = ctx.suggest && ctx.suggest > lo && ctx.suggest < hi ? ctx.suggest : null;
+            const close = folk != null && ctx.going > 0 && Math.abs(pct(folk) - pct(ctx.going)) < 26;
+            return (<>
+              {ctx.going > 0 && <span className="a2-tagruler__going" style={{ left: `${close ? (pct(ctx.going) + pct(folk!)) / 2 : pct(ctx.going)}%` }}>
+                {!close && <i />}<em>{close ? `Market ${ctx.going} · walk-ins ${folk}` : folk != null ? `Market ${ctx.going}` : `going price ${ctx.going}`}</em></span>}
+              {close && <span className="a2-tagruler__going a2-tagruler__going--tick" style={{ left: `${pct(ctx.going)}%` }}><i /></span>}
+              {folk != null && <span className={cx("a2-tagruler__going a2-tagruler__going--folk", close && "a2-tagruler__going--tick")} style={{ left: `${pct(folk)}%` }}><i />{!close && <em>walk-ins {folk}</em>}</span>}
+            </>);
+          })()}
           <span className="a2-tagruler__you" style={{ left: `${pct(value)}%` }}>YOU</span>
         </div>
       </div>

@@ -3,7 +3,7 @@
    home. One set of thresholds, one sentence per case, so two screens can
    never disagree about the same tag. The server still decides every sale. */
 import { bestFor, GoodDots, wouldPay } from "./memory";
-import type { Front, HistoryDay, Rival, Shelf } from "./types";
+import type { Front, HistoryDay, Pays, Rival, Shelf } from "./types";
 import { count, fmt, goodName, snap, stepFor, unit } from "./words";
 
 export type Tone = "good" | "warn" | "note";
@@ -31,8 +31,36 @@ export const OVER_WELL = 1.18;
 export const OVER_DOUBLE = 1.75;
 export const UNDER_WELL = 0.86;
 
+/* What the town says a walk-in will pay (GET /shop/pays): the tag about six walk-ins in ten can meet. When the town has said so,
+   it is the yardstick, because walk-ins pay a clear premium over the Market and a tag at the going price leaves it on the counter.
+   On a server that does not say, the Market's going price is the yardstick as before. */
+const SENSIBLE = new Map<string, { suggest: number; pct: number; market: number }>();
+/** Remember the town's sensible tags (the shop home calls this whenever it reads them). */
+export function noteSensible(pays: Pays | null) {
+  SENSIBLE.clear();
+  for (const g of pays?.goods ?? []) if (g.suggest > 0) SENSIBLE.set(g.good_id, { suggest: g.suggest, pct: g.can_pay_pct || 60, market: g.market_one });
+}
+export const sensibleFor = (good: string) => SENSIBLE.get(good) ?? null;
+const inTen = (pct: number) => Math.max(1, Math.min(9, Math.round(pct / 10)));
+
+/** How a tag sits against what walk-ins pay. */
+function walkInVerdict(good: string, price: number, going: number): Verdict | null {
+  const s = SENSIBLE.get(good);
+  if (!s) return null;
+  const to = snap(s.suggest, stepFor(s.suggest)), r = price / s.suggest, name = goodName(good).toLowerCase(), n = inTen(s.pct);
+  const fix: Fix = { label: `Try ${fmt(to)}`, price: to };
+  if (going > 0 && price / going >= OVER_DOUBLE) return { tone: "warn", line: `Your ${name} tag is far over what walk-ins pay. About ${n} in 10 can pay ${fmt(to)}; hardly anyone can pay this.`, short: `Far over what walk-ins pay (about ${fmt(to)})`, fix };
+  if (r >= 1.14) return { tone: "warn", line: `Well over what most walk-ins can pay. About ${n} in 10 can pay ${fmt(to)}; fewer than that will pay this.`, short: `Well over what walk-ins pay (about ${fmt(to)})`, fix };
+  if (r > 1.045) return { tone: "good", line: `A touch over what most walk-ins can pay (about ${fmt(to)}). Fewer will buy, and each pays more.`, short: `a touch over the ${fmt(to)} most can pay` };
+  if (r >= 0.955) return { tone: "good", line: `About ${n} in 10 walk-ins can pay this${s.market > 0 && price > s.market ? `, and it beats the ${fmt(s.market)} the Market pays` : ""}. A sensible tag.`, short: `about ${n} in 10 walk-ins can pay this` };
+  if (going > 0 && price <= going) return { tone: "note", line: `No more than the Market pays. Walk-ins pay for having it here and now: about ${n} in 10 can pay ${fmt(to)}.`, short: `Walk-ins would pay about ${fmt(to)}`, fix };
+  return { tone: "note", line: `Under what most walk-ins can pay. About ${n} in 10 can pay ${fmt(to)}, so there is room to ask more.`, short: `Room to ask more: about ${fmt(to)}`, fix };
+}
+
 /** How a tag sits against the Market alone. */
 function marketVerdict(good: string, price: number, going: number): Verdict | null {
+  const town = walkInVerdict(good, price, going);
+  if (town) return town;
   if (!(going > 0)) return null;
   const g = snap(going, stepFor(going)), r = price / going, name = goodName(good).toLowerCase();
   const match: Fix = { label: "Match the going price", price: g };
@@ -83,8 +111,17 @@ export function tagVerdict(f: TagFacts): Verdict {
     }
   }
 
-  // 2. far over the Market
-  if (market && market.tone === "warn") return market;
+  // 2. far over the Market, unless this shop's own recent days say its crowd pays it (the ruler shows "23 of 31 paid
+  //    this much yesterday" right under the warning, so the warning must not contradict it)
+  if (market && market.tone === "warn") {
+    const proof = (f.history ?? []).filter((h) => h.price >= price && h.sold >= 5 && h.sold / (h.sold + h.walked) >= 0.6
+      && (f.today == null || f.today - h.day <= 2)).sort((a, b) => b.day - a.day)[0];
+    if (proof && !(going > 0 && price / going >= OVER_DOUBLE)) {
+      return { tone: "good", aside: null, short: `${proof.sold} of ${proof.sold + proof.walked} paid ${fmt(proof.price)} lately`,
+        line: `Over what most walk-ins in town pay, but your own crowd pays it: ${proof.sold} of ${proof.sold + proof.walked} paid ${fmt(proof.price)} ${f.today != null && f.today - proof.day === 1 ? "yesterday" : "lately"}.` };
+    }
+    return market;
+  }
 
   // 3. a classmate is cheaper
   if (cheapest && cheapest.price < price) {

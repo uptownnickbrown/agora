@@ -38,6 +38,40 @@ export interface RushSummary {
   session_id?: string | null; revenue: number; units: number; walked?: number; stars: number; best_streak?: number; renown?: number;
   /** false while Pip's question is still waiting */
   answered?: boolean;
+  /** this was the tutored first rush */
+  grand_opening?: boolean;
+  /** how far the counter beat the Market on the units sold, in whole percent (null when the Market had no buyers) */
+  edge_pct?: number | null;
+}
+
+/** The bell rope: tokens that ring one rush beyond the day's free ones. */
+export interface BellTokens { held: number; cap: number; per_day: number; used_today: number; can_use: boolean; /** tokens waiting at the shop door, by where they came from ("chest", "streak"): counted in `held` already */ waiting: string[] }
+
+/** A townsperson the shop knows, from the server's book of regulars. */
+export interface Regular {
+  persona?: string | null; name: string; portrait?: string | null; visits: number; units?: number;
+  standing: Standing; last_day?: number | null; last_good?: string | null;
+  /** how they were treated last time, in a sentence */
+  note?: string | null;
+  /** on a reveal: how their feelings moved in this rush */
+  change?: "new" | "up" | "down" | null;
+}
+export type Standing = "fond" | "warm" | "wary" | "new";
+
+export interface RushStatus {
+  available: boolean; reason?: string | null; used_today: number; limit: number; open_session_id: string | null; last: RushSummary | null;
+  /** free rushes left today (null on a server that does not say) */
+  free_left: number | null;
+  /** the free rushes are spent and the next one rings a bell token */
+  needs_token: boolean;
+  tokens: BellTokens | null;
+  /** the next rush is the merchant's first ever: tutored, and set up to go well */
+  grand_opening: boolean;
+  /** a free rush is still to come today after one already run */
+  encore: boolean;
+  /** seconds left on the open rush, when the server says */
+  open_remaining_s?: number | null;
+  regulars: Regular[];
 }
 
 export interface Front {
@@ -48,7 +82,9 @@ export interface Front {
   perks: Perks;
   shelves: Shelf[];
   stockable: Stockable[];
-  rush: { available: boolean; reason?: string | null; used_today: number; limit: number; open_session_id: string | null; last: RushSummary | null };
+  rush: RushStatus;
+  /** the fixed cost of keeping this front open, charged at every close */
+  rent: { per_day: number; starts?: string | null } | null;
   history: Record<string, HistoryDay[]>;
   /** only with the weather vane: which way tomorrow leans, per good */
   forecast: { good_id: string; mood: "up" | "down" | "flat" }[];
@@ -58,7 +94,7 @@ export interface Front {
 
 export type CustomerType = "regular" | "thrifty" | "flush" | "shopper" | "caravan";
 export type OpeningKind = "buy" | "offer" | "rival" | "walk";
-export type RushAction = "ring" | "take" | "halfway" | "firm" | "match" | "next";
+export type RushAction = "ring" | "push" | "upsell" | "take" | "halfway" | "firm" | "match" | "next";
 export type Mood = "steal" | "happy" | "grumble" | "walk";
 
 export interface Opening {
@@ -69,7 +105,14 @@ export interface Opening {
   halfway?: number | null;
   rival?: { name: string; price: number; portrait?: string | null } | null;
   mood?: Mood | null;
+  /** buy only: the two prices a shopkeeper can name above the tag (from the tag alone, never from the purse) */
+  push?: { nudge: number; bold: number; max: number } | null;
+  /** buy only, sometimes: "two for a little less" */
+  upsell?: { qty: number; price: number; total: number } | null;
 }
+
+/** A small visible cue: what the customer does with their purse, how they hold themselves, what they remember. */
+export interface Tell { id: string; about: "purse" | "temper" | "memory"; text: string }
 
 export interface Customer {
   i: number;
@@ -83,6 +126,17 @@ export interface Customer {
   /** the tag this customer was shown (their opening was decided against it) */
   tag: number;
   opening: Opening;
+  /** what there is to read about them (empty on an older server) */
+  tells: Tell[];
+  /** someone the shop knows: how often they have been in, and how they feel about it */
+  regular?: { visits: number; standing: Standing; note?: string | null } | null;
+  returning?: boolean;
+  /** Pip's line at your elbow (the grand opening only) */
+  coach?: string | null;
+  /** the move Pip's line is about, when the server names it */
+  coach_action?: string | null;
+  /** the legal actions, when the server lists them */
+  actions?: string[] | null;
 }
 
 export interface RushShelf { good_id: string; price: number; qty: number }
@@ -100,6 +154,12 @@ export interface RushStart {
   stars?: number;
   revenue?: number;
   resumed?: boolean;
+  /** the tutored first rush */
+  grand_opening?: boolean;
+  /** this rush rang a bell token */
+  token_spent?: boolean;
+  /** Pip's welcome (the grand opening) */
+  coach?: string | null;
 }
 
 export interface ActResult {
@@ -110,6 +170,14 @@ export interface ActResult {
   mood: Mood;
   line: string;
   tip: number;
+  /** how a push went: it landed, they paid the tag and grumbled, or they walked out over it */
+  push?: "landed" | "missed" | "walked" | null;
+  /** the price that was named */
+  asked?: number | null;
+  /** coppers over the tag a landed push earned */
+  extra?: number;
+  upsell?: "took" | "declined" | null;
+  streak_broken?: boolean;
 }
 
 export interface ActResponse {
@@ -135,6 +203,17 @@ export interface RevealCustomer {
   budget: number;
   outcome: "bought" | "walked" | "bare";
   paid: number | null;
+  /** coppers of room left above what they paid (bought only) */
+  room?: number | null;
+  /** a push: the price named and how it went */
+  ask?: number | null;
+  push?: "landed" | "missed" | "walked" | null;
+  upsell?: "took" | "declined" | null;
+  returning?: boolean;
+  /** would have walked out over a failed push */
+  touchy?: boolean;
+  /** the cues they showed at the counter */
+  tells?: string[];
 }
 
 export interface Curve {
@@ -142,6 +221,12 @@ export interface Curve {
   your_tag: number;
   sweet_spot: { price: number; revenue: number };
   your_revenue: number;
+  /** reading customers one by one took more than the best single tag could */
+  beat_single_tag?: boolean;
+  your_units?: number;
+  /** what the Market's buyers were paying a unit when the bell rang */
+  market_unit?: number | null;
+  going?: number | null;
 }
 
 export interface Question {
@@ -164,10 +249,42 @@ export interface Reveal {
   curves: Record<string, Curve>;
   question: Question | null;
   /** set once Pip's question has been answered, so a reload does not ask again */
-  answered?: { choice: number; correct: boolean } | null;
+  answered?: { choice: number; correct: boolean; correct_index?: number | null; explanation?: string | null; why_wrong?: string | null } | null;
+  pushes?: { tried: number; landed: number; missed: number; walked: number; extra: number } | null;
+  upsells?: { offered: number; tried: number; took: number } | null;
+  /** coppers the buyers kept: what they would have paid, less what they did */
+  surplus_left?: number | null;
+  /** the same units sold to the Market's waiting buyers instead */
+  market?: { would_pay: number; took: number; units: number; edge: number | null; edge_pct: number | null } | null;
+  /** townsfolk whose feelings about the shop changed */
+  regulars?: Regular[];
+  grand_opening?: boolean;
+  /** another free rush is waiting today */
+  encore?: boolean;
+  bell_token?: { granted: number; tokens: number; cap: number; reason?: string | null } | null;
+  /** customers still in the street when the bell rang */
+  unmet?: number;
 }
 
-export interface Answer { correct: boolean; explanation: string; mastery?: number | { before?: number; after?: number; score?: number; attempts?: number } | null; correct_index?: number | null }
+export interface Answer { correct: boolean; explanation: string; mastery?: number | { before?: number; after?: number; score?: number; attempts?: number } | null; correct_index?: number | null; /** a note on the option picked, when it was wrong */ why_wrong?: string | null }
+
+/* ───────── does the shop pay ───────── */
+
+export interface PaysGood {
+  good_id: string; going: number; tag: number | null; on_shelf: number; held: number;
+  /** the tag most walk-ins can pay */
+  suggest: number; can_pay_pct: number; tag_can_pay_pct: number | null;
+  /** what the Market's keenest buyer pays for one right now (0 when nobody is buying) */
+  market_one: number;
+  edge_pct: number | null;
+  line: string;
+}
+export interface Pays {
+  goods: PaysGood[];
+  /** from the player's own recent rushes */
+  yours: { rushes: number; units: number; took: number; market_would_pay: number; edge_pct: number | null; line: string } | null;
+  note: string | null;
+}
 
 /* ───────── the kit ───────── */
 
@@ -182,6 +299,12 @@ export interface Piece {
   asset: string;
   /** false for keepsakes the owner wears: owned and equipped, but not painted on the front */
   onFront: boolean;
+  /** where it is seen: on the shopfront, on the counter in the rush, at the owner's Market stall, or worn */
+  where: "front" | "counter" | "lane" | "owner";
+  /** the rank it asks for, if any */
+  rank?: string | null;
+  /** how an earned piece is won */
+  earn_hint?: string | null;
   /** the server's own placement, for a piece kit.json does not know */
   place?: { x: number; y: number; w: number; anchor?: string; z?: number } | null;
   perk_text?: string | null;
@@ -196,7 +319,7 @@ export interface Piece {
   locked: string | null;
 }
 
-export interface FrontTier { id: FrontId; name?: string; price: number; rank?: string | null; owned: boolean; current?: boolean; locked?: string | null; perk_text?: string | null }
+export interface FrontTier { id: FrontId; name?: string; price: number; rank?: string | null; owned: boolean; current?: boolean; locked?: string | null; perk_text?: string | null; /** coppers a night */ rent?: number | null; blurb?: string | null }
 
 export interface Kit {
   pieces: Piece[];
@@ -204,6 +327,8 @@ export interface Kit {
   front: FrontId;
   fronts: FrontTier[];
   perks?: Perks;
+  /** tonight's rent for the front in use */
+  rent?: number | null;
 }
 
 /* ───────── shop row ───────── */
@@ -220,6 +345,19 @@ export interface RowShop {
   shelves: { good_id: string; price: number; qty: number }[];
   open: boolean;
   you?: boolean;
+  /** what the Guild will stamp between you and this shop today */
+  limits?: { left_today: number; per_day: number; bands: Record<string, [number, number]> } | null;
+}
+
+/* ───────── cheers ───────── */
+
+export interface Stamp { id: string; label: string }
+export interface Cheers {
+  day: number;
+  stamps: Stamp[];
+  /** public counts per shop owner id */
+  shops: Record<string, { today: number; week: number }>;
+  mine: { left_today: number; gave: { to: string; stamp: string } | null };
 }
 
 export interface ShopApi {
@@ -227,8 +365,8 @@ export interface ShopApi {
   mock: boolean;
   front(): Promise<Front>;
   setShelf(good_id: string, price: number, qty: number): Promise<void>;
-  rushStart(): Promise<RushStart>;
-  rushAct(body: { session_id: string; i: number; action: RushAction; tag?: { good_id: string; price: number } }): Promise<ActResponse>;
+  rushStart(opts?: { use_token?: boolean }): Promise<RushStart>;
+  rushAct(body: { session_id: string; i: number; action: RushAction; tag?: { good_id: string; price: number }; /** a push: the price named */ price?: number }): Promise<ActResponse>;
   /** where a session stands: still open (pick it up) or finished (its reveal) */
   rushGet(session_id: string): Promise<{ open: RushStart } | { reveal: Reveal }>;
   rushFinish(session_id: string): Promise<Reveal>;
@@ -239,4 +377,9 @@ export interface ShopApi {
   setFront(id: FrontId): Promise<void>;
   shops(): Promise<RowShop[]>;
   buyFrom(player_id: string, good_id: string, qty: number): Promise<{ coins?: number; qty?: number; price?: number }>;
+  /** the Market's instant price against what walk-ins pay (null on a server without it) */
+  pays(): Promise<Pays | null>;
+  /** stamps on the Row (null on a server without them) */
+  cheers(): Promise<Cheers | null>;
+  cheer(player_id: string, stamp: string): Promise<{ today: number; left_today: number }>;
 }

@@ -8,7 +8,7 @@ import { game } from "../../store";
 import { errorLine, shopApi } from "./api";
 import { bestFor, useShopMemory } from "./memory";
 import { tagRange, TagRuler, TagStepper, useHold } from "./TagRuler";
-import { tagVerdict } from "./verdict";
+import { sensibleFor, tagVerdict } from "./verdict";
 import type { Front, Shelf } from "./types";
 import { count, goodIcon, goodName, snap, stepFor, unit } from "./words";
 
@@ -77,16 +77,18 @@ function Editor({ line, front, onDone }: { line: Line; front: Front; onDone: (sa
   const dots = seenDots && (today == null || today - seenDots.day <= 2) ? seenDots : null;
   const max = line.onShelf + line.held;
   const range = useMemo(
-    () => tagRange(line.going, [line.price ?? 0, ...(line.shelf?.rivals ?? []).map((r) => r.price), ...history.map((h) => h.price), ...(dots ? [bestFor(dots.crowd, max).price] : [])]),
+    () => tagRange(line.going, [line.price ?? 0, sensibleFor(line.good_id)?.suggest ?? 0, ...(line.shelf?.rivals ?? []).map((r) => r.price), ...history.map((h) => h.price), ...(dots ? [bestFor(dots.crowd, max).price] : [])]),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [line.good_id],
   );
-  const start = line.price ?? snap(line.going || 10, stepFor(line.going || 10));
+  // a new shelf starts at the tag most walk-ins can pay when the town says what that is, else at the going price
+  const town = sensibleFor(line.good_id);
+  const start = line.price ?? (town ? snap(town.suggest, stepFor(town.suggest)) : snap(line.going || 10, stepFor(line.going || 10)));
   const [price, setPrice] = useState(start);
   const [qty, setQty] = useState(line.onShelf > 0 ? line.onShelf : Math.min(max, Math.max(1, line.held)));
   const [busy, setBusy] = useState(false);
   const foot = useRef<HTMLDivElement>(null);
-  const ctx = { good: line.good_id, going: line.going, rivals: line.shelf?.rivals ?? [], history, today, crowd: dots?.crowd.map(([b]) => b) };
+  const ctx = { good: line.good_id, going: line.going, rivals: line.shelf?.rivals ?? [], history, today, crowd: dots?.crowd.map(([b]) => b), suggest: town?.suggest ?? null };
   const hint = tagVerdict({ good: line.good_id, price, going: line.going, rivals: ctx.rivals, qty, history, dots, today });
   const fixTo = hint.fix?.price != null ? Math.max(range.lo, Math.min(range.hi, snap(hint.fix.price, range.step))) : null;
   const changed = price !== line.price || qty !== line.onShelf;

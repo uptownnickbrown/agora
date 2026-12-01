@@ -25,7 +25,7 @@ export function Preflight({ open, front, busy, onClose, onGo, onFixed }: {
   const [mended, setMended] = useState<Record<string, boolean>>({});
   const mem = useShopMemory();
   const walkIns = Math.min(18, 10 + front.perks.walk_ins);
-  const { verdicts, worries } = lookOver(front, mem.dots, game().state?.world.day);
+  const { verdicts, worries } = lookOver(front, mem.dots, game().state?.world.day);   // settled rows are never "warn"
 
   const fix = async (s: Shelf, v: Verdict, at: Element) => {
     if (!v.fix || fixing) return;
@@ -52,7 +52,11 @@ export function Preflight({ open, front, busy, onClose, onGo, onFixed }: {
                   icon={<img src="/assets/ui/bell.png" alt="" />}>{worries ? "Open anyway" : "Ring the bell"}</Btn>
            )}>
       <div className="a2-pre">
-        {verdicts.map(({ s, v }) => (
+        {verdicts.map(({ s, v: raw }) => {
+          // Once a shelf has taken a fix, a softer second opinion is not a reason to fix it again (no ping-pong between tags).
+          const settled = mended[s.good_id] && raw.tone !== "warn";
+          const v: Verdict = settled ? { ...raw, tone: "good", line: `Tag set at ${fmt(s.price)}. Ready for the bell.`, fix: undefined } : raw;
+          return (
           <div key={s.good_id} className={cx("a2-pre__row", `is-${v.tone}`, mended[s.good_id] && v.tone === "good" && "is-mended")}>
             <div className="a2-pre__top">
               <GoodIcon good={s.good_id} size={42} />
@@ -75,7 +79,8 @@ export function Preflight({ open, front, busy, onClose, onGo, onFixed }: {
               </button>
             )}
           </div>
-        ))}
+          );
+        })}
         <p className="a2-pre__note">
           {front.perks.streak_start > 0 ? `Sales in a row earn stars, and your streak starts at ${front.perks.streak_start}. ` : "Sales in a row earn stars. "}
           You can still move a tag between customers.

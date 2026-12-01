@@ -5,7 +5,8 @@
    own rules for who buys, who haggles and who walks (services/rush.py), so
    what a tag does here is what it would have done for real. */
 import { bestFor } from "./memory";
-import type { ActResponse, Customer, CustomerType, Opening, Perks, Reveal, RevealCustomer, Rival, RushAction, RushShelf, RushStart, ShopApi } from "./types";
+import { HAGGLE_TELLS, PURSE_TELLS, pushPrices, roomOf, TEMPER_TELLS, upsellPrice } from "./tells";
+import type { ActResponse, Customer, CustomerType, Opening, Perks, Reveal, RevealCustomer, Rival, RushAction, RushShelf, RushStart, ShopApi, Tell } from "./types";
 import { goodName, TYPE_LABEL, unit } from "./words";
 
 export type RushDriver = Pick<ShopApi, "rushStart" | "rushAct" | "rushFinish">;
@@ -29,6 +30,9 @@ const LOWBALL: Record<CustomerType, [number, number]> = { regular: [0.84, 0.94],
 const STRETCH: Record<CustomerType, [number, number]> = { regular: [0.02, 0.06], thrifty: [0, 0.03], flush: [0.03, 0.08], shopper: [0.02, 0.05], caravan: [0.01, 0.03] };
 const PATIENCE: Record<CustomerType, [number, number]> = { regular: [9, 14], thrifty: [12, 18], flush: [8, 11], shopper: [10, 14], caravan: [14, 20] };
 const STEAL_BELOW = 0.75;
+const TOUCHY_P: Record<CustomerType, number> = { regular: 0.2, thrifty: 0.55, flush: 0.1, shopper: 0.6, caravan: 0.35 };
+const SECOND_UNIT: Record<CustomerType, [number, number]> = { regular: [0.5, 0.95], thrifty: [0.35, 0.8], flush: [0.7, 1], shopper: [0.45, 0.9], caravan: [0.8, 1] };
+const UPSELL_P: Record<CustomerType, number> = { regular: 0.4, thrifty: 0.3, flush: 0.45, shopper: 0.3, caravan: 0 };
 
 function rng(seed: number) {
   let s = seed | 0;
@@ -80,6 +84,26 @@ const LINES = {
     regular: ["Fine, fine. You drive a hard bargain."], thrifty: ["Daylight robbery. Here."], flush: ["Very well. I admire the nerve."],
     shopper: ["All right. But I am telling {rival}."], caravan: ["Agreed. The drivers will sulk."],
   },
+  pushLanded: {
+    regular: ["{ask}? Oh, go on then.", "A touch more than the tag says. Fine, it is worth it."], thrifty: ["{ask}... I will allow it. Once."],
+    flush: ["{ask}? Of course. I was not counting."], shopper: ["Cheeky. But yes, {ask}."], caravan: ["{ask} each. You know your worth. Done."],
+  },
+  pushMissed: {
+    regular: ["{ask}? The tag says {tag}, and {tag} is what you get."], thrifty: ["{ask}?! I can read, you know. {tag}. Not a copper more."],
+    flush: ["Ha. No. The tag will do nicely."], shopper: ["Nice try. {tag}."], caravan: ["We read tags for a living. {tag} each."],
+  },
+  pushWalked: {
+    regular: ["{ask}? When the tag says {tag}? Good day to you."], thrifty: ["{ask}?! The cheek. I am leaving, and I am telling the neighbours."],
+    flush: ["I dislike being sized up. Good day."], shopper: ["That settles it. Off to {rival}."], caravan: ["The caravan does not get squeezed. We ride on."],
+  },
+  pair: {
+    regular: ["Two at {each}? You have talked me into it."], thrifty: ["Two for less each? Now THAT is my kind of sum."], flush: ["Two? Make it two. I shall give one away."],
+    shopper: ["Two at {each} beats anyone in town. Both, please."], caravan: ["More at a better price. That is how the caravan likes it."],
+  },
+  justOne: {
+    regular: ["Just the one, thanks. One is plenty."], thrifty: ["Two? I can barely justify one. Just the one."], flush: ["Tempting, but no. The one."],
+    shopper: ["One will do. I only came for the one."], caravan: ["We have what we came for."],
+  },
   gone: {
     regular: ["Oh well. Another day."], thrifty: ["I will take my coppers and my dignity."], flush: ["A pity. Good day."],
     shopper: ["Good day. {rival} will be hearing from me."], caravan: ["Then we roll on."],
@@ -91,7 +115,13 @@ type LineKey = keyof typeof LINES;
 interface Dealt {
   c: RevealCustomer; i: number; haggle: boolean; lowball: number; stretch: number; stick: number; patience: number;
   rival: { name: string; price: number; portrait?: string | null } | null;
-  outcome?: "bought" | "walked" | "bare"; paid?: number; cur?: { tag: number; kind: Opening["kind"]; offer: number | null; mood: "steal" | null; rival: Dealt["rival"] };
+  outcome?: "bought" | "walked" | "bare"; paid?: number; cur?: { tag: number; kind: Opening["kind"]; offer: number | null; mood: "steal" | null; rival: Dealt["rival"]; push: Opening["push"]; upsell: Opening["upsell"] };
+  /** walks out over a failed push */
+  touchy: boolean;
+  /** what a second unit is worth to them, as a share of the first */
+  second: number;
+  upsell: boolean;
+  ask?: number | null; push?: "landed" | "missed" | "walked" | null; ups?: "took" | "declined" | null; soldQty?: number;
 }
 
 /** A rush start and a driver for it: hand both to <Rush practice />. */
@@ -119,6 +149,7 @@ export function practiceRush(setup: PracticeSetup): { start: RushStart; driver: 
     return {
       c, i, haggle: r() < HAGGLE_P[c.type] && c.name !== "Lord Pettibone", lowball: pick(LOWBALL[c.type]), stretch: pick(STRETCH[c.type]) + (perks.charm || 0) / 100,
       stick: r() * 0.06, patience: Math.round(pick(PATIENCE[c.type])) + (perks.patience || 0), rival,
+      touchy: c.touchy ?? r() < TOUCHY_P[c.type], second: pick(SECOND_UNIT[c.type]), upsell: c.qty === 1 && r() < UPSELL_P[c.type],
     };
   });
 
@@ -140,12 +171,32 @@ export function practiceRush(setup: PracticeSetup): { start: RushStart; driver: 
     if (tag <= cap) { kind = "buy"; mood = tag <= STEAL_BELOW * cap ? "steal" : null; }
     else if (d.c.type === "shopper" && d.rival) { if (d.rival.price < tag && d.rival.price <= budget) { kind = "rival"; rival = d.rival; } }
     else if (d.haggle && tag <= budget * HAGGLE_REACH[d.c.type]) { kind = "offer"; offer = Math.max(1, Math.min(tag - 1, Math.round(budget * d.lowball))); }
-    d.cur = { tag, kind, offer, mood, rival };
+    const shelfQty = shelves.find((x) => x.good_id === d.c.good_id)?.qty ?? 0, each = upsellPrice(tag);
+    const push = kind === "buy" ? pushPrices(tag) : null;
+    const upsell = kind === "buy" && d.upsell && d.c.qty === 1 && shelfQty >= 2 && each != null ? { qty: 2, price: each, total: 2 * each } : null;
+    d.cur = { tag, kind, offer, mood, rival, push, upsell };
     const line = say(kind === "buy" ? (mood ? "steal" : "buy") : kind, d);
-    const o: Opening = { kind, line, mood, rival: rival ?? null, offer: kind === "rival" && rival ? rival.price : offer, halfway: null };
+    const o: Opening = { kind, line, mood, rival: rival ?? null, offer: kind === "rival" && rival ? rival.price : offer, halfway: null, push, upsell };
     if (kind === "offer" && offer != null) o.halfway = Math.ceil((tag + offer) / 2);
     if (kind === "rival" && rival) o.halfway = Math.ceil((tag + rival.price) / 2);
     return o;
+  }
+
+  /** What they show. The reveal has already printed every purse, so in a dry run the cues are simply true. */
+  function tellsOf(d: Dealt): Tell[] {
+    const cur = d.cur!, pickOf = <T,>(list: T[], salt: string) => list[Math.abs(hash(d.c.name + salt + d.i)) % list.length];
+    if (cur.kind === "buy") {
+      const [id, text] = pickOf(PURSE_TELLS[d.c.name === "Little Pim" ? "tight" : roomOf(cur.tag, capOf(d))], "p");
+      const [tid, ttext] = pickOf(TEMPER_TELLS[d.touchy ? "touchy" : "easy"], "t");
+      return [{ id, about: "purse", text }, { id: tid, about: "temper", text: ttext }];
+    }
+    if (cur.kind === "offer" || cur.kind === "rival") {
+      const cap = cur.kind === "rival" ? capOf(d) : d.c.budget, low = cur.kind === "rival" ? cur.rival?.price ?? cur.tag : cur.offer ?? cur.tag;
+      const bucket = cur.tag <= cap * (1 + d.stretch) ? "firm" : Math.ceil((cur.tag + low) / 2) <= cap ? "middle" : "floor";
+      const [id, text] = pickOf(HAGGLE_TELLS[bucket], "h");
+      return [{ id, about: "purse", text }];
+    }
+    return [];
   }
 
   /** skip anyone whose shelf is bare, then show the next face */
@@ -158,7 +209,8 @@ export function practiceRush(setup: PracticeSetup): { start: RushStart; driver: 
       return {
         i: d.i, name: d.c.name, portrait: d.c.portrait, type: d.c.type, type_label: TYPE_LABEL[d.c.type] ?? "Regular", good_id: d.c.good_id,
         qty: Math.max(1, Math.min(d.c.qty, shelf.qty)), patience_s: d.patience, tag: cur.tag,
-        opening: opening ?? { kind: cur.kind, line: "", mood: cur.mood, rival: cur.rival, offer: cur.kind === "rival" && cur.rival ? cur.rival.price : cur.offer, halfway: null },
+        opening: opening ?? { kind: cur.kind, line: "", mood: cur.mood, rival: cur.rival, offer: cur.kind === "rival" && cur.rival ? cur.rival.price : cur.offer, halfway: null, push: cur.push, upsell: cur.upsell },
+        tells: tellsOf(d), returning: !!d.c.returning, regular: null, coach: null,
       };
     }
     return null;
@@ -169,12 +221,23 @@ export function practiceRush(setup: PracticeSetup): { start: RushStart; driver: 
     customer: view(), streak: st.streak, stars: st.stars, revenue: st.revenue, resumed,
   });
 
-  function act(action: RushAction, tag?: { good_id: string; price: number }): ActResponse {
+  function act(action: RushAction, tag?: { good_id: string; price: number }, price?: number): ActResponse {
     const d = dealt[st.at], cur = d.cur!, budget = d.c.budget, cap = capOf(d);
     const shelf = shelves.find((s) => s.good_id === d.c.good_id)!;
     let unitPrice = 0, mood: "steal" | "happy" | "grumble" | "walk" = "walk";
+    let push: "landed" | "missed" | "walked" | null = null, ups: "took" | "declined" | null = null, ask: number | null = null, want = d.c.qty;
     if (action !== "next") {
-      if (cur.kind === "buy") { unitPrice = cur.tag; mood = cur.mood === "steal" ? "steal" : "happy"; }
+      if (cur.kind === "buy" && action === "push") {
+        // rush._resolve: a named price lands only inside what they would pay here; a miss pays the tag, and the touchy walk
+        ask = price ?? cur.push?.nudge ?? cur.tag + 1;
+        if (ask <= cap && d.c.name !== "Little Pim") { push = "landed"; unitPrice = ask; mood = "happy"; }
+        else if (d.touchy) push = "walked";
+        else { push = "missed"; unitPrice = cur.tag; mood = "grumble"; }
+      } else if (cur.kind === "buy" && action === "upsell" && cur.upsell) {
+        // the second unit costs them (2 x each - tag) more than one at the tag: they take the pair only if it is worth that
+        if (cap * d.second >= 2 * cur.upsell.price - cur.tag && shelf.qty >= 2) { ups = "took"; unitPrice = cur.upsell.price; want = 2; } else { ups = "declined"; unitPrice = cur.tag; }
+        mood = "happy";
+      } else if (cur.kind === "buy") { unitPrice = cur.tag; mood = cur.mood === "steal" ? "steal" : "happy"; }
       else if (cur.kind === "offer" && cur.offer != null) {
         const mid = Math.ceil((cur.tag + cur.offer) / 2);
         if (action === "take") unitPrice = cur.offer;
@@ -189,21 +252,27 @@ export function practiceRush(setup: PracticeSetup): { start: RushStart; driver: 
         if (unitPrice) mood = "grumble";
       }
     }
-    const qty = unitPrice ? Math.min(d.c.qty, shelf.qty) : 0;
+    const qty = unitPrice ? Math.min(want, shelf.qty) : 0;
     let coins = 0, tip = 0, star = false, line: string;
+    const before = st.streak, words = { ask: ask ?? "", each: unitPrice };
     if (qty > 0) {
       coins = unitPrice * qty;
-      if ((mood === "happy" || mood === "steal") && perks.tip_pct > 0) tip = Math.max(1, Math.round((coins * perks.tip_pct) / 100));
+      if ((mood === "happy" || mood === "steal") && !push && perks.tip_pct > 0) tip = Math.max(1, Math.round((coins * perks.tip_pct) / 100));
       shelf.qty -= qty;
-      st.revenue += coins; st.tips += tip; st.units += qty; st.streak += 1; st.best = Math.max(st.best, st.streak);
-      const from = perks.streak_start || 3;
-      if (st.streak >= from && (st.streak - from) % 2 === 0) { st.stars += 1; star = true; }
-      d.outcome = "bought"; d.paid = coins;
-      line = say(mood === "steal" ? "stole" : mood === "grumble" ? "grumble" : "happy", d);
+      st.revenue += coins; st.tips += tip; st.units += qty;
+      if (push === "missed") st.streak = 0;
+      else {
+        st.streak += 1; st.best = Math.max(st.best, st.streak);
+        const from = perks.streak_start || 3;
+        if (st.streak >= from && (st.streak - from) % 2 === 0) { st.stars += 1; star = true; }
+      }
+      d.outcome = "bought"; d.paid = coins; d.soldQty = qty;
+      line = say(push === "landed" ? "pushLanded" : push === "missed" ? "pushMissed" : ups === "took" ? "pair" : ups === "declined" ? "justOne" : mood === "steal" ? "stole" : mood === "grumble" ? "grumble" : "happy", d, words);
     } else {
       mood = "walk"; st.streak = 0; st.walked += 1; d.outcome = "walked"; d.paid = 0;
-      line = say("gone", d);
+      line = say(push === "walked" ? "pushWalked" : "gone", d, words);
     }
+    d.ask = ask; d.push = push; d.ups = ups;
     if (tag) { const s = shelves.find((x) => x.good_id === tag.good_id); if (s && tag.price > 0) s.price = tag.price; }
     st.at += 1;
     const next = view();
@@ -211,7 +280,10 @@ export function practiceRush(setup: PracticeSetup): { start: RushStart; driver: 
     const done = soldOut || !next;
     if (done) st.open = false;
     return {
-      result: { sold: qty > 0, qty, price: qty > 0 ? unitPrice : 0, coins, mood, line, tip }, streak: st.streak, stars: st.stars, star,
+      result: {
+        sold: qty > 0, qty, price: qty > 0 ? unitPrice : 0, coins, mood, line, tip, push, asked: ask,
+        extra: push === "landed" ? (unitPrice - cur.tag) * qty : 0, upsell: ups, streak_broken: (push === "missed" || push === "walked") && before > 0,
+      }, streak: st.streak, stars: st.stars, star,
       shelves: shelves.map((s) => ({ ...s })), customer: done ? null : next, done, reason: done ? (soldOut ? "sold_out" : "no_more") : null, remaining_s: remaining(),
     };
   }
@@ -219,7 +291,11 @@ export function practiceRush(setup: PracticeSetup): { start: RushStart; driver: 
   function result(): Reveal {
     st.open = false;
     const met = dealt.filter((d) => d.outcome);
-    const customers: RevealCustomer[] = met.map((d) => ({ ...d.c, outcome: d.outcome!, paid: d.outcome === "bought" ? Math.round((d.paid ?? 0) / Math.max(1, Math.min(d.c.qty, startStock[d.c.good_id] ?? d.c.qty))) : null }));
+    const customers: RevealCustomer[] = met.map((d) => {
+      const paid = d.outcome === "bought" ? Math.round((d.paid ?? 0) / Math.max(1, d.soldQty ?? Math.min(d.c.qty, startStock[d.c.good_id] ?? d.c.qty))) : null;
+      return { ...d.c, outcome: d.outcome!, paid, room: paid != null ? capOf(d) - paid : null, ask: d.ask ?? null, push: d.push ?? null, upsell: d.ups ?? null, touchy: d.touchy };
+    });
+    const pushed = met.filter((d) => d.push);
     const curves: Reveal["curves"] = {};
     for (const g of new Set(met.map((d) => d.c.good_id))) {
       const mine = met.filter((d) => d.c.good_id === g);
@@ -230,17 +306,23 @@ export function practiceRush(setup: PracticeSetup): { start: RushStart; driver: 
         your_revenue: mine.reduce((n, d) => n + (d.outcome === "bought" ? d.paid ?? 0 : 0), 0),
       };
     }
-    return { revenue: st.revenue, units: st.units, walked: st.walked, stars: st.stars, best_streak: st.best, renown: 0, tips: st.tips, customers, curves, question: null, answered: null };
+    return {
+      revenue: st.revenue, units: st.units, walked: st.walked, stars: st.stars, best_streak: st.best, renown: 0, tips: st.tips, customers, curves, question: null, answered: null,
+      pushes: { tried: pushed.length, landed: pushed.filter((d) => d.push === "landed").length, missed: pushed.filter((d) => d.push === "missed").length, walked: pushed.filter((d) => d.push === "walked").length,
+                extra: pushed.filter((d) => d.push === "landed").reduce((n, d) => n + (d.paid ?? 0) - (d.cur?.tag ?? 0) * (d.soldQty ?? 1), 0) },
+      upsells: { offered: met.filter((d) => d.cur?.upsell).length, tried: met.filter((d) => d.ups).length, took: met.filter((d) => d.ups === "took").length },
+      surplus_left: customers.reduce((n, c) => n + (c.room != null ? Math.max(0, c.room) : 0), 0),
+    };
   }
 
   const driver: RushDriver = {
     rushStart: async () => startView(true),
-    rushAct: async ({ i, action, tag }) => {
+    rushAct: async ({ i, action, tag, price }) => {
       await new Promise((r) => setTimeout(r, 90));
       if (!st.open) return { result: null, streak: st.streak, stars: st.stars, shelves: shelves.map((s) => ({ ...s })), customer: null, done: true, reason: "bell", remaining_s: 0 };
       if (i !== dealt[st.at]?.i) throw Object.assign(new Error("That customer has already moved on."), { status: 400 });
       if (remaining() <= -8) { st.open = false; return { result: null, streak: st.streak, stars: st.stars, shelves: shelves.map((s) => ({ ...s })), customer: null, done: true, reason: "bell", remaining_s: 0 }; }
-      return act(action, tag);
+      return act(action, tag, price);
     },
     rushFinish: async () => result(),
   };

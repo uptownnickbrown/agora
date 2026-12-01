@@ -13,13 +13,28 @@ import { pieceArt } from "./kit";
 import { Shopfront, Street } from "./Shopfront";
 import { Pile } from "./Stock";
 import { useHold } from "./TagRuler";
-import type { Piece, RowShop } from "./types";
+import type { Cheers, Piece, RowShop } from "./types";
 import { count, firstName, fmt, FRONT_NAME, goodName, perkLine, unit } from "./words";
 
 /** How dressed a window is: every piece out counts, and a finer building counts for two. */
 const dressScore = (s: RowShop) => s.equipped.length + (s.front === "front_grand" ? 4 : s.front === "front_fine" ? 2 : 0);
 
 const nth = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
+
+/** The painted ink stamp for each cheer. */
+const STAMP_ART: Record<string, string> = { window: "/assets/ui/stamp_lantern.png", fair: "/assets/ui/stamp_coin.png", cheer: "/assets/ui/stamp_laurel.png" };
+const stampArt = (id: string) => STAMP_ART[id] ?? "/assets/ui/stamp_laurel.png";
+
+/** Why the Guild will not stamp a sale between you and this shelf today, or null when it will. */
+function refusal(shop: RowShop, shelf: RowShop["shelves"][number]): { line: string; short: string } | null {
+  const l = shop.limits;
+  if (!l || shop.you) return null;
+  const band = l.bands[shelf.good_id], name = goodName(shelf.good_id).toLowerCase();
+  if (band && shelf.price > band[1]) return { short: "Tagged too dear for classmates", line: `The Guild stamps ${name} between classmates only up to ${fmt(band[1])}. At ${fmt(shelf.price)} this shelf is for the townsfolk.` };
+  if (band && shelf.price < band[0]) return { short: "Tagged too cheap for classmates", line: `The Guild stamps ${name} between classmates only from ${fmt(band[0])} up. At ${fmt(shelf.price)} this shelf is for the townsfolk.` };
+  if (l.left_today <= 0) return { short: "Today's trade between you is done", line: `The Guild stamps ${l.per_day} units a day between the same two merchants, and you two have used today's. Try another shop, or come back tomorrow.` };
+  return null;
+}
 
 const THANKS = [
   (me: string, g: string) => `Thank you kindly${me}! Enjoy the ${g}.`,
@@ -33,7 +48,9 @@ function BuyRow({ shop, shelf, focus, going, onBought }: { shop: RowShop; shelf:
   const [n, setN] = useState(1);
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const max = Math.max(1, Math.min(shelf.qty, Math.floor(coins / Math.max(1, shelf.price)) || 1));
+  const no = refusal(shop, shelf);
+  const left = shop.limits && !shop.you ? shop.limits.left_today : Infinity;
+  const max = Math.max(1, Math.min(shelf.qty, left, Math.floor(coins / Math.max(1, shelf.price)) || 1));
   const set = (v: number) => { const next = Math.max(1, Math.min(max, v)); if (next !== n) { sfx.play("tick"); haptic("tick"); setN(next); } else sfx.play("deny"); };
   const less = useHold(() => set(n - 1)), more = useHold(() => set(n + 1));
   const cost = shelf.price * n;
@@ -68,7 +85,9 @@ function BuyRow({ shop, shelf, focus, going, onBought }: { shop: RowShop; shelf:
         </div>
         <PriceTag value={shelf.price} size="sm" tilt={-2} />
       </div>
-      {!shop.you && (
+      {!shop.you && no && <p className="a2-peek__no" role="note"><img src="/assets/ui/sealer.png" alt="" draggable={false} /><span><b>{no.short}.</b> {no.line}</span></p>}
+      {!shop.you && !no && left < (shop.limits?.per_day ?? Infinity) && <p className="a2-peek__left">The Guild will stamp <b>{left}</b> more between you two today.</p>}
+      {!shop.you && !no && (
         <div className="a2-peek__buy">
           <button type="button" className="a2-tagstep__knob a2-tagstep__knob--sm" aria-label="One fewer" disabled={n <= 1} {...less}><Icon.minus /></button>
           <b className="a2-num a2-peek__n" key={n}>{n}</b>
@@ -90,6 +109,11 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
   const [at, setAt] = useState(0);
   const [going, setGoing] = useState<Record<string, number>>({});
   const [kitNames, setKitNames] = useState<Record<string, Piece>>({});
+  /** stamps on the Row: public counts, and the one stamp a day this merchant may leave (null on a server without them) */
+  const [cheers, setCheers] = useState<Cheers | null>(null);
+  const [stamping, setStamping] = useState<string | null>(null);
+  /** the stamp just pressed onto the window in the visit sheet */
+  const [inked, setInked] = useState<{ key: number; stamp: string } | null>(null);
   const strip = useRef<HTMLDivElement>(null);
   const face = useRef<HTMLDivElement>(null);
   const me = useGame((s) => s.state?.player.merchant ?? "");
@@ -98,7 +122,8 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
     try { setShops(await shopApi().shops()); setFailed(""); }
     catch (e) { setFailed(errorLine(e, "The Row is fogged in. Try again in a moment.")); }
   }, []);
-  useEffect(() => { load(); }, [load]);
+  const loadCheers = useCallback(() => { shopApi().cheers().then(setCheers).catch(() => {}); }, []);
+  useEffect(() => { load(); loadCheers(); }, [load, loadCheers]);
   // what the Market asks today (for the bargain ribbons) and what each dressing piece is called
   useEffect(() => {
     let live = true;
@@ -147,11 +172,42 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shops]);
   const myTag = (g: string) => mine?.shelves.find((x) => x.good_id === g && x.qty > 0)?.price ?? null;
-  /* the best-dressed window on the Row (a tie goes to whoever is further up the street) */
-  const best = useMemo(() => {
+  /* stamps: how many each window has today, and whose window leads. The close names the day's best window (two stamps or more);
+     until someone has stamps, the most dressed window stands in, and is called what it is. */
+  const stampsOf = (s: RowShop) => cheers?.shops[s.player_id] ?? (s.you ? cheers?.shops[game().state?.player.id ?? ""] ?? cheers?.shops.me : undefined) ?? { today: 0, week: 0 };
+  const lead = useMemo(() => {
+    if (!cheers || !shops) return null;
+    const top = [...shops].map((s) => ({ s, n: stampsOf(s).today })).sort((a, b) => b.n - a.n || a.s.name.localeCompare(b.s.name))[0];
+    return top && top.n > 0 ? top : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shops, cheers]);
+  const dressed = useMemo(() => {
     const top = [...(shops ?? [])].sort((a, b) => dressScore(b) - dressScore(a))[0];
     return top && dressScore(top) >= 3 ? top : null;
   }, [shops]);
+  const best = lead?.s ?? dressed;
+  const gave = cheers?.mine.gave ?? null;
+  const gaveTo = gave ? shops?.find((s) => s.player_id === gave.to) ?? null : null;
+  const canStamp = !!cheers && cheers.mine.left_today > 0;
+
+  const stamp = async (shop: RowShop, id: string) => {
+    if (stamping || !canStamp) return;
+    setStamping(id);
+    try {
+      const r = await shopApi().cheer(shop.player_id, id);
+      // the stamp comes down on the window: ink, a thud, and the count ticks up
+      setInked({ key: Date.now(), stamp: id });
+      sfx.play("stamp"); haptic("heavy");
+      window.setTimeout(() => { fx.shake(); fx.burst({ at: face.current, kind: "spark", n: 14, dist: 70 }); sfx.play("chime"); }, 260);
+      setCheers((c) => (c ? { ...c, shops: { ...c.shops, [shop.player_id]: { today: r.today, week: (c.shops[shop.player_id]?.week ?? 0) + 1 } }, mine: { left_today: r.left_today, gave: { to: shop.player_id, stamp: id } } } : c));
+      setThanks({ key: Date.now(), line: id === "fair" ? ` beams: "Fair prices! I will put that in the window."` : id === "window" ? (dressScore(shop) > 0 ? ` beams: "You noticed the window! It took all week."` : ` laughs: "A bare front, and still a stamp? Now I have to hang something worth it."`) : ` grins: "That is going straight in the till drawer for luck."` });
+      void game().refreshSignals(true);
+    } catch (e) {
+      sfx.play("deny"); haptic("error");
+      game().notify({ message: errorLine(e, "The stamp would not take. Try again."), tone: "error", sound: false });
+      loadCheers();
+    } finally { setStamping(null); }
+  };
   const myPlace = useMemo(() => {
     if (!mine || !shops) return null;
     const order = [...shops].sort((a, b) => dressScore(b) - dressScore(a));
@@ -161,7 +217,7 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
 
   const step = (s: RowShop, good?: string) => {
     sfx.play("open"); haptic("tap");
-    if (s.you) onHome(); else { setThanks(null); setOpen({ id: s.player_id, good }); }
+    if (s.you) onHome(); else { setThanks(null); setInked(null); setOpen({ id: s.player_id, good }); }
   };
 
   const bought = (shop: RowShop, good: string, n: number, cost: number, from: Element | null) => {
@@ -192,6 +248,12 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
           <h1 className="a2-h">Shop Row</h1>
           <p className="a2-small">{shops ? (others.length ? `${openCount} of ${others.length} classmates are open now` : "Nobody else has opened a shop yet") : "Walking down the street"}</p>
         </div>
+        {cheers && (
+          <span className={cx("a2-row2__mystamp", canStamp && "is-ready")} aria-label={canStamp ? "You have a stamp to leave on a classmate's shop today" : "Today's stamp is given"}>
+            <img src={gave ? stampArt(gave.stamp) : "/assets/ui/sealer.png"} alt="" draggable={false} />
+            <span>{canStamp ? <><b>1 stamp</b> to give</> : <><b>Stamped</b> {gaveTo ? firstName(gaveTo.name) : "today"}</>}</span>
+          </span>
+        )}
       </div>
 
       {failed ? <Empty title="The Row is quiet" action={<Btn onClick={load}>Look again</Btn>}>{failed}</Empty>
@@ -205,7 +267,8 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
                     return (
                       <div className={cx("a2-lot", s.you && "is-you", s.open ? "is-open" : "is-shut")} key={s.player_id} style={{ ["--i" as any]: Math.min(i, 8) }}>
                         <div className="a2-lot__front">
-                          {best?.player_id === s.player_id && <span className="a2-lot__rosette" aria-label="Best window on the Row"><img src="/assets/ui/ribbon.png" alt="" /></span>}
+                          {best?.player_id === s.player_id && <span className="a2-lot__rosette" aria-label={lead ? "Leading window on the Row today" : "Best dressed on the Row"}><img src="/assets/ui/ribbon.png" alt="" /></span>}
+                          {stampsOf(s).today > 0 && <span className="a2-lot__stamps" aria-label={`${stampsOf(s).today} stamps today`}><img src="/assets/ui/stamp_lantern.png" alt="" /><b className="a2-num">{stampsOf(s).today}</b></span>}
                           <Shopfront front={s.front} pieces={s.equipped} name={s.shop_name} still lit={s.open}
                                      goods={out.map((x) => x.good_id)} label={s.you ? "Back to your own shop" : `Step into ${s.shop_name}`}
                                      onClick={() => step(s)} />
@@ -236,16 +299,17 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
               </div>
 
               {best && (
-                <button type="button" className={cx("a2-window", best.you && "is-you")} onClick={() => step(best)}>
+                <button type="button" className={cx("a2-window", best.you && "is-you", lead && "is-stamped")} onClick={() => step(best)}>
                   <span className="a2-window__front"><Shopfront front={best.front} pieces={best.equipped} name={best.shop_name} still lit /></span>
                   <span className="a2-window__words">
-                    <small><img src="/assets/ui/ribbon.png" alt="" />Best window on the Row</small>
+                    <small><img src="/assets/ui/ribbon.png" alt="" />{lead ? (lead.n >= 2 ? "Best window on the Row today" : "Leading window today") : "Best dressed on the Row"}</small>
                     <b>{best.you ? "Yours" : best.shop_name}</b>
                     <em>
-                      {best.equipped.length} {best.equipped.length === 1 ? "piece" : "pieces"} out on {(FRONT_NAME[best.front] ?? "the front").toLowerCase()}.
-                      {best.you ? " The whole street looks up." : myPlace ? ` Yours is ${nth(myPlace.pos)} of ${myPlace.of}.` : ""}
+                      {lead ? <>{lead.n} {lead.n === 1 ? "stamp" : "stamps"} from classmates today.{lead.n >= 2 ? " If it holds to the close, the Crier prints it." : " Two makes it the Crier's best window."}</>
+                        : <>{best.equipped.length} {best.equipped.length === 1 ? "piece" : "pieces"} out on {(FRONT_NAME[best.front] ?? "the front").toLowerCase()}.{cheers ? " No stamps yet today: yours could be the first." : best.you ? " The whole street looks up." : myPlace ? ` Yours is ${nth(myPlace.pos)} of ${myPlace.of}.` : ""}</>}
                     </em>
                   </span>
+                  {lead && <span className="a2-window__count"><img src="/assets/ui/stamp_lantern.png" alt="" /><b className="a2-num">{lead.n}</b></span>}
                   {!best.you && <Icon.chevron />}
                 </button>
               )}
@@ -289,8 +353,37 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
               <Street className="a2-peek__street">
                 <div className="a2-peek__lot"><Shopfront front={sel.front} pieces={sel.equipped} name={sel.shop_name} lit={sel.open} goods={sel.shelves.filter((x) => x.qty > 0).map((x) => x.good_id)} /></div>
               </Street>
-              {best?.player_id === sel.player_id && <span className="a2-peek__best"><img src="/assets/ui/ribbon.png" alt="" />Best window on the Row</span>}
+              {best?.player_id === sel.player_id && <span className="a2-peek__best"><img src="/assets/ui/ribbon.png" alt="" />{lead ? "Leading window today" : "Best dressed on the Row"}</span>}
+              {inked && <img className="a2-peek__ink" key={inked.key} src={stampArt(inked.stamp)} alt="" draggable={false} />}
             </div>
+            {cheers && (
+              <div className="a2-cheer" aria-label="Leave a stamp">
+                <div className="a2-cheer__head">
+                  <span className="a2-shoplabel">{gave?.to === sel.player_id ? "Your stamp is on this window" : canStamp ? "Leave a stamp" : "Today's stamp is given"}</span>
+                  <span className="a2-small"><b className="a2-num">{stampsOf(sel).today}</b> today, <b className="a2-num">{stampsOf(sel).week}</b> this week</span>
+                </div>
+                {canStamp ? (
+                  <div className="a2-cheer__stamps">
+                    {cheers.stamps.map((st) => (
+                      <button type="button" key={st.id} className={cx("a2-cheer__btn", stamping === st.id && "is-down")} disabled={!!stamping} onClick={() => stamp(sel, st.id)}
+                              onPointerDown={() => { sfx.play("press"); haptic("press"); }}>
+                        <img src={stampArt(st.id)} alt="" draggable={false} />
+                        <span>{st.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="a2-cheer__done">
+                    <img src={stampArt(gave?.stamp ?? "cheer")} alt="" draggable={false} />
+                    <span>
+                      {gave?.to === sel.player_id ? <>You stamped it <b>{cheers.stamps.find((x) => x.id === gave.stamp)?.label ?? "today"}</b>. {firstName(sel.name)} will see it on the window.</>
+                        : <>Your stamp went to <b>{gaveTo ? gaveTo.shop_name : "another shop"}</b> today.</>} The Guild hands out a fresh one at dawn.
+                    </span>
+                  </p>
+                )}
+                {canStamp && <p className="a2-small a2-cheer__note">One a day, for any shop but your own. The window with the most stamps makes the Crier.</p>}
+              </div>
+            )}
             {sel.equipped.length > 0 ? (
               <div className="a2-peek__kit" aria-label="What is out front">
                 <span className="a2-shoplabel">Out front{mine ? `: ${sel.equipped.length} to your ${mine.equipped.length}` : ""}</span>
