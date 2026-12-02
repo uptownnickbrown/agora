@@ -47,8 +47,8 @@ export const KIND_SCENE: Partial<Record<ItemKind, { src: string; at: string }>> 
 
 /** Where a story's button takes you when the server sent no button of its own. */
 export const KIND_GO: Partial<Record<ItemKind, { label: string; go: string }>> = {
-  wars: { label: "See the race", go: "guild" },
-  project: { label: "See the fund", go: "guild" },
+  wars: { label: "See the race", go: "guild?room=houses" },
+  project: { label: "See the fund", go: "guild?room=lighthouse" },
   window: { label: "Visit Shop Row", go: "shop" },
   ring: { label: "To the Ring", go: "ring" },
 };
@@ -65,7 +65,8 @@ export function sentenceCase(text: string, names: string[] = []): string {
   const words = text.replace(PHRASE, (m) => m.replace(" ", GLUE)).split(/(\s+)/);
   const real = words.filter((w) => /\S/.test(w));
   if (real.length < 4) return text;
-  const caps = real.slice(1).filter((w) => /^[A-Z][a-z'’-]*[,.:;!?]?$/.test(w)).length;
+  // a glued proper phrase ("Market Wars") counts as one capitalised word
+  const caps = real.slice(1).filter((w) => w.includes(GLUE) || /^[A-Z][a-z'’-]*[,.:;!?]?$/.test(w)).length;
   if (caps < (real.length - 1) * 0.7) return text;
   const keep = new Set(names.flatMap((n) => n.split(/[\s']+/)).map((t) => t.toLowerCase().replace(/[^a-z]/g, "")).filter((t) => t.length > 1 && !STOP.has(t)));
   let first = true;
@@ -149,4 +150,67 @@ export function untilPress(secs: number | null | undefined): string | null {
   // rounded down, so it agrees with "Closes in 9h" on the Today card
   const h = Math.floor(m / 60);
   return `about ${h} hours`;
+}
+
+/* ───────── the Market Wars, said for the stage they are at ───────── */
+
+/** What scores in the Wars. Coppers never do: say so every time, because the old line said the opposite. */
+export const WARS_SCORE = "Renown, rush stars, errands, good calls and fish put back score for your house. Coppers don't.";
+
+/** The Wars' status, from /tournament if it has been read, else from a headline ("...conclude", "...begin"). */
+export function warsStage(wars: { status?: string | null } | null | undefined, title?: string | null): "before" | "on" | "over" {
+  const t = (title ?? "").toLowerCase();
+  if (wars?.status === "over" || /\b(conclude|concluded|are over|ended|end in a dead heat|triumphant|take the wars|takes the wars)\b/.test(t)) return "over";
+  if (wars?.status === "active") return "on";
+  if (/\bbegin/.test(t)) return "on";
+  return wars?.status === "idle" ? "before" : "on";
+}
+
+/** "What this means for you" under any Wars news, true at the start, in the middle and after the last bell.
+    Pure (no store), so the dawn card and the event card can use it too: pass GET /tournament (or null) and the card's title. */
+export function warsMeans(wars: any, title?: string | null): string {
+  const stage = warsStage(wars, title);
+  const pts = typeof wars?.me?.points === "number" ? wars.me.points : null;
+  if (stage === "over") {
+    return pts != null && pts > 0
+      ? `The Wars are over. Your ${fmt(pts)} points are in the Guild's books.`
+      : "The Wars are over, and the Guild has closed its books. Coppers go back to being just coppers.";
+  }
+  if (stage === "before") {
+    const inDays = Number(wars?.starts?.in_days);
+    const when = inDays === 1 ? "tomorrow" : inDays > 1 ? `in ${inDays} days` : "soon";
+    return `The Market Wars start ${when}. Renown, rush stars, errands, good calls and fish put back will score for your house. Coppers won't.`;
+  }
+  return pts != null && pts > 0 ? `${WARS_SCORE} You have put ${fmt(pts)} on the board so far.` : WARS_SCORE;
+}
+
+/* ───────── the lighthouse that nearly was ───────── */
+
+const SMALL = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen",
+  "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+const TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+/** 20 -> "twenty", 47 -> "forty-seven"; past 99 it stays a number. */
+export function countWord(n: number): string {
+  const v = Math.round(n);
+  if (v < 0 || v > 99) return fmt(v);
+  if (v < 20) return SMALL[v];
+  return TENS[Math.floor(v / 10)] + (v % 10 ? `-${SMALL[v % 10]}` : "");
+}
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** One of each good, the way you would ask for it at a counter. */
+const ONE_OF: Record<string, string> = {
+  bread: "a loaf of bread", fish: "a fish", grain: "a sack of grain", herbs: "a bunch of herbs", ore: "a lump of ore",
+  wood: "an armful of wood", wool: "a fleece", cloth: "a bolt of cloth", flour: "a bag of flour", iron: "a bar of iron",
+  lumber: "a plank", medicine: "a bottle of medicine", garments: "a new coat", glowdye: "a pot of glowdye",
+  tapestries: "a tapestry", tools: "a hammer",
+};
+
+/** How short, said so it stings: "Twenty coppers." and "One more gift the size of a loaf of bread would have lit it."
+    The good is the cheapest one on that day's price table that would have covered the gap. Null when the gap was not close. */
+export function nearMiss(remaining: number, target: number, prices: { good: string; close: number }[]): { head: string; size: string | null } | null {
+  if (!(remaining > 0) || !(target > 0) || remaining / target > 0.1) return null;
+  const head = `${cap(countWord(remaining))} ${remaining === 1 ? "copper" : "coppers"}`;
+  const fit = prices.filter((p) => ONE_OF[p.good] && p.close >= remaining).sort((a, b) => a.close - b.close)[0];
+  return { head, size: fit ? ONE_OF[fit.good] : null };
 }

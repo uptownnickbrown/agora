@@ -201,3 +201,25 @@ export function mockCrier(): CrierApi {
     shopNames: async () => ({}),
   };
 }
+
+/* The finale's live reads, as GET /tournament and GET /project send them, laid over the fixture days
+   (the finale edition is day 24, the second day of a four-day Wars). */
+export const FIXTURE_WARS = {
+  status: "active", title: "The Market Wars", day: 2, of: 4, first_day: 23, last_day: 26, starts: null,
+  race: [
+    { house: H.lantern, pos: 1, score: 212, days: [104, 108, 0, 0], you: true },
+    { house: H.anchor, pos: 2, score: 201, days: [93, 108, 0, 0], you: false },
+    { house: H.quill, pos: 3, score: 160, days: [86, 74, 0, 0], you: false },
+    { house: H.bellows, pos: 4, score: 98, days: [50, 48, 0, 0], you: false },
+  ],
+  me: { points: 57, today: { points: 34 } },
+};
+const PROJECT_BASE = {
+  exists: true, key: "lighthouse", name: "The Lighthouse", target: 4800, raised: 4780, pct: 99, remaining: 20,
+  announced_day: 15, deadline_day: FIXTURE_LATEST, light_day: FIXTURE_LATEST + 3, effects: [], merchants: 12, fair_share: 400, givers: [],
+  history: [{ day: 15, coins: 1180, raised: 1180 }, { day: 18, coins: 2400, raised: 3580 }, { day: 22, coins: 800, raised: 4380 }, { day: 24, coins: 400, raised: 4780 }],
+};
+/** the fund closed on the newest fixture day, twenty short */
+export const FIXTURE_PROJECT_MISS = { ...PROJECT_BASE, state: "failed", days_left: 0, me: { given: 400, refunded: 400, can_give: false, min: 0, max: 0 } };
+/** the fund closes tonight, twenty short, and you can still give */
+export const FIXTURE_PROJECT_STOP = { ...PROJECT_BASE, state: "open", days_left: 0, deadline_day: FIXTURE_LATEST + 1, me: { given: 0, can_give: true, min: 1, max: 500 } };

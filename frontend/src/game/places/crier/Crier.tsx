@@ -3,7 +3,7 @@
    and flip back through the week. Before the first close there is no edition
    on the server, so the press runs an Opening Day Extra from what the town
    already knows (opening.ts). */
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { reducedMotion, sfx } from "../../../juice";
 import { Btn, Empty, Icon, Loading } from "../../../ui";
@@ -11,7 +11,8 @@ import { game, onWorldEvent, useGame } from "../../store";
 import { PlaceScene } from "../PlaceScene";
 import { crierApi, emptyTally, errorLine, withShopNames } from "./api";
 import { BackNumbers } from "./BackNumbers";
-import { Arrivals, Dateline, Harbour, Lead, Masthead, PriceTable, Standings, Story, Tomorrow } from "./Paper";
+import { stopPressOf, withFinale } from "./finale";
+import { Arrivals, Dateline, Harbour, Lead, Masthead, PriceTable, Standings, StopPress, Story, Tomorrow, WarsMeans } from "./Paper";
 import { stampFeel } from "./Stamps";
 import type { Cover, Edition, StampId, Tally } from "./types";
 import { STAMP_IDS } from "./types";
@@ -42,8 +43,13 @@ function inked(e: Edition): Edition {
 
 export function Crier() {
   const dayParam = useGame((s) => s.params.day);
+  const wars = useGame((s) => s.signals.wars);
+  const project = useGame((s) => s.signals.project);
   const [covers, setCovers] = useState<Cover[] | null>(null);
-  const [ed, setEd] = useState<Edition | null>(null);
+  const [raw, setEd] = useState<Edition | null>(null);
+  // The finale's live reads re-tell what a stored edition could not know (finale.ts).
+  const ed = useMemo(() => (raw ? withFinale(raw, wars, project) : null), [raw, wars, project]);
+  const stop = useMemo(() => stopPressOf(project), [project]);
   const [dir, setDir] = useState<1 | -1>(1);
   const [err, setErr] = useState<string | null>(null);
   const [pending, setPending] = useState<Record<string, boolean>>({});
@@ -191,7 +197,12 @@ export function Crier() {
     }
     if (!ed) return <Loading label="Setting the type" />;
     const tallies = ed.stamps.by_item;
-    const onGo = (place: string) => game().go(place);
+    // "guild?room=lighthouse": a place, and the room inside it
+    const onGo = (to: string) => {
+      const [place, q] = to.split("?");
+      const params = q ? Object.fromEntries(new URLSearchParams(q)) : undefined;
+      game().go(place, params ? { params } : undefined);
+    };
     // the papers that were waiting and that this visit has not turned to yet, newest first
     const unread = new Set((covers ?? []).slice(0, waiting.current ?? 0).map((c) => c.day).filter((d) => d !== ed.day && !turned.has(d)));
     const nextUnread = [...unread].sort((a, b) => b - a)[0];
@@ -208,6 +219,7 @@ export function Crier() {
             initial="enter" animate="center" exit="exit" transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}>
             <Masthead e={ed} />
             <Dateline e={ed} onFlip={flip} />
+            {stop && <StopPress s={stop} onGo={() => game().go("guild", { params: { room: "lighthouse" } })} />}
             {nextUnread != null && !ed.special && (
               <button type="button" className="a2-cr-unread" onClick={() => flip(nextUnread, nextUnread < ed.day ? 1 : -1)}>
                 <span className="a2-cr-unread__n a2-num" aria-hidden>{unread.size}</span>
@@ -221,6 +233,7 @@ export function Crier() {
             <div className="a2-cr-front">
               <div className="a2-cr-main">
                 <Lead e={ed} tally={tallies.lead} onPress={press} busy={!!pending.lead} fresh={freshLede} />
+                {ed.warsMeans && <WarsMeans text={ed.warsMeans} onGo={() => game().go("guild", { params: { room: "houses" } })} />}
                 <div className="a2-cr-side a2-cr-side--wide"><Harbour e={ed} onGo={onGo} /><Tomorrow e={ed} /></div>
                 {ed.arrivals && <Arrivals rows={ed.arrivals} where="wide" />}
               </div>

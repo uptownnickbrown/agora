@@ -9,8 +9,8 @@ import { reducedMotion } from "../../../juice";
 import { Art, Btn, cx, GoodIcon, Icon, Meter, Portrait } from "../../../ui";
 import { portraitUrl } from "../../model";
 import { InkMark, Stamps } from "./Stamps";
-import type { Arrival, Edition, House, HouseRow, Item, ItemKind, MerchantRow, PriceRow, StampId, Tally } from "./types";
-import { artUrl, bandName, fmt, harbourDrift, KICKER, KIND_GO, KIND_ICON, KIND_SCENE, leadArt } from "./words";
+import type { Arrival, Edition, House, HouseRow, Item, ItemKind, MerchantRow, NearMiss, PriceRow, StampId, StopPress as StopPressT, Tally, WarsDay } from "./types";
+import { artUrl, bandName, countWord, fmt, harbourDrift, KICKER, KIND_GO, KIND_ICON, KIND_SCENE, leadArt } from "./words";
 
 type Press = (item: string, stamp: StampId, at: Element) => void;
 
@@ -85,7 +85,7 @@ export function Lead({ e, tally, onPress, busy, fresh }: { e: Edition; tally?: T
   const l = e.lead;
   const row = l.kind === "mover" && l.good ? e.prices.find((p) => p.good === l.good) : null;
   return (
-    <article className="a2-cr-lead" data-kind={l.kind}>
+    <article className={cx("a2-cr-lead", e.nearMiss && "is-miss")} data-kind={l.kind}>
       <figure className="a2-cr-lead__art">
         <Art src={leadArt(l.kind, l.art)} alt="" />
         {row && (
@@ -99,6 +99,7 @@ export function Lead({ e, tally, onPress, busy, fresh }: { e: Edition; tally?: T
       <div className="a2-cr-lead__text">
         <SetType key={`${e.day}:${l.headline}`} text={l.headline} className="a2-cr-lead__h" />
         {l.lede && <p className={cx("a2-cr-lead__lede", fresh && "is-fresh")} key={l.lede}>{l.lede}</p>}
+        {e.nearMiss && <MissGauge m={e.nearMiss} />}
         <Stamps item="lead" tally={tally} kinds={e.stamps.kinds} onStamp={onPress} labels busy={busy} />
         <InkMark stamp={tally?.mine ?? null} />
         {l.body.length > 0 && (
@@ -108,6 +109,74 @@ export function Lead({ e, tally, onPress, busy, fresh }: { e: Edition; tally?: T
         )}
       </div>
     </article>
+  );
+}
+
+/** Gold almost to the end, and the gap that is left inked in red stripes, never too thin to see. */
+function GapBar({ share, delay = 0 }: { share: number; delay?: number }) {
+  return (
+    <div className="a2-cr-miss__track" aria-hidden>
+      <motion.i className="a2-cr-miss__fill" style={{ width: `${Math.min(1, share) * 100}%` }} initial={reducedMotion() ? false : { scaleX: 0 }} animate={{ scaleX: 1 }}
+                transition={{ delay, duration: 1.4, ease: [0.16, 1, 0.3, 1] }} />
+      <span className="a2-cr-miss__gap" />
+    </div>
+  );
+}
+
+/** The fund, nearly full: the gold runs almost to the end and the gap is inked in red, with how much it was. */
+function MissGauge({ m }: { m: NearMiss }) {
+  const share = Math.min(1, m.raised / Math.max(1, m.target));
+  const still = reducedMotion();
+  return (
+    <figure className="a2-cr-miss" aria-label={`${fmt(m.raised)} of ${fmt(m.target)} coppers. ${fmt(m.remaining)} short.`}>
+      <GapBar share={share} delay={0.5} />
+      <figcaption>
+        <span className="a2-num">{fmt(m.raised)}</span>
+        <b><motion.span initial={still ? false : { opacity: 0, scale: 1.6, rotate: -8 }} animate={{ opacity: 1, scale: 1, rotate: -3 }}
+                        transition={{ delay: 1.9, duration: 0.35, ease: [0.22, 1.4, 0.36, 1] }}>{fmt(m.remaining)} short</motion.span></b>
+        <span className="a2-num">{fmt(m.target)}</span>
+      </figcaption>
+    </figure>
+  );
+}
+
+/* ───────── stop press and the Wars ───────── */
+
+/** The fund closes tonight and is not full: red ink above the fold, with the way to finish it. */
+export function StopPress({ s, onGo }: { s: StopPressT; onGo: () => void }) {
+  const when = s.daysLeft <= 0 ? "closes tonight" : "closes tomorrow night";
+  const share = Math.min(1, s.raised / Math.max(1, s.target));
+  const small = s.remaining <= 99;
+  return (
+    <aside className="a2-cr-stop" role="status" aria-label={`Stop press. ${s.name} fund: ${fmt(s.remaining)} coppers to go, ${when}.`}>
+      <span className="a2-cr-stop__flag" aria-hidden>Stop press</span>
+      <div className="a2-cr-stop__row">
+        <Art className="a2-cr-stop__art" src="/assets/ui/lighthouse_building.png" alt="" />
+        <div className="a2-cr-stop__txt">
+          <b>{small ? `${countWord(s.remaining).replace(/^./, (c) => c.toUpperCase())} coppers to go` : `${fmt(s.remaining)} coppers to go`}</b>
+          <p>The lighthouse fund {when}. {fmt(s.raised)} of {fmt(s.target)} is in. Fall short and every copper goes home, and the point stays dark.</p>
+          <GapBar share={share} delay={0.3} />
+        </div>
+      </div>
+      <Btn variant="gold" block className="a2-cr-stop__go" onClick={onGo}>
+        {s.canGive ? "Finish it" : "See the fund"}<Icon.chevron size={16} />
+      </Btn>
+      {!s.canGive && s.given > 0 && <small className="a2-cr-stop__note">You have put in {fmt(s.given)}. A word to a neighbour might do the rest.</small>}
+    </aside>
+  );
+}
+
+/** "What this means for you" under Wars news: said for where the Wars stand now, never "every trade counts". */
+export function WarsMeans({ text, onGo }: { text: string; onGo?: () => void }) {
+  return (
+    <aside className="a2-cr-means" aria-label="What this means for you">
+      <img src="/assets/pip/pip_talking.png" alt="" />
+      <div>
+        <b>What this means for you</b>
+        <p>{text}</p>
+        {onGo && <button type="button" className="a2-cr-means__go" onClick={onGo}>See the race<Icon.chevron size={14} /></button>}
+      </div>
+    </aside>
   );
 }
 
@@ -233,14 +302,32 @@ export function Standings({ e }: { e: Edition }) {
           </>
         )}
       </ol>
-      {s.houses.length > 1 && <Houses rows={s.houses} top={top} />}
+      {e.wars ? <WarsHouses w={e.wars} /> : s.houses.length > 1 && <Houses rows={s.houses} top={top} note={e.warsMeans ? "The houses by coppers and goods. The Wars do not count these." : null} />}
     </section>
   );
 }
 
-function Houses({ rows, top }: { rows: HouseRow[]; top: number }) {
+/** During the Wars the houses race in points, not coppers. */
+function WarsHouses({ w }: { w: WarsDay }) {
+  const top = Math.max(1, ...w.rows.map((r) => r.points));
+  return (
+    <div className="a2-cr-houses is-wars" aria-label="The Market Wars">
+      <span className="a2-cr-houses__h">{w.final ? "The Market Wars, final points" : `The Market Wars, points after day ${w.index} of ${w.of}`}</span>
+      {w.rows.map((r) => (
+        <div key={r.house.id || r.house.key} className={cx("a2-cr-house", r.you && "is-you")} style={{ "--c": r.house.color } as React.CSSProperties}>
+          <span className="a2-cr-house__n"><b><Crest house={r.house} size={18} />{r.house.short}{r.you && <small>your house</small>}</b><em className="a2-num">{fmt(r.points)}</em></span>
+          <span className="a2-cr-house__bar"><motion.i initial={reducedMotion() ? false : { scaleX: 0 }} whileInView={{ scaleX: 1 }} viewport={{ once: true }}
+            transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }} style={{ width: `${Math.max(4, (r.points / top) * 100)}%` }} /></span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Houses({ rows, top, note }: { rows: HouseRow[]; top: number; note?: string | null }) {
   return (
     <div className="a2-cr-houses" aria-label="The houses">
+      {note && <span className="a2-cr-houses__h is-quiet">{note}</span>}
       {rows.map((h) => (
         <div key={h.id} className="a2-cr-house" style={{ "--c": h.color } as React.CSSProperties}>
           <span className="a2-cr-house__n"><b><Crest house={h} size={18} />{h.short}</b><em className="a2-num">{fmt(h.net_worth)}</em></span>

@@ -12,7 +12,9 @@
    variant=empty      a first morning with nothing to print an extra from
    variant=polish     the optional rewrite of the lead lands six seconds after opening
    slow=800           every call takes this many ms (see the waiting state)
-   unseen=1           nothing stamped yet by anyone (lead stamps cleared)                       */
+   unseen=1           nothing stamped yet by anyone (lead stamps cleared)
+   wars=1             the live Wars read (with variant=finale: houses in points, "What this means for you")
+   fund=miss|stop     the live lighthouse read: closed twenty short today / closes tonight twenty short   */
 import React, { useEffect, useState } from "react";
 import type { Me } from "../../../api";
 import { FxLayer } from "../../../juice";
@@ -22,7 +24,7 @@ import { GameShell, useA2Ground } from "../../Game";
 import { PLACES } from "../../places";
 import { useGame } from "../../store";
 import { Crier } from "./Crier";
-import { FIXTURE_LATEST, resetMockCrier } from "./fixtures";
+import { FIXTURE_LATEST, FIXTURE_PROJECT_MISS, FIXTURE_PROJECT_STOP, FIXTURE_WARS, resetMockCrier } from "./fixtures";
 import "../../../styles/base.css";
 import "../../game.css";
 
@@ -40,7 +42,11 @@ export function CrierLabPage() {
     const unread = Number(q.get("unread")) || 0;
     useGame.setState({
       wid: FIXTURE_WID, status: "ready", offline: true, state: unread ? { ...fixtureState(), badges: { ...(fixtureState().badges ?? {}), crier_unread: unread } } : fixtureState(),
-      signals: { ...fixtureSignals, loadedAt: Date.now() }, place: "crier", from: null, crierSeenDay: 22, moments: [],
+      signals: {
+        ...fixtureSignals, loadedAt: Date.now(),
+        wars: q.get("wars") ? FIXTURE_WARS : null,
+        project: q.get("fund") === "miss" ? FIXTURE_PROJECT_MISS : q.get("fund") === "stop" ? FIXTURE_PROJECT_STOP : null,
+      }, place: "crier", from: null, crierSeenDay: 22, moments: [],
       params: day === FIXTURE_LATEST ? {} : { day: String(day) },
       refresh: async () => useGame.getState().state,
       refreshSignals: async () => {},
@@ -60,6 +66,9 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "A drought, the pond in the news", q: "day=18" },
   { label: "A quiet day", q: "day=24&variant=quiet" },
   { label: "The finale: wars, the lighthouse fund, the best window, a cart", q: "variant=finale" },
+  { label: "The Wars in points, with what they mean for you", q: "variant=finale&wars=1" },
+  { label: "The lighthouse fund closed twenty short", q: "fund=miss" },
+  { label: "Stop press: the fund closes tonight", q: "fund=stop" },
   { label: "Three papers waiting to be read", q: "unread=3" },
   { label: "Day 0: the Opening Day Extra", q: "variant=opening" },
   { label: "The first morning, nothing to print from", q: "variant=empty" },

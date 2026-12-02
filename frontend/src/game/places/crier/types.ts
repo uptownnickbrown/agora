@@ -113,6 +113,13 @@ export type Edition = {
   /** "opening": the day-0 extra, composed on this device from live town reads. It cannot be stamped. */
   special?: "opening";
   arrivals?: Arrival[];
+  /* set on the client from the live finale reads (finale.ts) */
+  /** the Wars race in points, for an edition printed during the Wars */
+  wars?: WarsDay | null;
+  /** "What this means for you" under Wars news, for where the Wars stand now */
+  warsMeans?: string | null;
+  /** the fund closed this day, and only just short */
+  nearMiss?: NearMiss | null;
 };
 
 export type Cover = {
@@ -144,3 +151,18 @@ export type CrierApi = {
   /** what every shop is called right now, by player id (stored editions can be out of date) */
   shopNames: () => Promise<Record<string, string>>;
 };
+
+/** The Market Wars as of one edition's close, re-told in points (the server's houses table is in coppers, which the Wars do not count). */
+export type WarsDay = {
+  /** day index within the Wars (1..of) */
+  index: number; of: number;
+  /** this edition closed the last day */
+  final: boolean;
+  rows: { house: House; points: number; you: boolean }[];
+};
+
+/** The lighthouse fund closing just short, with the numbers the gauge needs. */
+export type NearMiss = { raised: number; target: number; remaining: number };
+
+/** Live news from the finale reads that the paper may run above the fold. */
+export type StopPress = { name: string; raised: number; target: number; remaining: number; daysLeft: number; given: number; canGive: boolean };

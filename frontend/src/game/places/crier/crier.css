@@ -380,3 +380,67 @@
 .a2 .a2-cr-back__new { flex: none; align-self: center; padding: 3px 8px; border-radius: 999px; background: var(--terra); color: #fff; font: 800 13px/1 var(--f-ui); letter-spacing: .02em; box-shadow: 0 2px 0 var(--terra-d); }
 @keyframes a2-cr-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
 @media (prefers-reduced-motion: reduce) { .a2 .a2-cr-unread__n { animation: none; } }
+
+/* ───────── fun2: the finale, read live (finale.ts) ───────── */
+
+/* "What this means for you" under Wars news */
+.a2 .a2-cr-means { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 14px; background: linear-gradient(#FFF6D2, #F6E3A1); border: 1.5px solid var(--gold-d); box-shadow: 0 2px 0 rgba(150, 110, 30, .25); }
+.a2 .a2-cr-means > img { width: 48px; height: 48px; flex: none; object-fit: contain; margin: -2px 0 -2px -4px; }
+.a2 .a2-cr-means > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.a2 .a2-cr-means b { font: 800 13px/1.1 var(--f-ui); letter-spacing: .1em; text-transform: uppercase; color: var(--gold-d); }
+.a2 .a2-cr-means p { margin: 0; font: 500 15px/1.45 var(--f-ui); color: var(--ink-strong); text-wrap: pretty; }
+.a2 .a2-cr-means__go {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 3px; min-height: 44px; margin: 0 0 -8px -6px; padding: 0 6px;
+  font: 700 14px/1 var(--f-ui); color: var(--wood-d); border-radius: 8px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px;
+}
+.a2 .a2-cr-means__go:hover { background: rgba(138, 106, 72, .12); }
+.a2 .a2-cr-means__go:focus-visible { outline: 2px solid var(--gold-d); outline-offset: 1px; }
+
+/* the houses table in Wars points */
+.a2 .a2-cr-houses__h { font: 700 13px/1.2 var(--f-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--terra-d); margin-bottom: 2px; }
+.a2 .a2-cr-house.is-you .a2-cr-house__n b { color: var(--ink-strong); }
+.a2 .a2-cr-house__n b small { margin-left: 6px; font: 600 13px/1 var(--f-ui); color: var(--ink3); text-transform: none; letter-spacing: 0; }
+
+/* the near miss: a lead about a gap you can see */
+.a2 .a2-cr-lead.is-miss .a2-cr-lead__art > .a2-art { object-position: center 55%; filter: saturate(.55) brightness(.92); }
+.a2 .a2-cr-lead.is-miss .a2-cr-lead__h { color: var(--terra-d); }
+.a2 .a2-cr-miss { margin: 2px 0 4px; display: flex; flex-direction: column; gap: 6px; }
+.a2 .a2-cr-miss__track {
+  position: relative; display: flex; height: 18px; border-radius: 99px; overflow: hidden;
+  background: repeating-linear-gradient(-45deg, var(--rose) 0 4px, var(--terra-d) 4px 8px); box-shadow: inset 0 0 0 1.5px var(--ink-strong);
+}
+.a2 .a2-cr-miss__fill { display: block; height: 100%; background: linear-gradient(#F3CF6C, var(--gold-d)); transform-origin: left; box-shadow: inset 0 -3px 0 rgba(0, 0, 0, .15), inset 0 0 0 1.5px var(--ink-strong); border-radius: 99px 0 0 99px; }
+.a2 .a2-cr-miss__gap { flex: 1; min-width: 9px; }
+.a2 .a2-cr-miss figcaption { display: flex; justify-content: space-between; align-items: center; font: 700 13px/1 var(--f-ui); color: var(--ink3); }
+.a2 .a2-cr-miss figcaption b span {
+  display: inline-block; padding: 5px 9px 6px; border: 2px solid var(--terra-d); border-radius: 6px; color: var(--terra-d);
+  font: 900 15px/1 var(--f-display); letter-spacing: .04em; text-transform: uppercase; background: rgba(252, 246, 228, .7); mix-blend-mode: multiply;
+}
+
+/* stop press: the fund closes tonight */
+.a2 .a2-cr-stop {
+  position: relative; display: flex; flex-direction: column; gap: 10px; margin: 0 0 16px; padding: 22px 14px 14px;
+  border: 2.5px solid var(--terra-d); border-radius: 6px; box-shadow: inset 0 0 0 1.5px rgba(252, 246, 228, .9), inset 0 0 0 3px var(--terra-d);
+  background: linear-gradient(rgba(196, 99, 62, .09), rgba(196, 99, 62, .04)), #FCF3DE;
+}
+.a2 .a2-cr-stop__flag {
+  position: absolute; top: -13px; left: 12px; padding: 5px 10px 6px; border-radius: 4px; background: var(--terra-d); color: #FCF6E4;
+  font: 900 13px/1 var(--f-ui); letter-spacing: .16em; text-transform: uppercase; box-shadow: 0 2px 0 rgba(59, 30, 15, .4);
+  animation: a2-cr-stopflag 1.8s ease-in-out infinite;
+}
+@keyframes a2-cr-stopflag { 0%, 100% { transform: rotate(-2deg); } 50% { transform: rotate(-2deg) scale(1.07); } }
+.a2 .a2-cr-stop__row { display: flex; gap: 12px; align-items: flex-start; }
+.a2 .a2-cr-stop__art { width: 66px; height: auto; flex: none; filter: drop-shadow(0 3px 3px rgba(40, 24, 8, .3)); }
+.a2 .a2-cr-stop__txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.a2 .a2-cr-stop__txt b { font: 900 25px/1.05 var(--f-display); color: var(--terra-d); letter-spacing: -.01em; text-wrap: balance; }
+.a2 .a2-cr-stop__txt p { margin: 0; font: 500 14.5px/1.4 var(--f-ui); color: var(--ink); text-wrap: pretty; }
+.a2 .a2-cr-stop__note { font: 500 13px/1.35 var(--f-ui); color: var(--ink2); text-align: center; }
+@media (min-width: 900px) {
+  .a2 .a2-cr-stop { display: grid; grid-template-columns: minmax(0, 1fr) 240px; align-items: center; gap: 10px 24px; padding: 22px 22px 16px; }
+  .a2 .a2-cr-stop__art { width: 84px; }
+  .a2 .a2-cr-stop__txt b { font-size: 30px; }
+  .a2 .a2-cr-stop__note { grid-column: 2; }
+  .a2 .a2-cr-means p { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) { .a2 .a2-cr-stop__flag { animation: none; } }
+.a2 .a2-cr-houses__h.is-quiet { color: var(--ink3); text-transform: none; letter-spacing: 0; font-weight: 600; font-style: italic; }
