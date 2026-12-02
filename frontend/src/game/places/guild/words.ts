@@ -74,5 +74,11 @@ export const WARS_WEEK = 7;
 export const WARS_START_DAY = (WARS_WEEK - 1) * DAYS_PER_WEEK + 1;
 export const WARS_END_DAY = (WARS_WEEK - 1) * DAYS_PER_WEEK + 5;
 
+/** A rank's perk, worded so it is true for any shop. The server counts spots by rank alone ("A sixth dressing spot"),
+    but fronts and bought spots add to that, so a shop may already have seven: say "one more" instead of a number. */
+export const perkLine = (perk: string) => perk
+  .replace(/^An? (third|fourth|fifth|sixth|seventh|eighth) dressing spot/i, "One more dressing spot")
+  .replace(/^Eight dressing spots/i, "Two more dressing spots");
+
 /** A fish's weight the way the Docks say it (docks/words.ts lb): hundredths of a pound in, "34.6 lb" out. */
 export const lb = (w: number) => `${(w / 100).toFixed(1)} lb`;

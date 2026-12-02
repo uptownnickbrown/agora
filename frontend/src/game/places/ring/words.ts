@@ -14,11 +14,19 @@ export const aUnit = (good: string): string => { const u = unit(good, 1); return
 export const count = (good: string, n: number): string => `${n} ${unit(good, n)}`;
 export const lower = (s: string) => s.toLowerCase();
 export const poss = (name: string) => (/s$/i.test(name) ? `${name}'` : `${name}'s`);
+/* A short name for a row or a verdict. A long name is cut to one word, and never to a bare title:
+   "Sir Percival Fopp" is "Sir Percival" (or "Fopp"), not "Sir". */
+const TITLES = /^(sir|lady|lord|dame|old|young|little|big|mr\.?|mrs\.?|miss|ms\.?|dr\.?|doctor|master|mistress|auntie|aunt|uncle|grandmother|grandfather|granny|brother|sister|father|mother|captain|widow|the)$/i;
 export const first = (name: string) => {
   const n = name.replace(/\s+[A-Z]\.$/, "");
   if (n.length <= 16) return n;
-  const w = n.split(/\s+/)[0];
-  return w.length <= 14 ? w : `${n.slice(0, 13)}…`;
+  const words = n.split(/\s+/);
+  let w = words[0];
+  if (TITLES.test(w) && words.length > 1) {
+    const two = `${w} ${words[1]}`;
+    w = two.length <= 16 ? two : words[words.length - 1];
+  }
+  return w.length <= 16 ? w : `${n.slice(0, 13)}…`;
 };
 
 export function cartTitle(c: Pick<Cart, "kind" | "host" | "goodName" | "good" | "units">): string {
@@ -78,7 +86,7 @@ export function verdictWords(c: Cart): VerdictWords {
     const who = last ? first(last.who.name) : "The others";
     const beat = r.couldHave;
     const text = last
-      ? `${who} ${buy ? `took the last ${unit(g)}` : `filled the last order`} at ${last.price}.${beat != null ? ` ${buy ? "Grabbing" : "Selling"} at ${beat} would have beaten that.` : ""}`
+      ? `${who} ${buy ? `took the last ${unit(g)}` : `filled the last order`} at ${last.price}.${beat != null ? ` ${buy ? "Grabbing" : "Selling"} at ${beat} would have beaten that.` : ""}${r.limit != null && r.limit !== last.price ? ` ${H} would have gone ${buy ? "down" : "up"} to ${r.limit} if nobody had moved.` : ""}`
       : `Every ${unit(g)} went before you moved.`;
     return { head: buy ? "Snatched!" : "Undercut!", text, sum, bad: true };
   }

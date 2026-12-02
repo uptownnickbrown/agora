@@ -23,7 +23,7 @@ export interface Patrons {
   pip: string;
 }
 
-const TIER_NAME: Record<string, string> = { lamp: "Street Lamp", bench: "Bench", well: "Well", clock: "Market Clock", statue: "Statue", stone: "Stone" };
+const TIER_NAME: Record<string, string> = { plaque: "Bench Plaque", lamp: "Street Lamp", bench: "Bench", well: "Well", clock: "Market Clock", statue: "Statue", stone: "Stone" };
 const houseOf = (h: any): HouseInfo | null =>
   h && typeof h === "object" && (h.name || h.key)
     ? { id: str(h.id), key: str(h.key, str(h.short ?? h.name).replace(/^House\s+/, "").toLowerCase()), name: str(h.name, `House ${str(h.short)}`), short: str(h.short, str(h.name).replace(/^House\s+/, "")), color: str(h.color, "#8A6A48") }

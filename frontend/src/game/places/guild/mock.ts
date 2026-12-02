@@ -39,7 +39,7 @@ export interface MockOpts {
   project?: "none" | "unborn" | "open" | "near" | "funded" | "lit" | "failed" | "broke" | "match" | "matched";
   /** the Patrons' Wall: none (no route) | empty (bare brick) | some (you have a lamp; a classmate holds the title)
       | first (you hold the title) | stone (your statue stands) */
-  patrons?: "none" | "empty" | "some" | "first" | "stone";
+  patrons?: "none" | "empty" | "some" | "first" | "stone" | "lost";
   /** the honours case: none (no route) | few | many */
   honours?: "none" | "few" | "many";
 }
@@ -131,7 +131,7 @@ export function makeMock(o: MockOpts = {}): Source {
   ];
   const PM = o.patrons ?? "some";
   const myShop = () => g().state?.player.shop_name || "The Woolly Ledger";
-  let myTiers = PM === "some" ? 1 : PM === "first" ? 3 : PM === "stone" ? 5 : 0;
+  let myTiers = PM === "some" ? 1 : PM === "lost" ? 2 : PM === "first" ? 3 : PM === "stone" ? 5 : 0;
   let myStone = PM === "stone" ? 3000 : 0;
   let endowDay: Record<string, number> = { lamp: day() - 6, bench: day() - 3, well: day() - 1, clock: day() - 1, statue: day() - 1 };
   const othersP: [number, number][] = PM === "empty" ? [] : [[0, 3], [2, 2], [1, 1], [4, 1]];   // folk index, tiers endowed
@@ -473,6 +473,7 @@ function makeFinale(o: MockOpts, day: () => number, purse: () => number, setPurs
   let raised = { unborn: 0, open: 980, near: 2210, funded: 2400, lit: 2400, failed: 1730, broke: 980, none: 0, match: 1920, matched: 2400 }[P];
   let state = P === "funded" || P === "matched" ? "funded" : P === "lit" ? "lit" : P === "failed" ? "failed" : "open";
   let mine = P === "lit" ? 200 : P === "failed" ? 120 : P === "matched" ? 120 : 0;
+  let filledByMe = false;
   // The Guild's last-day match (project.py): copper for copper, up to a quarter of the target.
   const matchOn = P === "match" || P === "matched";
   const matchCap = target / 4;
@@ -501,6 +502,7 @@ function makeFinale(o: MockOpts, day: () => number, purse: () => number, setPurs
       match: { on: matchOn || state === "open", active, pct: 100, from_day: 47, to_day: 47, matched, cap: matchCap, cap_left: Math.max(0, matchCap - matched),
                line: state === "open" ? `${active ? "Today" : "On the last day"} the Guild matches every gift, copper for copper, up to ${matchCap} coppers in all.` : null },
       gift_to_finish: canGive ? needed(remaining) : 0,
+      filled_by: state === "funded" || state === "lit" ? (filledByMe ? { merchant: "You", you: true } : { merchant: face(2).merchant, you: false }) : null,
       ...(lastDay ? { today: today_ } : {}),
       exists: true, key: "lighthouse", name: "The Lighthouse", state,
       blurb: "A lamp on the point would bring more ships into harbour and light the lanes after dusk.", refund_rule: "If the fund falls short at the deadline, every copper goes home.",
@@ -522,7 +524,7 @@ function makeFinale(o: MockOpts, day: () => number, purse: () => number, setPurs
     const add = matchOn ? Math.max(0, Math.min(taken, matchCap - matched, target - raised - taken)) : 0;
     raised += taken + add; matched += add; mine += taken; setPurse(purse() - taken);
     const funded = raised >= target;
-    if (funded) state = "funded";
+    if (funded) { state = "funded"; filledByMe = true; }
     return { taken, asked: coins, matched: add, funded, coins: purse(), renown: firstGift ? { gained: 5, total: 645, rank: null, rank_up: null } : null, project: project() };
   }
 

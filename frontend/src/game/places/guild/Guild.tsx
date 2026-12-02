@@ -20,7 +20,7 @@ import { LIGHTHOUSE_ICON, LighthouseRoom } from "./Lighthouse";
 import { orlaLine, orlaQuip } from "./words";
 import { useWarsPulse } from "./WarsPulse";
 import { getPatrons } from "./patronData";
-import { PATRON_ICON, PatronsRoom, patronTitle } from "./Patrons";
+import { leavesThin, PATRON_ICON, PatronsRoom, patronTitle, titleLost } from "./Patrons";
 import "./guild.css";
 import "./finale.css";
 
@@ -44,6 +44,7 @@ const roomOf = (v: unknown): RoomId | null =>
 
 export function Guild({ initial }: { initial?: string }) {
   const state = useGame((s) => s.state)!;
+  const wid = useGame((s) => s.wid);
   const signals = useGame((s) => s.signals);
   const crierSeen = useGame((s) => s.crierSeenDay);
   const param = useGame((s) => s.params.room);
@@ -98,7 +99,7 @@ export function Guild({ initial }: { initial?: string }) {
   const dot: Partial<Record<RoomId, boolean>> = {
     houses: !!w && w.status === "active" && !!w.objective && !w.objective.met,
     lighthouse: !!p && p.state === "open" && p.me.canGive && (p.me.given === 0 || p.match.active),
-    patrons: !!pt?.me.next && (state.player.coins ?? 0) >= pt.me.next.price,
+    patrons: (!!pt?.me.next && (state.player.coins ?? 0) >= pt.me.next.price && !leavesThin(state.player.coins ?? 0, pt.me.next.price)) || !!titleLost(wid, pt),
   };
 
   // Guildmaster Orla: one line about what is waiting, and a quip when poked.

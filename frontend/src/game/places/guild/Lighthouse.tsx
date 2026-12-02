@@ -58,6 +58,15 @@ function Fund({ p, setProject, reload }: { p: Project; setProject: (p: Project) 
   const listRef = useRef<HTMLUListElement>(null);
   const [busy, setBusy] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
+  // The slip you are handed after a gift: which giver you are, what is still to find, and what happens next.
+  const [slip, setSlip] = useState<{ taken: number; matched: number; first: boolean; nth: number; mine: number } | null>(null);
+  const slipRef = useRef<HTMLDivElement>(null);
+  // On a short phone the slip lands just under the fold: nudge it into view once the coins have landed.
+  useEffect(() => {
+    if (!slip) return;
+    const t = window.setTimeout(() => slipRef.current?.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "nearest" }), reducedMotion() ? 0 : 900);
+    return () => window.clearTimeout(t);
+  }, [slip]);
 
   // A purse too light to give still sees the control (with a kind note), never a "closed" card.
   const open = p.state === "open" && (p.me.canGive || (p.daysLeft > 0 && coins < Math.max(1, p.me.min || 10)));
@@ -82,6 +91,7 @@ function Fund({ p, setProject, reload }: { p: Project; setProject: (p: Project) 
     if (busy || !open || gift < min) return;
     setBusy(true);
     const from = ev.currentTarget;
+    const firstGift = p.me.given === 0;
     try {
       const out = await contribute(gift);
       const n = Math.max(3, Math.min(12, Math.round(Math.log2(Math.max(2, out.taken)) * 1.4)));
@@ -105,6 +115,9 @@ function Fund({ p, setProject, reload }: { p: Project; setProject: (p: Project) 
             if (out.renown?.gained) window.setTimeout(() => fx.floatText({ at: paintRef.current ?? from, text: `+${out.renown!.gained} renown`, tone: "star", dy: -70 }), reducedMotion() ? 0 : 650);
             if (out.funded) { fx.confetti(); setFlash("funded"); }
             else { fx.burst({ at: lineRef.current ?? paintRef.current, n: 14, kind: "spark" }); setFlash("gave"); }
+            const np = out.project;
+            setSlip({ taken: out.taken, matched: out.matched, first: firstGift, nth: np ? np.giversCount : p.giversCount + (firstGift ? 1 : 0), mine: np ? np.me.given : p.me.given + out.taken });
+            if (!out.funded && !reducedMotion()) window.setTimeout(() => { sfx.play("stamp"); haptic("heavy"); }, 520);
             const me = listRef.current?.querySelector(".is-you");
             if (me) { me.classList.remove("a2-lh-stamped"); void (me as HTMLElement).offsetWidth; me.classList.add("a2-lh-stamped"); }
           }, reducedMotion() ? 0 : 450);
@@ -137,15 +150,32 @@ function Fund({ p, setProject, reload }: { p: Project; setProject: (p: Project) 
             {open && afterPct > pct && <img className="a2-lh-paint__ghost" src={paintingUrl} alt="" draggable={false} />}
             <img className="a2-lh-paint__done" src={paintingUrl} alt={`${p.name}, ${p.pct}% funded`} draggable={false} />
             {!full && p.state !== "failed" && (
-              <span className="a2-lh-paint__line" ref={lineRef}><i /><b>{p.pct}%</b></span>
+              <span className="a2-lh-paint__line" ref={lineRef}><i /><b key={p.pct}>{p.pct}%</b></span>
             )}
             {lit && <><span className="a2-lh-paint__glow" aria-hidden="true" /><span className="a2-lh-paint__beam" aria-hidden="true" /></>}
             <span className="a2-lh-paint__plate">{full ? (lit ? "Lit" : "Funded") : p.state === "failed" ? "Closed short" : "Raised so far"}</span>
           </div>
           <div className="a2-lh-paint__nums">
             <div><RollNumber value={p.raised} /><small>of {p.target.toLocaleString()} coppers{p.match.matched > 0 ? `, ${p.match.matched.toLocaleString()} of it the Guild's match` : ""}</small></div>
-            {p.state === "open" && <div className="a2-lh-days"><b>{p.daysLeft}</b><small>{p.daysLeft === 1 ? "day left" : "days left"}</small></div>}
+            {p.state === "open" && <Closes p={p} />}
           </div>
+          {p.state === "open" && p.remaining > 0 && nightsLeft(p) <= 1 && !slip && (
+            <p className="a2-lh-call">
+              <b>{p.remaining.toLocaleString()} to find by {nightsLeft(p) === 0 ? "tonight's bell" : "tomorrow night"}.</b>{" "}
+              {p.match.active && finish < p.remaining ? `With the Guild matching, ${finish.toLocaleString()} from the town would do it${p.silent > 0 ? `: about ${roundTo(finish / Math.max(1, p.merchants), 10).toLocaleString()} a shop` : ""}.`
+                : p.merchants > 0 ? `That is about ${roundTo(p.remaining / p.merchants, 10).toLocaleString()} from every shop${p.silent > 0 ? `, or ${roundTo(p.remaining / p.silent, 10).toLocaleString()} from each of the ${p.silent} who have not given` : ""}.` : ""}
+              {" "}If it falls short, every copper goes home and nobody gets the light.
+            </p>
+          )}
+          {slip && p.state === "open" && (
+            <div className="a2-lh-slip" role="status" key={slip.mine} ref={slipRef}>
+              <span className="a2-lh-slip__no" aria-hidden="true"><small>{slip.first ? "Giver" : "Given"}</small><b>{slip.first ? `#${slip.nth}` : slip.mine.toLocaleString()}</b></span>
+              <span className="a2-grow">
+                <b>{slip.first ? `You are giver number ${slip.nth}.` : `That makes ${slip.mine.toLocaleString()} from you.`}{slip.matched > 0 ? ` The Guild put ${slip.matched.toLocaleString()} beside it.` : ""}</b>
+                <span>{p.remaining.toLocaleString()} to go. {nextBeat(p)}</span>
+              </span>
+            </div>
+          )}
           <Days p={p} />
         </Paper>
 
@@ -196,7 +226,7 @@ function Fund({ p, setProject, reload }: { p: Project; setProject: (p: Project) 
           ) : (
             <Paper tone={full ? "gold" : "solid"} className={cx("a2-lh-state", full && "has-art")}>
               {full && <Art className="a2-lh-state__art" src={lit ? "/assets/ui/lighthouse_lit.png" : "/assets/ui/lighthouse_building.png"} />}
-              {flash === "funded" || p.state === "funded" ? <><h3>The fund is full</h3><p>{p.lightDay ? `The Guild lights the lamp at the close of day ${p.lightDay - 1}.` : "The Guild is building it now."} {p.me.given ? `You gave ${p.me.given.toLocaleString()}.` : ""}{p.match.matched > 0 ? ` The Guild's last-day match added ${p.match.matched.toLocaleString()}.` : ""}</p></>
+              {flash === "funded" || p.state === "funded" ? <><h3>{flash === "funded" || p.filledBy?.you ? "Your gift filled it" : "The fund is full"}</h3><p>{p.filledBy && !p.filledBy.you && flash !== "funded" ? `${p.filledBy.merchant} put in the gift that filled it. ` : ""}{p.lightDay ? `The Guild lights the lamp at the close of day ${p.lightDay - 1}.` : "The Guild is building it now."} {p.me.given ? `You gave ${p.me.given.toLocaleString()}.` : ""}{p.match.matched > 0 ? ` The Guild's last-day match added ${p.match.matched.toLocaleString()}.` : ""}</p></>
                 : lit ? <><h3>The lighthouse is lit</h3><p>{p.litDay ? `Since day ${p.litDay}. ` : ""}{p.me.given ? `You helped build it with ${p.me.given.toLocaleString()} coppers.` : "You did not give, and it lights your shop all the same."}</p></>
                   : p.state === "failed" ? <><h3>The fund closed short</h3><p>{p.raised.toLocaleString()} of {p.target.toLocaleString()} by the deadline. Every copper went home{p.me.refunded ? `, including your ${p.me.refunded.toLocaleString()}` : ""}.</p></>
                     : <><h3>The fund is closed</h3><p>{p.refundRule}</p></>}
@@ -268,3 +298,33 @@ function Days({ p }: { p: Project }) {
 }
 
 const roundTo = (n: number, step: number) => Math.ceil(n / step) * step;
+
+/** Nights until the fund closes: 0 is tonight. One number, from the deadline day, so the page cannot be read two ways. */
+const nightsLeft = (p: Project) => Math.max(0, p.deadlineDay && p.today ? p.deadlineDay - p.today : p.daysLeft - 1);
+/** "tonight" | "tomorrow night" | "on the night of day 40". */
+export function closesWhen(p: Project): string {
+  const n = nightsLeft(p);
+  return n === 0 ? "tonight" : n === 1 ? "tomorrow night" : p.deadlineDay ? `on the night of day ${p.deadlineDay}` : `in ${n} nights`;
+}
+function Closes({ p }: { p: Project }) {
+  const n = nightsLeft(p);
+  return (
+    <div className={cx("a2-lh-days", n <= 1 && "is-soon")} aria-label={`The fund closes ${closesWhen(p)}`}>
+      <small>Closes</small>
+      <b>{n === 0 ? "Tonight" : n === 1 ? "Tomorrow" : `Day ${p.deadlineDay || p.today + n}`}</b>
+      <small>{n === 0 ? "at the bell" : n === 1 ? `night, day ${p.deadlineDay || p.today + 1}` : `at that night's bell`}</small>
+    </div>
+  );
+}
+/** What happens next for the fund, after a gift: the Guild's match, or the night it closes. */
+function nextBeat(p: Project): string {
+  const m = p.match;
+  if (m.active) return m.capLeft > 0 ? `The Guild still has ${m.capLeft.toLocaleString()} to match today, and the fund closes tonight.` : "The Guild's purse is spent, and the fund closes tonight.";
+  if (m.on && m.fromDay != null && p.today && m.fromDay > p.today) {
+    const d = m.fromDay - p.today;
+    const what = `The Guild ${m.pct === 100 ? "doubles every copper" : `adds ${m.pct} to every hundred`}`;
+    if (m.fromDay >= p.deadlineDay) return d === 1 ? `${what} tomorrow, the last day.` : `${what} on the last day, day ${m.fromDay}.`;
+    return `${what} ${d === 1 ? "tomorrow" : `from day ${m.fromDay}`}, and the fund closes ${closesWhen(p)}.`;
+  }
+  return `The fund closes ${closesWhen(p)}.`;
+}

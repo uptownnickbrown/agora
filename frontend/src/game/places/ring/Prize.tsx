@@ -2,7 +2,7 @@
 
    Once a week the Ring sells one thing nobody can buy anywhere else that
    week: a kit piece at Fine grade, or in week 7 the Auctioneer's Gavel. The
-   price falls from above what the kit maker asks until somebody takes it,
+   price falls from above what the piece is worth until somebody takes it,
    and two rivals with prices of their own are watching. One go a week, no
    cart spent. Wait too long and a rival has it.
 
@@ -61,7 +61,7 @@ export function PrizeCard({ prize, onRun }: { prize: Prize; onRun: (run: PrizeRu
         {prize.piece?.perk && st !== "lost" && st !== "gone" && <p className="a2-pz-card__perk">{cap(prize.piece.perk)}.</p>}
         {st === "soon" && <p>{inDays != null && inDays > 0 ? `It rolls in ${inDays === 1 ? "tomorrow" : `in ${inDays} days`}.` : "It rolls in soon."} One piece, and the price falls until somebody takes it. Save up.</p>}
         {st === "open" && (
-          <p>{prize.openPrice != null ? <>Opens at <b>{prize.openPrice.toLocaleString()}</b> and falls.</> : "The price falls until somebody takes it."}{prize.worth != null ? <> The kit maker asks <b>{prize.worth.toLocaleString()}</b>.</> : null} Rivals want it too.{leftDays != null && leftDays >= 0 ? ` ${leftDays === 0 ? "Last day." : leftDays === 1 ? "Gone after tomorrow." : `Here ${leftDays} more days.`}` : ""}</p>
+          <p>{prize.openPrice != null ? <>Opens at <b>{prize.openPrice.toLocaleString()}</b> and falls.</> : "The price falls until somebody takes it."}{prize.worth != null ? <> It is worth about <b>{prize.worth.toLocaleString()}</b>.</> : null} Rivals want it too.{leftDays != null && leftDays >= 0 ? ` ${leftDays === 0 ? "Last day." : leftDays === 1 ? "Gone after tomorrow." : `Here ${leftDays} more days.`}` : ""}</p>
         )}
         {st === "won" && <p>You took it at the Ring. It is waiting in Dress, in your shop.</p>}
         {st === "lost" && <p>A rival took it this week. A new prize is cried next week.</p>}
@@ -112,7 +112,7 @@ export function PrizeStage({ initial, onDone }: { initial: PrizeRun; onDone: () 
     if (v.status === "open" && v.elapsedMs < prev.elapsedMs) return;
     if (v.status === "open" && v.priceNow !== prev.priceNow) {
       sfx.play("tick", { n: Math.round((1 - v.priceNow / Math.max(1, v.openPrice)) * 14) }); haptic("tick");
-      if (worth != null && prev.priceNow > worth && v.priceNow <= worth) { sfx.play("chime"); setNote("Under the kit maker's price now"); window.setTimeout(() => { if (alive.current) setNote(null); }, 1800); }
+      if (worth != null && prev.priceNow > worth && v.priceNow <= worth) { sfx.play("chime"); setNote("Under what it is worth now"); window.setTimeout(() => { if (alive.current) setNote(null); }, 1800); }
     }
     const hot = (r: PrizeRun) => r.rivals.filter((x) => x.heat >= 2).length;
     if (hot(v) > hot(prev)) { sfx.play("tap", { n: -6 }); haptic("press"); }
@@ -181,10 +181,10 @@ export function PrizeStage({ initial, onDone }: { initial: PrizeRun; onDone: () 
           </div>
           <div className="a2-pz__track" aria-hidden="true">
             <i className="a2-pz__fill" style={{ width: `${frac(price) * 100}%` }} />
-            {worth != null && <span className="a2-pz__worth" style={{ left: `${frac(worth) * 100}%` }}><em>kit maker {worth.toLocaleString()}</em></span>}
+            {worth != null && <span className="a2-pz__worth" style={{ left: `${frac(worth) * 100}%` }}><em>worth {worth.toLocaleString()}</em></span>}
             <span className="a2-pz__pin" style={{ left: `${frac(price) * 100}%` }} />
           </div>
-          <p className={cx("a2-pz__vs", under && "is-good")} aria-live="polite">{note ?? (worth == null ? "Falling until somebody takes it." : under ? `${(worth - price).toLocaleString()} under the kit maker's price` : `${(price - worth).toLocaleString()} over the kit maker's price, and falling`)}</p>
+          <p className={cx("a2-pz__vs", under && "is-good")} aria-live="polite">{note ?? (worth == null ? "Falling until somebody takes it." : under ? `${(worth - price).toLocaleString()} under what it is worth` : `${(price - worth).toLocaleString()} over what it is worth, and falling`)}</p>
           <div className="a2-rc-bench">
             <div className="a2-rc-bench__cap">{run.rivalsTotal > 1 ? `${run.rivalsTotal} rivals want it. The first price reached takes it.` : "A rival wants it too."}</div>
             <div className="a2-rc-bench__row">
@@ -218,7 +218,7 @@ export function PrizeStage({ initial, onDone }: { initial: PrizeRun; onDone: () 
           {result.reveal && (
             <div className="a2-rc-reveal__chips">
               {result.won && result.reveal.saved != null && result.reveal.worth != null && (
-                <span className={cx("a2-rc-chip", result.reveal.saved > 0 && "is-good")}><Coin size={16} />{result.reveal.saved > 0 ? `${result.reveal.saved.toLocaleString()} under the kit maker's ${result.reveal.worth.toLocaleString()}` : result.reveal.saved === 0 ? `Just what the kit maker asks (${result.reveal.worth.toLocaleString()})` : `${(-result.reveal.saved).toLocaleString()} over the kit maker's ${result.reveal.worth.toLocaleString()}`}</span>
+                <span className={cx("a2-rc-chip", result.reveal.saved > 0 && "is-good")}><Coin size={16} />{result.reveal.saved > 0 ? `${result.reveal.saved.toLocaleString()} under what it is worth (${result.reveal.worth.toLocaleString()})` : result.reveal.saved === 0 ? `Just what it is worth (${result.reveal.worth.toLocaleString()})` : `${(-result.reveal.saved).toLocaleString()} over what it is worth (${result.reveal.worth.toLocaleString()})`}</span>
               )}
               {result.renown > 0 && <span className="a2-rc-chip is-star"><img src="/assets/fx/star.webp" alt="" />+{result.renown} renown</span>}
             </div>

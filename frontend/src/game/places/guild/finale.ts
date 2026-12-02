@@ -121,6 +121,8 @@ export interface Project {
   match: { on: boolean; active: boolean; pct: number; cap: number; capLeft: number; matched: number; fromDay: number | null; toDay: number | null; line: string | null };
   /** The smallest gift that fills the fund right now (less than `remaining` while the match is on). */
   giftToFinish: number;
+  /** Whoever put in the gift that filled the fund, when the server says (`filled_by`); null otherwise. */
+  filledBy: { merchant: string; you: boolean } | null;
 }
 /** What the Guild adds on top of a gift of `gift` right now (the server's own rule, for the preview only). */
 export function matchFor(p: Pick<Project, "match" | "remaining">, gift: number): number {
@@ -143,6 +145,7 @@ export function normProject(raw: any): Project {
       fromDay: mt.from_day == null ? null : num(mt.from_day), toDay: mt.to_day == null ? null : num(mt.to_day), line: mt.line ? str(mt.line) : null,
     },
     giftToFinish: d.gift_to_finish == null ? remaining : num(d.gift_to_finish),
+    filledBy: d.filled_by && typeof d.filled_by === "object" && (d.filled_by.merchant || d.filled_by.you) ? { merchant: str(d.filled_by.merchant, "A merchant"), you: !!d.filled_by.you } : null,
     exists: !!d.exists && st !== "none", state: st as ProjectState, key: str(d.key, "lighthouse"), name: str(d.name, "The Lighthouse"),
     blurb: str(d.blurb), refundRule: str(d.refund_rule, "If the fund falls short at the deadline, every copper goes home."),
     target, raised, pct: d.pct == null ? (target ? Math.min(100, Math.floor((100 * raised) / target)) : 0) : num(d.pct),

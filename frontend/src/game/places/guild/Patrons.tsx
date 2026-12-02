@@ -12,7 +12,7 @@
    fixtures, the wall, and the patrons by total. Endowing asks once, then the
    plaque is hammered on: four rivets, renown, and the title if it moved.
    Everything comes from GET /patrons (patrons.ts). */
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Art, Btn, Coin, Meter, Paper, Portrait, Sheet, Stepper, Tag, cx } from "../../../ui";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../../juice";
 import { portraitUrl } from "../../model";
@@ -24,6 +24,32 @@ import { TitlePlaque, type HeldTitle } from "./Titles";
 import "./patrons.css";
 
 export const PATRON_ICON = "/assets/ui/stamp_laurel.png";
+
+/* The title, remembered on this device: the day somebody out-gives you, the Guild can say so. */
+const heldKey = (wid: string | null) => `a2_patron_held_${wid ?? "w"}`;
+const readHeld = (wid: string | null) => { try { const v = localStorage.getItem(heldKey(wid)); return v == null ? null : Number(v); } catch { return null; } };
+const writeHeld = (wid: string | null, v: number | null) => { try { if (v == null) localStorage.removeItem(heldKey(wid)); else localStorage.setItem(heldKey(wid), String(v)); } catch { /* private window */ } };
+/** Did this merchant hold First Patron the last time this device looked, and has it since moved? */
+export function titleLost(wid: string | null, p: Patrons | null): { who: string; by: number; back: number } | null {
+  if (!p || p.me.firstPatron || !p.firstPatron || p.me.total <= 0 || readHeld(wid) == null) return null;
+  const by = Math.max(1, p.firstPatron.total - p.me.total);
+  return { who: p.firstPatron.shop || p.firstPatron.name, by, back: p.me.toFirst ?? by + 1 };
+}
+/** A plaque that would take most of the purse: the room says so instead of cheering it on. */
+export const leavesThin = (coins: number, price: number) => price > 0 && coins >= price && coins - price < Math.max(250, coins * 0.25);
+
+/** Where a gift would put you on the wall, and who it passes: the nearest rival, not only the First Patron. */
+function standingAfter(p: Patrons, gift: number): { place: number; of: number; passed: string | null; ahead: { shop: string; by: number } | null } | null {
+  if (gift <= 0) return null;
+  const rows = p.ranking.filter((r) => !r.me);
+  if (!rows.length) return null;
+  const after = p.me.total + gift;
+  const front = rows.filter((r) => r.total >= after);          // a tie leaves the earlier giver in front
+  const passed = rows.filter((r) => r.total < after && (p.me.rank == null || r.rank < p.me.rank));
+  const top = passed[0] ?? null;
+  const near = front[front.length - 1] ?? null;
+  return { place: front.length + 1, of: rows.length + 1, passed: top ? top.shop || top.name : null, ahead: near ? { shop: near.shop || near.name, by: near.total - after + 1 } : null };
+}
 
 /** The title, as a plaque the holder can share. */
 export function patronTitle(p: Patrons | null, me: { merchant: string; shop: string }): HeldTitle | null {
@@ -43,6 +69,7 @@ export function FixtureGlyph({ tier, size = 44 }: { tier: string; size?: number 
     well: <><path d="M10 30h28v12H10z" fill="currentColor" fillOpacity=".28" /><path d="M13 30V14M35 30V14" /><path d="M9 14l15-8 15 8z" /><path d="M24 14v8" /><path d="M21 22h6v5h-6z" /><path d="M10 36h28" /></>,
     clock: <><circle cx="24" cy="20" r="13" fill="currentColor" fillOpacity=".2" /><path d="M24 12v8l6 4" /><path d="M18 33l-3 11h18l-3-11" /><path d="M24 7v2M24 31v2M11 20h2M35 20h2" /></>,
     statue: <><path d="M12 44h24v-6H12z" fill="currentColor" fillOpacity=".28" /><path d="M16 38h16v-4H16z" /><circle cx="24" cy="10" r="4" /><path d="M24 14v12M24 18l8-6M24 19l-6 5M24 26l-4 8M24 26l4 8" /></>,
+    plaque: <><path d="M7 15h34v20H7z" fill="currentColor" fillOpacity=".26" /><path d="M14 22h20M14 28h13" /><circle cx="11" cy="19" r="1" /><circle cx="37" cy="19" r="1" /><circle cx="11" cy="31" r="1" /><circle cx="37" cy="31" r="1" /></>,
     stone: <><path d="M10 44V18c0-8 6-12 14-12s14 4 14 12v26z" fill="currentColor" fillOpacity=".24" /><path d="M16 20h16M16 26h16M16 32h10" /><path d="M6 44h36" /></>,
   };
   return (
@@ -92,6 +119,22 @@ export function PatronsRoom({ data, setData, reload }: { data: Patrons; setData:
   const fixture = next?.fixture || (stone ? data.me.best?.fixture ?? `${shop} Statue` : "");
   const title = patronTitle(data, { merchant, shop });
   const fp = data.firstPatron;
+  const wid = useGame((s) => s.wid);
+  const thin = short === 0 && leavesThin(coins, price);
+  const after = useMemo(() => standingAfter(data, price), [data, price]);
+  // The rung above you (not the top of the wall): a rival a mid-table purse can actually catch.
+  const above = data.me.rank && data.me.rank > 2 ? data.ranking.find((r) => r.rank === data.me.rank! - 1) ?? null : null;
+  const farFirst = data.me.toFirst != null && data.me.toFirst > Math.max(coins, price);
+  // Losing the title is an event: the room says who took it, by how much, and what takes it back.
+  const [lost, setLost] = useState<{ who: string; by: number; back: number } | null>(null);
+  useEffect(() => {
+    if (data.me.firstPatron) { writeHeld(wid, data.me.total); setLost(null); return; }
+    const l = titleLost(wid, data);
+    if (!l) return;
+    setLost(l); writeHeld(wid, null);   // told once: the next visit is an ordinary one
+    if ((navigator as any).userActivation?.hasBeenActive !== false) { sfx.play("sad"); haptic("heavy"); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wid, data.me.firstPatron, data.me.total, fp?.total]);
 
   async function confirm() {
     if (!ask || busy) return;
@@ -131,7 +174,11 @@ export function PatronsRoom({ data, setData, reload }: { data: Patrons; setData:
             {fp ? (
               <>
                 <div className="a2-pt-first__who"><Portrait name={fp.name} src={portraitUrl(fp.portrait)} size={36} /><b>{fp.shop || fp.name}</b></div>
-                <p>{fp.name} has endowed <b>{fp.total.toLocaleString()}</b> coppers{fp.sinceDay ? ` and has held the title since day ${fp.sinceDay}` : ""}.{data.me.toFirst != null && data.me.toFirst > 0 ? <> <b>{data.me.toFirst.toLocaleString()}</b> more from you would take it.</> : null}</p>
+                <p>{fp.name} has endowed <b>{fp.total.toLocaleString()}</b> coppers{fp.sinceDay ? ` and has held the title since day ${fp.sinceDay}` : ""}.{data.me.toFirst == null || data.me.toFirst <= 0 ? null
+                  : !farFirst ? <> <b>{data.me.toFirst.toLocaleString()}</b> more from you would take it.</>
+                    : above ? <> Nearer to hand: <b>{(above.total - data.me.total + 1).toLocaleString()}</b> more from you would pass {above.shop || above.name} for {ordinal(above.rank)} on the wall.</>
+                      : data.me.total > 0 ? <> The title is {data.me.toFirst.toLocaleString()} away from you. A plaque at a time.</>
+                        : <> You do not need the title to be on the wall: the first plaque is {(data.tiers[0]?.price ?? price).toLocaleString()}.</>}</p>
                 {data.me.total > 0 && fp.total > 0 && <Meter value={Math.min(data.me.total, fp.total)} max={fp.total} tone="gold" label={`You have endowed ${data.me.total} against ${fp.total}`} />}
               </>
             ) : <p><b>Nobody holds the title yet.</b> The first plaque on the wall takes it, and after that it goes to whoever has given the town the most.</p>}
@@ -139,6 +186,15 @@ export function PatronsRoom({ data, setData, reload }: { data: Patrons; setData:
         </Paper>
       )}
       {moved && <p className="a2-pt-moved" role="status"><img src={PATRON_ICON} alt="" />{moved}</p>}
+      {lost && !moved && (
+        <div className="a2-pt-lost" role="status">
+          <img src="/assets/pip/pip_astonished.png" alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} />
+          <span className="a2-grow">
+            <b>{lost.who} has taken First Patron from you.</b>
+            <span>They out-gave you by {lost.by.toLocaleString()}. {lost.back.toLocaleString()} more on the wall takes the title back{next && next.price >= lost.back ? `, and your next ${next.tier === "stone" ? "step on the stone" : next.name.toLowerCase()} would do it` : ""}.</span>
+          </span>
+        </div>
+      )}
 
       <div className="a2-gh__grid2">
         <div className="a2-col" style={{ gap: 12, minWidth: 0 }}>
@@ -158,6 +214,11 @@ export function PatronsRoom({ data, setData, reload }: { data: Patrons; setData:
               <ul className="a2-pt-next__facts">
                 <li><img src="/assets/fx/star.webp" alt="" /><span><b>+{renown} renown</b>, one for every hundred coppers. Renown is what ranks and prestige stars are made of.</span></li>
                 <li><img src={PATRON_ICON} alt="" /><span>Permanent and public: here, on Shop Row and in the Crier.</span></li>
+                {after && (
+                  <li><img src="/assets/ui/icon_trophy.png" alt="" /><span>{after.place === 1
+                    ? <><b>It would take First Patron</b>{fp && !data.me.firstPatron ? ` from ${fp.shop || fp.name}` : " further out of reach"}.</>
+                    : <><b>{ordinal(after.place)} of {after.of} on the wall</b>{after.passed ? `, past ${after.passed}` : ""}.{after.ahead ? ` ${after.ahead.shop} would still be ${after.ahead.by.toLocaleString()} ahead.` : ""}</>}</span></li>
+                )}
               </ul>
               {short > 0 ? (
                 <div className="a2-pt-short">
@@ -165,10 +226,11 @@ export function PatronsRoom({ data, setData, reload }: { data: Patrons; setData:
                   <span><b>{short.toLocaleString()}</b> coppers short of {price.toLocaleString()}. {short <= price * 0.35 ? "One good rush would do it." : "Something to save for."}</span>
                 </div>
               ) : (
-                <Btn variant="gold" size="lg" block shine onClick={() => { sfx.play("page"); setAsk({ next: next ?? { tier: "stone", name: "Add to your stone", price: gift, renown, affordable: true, short: 0, fixture, step }, coins: gift }); }} data-act="endow">
+                <Btn variant={thin ? "paper" : "gold"} size="lg" block shine={!thin} onClick={() => { sfx.play("page"); setAsk({ next: next ?? { tier: "stone", name: "Add to your stone", price: gift, renown, affordable: true, short: 0, fixture, step }, coins: gift }); }} data-act="endow">
                   {stone ? `Add ${gift.toLocaleString()} to your stone` : `Endow it for ${price.toLocaleString()}`}
                 </Btn>
               )}
+              {thin && <p className="a2-pt-thin">That would leave you <b>{(coins - price).toLocaleString()}</b> coppers for stock and tomorrow's rush. The wall is not going anywhere: most merchants endow from a full purse.</p>}
               <p className="a2-pt-pip"><img src="/assets/pip/pip_pointing.png" alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} /><span><b>Pip:</b> {data.pip}</span></p>
             </Paper>
           )}
@@ -227,6 +289,9 @@ export function PatronsRoom({ data, setData, reload }: { data: Patrons; setData:
             <Brass p={{ tier: ask.next.tier, fixture: ask.next.fixture || fixture, name: merchant, day, coins: ask.next.tier === "stone" ? ask.coins : ask.next.price, me: true }} />
             <ul className="a2-pt-next__facts">
               <li><img src="/assets/ui/coin.png" alt="" /><span><b>{(ask.next.tier === "stone" ? ask.coins : ask.next.price).toLocaleString()} coppers</b> leave your purse. You keep {Math.max(0, coins - (ask.next.tier === "stone" ? ask.coins : ask.next.price)).toLocaleString()}.</span></li>
+              {leavesThin(coins, ask.next.tier === "stone" ? ask.coins : ask.next.price) && (
+                <li className="is-warn"><img src="/assets/pip/pip_concerned.png" alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} /><span><b>That is nearly your whole purse.</b> Empty shelves tomorrow would cost you more than a plaque earns. It will still be here next week.</span></li>
+              )}
               <li><img src="/assets/fx/star.webp" alt="" /><span><b>+{ask.next.tier === "stone" ? Math.round((ask.coins / step) * data.stone.renownPerStep) : ask.next.renown} renown</b> comes back.</span></li>
               <li><img src="/assets/pip/pip_pointing.png" alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} /><span>{data.pip}</span></li>
             </ul>
@@ -251,7 +316,21 @@ function TierStep({ t }: { t: PatronTier }) {
 export function PatronCard({ data, onOpen }: { data: Patrons; onOpen: () => void }) {
   const coins = useGame((s) => s.state?.player.coins ?? 0);
   const next = data.me.next;
-  const can = !!next && coins >= next.price;
+  const wid = useGame((s) => s.wid);
+  const lost = titleLost(wid, data);
+  // "You can endow today" is only cheered when it would not empty the purse.
+  const can = !!next && coins >= next.price && !leavesThin(coins, next.price);
+  if (lost) {
+    return (
+      <button type="button" className="a2-gh-town is-patron is-match" onClick={() => { sfx.play("page"); onOpen(); }}>
+        <span className="a2-gh-town__art a2-pt-cardart"><FixtureGlyph tier={next?.tier ?? "stone"} size={34} /></span>
+        <span className="a2-grow">
+          <b>{lost.who} has taken First Patron from you</b>
+          <small><b className="a2-gh-town__hot">They out-gave you by {lost.by.toLocaleString()}. See the wall.</b></small>
+        </span>
+      </button>
+    );
+  }
   return (
     <button type="button" className={cx("a2-gh-town is-patron", can && "is-match")} onClick={() => { sfx.play("page"); onOpen(); }}>
       <span className="a2-gh-town__art a2-pt-cardart"><FixtureGlyph tier={next?.tier ?? "stone"} size={34} /></span>

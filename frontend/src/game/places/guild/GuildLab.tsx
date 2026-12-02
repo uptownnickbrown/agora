@@ -7,7 +7,7 @@
    place:    guild | tavern | caravan | ring           week=1..7 (default 4)
    guild:    room=hall|standings|houses|honours|lighthouse|books (old names still land: errands -> the Hall's board, charters -> the books)
              wars=none|soon|active|met|last|over|won   project=none|unborn|open|near|funded|lit|failed|broke   honours=none|few|many
-             patrons=none|empty|some|first|stone (room=patrons)
+             patrons=none|empty|some|first|stone|lost (room=patrons; lost = somebody took First Patron from you)
              renown=N (3000+ is a Magnate, 3500+ has stars)  coins=N  loan=N  errands=none|partial|ready|claimed
              low=1 (you sit outside the top twenty)  long=1 (28-letter names)  day=N
              auction=none|open|bid|results  compacts=1
@@ -58,8 +58,10 @@ export function GuildLabPage() {
       wars: oneOf(q.get("wars"), ["none", "soon", "active", "met", "last", "over", "won", "tie"] as const, week >= 7 ? "active" : week === 6 ? "soon" : "none"),
       project: oneOf(q.get("project"), ["none", "unborn", "open", "near", "funded", "lit", "failed", "broke", "match", "matched"] as const, week >= 5 ? "open" : "unborn"),
       honours: oneOf(q.get("honours"), ["none", "few", "many"] as const, "few"),
-      patrons: oneOf(q.get("patrons"), ["none", "empty", "some", "first", "stone"] as const, "some"),
+      patrons: oneOf(q.get("patrons"), ["none", "empty", "some", "first", "stone", "lost"] as const, "some"),
     };
+    // patrons=lost: this device remembers you holding the title, and somebody has since out-given you.
+    try { if (o.patrons === "lost") localStorage.setItem(`a2_patron_held_${FIXTURE_WID}`, "3700"); else localStorage.removeItem(`a2_patron_held_${FIXTURE_WID}`); } catch { /* private window */ }
     if (o.day === undefined && week >= 6) o.day = week >= 7 ? 44 : 41;
     setSource(makeMock(o));
     useGame.setState({
@@ -105,6 +107,9 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "Guild: Patrons' Wall, saving for the bench", q: "place=guild&room=patrons&patrons=some&coins=2112" },
   { label: "Guild: Patrons' Wall, one endowment from the title", q: "place=guild&room=patrons&patrons=some&coins=9000&renown=2650" },
   { label: "Guild: Patrons' Wall, you are First Patron", q: "place=guild&room=patrons&patrons=first&coins=4000" },
+  { label: "Guild: Patrons' Wall, the title has been taken from you", q: "place=guild&room=patrons&patrons=lost&coins=2600" },
+  { label: "Guild: Patrons' Wall, a first lamp that would empty the purse", q: "place=guild&room=patrons&patrons=some&coins=2580" },
+  { label: "Guild: Lighthouse, the slip after a gift (tap Put in)", q: "place=guild&room=lighthouse&week=6&project=open&coins=900" },
   { label: "Guild: Patrons' Wall, the statue stands and the stone grows", q: "place=guild&room=patrons&patrons=stone&coins=7400&renown=3100" },
   { label: "Guild: Honours, a few earned", q: "place=guild&room=honours" },
   { label: "Guild: Honours, most earned", q: "place=guild&room=honours&honours=many" },

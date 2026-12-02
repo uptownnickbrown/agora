@@ -26,6 +26,7 @@ export function WarsRoom({ wars, reload }: { wars: Wars; reload: () => void }) {
   const merchant = useGame((s) => s.state?.player.merchant ?? "You");
   const shop = useGame((s) => s.state?.player.shop_name ?? "");
   const titles = useMemo(() => titlesOf(wars, { merchant, shop }), [wars, merchant, shop]);
+  useLiveTally(wars.status === "active", reload);
   return (
     <div className="a2-wr">
       {over ? <><Finish wars={wars} /><TitleShelf titles={titles} /></> : <><Head wars={wars} /><PlayFor wars={wars} /></>}
@@ -43,6 +44,30 @@ export function WarsRoom({ wars, reload }: { wars: Wars; reload: () => void }) {
       </div>
     </div>
   );
+}
+
+/* While the Wars run the room keeps itself current: it re-reads the tally whenever the game re-reads your state
+   (after anything you do, and on its own every 20 seconds), when you come back to the tab, and never more often
+   than every 6 seconds. So the number you just earned is on the board when you walk back in. */
+function useLiveTally(on: boolean, reload: () => void) {
+  const ref = useRef(reload);
+  ref.current = reload;
+  useEffect(() => {
+    if (!on) return;
+    let last = Date.now();
+    let timer: number | null = null;
+    const ask = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (useGame.getState().offline) return;
+      const wait = Math.max(600, 6000 - (Date.now() - last));
+      if (timer != null) return;
+      timer = window.setTimeout(() => { timer = null; last = Date.now(); ref.current(); }, wait);
+    };
+    let prev = useGame.getState().state;
+    const un = useGame.subscribe((s) => { if (s.state !== prev) { prev = s.state; ask(); } });
+    window.addEventListener("focus", ask);
+    return () => { un(); window.removeEventListener("focus", ask); if (timer != null) window.clearTimeout(timer); };
+  }, [on]);
 }
 
 /* ───────── the head: which day of four, and the schedule ───────── */
@@ -363,6 +388,7 @@ function YourPart({ wars, reload }: { wars: Wars; reload: () => void }) {
         {!over && <div className="a2-wr-me__today"><b>+{me.today.toLocaleString()}</b><small>today</small></div>}
         <button type="button" className="a2-wr-refresh" onClick={() => { sfx.play("tick"); reload(); }} aria-label="Read the tally again"><Icon.refresh size={18} /></button>
       </div>
+      {!over && me.counts && <YourShot wars={wars} />}
       {!over && me.sources.length > 0 && (
         <ul className="a2-wr-src">
           {me.sources.map((s) => {
@@ -388,11 +414,70 @@ function YourPart({ wars, reload }: { wars: Wars; reload: () => void }) {
   );
 }
 
+/* ───────── your shot today: one number to aim at, and a meter that moves as you play ─────────
+   The target is your share of what it takes to pass the house in front (the same sum as "What it takes"), counted
+   from what you have already added today. When that is more than today still holds for you, it says so and names
+   what is open, and who is close behind. */
+function YourShot({ wars }: { wars: Wars }) {
+  const me = wars.me!;
+  const mine = wars.race.find((h) => h.you);
+  if (!mine) return null;
+  const pts = (key: string) => wars.rules.sources.find((s) => s.key === key)?.points ?? 0;
+  // What is still open to you today, leaving renown out (nobody earns 120 renown in a day).
+  const open = me.sources.filter((s) => s.key !== "renown" && s.units < s.cap).map((s) => ({ ...s, left: s.cap - s.units, worth: (s.cap - s.units) * pts(s.key) })).filter((s) => s.worth > 0);
+  const openPts = open.reduce((a, s) => a + s.worth, 0);
+  const best = [...open].sort((a, b) => b.worth - a.worth)[0];
+  const mult = handicapOf(wars, mine.members);
+  const o = wars.objective;
+  const bonus = o && !o.met ? o.bonus : 0;
+  const ahead = mine.pos > 1 ? wars.race.find((h) => h.pos === mine.pos - 1) ?? null : null;
+  const below = wars.race.find((h) => h.pos === mine.pos + 1) ?? null;
+  const last = (wars.of ?? 4) - (wars.day ?? 1) <= 0;
+  const mates = mine.members > 2 ? "your housemates do the same" : mine.members === 2 ? "your housemate does the same" : "";
+  let need = 0, head: React.ReactNode, sub = "";
+  if (!ahead) {
+    const lead = below ? mine.score - below.score : 0;
+    need = below ? Math.max(5, Math.ceil(Math.min(openPts || 20, 30) / 5) * 5) : 0;
+    head = below ? <>Add <b>{need}</b> today to hold {below.short} off. They are {lead.toLocaleString()} behind.</> : <>Every point today widens the lead.</>;
+  } else {
+    const gap = ahead.score - mine.score + 1;
+    need = Math.max(1, Math.ceil(Math.max(0, gap - bonus) / Math.max(0.01, mult) / Math.max(1, mine.members)));
+    if (gap <= bonus) { need = Math.max(5, Math.min(openPts || 10, 10)); head = <>Meet today's objective and {mine.short} passes {ahead.short}. Add <b>{need}</b> to make it stick.</>; }
+    else if (need <= Math.max(openPts, 10)) head = <>Put <b>{need}</b> more on the board today and {mine.short} passes {ahead.short}{bonus ? ", with today's objective" : ""}{mates ? `, if ${mates}` : ""}.</>;
+    else {
+      const far = need;
+      need = Math.max(5, openPts);
+      head = <>{ahead.short} is {(gap - 1).toLocaleString()} ahead, about {far.toLocaleString()} from each of you. {last ? "Tonight" : "Today"} holds <b>{openPts}</b> more for you: take it{last ? "" : ", and tomorrow counts too"}.</>;
+    }
+    if (below && mine.score - below.score <= Math.max(30, openPts)) sub = `${below.short} is ${(mine.score - below.score).toLocaleString()} behind you.`;
+  }
+  const goal = me.today + need;
+  return (
+    <div className="a2-wr-shot" aria-label="Your shot today">
+      <span className="a2-wr-shot__cap">Your shot today</span>
+      <p className="a2-wr-shot__head">{head}</p>
+      <div className="a2-wr-shot__bar">
+        <Meter value={Math.min(me.today, goal)} max={Math.max(1, goal)} tone="gold" size="lg" label={`${me.today} of ${goal} points today`} />
+        <span><b><RollNumber value={me.today} /></b> / {goal.toLocaleString()}</span>
+      </div>
+      <p className="a2-wr-shot__sub">
+        {best ? <>Biggest thing still open: <b>{best.label.toLowerCase()}</b>, {best.left} left for +{best.worth}.</> : <>You have taken everything today holds. Renown still counts, a point each.</>}
+        {sub ? ` ${sub}` : ""}
+      </p>
+    </div>
+  );
+}
+
 /* ───────── the three individual honours ───────── */
 const HONOUR_ART: Record<string, string> = { best_rush: "/assets/ui/bell.png", best_forecaster: "/assets/ui/feather_3.png", best_steward: "/assets/ui/stamp_fish.png" };
 const HONOUR_HOW: Record<string, string> = {
   best_rush: "The most stars in a single rush.", best_forecaster: "The most calls right at Pip's Roost.", best_steward: "The most fish put back at the Docks.",
 };
+/** What would take an honour off whoever leads it: a personal target that does not depend on your house. */
+const beatLine = (key: string, v: number) =>
+  key === "best_rush" ? `Beat ${v} ${v === 1 ? "star" : "stars"} in one rush and it is yours.`
+    : key === "best_forecaster" ? `${v + 1} ${v + 1 === 1 ? "call" : "calls"} right would take it.`
+      : key === "best_steward" ? `${v + 1} fish put back would take it.` : `Beat ${v} and it is yours.`;
 function Honours({ list, over, wars }: { list: WarsHonour[]; over: boolean; wars: Wars }) {
   const keys = wars.rules.prizes.honours.length ? wars.rules.prizes.honours : [
     { key: "best_rush", label: "Best rush", title: "Bell of the Wars" }, { key: "best_forecaster", label: "Best forecaster", title: "Oracle of the Wars" },
@@ -413,6 +498,7 @@ function Honours({ list, over, wars }: { list: WarsHonour[]; over: boolean; wars
                 {h ? (
                   <span className="a2-wr-hon__who"><Portrait name={h.merchant} src={portraitUrl(h.portrait)} size={26} /><b>{h.you ? "You" : h.merchant}</b><small>{h.value.toLocaleString()} {h.value === 1 ? singular(h.unit) : h.unit}</small></span>
                 ) : <span className="a2-wr-hon__none">{HONOUR_HOW[k.key] ?? "Nobody yet."} Nobody holds it yet.</span>}
+                {h && !over && !h.you && wars.me?.counts && <span className="a2-wr-hon__beat">{beatLine(k.key, h.value)}</span>}
               </div>
               {h && !over && <Tag tone={h.you ? "forest" : "gold"}>{h.you ? "Yours so far" : "Leading"}</Tag>}
             </li>
@@ -498,7 +584,29 @@ function Finish({ wars }: { wars: Wars }) {
         : f.champions.length > 1 ? `A dead heat. Every member of ${f.champions.map((c) => c.short).join(" and ")} hangs the Market Wars Banner and takes the title ${f.title}.`
           : `Every member of ${champ?.short ?? "the winning house"} hangs the Market Wars Banner and takes the title ${f.title}.`}</p>
       {f.won && <div className="a2-row" style={{ justifyContent: "center", gap: 8, flexWrap: "wrap" }}><Tag tone="gold">{f.title}</Tag><Tag tone="forest">Market Wars Banner</Tag></div>}
+      {!f.won && <HouseBest wars={wars} />}
     </Paper>
+  );
+}
+
+/** For a house that did not win: where it finished, and who carried it. Something to show for fifth place. */
+function HouseBest({ wars }: { wars: Wars }) {
+  const house = wars.me?.house;
+  const f = wars.final;
+  if (!house || !f || !wars.mates.length) return null;
+  const row = f.standings.find((s) => (s.house.id && s.house.id === house.id) || s.house.key === house.key);
+  const top = [...wars.mates].sort((a, b) => b.points - a.points)[0];
+  if (!row || !top || top.points <= 0) return null;
+  const total = wars.mates.reduce((a, m) => a + m.points, 0);
+  return (
+    <div className="a2-wr-best" style={{ "--house": tintOf(house) } as React.CSSProperties}>
+      <Shield k={house.key} color={house.color} />
+      <Portrait name={top.merchant} src={portraitUrl(top.portrait)} size={40} />
+      <span className="a2-grow">
+        <b>{house.short} finished {ordinal(row.pos)} with {row.score.toLocaleString()}</b>
+        <span>{top.you ? `You were ${house.short}'s top scorer: ${top.points.toLocaleString()} of the ${total.toLocaleString()} its members added.` : `${top.merchant} led the house with ${top.points.toLocaleString()}${wars.me ? `, and you added ${wars.me.points.toLocaleString()}` : ""}.`}</span>
+      </span>
+    </div>
   );
 }
 

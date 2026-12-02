@@ -296,7 +296,7 @@ export function makeRingMock(o: RingMockOpts = {}): Source {
   const pzPrice = () => Math.max(pz.floor, pz.open - pz.step * Math.floor(pzElapsed() / pz.stepMs));
   const pzReveal = (paid: number | null) => ({ worth: 3000, saved: paid == null ? null : 3000 - paid, floor: pz.floor, rivals: pz.rivals,
     verdict: paid == null ? "rival" : paid > 3000 ? "over_worth" : "beat_rival",
-    verdict_line: paid == null ? `Lord Pettibone took it at ${pz.rivals[0].price}. A grab at ${pz.rivals[0].price + pz.step} would have beaten him.` : paid > 3000 ? `You paid ${paid - 3000} over what the kit maker asks for it.` : `You took it ${paid - pz.rivals[0].price} coppers before Lord Pettibone would have.` });
+    verdict_line: paid == null ? `Lord Pettibone took it at ${pz.rivals[0].price}. A grab at ${pz.rivals[0].price + pz.step} would have beaten him.` : paid > 3000 ? `You paid ${paid - 3000} over what it is worth.` : `You took it ${paid - pz.rivals[0].price} coppers before Lord Pettibone would have.` });
   function pzAdvance() {
     if (pz.status !== "running") return;
     if (pzPrice() <= pz.rivals[0].price) { pz.status = "lost"; pz.result = { won: false, reason: "rival", taken_by: { name: pz.rivals[0].name, price: pz.rivals[0].price }, reveal: pzReveal(null) }; }
