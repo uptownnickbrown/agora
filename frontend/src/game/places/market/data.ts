@@ -16,6 +16,8 @@ export interface MarketSource {
   catalog(): Promise<CatalogGood[] | null>;
   /** live trade messages: {type: "trade", good_id, price, qty, town?} */
   subscribe(fn: (e: WorldEvent) => void): () => void;
+  /** Shop Row (GET /shops): classmates' shelf tags, for the gap between the Row and the lane. Optional: the Lab has none. */
+  row?(): Promise<RowLite[] | null>;
 }
 
 let override: MarketSource | null = null;
@@ -38,6 +40,7 @@ function live(wid: string): MarketSource {
         return c && Array.isArray(c.goods) ? c.goods : null;
       },
       subscribe: onWorldEvent,
+      row: async () => { const r = await api.maybe("GET", `${w}/shops`); return r ? normRow(r) : null; },
     };
     liveCache.set(wid, src);
   }
@@ -48,6 +51,25 @@ export function sourceFor(wid: string | null, offline: boolean): MarketSource | 
   if (override) return override;
   if (offline || !wid) return null;
   return live(wid);
+}
+
+/* ───────── Shop Row, as the lane needs it ───────── */
+
+/** One classmate's shop as the lane needs it (GET /shops, trimmed). */
+export interface RowLite {
+  player_id: string; name: string; shop_name: string; portrait?: string | null; me?: boolean;
+  shelves: { good_id: string; price: number; qty: number }[];
+  limits?: { left_today?: number; bands?: Record<string, [number, number]> } | null;
+}
+
+export function normRow(v: unknown): RowLite[] {
+  const arr = Array.isArray(v) ? v : Array.isArray((v as any)?.shops) ? (v as any).shops : [];
+  return arr.map((s: any) => ({
+    player_id: String(s?.player_id ?? ""), name: String(s?.name ?? "A classmate"), shop_name: String(s?.shop_name ?? `${s?.name ?? "A"}'s shop`),
+    portrait: s?.portrait ?? null, me: !!(s?.me ?? s?.you),
+    shelves: (Array.isArray(s?.shelves) ? s.shelves : []).map((x: any) => ({ good_id: String(x?.good_id), price: Number(x?.price) || 0, qty: Number(x?.qty) || 0 })),
+    limits: s?.limits && typeof s.limits === "object" ? { left_today: typeof s.limits.left_today === "number" ? s.limits.left_today : undefined, bands: s.limits.bands ?? {} } : null,
+  }));
 }
 
 /* ───────── deep links: openLane("bread", "sell") from any screen ───────── */

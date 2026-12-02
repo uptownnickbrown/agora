@@ -4,7 +4,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sfx } from "../../../juice";
 import { Empty } from "../../../ui";
-import { game, useGame } from "../../store";
+import { game, parseHash, useGame } from "../../store";
 import { PlaceScene } from "../PlaceScene";
 import { BoardView } from "./Board";
 import { intentFromParams, onIntent, peekIntent, sourceFor, takeIntent, useBoard, useDeals, useLane, usePulse, withParams, writeLaneUrl } from "./data";
@@ -86,6 +86,23 @@ export function Market() {
     return onIntent(() => { const i = takeIntent(); if (i) setView(i); });
   }, []);
   useEffect(() => { writeLaneUrl(view.good, view.side, { price: view.price, qty: view.qty, from: view.from }); }, [view.good, view.side, view.price, view.qty, view.from]);
+
+  // The address is the truth about which lane is open. Back (the browser's,
+  // the phone's) or a pasted link that names another good moves the screen
+  // with it. Only a CHANGE in the address counts, so a lane primed by
+  // openLane() is not undone before its own address has been written.
+  const urlGood = useGame((s) => (s.place === "market" ? s.params?.good ?? null : undefined));
+  const urlSide = useGame((s) => s.params?.side);
+  const urlWas = useRef(urlGood);
+  useEffect(() => {
+    if (urlGood === undefined || urlGood === urlWas.current) return;
+    urlWas.current = urlGood;
+    if ((urlGood ?? null) === (goodRef.current ?? null)) return;
+    // a place handing over can blank the params for a beat; believe it only when the address bar agrees
+    if (!offline && (parseHash().params.good ?? null) !== (urlGood ?? null)) return;
+    if (urlGood) setView({ good: urlGood, side: urlSide === "buy" || urlSide === "sell" ? urlSide : undefined });
+    else { sfx.play("page"); setView({ good: null }); reloadBoard(); }
+  }, [urlGood, urlSide, reloadBoard, offline]);
 
   const open = useCallback((g: string, side?: Side, mine?: boolean) => { sfx.play("whoosh"); setView({ good: g, side, mine }); }, []);
   /** the standing-price hint has done its job (the sign is up, or the player chose otherwise) */

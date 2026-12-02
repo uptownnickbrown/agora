@@ -17,6 +17,7 @@ import {
 import type { Plan } from "./logic";
 import { Arrow, CartChip, changeOf, FaceChip, Ruler, RulerMark } from "./parts";
 import { RowFlag, Say, Stage, StageView } from "./Stage";
+import { RowGapStrip, rowGap, takeTrip, useRow } from "./rowgap";
 import type { Deal, Face, Lane, LaneRow, MyOrder, OrderResult, Side } from "./types";
 
 /** the painted copper, for the gesture of paying (the amount itself lands when the town confirms it) */
@@ -29,10 +30,19 @@ type Cta = { tone: "gold" | "forest" | "terra" | "mute"; main: string; amt: numb
 /** The pile the lane opens on. Selling: what the keenest few buyers take at a
     fair price (a newcomer's guided first sale is a handful, so the purse
     visibly jumps and several named buyers step up). Buying: one, and count up. */
-function firstQty(lane: Lane, side: Side): number {
+function firstQty(lane: Lane, side: Side, keep = 0): number {
   if (side !== "sell") return 1;
   if (arrival().step === "guide" && lane.held >= 5) return 5;
-  return fairQty(lane);
+  return Math.max(1, Math.min(fairQty(lane), lane.held - keep));
+}
+
+/** In the first week, before this good is on the shop's shelves, the lane's
+    own suggestion never empties the pack: the grand opening needs stock, and
+    walk-ins pay more than the Market. A fifth of the pack (or all but 20) is
+    offered; the player can still tap their way to the lot. */
+function shopKeep(held: number, newcomer: boolean): number {
+  if (!newcomer || held < 6) return 0;
+  return held - Math.max(Math.ceil(held / 5), held - 20);
 }
 
 /* the tap-a-person gesture is taught once, by the person themselves */
@@ -168,6 +178,11 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
   const state = useGame((s) => s.state);
   const coins = state?.player.coins ?? 0;
   const secs = state?.world.secs_to_close;
+  const onShelf = useGame((s) => s.signals?.shop?.shelves?.find((x) => x.good === good)?.qty ?? 0);
+  const myTag = useGame((s) => s.signals?.shop?.shelves?.find((x) => x.good === good && x.qty > 0)?.price ?? null);
+  const newcomer = (state?.world.day ?? 99) < 7 && onShelf === 0;
+  const rowShops = useRow(src, good);
+  const keepOf = (held: number) => shopKeep(held, newcomer);
   const merchant = state?.player.merchant ?? "You";
   const portrait = state?.player.portrait ?? null;
   const me: Face = useMemo(() => ({ name: merchant, kind: "player", portrait, mine: true }), [merchant, portrait]);
@@ -198,6 +213,7 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
   const prev = useRef<Lane | null>(null);
   const sayTimer = useRef(0), flagTimer = useRef(0), sayId = useRef(0);
   const agreed = useRef<ReturnType<typeof ctaOf> | null>(null);
+  const keepTold = useRef(false);
 
   // while a deal is being performed the lane holds still, so the people in it can finish their bow
   const [hold, setHold] = useState<Lane | null>(null);
@@ -227,7 +243,7 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
       const cap = s === "sell" ? Math.max(1, ready.held) : 40;
       setQty(clamp(stand.qty ?? firstQty(ready, s), 1, cap));
       setPrice(clamp(stand.price, rulerSpan(ready).lo, rulerSpan(ready).hi)); setTouched(true);
-    } else setQty(firstQty(ready, s));
+    } else setQty(firstQty(ready, s, keepOf(ready.held)));
   }, [ready, good]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (side0) { setSide(side0); if (!stand0) setTouched(false); } }, [side0, good]);   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -451,7 +467,7 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
     if (s === side) return;
     if (stand && s !== (side0 ?? side)) dropStand();
     sfx.play("tap"); haptic("tap");
-    setSide(s); setTouched(false); setQty(ready ? firstQty(ready, s) : 1); clearNote();
+    setSide(s); setTouched(false); setQty(ready ? firstQty(ready, s, keepOf(ready.held)) : 1); clearNote();
   };
   const pickQty = (n: number) => { setQty(clamp(n, 1, maxQty)); clearNote(); };
   const movePrice = (p: number) => { setPrice(clamp(p, span.lo, span.hi)); setTouched(true); clearNote(); };
@@ -613,12 +629,34 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
     } else {
       setNote({ tone: got > 0 || res.status === "open" ? "good" : "info", text });
     }
+    // the other half of a trip to Shop Row: name what just happened, once
+    const trip = sell && got > 0 && fills.length ? takeTrip(game().wid, good, state?.world.day ?? 0, fills[0].price) : null;
+    if (trip) {
+      const each = fills[0].price - trip.price;
+      window.setTimeout(() => {
+        sfx.play("chime");
+        setNote({ tone: "good", text: `Bought on the Row at ${trip.price}, sold here at ${fills[0].price}: ${each} a ${unit(good, 1)} for walking across town. Traders call that arbitrage, and each one pulls the two prices a little closer.` });
+      }, clean ? 1300 : 3000);
+    }
     if (sell && got > 0) {
       window.dispatchEvent(new CustomEvent("agora:sold", { detail: { good, qty: got, coins: res.coins_delta } }));
     }
     const [fresh] = await Promise.all([reload(), game().refresh(), sleep(clean ? 1150 : reducedMotion() ? 0 : 700)]);
     setTouched(false);
-    if (got > 0 || res.status === "open") setQty(firstQty(fresh ?? laneNow, p.side));
+    if (got > 0 || res.status === "open") {
+      // the next pile is the one just dealt (never a jump to the whole pack), within what is left
+      const l = fresh ?? laneNow;
+      const keep = p.side === "sell" ? keepOf(l.held) : 0;
+      const cap = p.side === "sell" ? Math.max(1, l.held - keep) : 40;
+      setQty(clamp(p.qty, 1, cap));
+      if (keep > 0 && l.held > cap && !keepTold.current) {
+        keepTold.current = true;
+        window.setTimeout(() => setNote({
+          tone: "info", text: `Keep some ${l.name.toLowerCase()} for your shop: walk-ins pay more than the Market.`,
+          act: { label: `Sell all ${l.held}`, run: () => { sfx.play("tick"); setQty(l.held); setNote(null); } },
+        }), clean ? 250 : 2600);
+      }
+    }
     onChanged();
     dropStand();
     setDealKeys(new Set());
@@ -726,6 +764,7 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
   const last = deals.find((d) => d.good === good);
   const open = desk || fine;
   const tags = ready.tags.filter((t) => TAGS[t]).slice(0, desk ? 2 : 1);
+  const gap = rowGap(ready, rowShops, myTag, coins);
 
   const ticker = (
     <>
@@ -867,6 +906,7 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
                        onClose={dropStand} />
           )}
           {!stand && <CartChip className="a2-cartchip--lane" />}
+          {!stand && gap && <RowGapStrip lane={ready} gap={gap} />}
 
           <div className="a2-lane__stagewrap" ref={stageWrap}>
             <Stage lane={ready} plan={gated && sell ? null : plan} view={view} me={me} deals={dealKeys} say={say} tapped={tapped} flags={flags}
