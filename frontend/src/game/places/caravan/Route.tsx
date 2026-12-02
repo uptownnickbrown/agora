@@ -85,10 +85,11 @@ export function Route() {
                     return (
                       <li key={g} className={cx(q > 0 && "is-loaded")}>
                         <GoodIcon good={g} size={34} />
-                        <div className="a2-cv-goods__who"><b>{goodName(g)}</b><small>{last ? "sells here" : "costs"} <Coin size={13} />{here}{nxt != null && q > 0 && <span className={cx("a2-cv-gain", nxt - here >= 0 ? "is-up" : "is-down")}>{nxt - here >= 0 ? "+" : ""}{(nxt - here) * q} at the next stop</span>}</small></div>
+                        <div className="a2-cv-goods__who"><b>{goodName(g)}</b><small>{last ? "sells here" : "costs"} <Coin size={13} />{here}</small></div>
                         {!last && (
                           <Stepper size="sm" value={q} min={0} max={Math.max(q, r.capacity - row.crates + q)} onChange={(n) => set(port, g, n)} label={`${goodName(g)} to buy at ${port}`} />
                         )}
+                        {nxt != null && q > 0 && <span className={cx("a2-cv-gain", nxt - here >= 0 ? "is-up" : "is-down")}>{nxt - here >= 0 ? "+" : ""}{(nxt - here) * q} at {r.ports[i + 1]}</span>}
                       </li>
                     );
                   })}

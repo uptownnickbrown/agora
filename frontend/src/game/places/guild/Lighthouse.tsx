@@ -134,14 +134,14 @@ function Fund({ p, setProject, reload }: { p: Project; setProject: (p: Project) 
         <button type="button" className="a2-lh-match" onClick={() => { sfx.play("page"); giveRef.current?.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "center" }); }}>
           <img src="/assets/folk/guildmaster.webp" alt="" draggable={false} />
           <span className="a2-grow">
-            <b>Last day. The Guild {p.match.pct === 100 ? "doubles every copper you give" : `adds ${p.match.pct} to every hundred you give`}.</b>
-            <span>{p.match.capLeft.toLocaleString()} of the Guild's {p.match.cap.toLocaleString()} still to hand out. A gift of <em>{finish.toLocaleString()}</em> would finish the lamp.</span>
+            <b>Today the Guild {p.match.pct === 100 ? "doubles your gift" : `adds ${p.match.pct} to every hundred you give`}.</b>
+            <span>{p.remaining.toLocaleString()} to go, and a gift of <em>{finish.toLocaleString()}</em> would finish it: you could be the one who lights the lamp. The Guild has {p.match.capLeft.toLocaleString()} of its {p.match.cap.toLocaleString()} left to match.</span>
             <Meter value={p.match.capLeft} max={Math.max(1, p.match.cap)} tone="gold" label={`${p.match.capLeft} of ${p.match.cap} coppers of match left`} />
           </span>
         </button>
       )}
-      {open && !p.match.active && p.match.on && p.match.line && p.daysLeft > 1 && (
-        <p className="a2-lh-matchsoon"><img src="/assets/ui/coin.png" alt="" />{p.match.line}</p>
+      {open && !p.match.active && p.match.on && nightsLeft(p) >= 1 && (
+        <p className="a2-lh-matchsoon"><img src="/assets/ui/coin.png" alt="" />If the fund is still short on its last day, the Guild helps finish it. A gift today could finish it first.</p>
       )}
       <div className="a2-lh__grid">
         <Paper tone="solid" pad="flush" className={cx("a2-lh-paint", full && "is-full", lit && "is-lit", p.state === "failed" && "is-failed")}>
@@ -320,11 +320,6 @@ function Closes({ p }: { p: Project }) {
 function nextBeat(p: Project): string {
   const m = p.match;
   if (m.active) return m.capLeft > 0 ? `The Guild still has ${m.capLeft.toLocaleString()} to match today, and the fund closes tonight.` : "The Guild's purse is spent, and the fund closes tonight.";
-  if (m.on && m.fromDay != null && p.today && m.fromDay > p.today) {
-    const d = m.fromDay - p.today;
-    const what = `The Guild ${m.pct === 100 ? "doubles every copper" : `adds ${m.pct} to every hundred`}`;
-    if (m.fromDay >= p.deadlineDay) return d === 1 ? `${what} tomorrow, the last day.` : `${what} on the last day, day ${m.fromDay}.`;
-    return `${what} ${d === 1 ? "tomorrow" : `from day ${m.fromDay}`}, and the fund closes ${closesWhen(p)}.`;
-  }
-  return `The fund closes ${closesWhen(p)}.`;
+  // Before the match day the Guild's help is never sold as a reason to hold back: the class can fill it first.
+  return `The fund closes ${closesWhen(p)}, and anyone in town can finish it before then.`;
 }

@@ -117,11 +117,14 @@ export const getRoute = async () => normRoute(await source().get("/merchant"));
 export const getThreads = async () => normThreads(await source().get("/puzzle"));
 
 /** The Market's going price for a good (reference for the haggle), or null. */
-export async function goingPrice(good: string): Promise<number | null> {
+/** The live Market number on one side: what the Market pays (youSell) or what stalls sell at. Older boards send `going`. */
+export async function goingPrice(good: string, youSell?: boolean): Promise<number | null> {
   try {
     const b = await source().maybe("GET", "/market/board");
     const goods = arr(b?.goods ?? b);
     const g = goods.find((x: any) => (x.good_id ?? x.id ?? x.good) === good);
+    const key = youSell == null ? null : youSell ? "market_pays" : "market_asks";
+    if (g && key && key in g) return g[key] == null ? null : num(g[key], 0) || null;
     const p = g ? num(g.going ?? g.last_close ?? g.price, 0) : 0;
     return p > 0 ? p : null;
   } catch { return null; }

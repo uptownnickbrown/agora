@@ -45,7 +45,8 @@ export interface GrandOrder {
   id: string; status: "offered" | "accepted" | "filled" | "missed" | "declined"; week: number;
   visitor: { id: string; name: string; portrait: string | null };
   good: string; goodName: string; qty: number; unit: number; total: number;
-  marketUnit: number | null; premiumPct: number | null;
+  /** live `market_pays` when the server sends it (marketLive), else what the Market paid when the order was made */
+  marketUnit: number | null; marketLive: boolean; premiumPct: number | null;
   offeredDay: number | null; deadlineDay: number | null; daysLeft: number | null; closes: string;
   held: number; canDeliver: boolean; line: string;
 }
@@ -57,7 +58,8 @@ export function normOrder(g: any): GrandOrder | null {
     id: str(g.id), status: st, week: num(g.week),
     visitor: { id: str(g.visitor?.id), name: str(g.visitor?.name, "A caravan master"), portrait: g.visitor?.portrait ? str(g.visitor.portrait) : null },
     good: str(g.good_id ?? g.good), goodName: str(g.name ?? g.good_name, str(g.good_id ?? g.good)), qty, unit, total: num(g.total, qty * unit),
-    marketUnit: numOr(g.market_unit), premiumPct: numOr(g.premium_pct),
+    marketUnit: g.market_pays != null ? num(g.market_pays) : numOr(g.market_unit), marketLive: g.market_pays != null,
+    premiumPct: g.market_pays != null ? (num(g.market_pays) > 0 ? Math.round(((unit - num(g.market_pays)) * 100) / num(g.market_pays)) : null) : numOr(g.premium_pct),
     offeredDay: numOr(g.offered_day), deadlineDay: numOr(g.deadline_day), daysLeft: numOr(g.days_left), closes: str(g.closes),
     held: num(g.held), canDeliver: !!g.can_deliver, line: str(g.line),
   };
@@ -69,7 +71,11 @@ export interface Parley {
   persona: { id: string; name: string; full: string; blurb: string };
   side: Side; good: string; goodName: string; qty: number;
   state: "open" | "accepted" | "walked" | "declined";
+  /** The live Market number on YOUR side of this deal (prices.quotes): what the Market pays when you sell to the
+      traveller, what stalls sell at when you buy from them. null when nobody stands there (`noQuote`) or unknown. */
   going: number | null; opening: number; theirOffer: number; yourAsk: number | null; suggestedAsk: number;
+  /** true when the server says nobody stands on that side of the Market right now */
+  noQuote: boolean;
   patience: number; patienceMax: number;
   exchanges: number; exchangesLeft: number; maxExchanges: number; final: boolean;
   mood: Mood; line: string;
@@ -99,12 +105,21 @@ const EVENTS = ["opened", "countered", "deal", "they_walked", "you_walked"] as c
 /** Does this payload speak the conversation? (The old server sends offers and offers_left and nothing else.) */
 export const isParley = (d: any): boolean => !!d && typeof d === "object" && typeof d.their_offer === "number" && Array.isArray(d.talk);
 
-function normReveal(r: any, qty: number): RevealData | null {
+/* The Market's number for a haggle, always the live one on the student's side (trust round): `market_pays` when the
+   traveller buys from you, `market_asks` when they sell to you. An older server sends only `market_ref` / `going`. */
+function sideQuote(d: any, side: Side): { going: number | null; noQuote: boolean } {
+  const key = side === "npc_buys" ? "market_pays" : "market_asks";
+  if (d && typeof d === "object" && key in d) return d[key] == null ? { going: null, noQuote: true } : { going: num(d[key]), noQuote: false };
+  const v = d?.market_ref ?? d?.going;
+  return { going: v == null ? null : num(v), noQuote: false };
+}
+
+function normReveal(r: any, qty: number, side: Side): RevealData | null {
   if (!r || typeof r !== "object" || r.reservation == null) return null;
   const s = r.surplus ?? {};
   return {
     outcome: oneOf(r.outcome, ["deal", "they_walked", "you_walked"] as const, r.price != null ? "deal" : "you_walked"),
-    reservation: num(r.reservation), going: num(r.going), opening: num(r.opening), lastOffer: num(r.last_offer), qty: num(r.qty, qty),
+    reservation: num(r.reservation), going: sideQuote(r, side).going ?? num(r.going), opening: num(r.opening), lastOffer: num(r.last_offer), qty: num(r.qty, qty),
     price: numOr(r.price), total: numOr(r.total),
     surplus: {
       total: Math.max(0, num(s.total)), yours: num(s.yours), theirs: Math.max(0, num(s.theirs)),
@@ -144,7 +159,7 @@ export function normParley(d: any): Parley | null {
     },
     side, good: str(d.good), goodName: str(d.good_name, str(d.good).replace(/_/g, " ")), qty,
     state,
-    going: d.going == null ? null : num(d.going), opening: num(d.opening, theirOffer), theirOffer,
+    ...sideQuote(d, side), opening: num(d.opening, theirOffer), theirOffer,
     yourAsk: numOr(d.your_ask), suggestedAsk: num(d.suggested_ask, Math.max(1, Math.round(theirOffer * (side === "npc_buys" ? 1.3 : 0.8)))),
     patience: Math.max(0, num(d.patience, patienceMax)), patienceMax,
     exchanges, exchangesLeft: Math.max(0, num(d.exchanges_left, maxExchanges - exchanges)), maxExchanges,
@@ -156,7 +171,7 @@ export function normParley(d: any): Parley | null {
     condition: cond ? { lean: cond.lean === "dear" || cond.lean === "cheap" ? cond.lean : null, note: str(cond.note), kinds: arr(cond.kinds).map((k) => str(k)).filter(Boolean) } : null,
     youHold: numOr(d.you_hold), purse: numOr(d.purse), canCover: d.can_cover !== false, mostYouCanPay: numOr(d.most_you_can_pay),
     talk,
-    reveal: state === "open" ? null : normReveal(d.reveal, qty),
+    reveal: state === "open" ? null : normReveal(d.reveal, qty, side),
     visitors: { seen: num(d.visitors?.seen, 1), limit: num(d.visitors?.limit, 1), more: !!d.visitors?.more },
     event: d.event == null ? null : oneOf(d.event, EVENTS, "countered"),
     stake: d.stake && typeof d.stake === "object" && num(d.stake.value) > 0 ? { value: num(d.stake.value), sharePct: numOr(d.stake.share_pct) } : null,

@@ -62,7 +62,8 @@ export function normPatrons(raw: any): Patrons {
       rank: num(r.rank, i + 1), playerId: str(r.player_id), name: str(r.name ?? r.merchant, "A merchant"), shop: str(r.shop_name), portrait: r.portrait ?? null, house: houseOf(r.house),
       total: num(r.total), plaques: num(r.plaques), best: bestOf(r.best), firstPatron: !!r.first_patron, me: !!r.me,
     })),
-    pip: str(d.pip, "A plaque buys no customers and no Wars points. It buys standing: your name on the town, for good."),
+    // A plaque's achievement renown does score in the Wars, so a line that says otherwise is not shown (trust round).
+    pip: /no Wars points/i.test(str(d.pip)) || !d.pip ? "A plaque buys no customers, and it is not counted in your worth on the standings. It buys standing: your name on the town, for good." : str(d.pip),
   };
 }
 

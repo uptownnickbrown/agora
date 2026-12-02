@@ -89,10 +89,19 @@ export function bandLine(side: Visit["side"], b: Band, name: string): string {
   return "";
 }
 
+/** The one way the Caravan names the Market (trust round): when you SELL to a traveller, "the Market pays N" (the best
+    standing bid); when you BUY from one, "stalls sell at N" (the cheapest stall). Both live, from prices.quotes. */
+export const marketSays = (youSell: boolean, n: number) => (youSell ? `the Market pays ${n.toLocaleString()}` : `stalls sell at ${n.toLocaleString()}`);
+export const marketFlag = (youSell: boolean, n: number) => (youSell ? `Market pays ${n.toLocaleString()}` : `Stalls sell at ${n.toLocaleString()}`);
+/** Nobody stands on that side of the Market right now. */
+export const noMarket = (youSell: boolean) => (youSell ? "No buyer stands in the Market right now" : "No stall is selling it right now");
+/** What a deal is better than: the other way to do the same thing. */
+export const theOtherWay = (youSell: boolean) => (youSell ? "selling at the Market" : "buying from the stalls");
+
 /** The visitor points at the going price, once, after a first offer that was nowhere near. */
 export function pointLine(side: Visit["side"], going: number, price: number): string | null {
-  if (side === "npc_buys") return price > going ? `The square pays about ${going}. I pay better than that, but not ${price}.` : null;
-  return price < going ? `The square asks about ${going}. I sell under that, but not for ${price}.` : null;
+  if (side === "npc_buys") return price > going ? `The Market pays ${going}. I pay better than that, but not ${price}.` : null;
+  return price < going ? `Stalls sell at ${going}. I sell under that, but not for ${price}.` : null;
 }
 
 const LAST: Record<string, string> = {

@@ -288,7 +288,7 @@ export function PatronsRoom({ data, setData, reload }: { data: Patrons; setData:
           <div className="a2-pt-ask">
             <Brass p={{ tier: ask.next.tier, fixture: ask.next.fixture || fixture, name: merchant, day, coins: ask.next.tier === "stone" ? ask.coins : ask.next.price, me: true }} />
             <ul className="a2-pt-next__facts">
-              <li><img src="/assets/ui/coin.png" alt="" /><span><b>{(ask.next.tier === "stone" ? ask.coins : ask.next.price).toLocaleString()} coppers</b> leave your purse. You keep {Math.max(0, coins - (ask.next.tier === "stone" ? ask.coins : ask.next.price)).toLocaleString()}.</span></li>
+              <li><img src="/assets/ui/coin.png" alt="" /><span><b>{(ask.next.tier === "stone" ? ask.coins : ask.next.price).toLocaleString()} coppers</b> leave your purse. You keep {Math.max(0, coins - (ask.next.tier === "stone" ? ask.coins : ask.next.price)).toLocaleString()}, and your worth on the standings drops by the same, because a plaque is not counted in worth.</span></li>
               {leavesThin(coins, ask.next.tier === "stone" ? ask.coins : ask.next.price) && (
                 <li className="is-warn"><img src="/assets/pip/pip_concerned.png" alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} /><span><b>That is nearly your whole purse.</b> Empty shelves tomorrow would cost you more than a plaque earns. It will still be here next week.</span></li>
               )}

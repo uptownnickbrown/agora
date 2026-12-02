@@ -100,7 +100,7 @@ function Stage({ v, setV }: { v: Visit; setV: (x: Visit) => void }) {
     return { id: "open", text: openingLine(v) };
   });
 
-  useEffect(() => { let on = true; goingPrice(v.good).then((p) => { if (on && p) { setGoing(p); if (!v.offers.length) setPrice(p); } }); return () => { on = false; }; }, [v.good]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { let on = true; goingPrice(v.good, v.side === "npc_buys").then((p) => { if (on && p) { setGoing(p); if (!v.offers.length) setPrice(p); } }); return () => { on = false; }; }, [v.good]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { try { localStorage.setItem(hKey, JSON.stringify(heard)); } catch { /* private window */ } }, [heard, hKey]);
 
   const band = useMemo(() => bandOf(v.side, v.offers, heard), [v.side, v.offers, heard]);
@@ -233,7 +233,7 @@ function Stage({ v, setV }: { v: Visit; setV: (x: Visit) => void }) {
           <div className="a2-grow"><b>{buying ? "Wants to buy" : "Wants to sell"} {v.qty} {goodName(v.good)}</b>
             <small>{buying
               ? `You sell, they pay. You hold ${held.toLocaleString()}. Ask too much and they walk.`
-              : going != null ? `They sell, you pay. The Market sells it for about ${going}. Offer too little and they walk.` : "They sell, you pay. Offer too little and they walk."}</small></div>
+              : going != null ? `They sell, you pay. Stalls sell it at ${going}. Offer too little and they walk.` : "They sell, you pay. Offer too little and they walk."}</small></div>
         </div>
 
         {!done && (
@@ -326,7 +326,7 @@ function Rope({ lo, hi, value, onChange, going, side, offers, heard, band, disab
         {noFrom != null && <i className="a2-cv-rope__no" style={{ left: at(noFrom + 0.5), right: -6 }} />}
         {noTo != null && <i className="a2-cv-rope__no" style={{ left: -6, width: `calc(${at(noTo - 0.5)} + 6px)` }} />}
         {band.lo != null && band.hi != null && <i className="a2-cv-rope__warm" style={{ left: at(band.lo - 0.5), width: `calc(${at(band.hi + 0.5)} - ${at(band.lo - 0.5)})` }} />}
-        {going != null && <span className="a2-cv-rope__flag" style={{ left: at(going) }}><b>Market {going}</b></span>}
+        {going != null && <span className="a2-cv-rope__flag" style={{ left: at(going) }}><b>{side === "npc_buys" ? `Market pays ${going}` : `Stalls sell at ${going}`}</b></span>}
         {offers.map((o, i) => <span key={i} className={cx("a2-cv-rope__pin", hintOf(o) === "close" ? "is-warm" : "is-cold")} style={{ left: at(o) }}>{i + 1}</span>)}
         <span className="a2-cv-rope__thumb" style={{ left: at(value) }}><b><Coin size={16} />{value}</b></span>
       </div>

@@ -143,7 +143,8 @@
 .a2-cv-goods__who { flex: 1; min-width: 0; }
 .a2-cv-goods__who b { display: block; font: 700 15px/1.15 var(--f-ui); text-transform: capitalize; color: var(--ink-strong); }
 .a2-cv-goods__who small { display: inline-flex; flex-wrap: nowrap; white-space: nowrap; align-items: center; gap: 3px; font-size: 13px; color: var(--ink2); font-variant-numeric: tabular-nums; }
-.a2-cv-gain { margin-left: 8px; font: 800 13px/1 var(--f-ui); padding: 2px 6px; border-radius: 6px; font-variant-numeric: tabular-nums; }
+.a2-cv-goods li:has(.a2-cv-gain) { flex-wrap: wrap; row-gap: 2px; }
+.a2-cv-gain { flex: none; margin: 0 0 0 44px; width: fit-content; font: 800 13px/1 var(--f-ui); padding: 3px 6px; white-space: nowrap; border-radius: 6px; font-variant-numeric: tabular-nums; }
 .a2-cv-gain.is-up { background: #D9E2CD; color: #3D5330; }
 .a2-cv-gain.is-down { background: #EFD3D9; color: var(--rose-d); }
 .a2-cv-hold { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
@@ -176,3 +177,5 @@
 }
 /* on a phone the camp is painted once: the stage is the picture, so the header band steps back */
 @media (max-width: 899px) { .a2 .a2-cv-place .a2-scene__band { height: clamp(104px, 14vh, 132px); } .a2 .a2-cv-place .a2-scene__title p { display: none; } .a2 .a2-cv-place .a2-scene__title { bottom: 30px; } }
+/* a short phone: the price beside each good must not slide under the stepper */
+@media (max-width: 379px) { .a2-cv-goods li { gap: 6px; } .a2-cv-goods li > .a2-goodicon { --size: 26px !important; width: 26px; height: 26px; } .a2-cv-gain { margin-left: 32px; } }

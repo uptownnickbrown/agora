@@ -111,12 +111,22 @@ export function normPrizeRun(v: any): PrizeRun | null {
     rivals: arr(v.rivals).map(prizeRival), rivalsTotal: num(v.rivals_total, arr(v.rivals).length), canAfford: v.can_afford !== false, at: now(),
   };
 }
+/* ring.py deal_prize: the keenest rival wants 70 to 95% of what the prize is worth, and takes it within one price
+   step of that (a step is at most about 2.5% of worth). So the price never falls under about 67% of worth before a
+   rival has it, and a purse under that can never win. The server's own `reach` wins when it sends one. */
+const PRIZE_RIVAL_LO = 0.70, PRIZE_RIVAL_HI = 0.95, PRIZE_STEP_MAX = 0.025;
+function prizeReach(p: any): Pick<Prize, "reach" | "rivalsFrom" | "rivalsTo"> {
+  const w = optNum(p.worth);
+  const reach = optNum(p.reach) ?? (w != null ? Math.floor(w * (PRIZE_RIVAL_LO - PRIZE_STEP_MAX)) : null);
+  return { reach, rivalsFrom: w != null ? Math.round(w * PRIZE_RIVAL_LO) : null, rivalsTo: w != null ? Math.round(w * PRIZE_RIVAL_HI) : null };
+}
 function normPrize(p: any): Prize | null {
   if (!p || typeof p !== "object" || !p.status) return null;
   const st = ["soon", "open", "won", "lost", "gone"].includes(p.status) ? p.status : "gone";
   return {
     week: num(p.week), status: st, opensDay: optNum(p.opens_day), closesDay: optNum(p.closes_day), kind: p.kind === "trophy" ? "trophy" : "piece",
     piece: pieceOf(p.piece ?? p.trophy), worth: optNum(p.worth), openPrice: optNum(p.open_price), line: str(p.line), mine: normPrizeRun(p.mine),
+    ...prizeReach(p),
   };
 }
 const prizeReveal = (r: any): PrizeReveal | null => (r && typeof r === "object" ? {

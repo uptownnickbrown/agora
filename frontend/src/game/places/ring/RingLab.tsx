@@ -96,6 +96,8 @@ export const RING_SHOTS: { label: string; q: string }[] = [
   { label: "Stage 5 reveal: dearer than the Market", q: "cart=buy&at=99000&freeze=1&mine=52x2" },
   { label: "Prize cart: cried for tomorrow", q: "scene=lobby&prize=soon" },
   { label: "Prize cart: open, in the lobby", q: "scene=lobby&prize=open&coins=4200" },
+  { label: "Prize cart: a purse that can still win it, just", q: "scene=lobby&prize=open&coins=2300" },
+  { label: "Prize cart: a purse the rivals always beat (save for it)", q: "scene=lobby&prize=open&coins=1500" },
   { label: "Prize cart: on the clock", q: "scene=lobby&prize=open&prizerun=1&at=4300&freeze=1&coins=4200" },
   { label: "Prize cart: a rival's eyes light up", q: "scene=lobby&prize=open&prizerun=1&at=8000&freeze=1&coins=4200" },
   { label: "Prize cart: live", q: "scene=lobby&prize=open&prizerun=1&coins=4200" },

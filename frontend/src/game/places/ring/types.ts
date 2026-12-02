@@ -121,6 +121,10 @@ export interface Prize {
   opensDay: number | null; closesDay: number | null;
   kind: "piece" | "trophy"; piece: PrizePiece | null;
   worth: number | null; openPrice: number | null; line: string;
+  /** The least a purse needs to have any chance: a rival always takes the prize before its price falls under this. */
+  reach: number | null;
+  /** Where the keenest rival usually moves (the server's dealt band), for the lobby's warning. */
+  rivalsFrom: number | null; rivalsTo: number | null;
   mine: PrizeRun | null;
 }
 

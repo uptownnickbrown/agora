@@ -18,7 +18,7 @@ import React, { useEffect } from "react";
 import { api } from "../../../api";
 import { fx, haptic, reducedMotion, sfx } from "../../../juice";
 import { useGame } from "../../store";
-import { normWars, type Wars } from "./finale";
+import { normWars, standingText, warsStanding, type Wars } from "./finale";
 import { ordinal } from "./hooks";
 import { tintOf } from "./crests";
 import "./warspulse.css";
@@ -106,7 +106,8 @@ function announce(w: Wars, a: Snap, b: Snap) {
     const src = moved.length === 1 ? `: ${moved[0].n === 1 ? what(moved[0].k, 1) : `${moved[0].n} ${what(moved[0].k, moved[0].n)}`}` : "";
     const extra = mult !== 1 ? ` (worth ${forHouse} after the small-house bonus)` : "";
     if (!objMet) {
-      g.notify({ message: `+${gained} for House ${house.short}${src}${extra}. ${house.short} is ${ordinal(b.pos ?? 0)} in the Market Wars.`, tone: "good", sound: "star" });
+      const st = warsStanding(w);
+      g.notify({ message: `+${gained} for House ${house.short}${src}${extra}.${st ? ` ${house.short} is ${standingText(st)} now.` : ""}`, tone: "good", sound: "star" });
     }
     stamp(house.key, `+${forHouse} ${house.short}`);
   }
@@ -116,8 +117,9 @@ function announce(w: Wars, a: Snap, b: Snap) {
     const pos = b.pos ?? 0;
     const body = [
       `+${o.bonus.toLocaleString()} to House ${house.short}${gained > 0 ? `, and +${gained} from you` : ""}.`,
-      climbed ? `${house.short} climbs from ${ordinal(a.pos!)} to ${ordinal(pos)}.` : pos === 1 ? `${house.short} leads the Market Wars.` : `${house.short} is ${ordinal(pos)}, ${(w.race[0].score - b.score).toLocaleString()} behind ${w.race[0].short}.`,
-    ].join(" ");
+      climbed ? `${house.short} climbs from ${ordinal(a.pos!)} to ${ordinal(pos)}.` : pos === 1 ? `${house.short} leads the Market Wars.` : "",
+      warsStanding(w) ? `${house.short} is ${standingText(warsStanding(w)!)} now.` : "",
+    ].filter(Boolean).join(" ");
     g.pushMoment({
       kind: "card", key: `wars-met:${w.today}:${o.key}`, eyebrow: `Market Wars, day ${w.day ?? 1} of ${w.of ?? 4}`,
       title: byMe ? `You did it: ${o.title} is met` : `${house.name} met ${o.title}`,

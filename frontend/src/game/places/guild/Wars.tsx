@@ -11,8 +11,9 @@ import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../../juice";
 import { portraitUrl } from "../../model";
 import { useGame } from "../../store";
 import { Banner, Shield, tintOf } from "./crests";
-import { SOURCE_ART, WHERE, type Wars, type WarsHonour, type WarsHouse } from "./finale";
-import { ordinal } from "./hooks";
+import { SOURCE_ART, WHERE, standingText, warsStanding, type Wars, type WarsHonour, type WarsHouse } from "./finale";
+import { ordinal, useLoad } from "./hooks";
+import { getErrands } from "./data";
 import { handicapOf } from "./WarsPulse";
 import { TitleShelf, titlesOf } from "./Titles";
 
@@ -227,7 +228,7 @@ function Climb({ wars }: { wars: Wars }) {
           <Banner house={sel} size="sm" bare />
           <div className="a2-grow">
             <b>{sel.name}</b>
-            <small>{sel.pos === 1 ? "In the lead" : `${sel.behind ? sel.behind.toLocaleString() : (race[0].score - sel.score).toLocaleString()} behind ${race[0].short}`}{sel.members ? `, ${plural(sel.members, "merchant")}` : ""}{sel.met ? `, ${plural(sel.met, "objective")} met` : ""}</small>
+            <small>{cap1(standingText(warsStanding({ race }, sel.id)!))}{sel.members ? `, ${plural(sel.members, "merchant")}` : ""}{sel.met ? `, ${plural(sel.met, "objective")} met` : ""}</small>
           </div>
           {sel.days.length > 0 && (
             <span className="a2-wr-days" aria-label="Points each day">
@@ -331,12 +332,10 @@ function raceLine(race: WarsHouse[], mine: WarsHouse | null): string {
   if (!race.length || race[0].score === 0) return "Nobody has scored yet. The first star of the Wars could be yours.";
   const level = race.filter((h) => h.score === race[0].score);
   if (!mine) return level.length > 1 ? `${level.map((h) => h.short).join(" and ")} are level at the top.` : `${race[0].short} leads.`;
-  if (mine.score === race[0].score) {
-    if (level.length > 1) return `${mine.short} is level at the top with ${level.filter((h) => h.id !== mine.id).map((h) => h.short).join(" and ")}.`;
-    return race[1] ? `${mine.short} leads by ${(mine.score - race[1].score).toLocaleString()}.` : `${mine.short} leads.`;
-  }
-  return `${mine.short} is ${ordinal(mine.pos)}, ${(race[0].score - mine.score).toLocaleString()} behind ${race[0].short}.`;
+  const st = warsStanding({ race }, mine.id);
+  return st ? `${mine.short} is ${standingText(st)}.` : `${race[0].short} leads.`;
 }
+const cap1 = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 /* ───────── today's house objective ───────── */
 function Objective({ wars }: { wars: Wars }) {
@@ -375,6 +374,13 @@ function YourPart({ wars, reload }: { wars: Wars; reload: () => void }) {
   const setParams = useGame((s) => s.setParams);
   const me = wars.me!;
   const over = wars.status === "over";
+  // Errands score for the house when they are collected (the chest), not when they are done: say so, with the way there.
+  const errs = useLoad(async () => ({ v: over ? null : await getErrands().catch(() => null) }), [me.today, over]);
+  const waiting = errs.data?.v ? errs.data.v.items.filter((e) => e.done && !e.collected).length : 0;
+  const errPts = wars.rules.sources.find((s) => s.key === "errands")?.points ?? me.sources.find((s) => s.key === "errands")?.points ?? 0;
+  const errRow = me.sources.find((s) => s.key === "errands");
+  const room = errRow ? Math.max(0, errRow.cap - errRow.units) : waiting;
+  const scoreable = Math.min(waiting, room);
   return (
     <Paper tone="solid" className="a2-wr-me">
       <div className="a2-wr-me__head">
@@ -408,6 +414,13 @@ function YourPart({ wars, reload }: { wars: Wars; reload: () => void }) {
             );
           })}
         </ul>
+      )}
+      {!over && me.counts && scoreable > 0 && (
+        <div className="a2-wr-collect" role="status">
+          <img src="/assets/ui/seal_gold.png" alt="" />
+          <span className="a2-grow"><b>{plural(waiting, "errand")} done, not yet counted.</b> Errands score when you collect them from the notice board{errPts ? `: +${(scoreable * errPts).toLocaleString()} for ${me.house?.short ?? "your house"}` : ""}.</span>
+          <Btn variant="gold" size="sm" onClick={() => { sfx.play("page"); setParams({ room: "errands" }); }}>Collect</Btn>
+        </div>
       )}
       {!over && <p className="a2-small" style={{ margin: "8px 0 0", color: "var(--ink3)" }}>Each line counts up to its cap a day, so no single trick wins it.</p>}
     </Paper>
@@ -461,7 +474,7 @@ function YourShot({ wars }: { wars: Wars }) {
         <span><b><RollNumber value={me.today} /></b> / {goal.toLocaleString()}</span>
       </div>
       <p className="a2-wr-shot__sub">
-        {best ? <>Biggest thing still open: <b>{best.label.toLowerCase()}</b>, {best.left} left for +{best.worth}.</> : <>You have taken everything today holds. Renown still counts, a point each.</>}
+        {best ? <>Still open today: <b>{best.label.toLowerCase()}</b>, up to +{best.worth} ({best.left} more at +{pts(best.key)} each{best.key === "stars" ? "; stars come from happy sales in a row, so one rush earns a few at most" : ""}).</> : <>You have taken everything today holds. Renown still counts, a point each.</>}
         {sub ? ` ${sub}` : ""}
       </p>
     </div>

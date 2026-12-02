@@ -3,6 +3,7 @@
    (GET /honours). Every field is optional on the wire: a server without the
    route answers null and the rooms fall back to what they showed before. */
 import { arr, num, source, str } from "./source";
+import { ordinal } from "./hooks";
 import type { HouseInfo } from "./types";
 
 /* ───────── shared ───────── */
@@ -103,6 +104,32 @@ export function normWars(raw: any): Wars {
     },
     titles: arr(d.titles).map((t) => ({ id: str(t.id), title: str(t.title) })),
   };
+}
+
+/* ───────── THE one rank and gap during the Wars ─────────
+   Every Guild surface (the Hall card, the race, the Wars toasts, the chip) prints a house's place through this one
+   reader, from the live tally (GET /tournament), with the gap measured to the leader: the same convention as the
+   server's `behind`, the dawn card, the shop banner and the Docks. Ties share a place (the server's rule). */
+export interface WarsStanding { short: string; pos: number; of: number; leader: string | null; behind: number; level: string[]; lead: number }
+export function warsStanding(w: Pick<Wars, "race"> | null | undefined, houseId?: string): WarsStanding | null {
+  const race = w?.race ?? [];
+  const mine = race.find((h) => (houseId ? h.id === houseId : h.you));
+  if (!mine || !race.length) return null;
+  const top = race[0];
+  const level = race.filter((h) => h.id !== mine.id && h.score === mine.score).map((h) => h.short);
+  const next = race.find((h) => h.id !== mine.id && h.score <= mine.score && !level.includes(h.short));
+  return {
+    short: mine.short, pos: mine.pos, of: race.length,
+    leader: mine.pos > 1 ? top.short : null, behind: mine.pos > 1 ? Math.max(0, top.score - mine.score) : 0,
+    level, lead: mine.pos === 1 && !level.length && next ? mine.score - next.score : 0,
+  };
+}
+/** "3rd of 6, 72 behind Anchor" / "1st of 6, 20 clear" / "level 1st of 6 with Anchor". */
+export function standingText(s: WarsStanding): string {
+  const at = `${ordinal(s.pos)} of ${s.of}`;
+  if (s.level.length) return `level ${at} with ${s.level.join(" and ")}`;
+  if (s.pos === 1) return s.lead > 0 ? `${at}, ${s.lead.toLocaleString()} clear` : at;
+  return `${at}, ${s.behind.toLocaleString()} behind ${s.leader}`;
 }
 
 /* ───────── the town project ───────── */

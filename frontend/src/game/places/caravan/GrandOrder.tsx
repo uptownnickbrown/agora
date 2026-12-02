@@ -96,8 +96,8 @@ export function GrandOrderCard({ order, onChange }: { order: GrandOrder; onChang
           <div className="a2-go__lump"><Coin size={26} /><b>{o.total.toLocaleString()}</b><small>{filled ? "paid for the lot" : "for the lot"}</small></div>
           <ul>
             <li><b>{o.unit.toLocaleString()}</b> each</li>
-            {o.marketUnit != null && <li>the Market pays about <b>{o.marketUnit.toLocaleString()}</b></li>}
-            {over != null && over > 0 && <li className="is-up"><b>+{over.toLocaleString()}</b> over the Market{o.premiumPct ? ` (${o.premiumPct}% more)` : ""}</li>}
+            {o.marketUnit != null && <li>{o.marketLive ? "the Market pays" : "the Market paid"} <b>{o.marketUnit.toLocaleString()}</b>{o.marketLive ? " right now" : " when the order came"}</li>}
+            {over != null && over > 0 && <li className="is-up"><b>+{over.toLocaleString()}</b> over selling at the Market{o.premiumPct ? ` (${o.premiumPct}% more)` : ""}</li>}
           </ul>
         </div>
 

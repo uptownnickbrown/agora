@@ -15,7 +15,7 @@ import { say, source } from "./source";
 import type { Boards, Errand, Errands as ErrandsData, Ranks } from "./types";
 import type { RoomId } from "./Guild";
 import { MAGNATE_AT, perkLine, STAR_EVERY, STAR_PRIZE, STAR_TITLES, starsOf } from "./words";
-import type { Project, Wars } from "./finale";
+import { standingText, warsStanding, type Project, type Wars } from "./finale";
 import { closesWhen, LIGHTHOUSE_ART } from "./Lighthouse";
 import { tintOf } from "./crests";
 import type { Patrons } from "./patronData";
@@ -273,7 +273,7 @@ function WhereYouStand({ boards, goTo, epilogue, onStory, wars }: { boards: Boar
     Worth stays for the rest of the term, named for what it counts. */
 function houseLine(wars: Wars | null, worthPos: number | null, of: number): string {
   const mine = wars && (wars.status === "active" || wars.status === "over") ? wars.race.find((h) => h.you) ?? null : null;
-  if (mine) return wars!.status === "over" ? `Finished ${ordinal(mine.pos)} of ${wars!.race.length} in the Market Wars` : `${ordinal(mine.pos)} of ${wars!.race.length} in the Market Wars`;
+  if (mine) return wars!.status === "over" ? `Finished ${ordinal(mine.pos)} of ${wars!.race.length} in the Market Wars` : `Market Wars: ${standingText(warsStanding(wars)!)}`;
   if (worthPos) return `${ordinal(worthPos)} of ${of} houses by coppers and goods`;
   return "Your banner in the Guild Hall";
 }
@@ -424,7 +424,7 @@ function WarsCard({ wars, goTo }: { wars: Wars; goTo: (r: RoomId, sub?: string) 
       <span className="a2-grow">
         <b>{over ? "The Market Wars are won" : `Market Wars, day ${wars.day ?? 1} of ${wars.of ?? 4}`}</b>
         <small>{over ? `${wars.final?.champions && wars.final.champions.length > 1 ? wars.final.champions.map((c) => c.short).join(" and ") + " share" : `${wars.final?.champion?.name ?? "A house"} took`} the banner.${mine ? ` ${mine.short} finished ${ordinal(mine.pos)}.` : ""}`
-          : `${mine ? `${mine.short} is ${ordinal(mine.pos)}. ` : lead ? `${lead.short} leads. ` : ""}${o ? (o.met ? `${o.title}: met.` : `${o.title}: ${Math.min(o.progress, o.target)} of ${o.target} ${o.unit}.`) : ""}`}</small>
+          : `${mine && warsStanding(wars) ? `${mine.short} is ${standingText(warsStanding(wars)!)} now. ` : lead ? `${lead.short} leads. ` : ""}${o ? (o.met ? `${o.title}: met.` : `${o.title}: ${Math.min(o.progress, o.target)} of ${o.target} ${o.unit}.`) : ""}`}</small>
       </span>
       <Icon.chevron size={18} />
     </button>
@@ -439,7 +439,7 @@ function ProjectCard({ p, goTo }: { p: Project; goTo: (r: RoomId, sub?: string) 
       <span className="a2-grow">
         <b>{lit ? "The lighthouse is lit" : p.state === "funded" ? "The lighthouse is funded" : p.state === "failed" ? "The lighthouse fund closed" : `${p.name}: ${p.pct}% raised`}</b>
         {p.state === "open"
-          ? <><Meter value={p.pct} max={100} tone="gold" label={`${p.pct}% raised`} /><small>{p.match.active ? <b className="a2-gh-town__hot">Last day. The Guild doubles every copper you give.</b> : <>{p.daysLeft === 1 ? "Last day to give: it closes tonight." : `Closes ${closesWhen(p)}.`} {p.me.given ? `You gave ${p.me.given.toLocaleString()}.` : "You have not given yet."}</>}</small></>
+          ? <><Meter value={p.pct} max={100} tone="gold" label={`${p.pct}% raised`} /><small>{p.match.active ? <b className="a2-gh-town__hot">Today the Guild doubles your gift. {p.remaining.toLocaleString()} to go.</b> : <>{p.daysLeft === 1 ? "Last day to give: it closes tonight." : `Closes ${closesWhen(p)}.`} {p.me.given ? `You gave ${p.me.given.toLocaleString()}.` : "You have not given yet."}</>}</small></>
           : <small>{lit ? "It shines on every shop in town." : p.state === "funded" ? "The Guild is building it now." : "Every copper went home."}</small>}
       </span>
       <Icon.chevron size={18} />

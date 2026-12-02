@@ -11,6 +11,8 @@ import { useGame } from "../../store";
 import { Book, record } from "./book";
 import { MOOD_WORD, PERSONA_NAME, PERSONA_ORDER, sheetOf, starsFor, verdictLine } from "./personas";
 import type { Mood, Parley, PersonaId, RevealData, TalkRow } from "./types";
+import { marketSays, theOtherWay } from "./words";
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 const n = (x: number) => x.toLocaleString();
 
@@ -52,7 +54,7 @@ export function Reveal({ v, live, busy, onNext }: { v: Parley; live: boolean; bu
               {[1, 2, 3].map((i) => <img key={i} src="/assets/fx/star.webp" alt="" className={i <= lit ? "is-lit" : ""} />)}
             </div>
             <b>{buying ? "Sold" : "Bought"} {v.qty} {v.goodName.toLowerCase()} for <span className="a2-cvp-reveal__sum"><Coin size={22} /><RollNumber value={Math.abs(r.total ?? r.price! * v.qty)} from={live ? 0 : undefined} duration={900} /></span></b>
-            <small>{r.price} each. The Market {buying ? "pays" : "asks"} about {r.going}.</small>
+            <small>{r.price} each, and {marketSays(buying, r.going)}.</small>
           </>
         ) : (
           <>
@@ -86,12 +88,12 @@ function walkLine(r: RevealData, v: Parley): string {
   const buying = v.side === "npc_buys";
   const name = v.persona.name;
   const room = r.surplus.lost || r.surplus.total;
-  const head = `There was ${n(room)} of room between the Market and ${name}'s limit, and nobody got any of it.`;
+  const head = `There was ${n(room)} of room between ${buying ? "what the Market pays" : "what stalls sell at"} and ${name}'s limit, and nobody got any of it.`;
   if (!r.declined) return head;
   const d = r.declined.vsMarket;
-  if (d > 0) return `${head} The last offer on the table, ${r.declined.price} each, was already ${n(d)} better than the Market for the lot.`;
-  if (d < 0) return `${head} The last offer on the table, ${r.declined.price} each, was ${n(-d)} worse than the Market for the lot, so ${buying ? "selling" : "buying"} at the Market still beats it.`;
-  return `${head} The last offer on the table, ${r.declined.price} each, only matched the Market.`;
+  if (d > 0) return `${head} The last offer on the table, ${r.declined.price} each, was already ${n(d)} better than ${theOtherWay(buying)} for the lot.`;
+  if (d < 0) return `${head} The last offer on the table, ${r.declined.price} each, was ${n(-d)} worse than ${theOtherWay(buying)} for the lot, so ${theOtherWay(buying)} still beats it.`;
+  return `${head} The last offer on the table, ${r.declined.price} each, only matched ${theOtherWay(buying)}.`;
 }
 
 /* ───────── the bar ───────── */
@@ -127,8 +129,8 @@ function SurplusBar({ r, v, unsealed }: { r: RevealData; v: Parley; unsealed: bo
   const end = (at: number) => (at <= 0.02 ? "is-start" : at >= 0.98 ? "is-end" : "is-mid");
   const pos = (at: number): React.CSSProperties => ({ left: `${at * 100}%` });
   const aria = deal
-    ? `The Market ${r.going}, your deal ${r.price}, their limit ${r.reservation}. Yours ${r.surplus.yours}, left on the table ${r.surplus.theirs}.`
-    : `The Market ${r.going}, their limit ${r.reservation}. ${r.surplus.lost || r.surplus.total} walked away.`;
+    ? `${cap(marketSays(buying, r.going))}, your deal ${r.price}, their limit ${r.reservation}. Yours ${r.surplus.yours}, left on the table ${r.surplus.theirs}.`
+    : `${cap(marketSays(buying, r.going))}, their limit ${r.reservation}. ${r.surplus.lost || r.surplus.total} walked away.`;
 
   return (
     <div className={cx("a2-cvp-bar", !deal && "is-nodeal")} role="img" aria-label={aria}>
@@ -143,7 +145,7 @@ function SurplusBar({ r, v, unsealed }: { r: RevealData; v: Parley; unsealed: bo
         ))}
       </div>
       <div className="a2-cvp-bar__ends">
-        <span className={cx("a2-cvp-bar__mark is-market", end(marketAt))} style={pos(marketAt)}><em>The Market</em><b>{r.going}</b></span>
+        <span className={cx("a2-cvp-bar__mark is-market", end(marketAt))} style={pos(marketAt)}><em>{buying ? "Market pays" : "Stalls sell at"}</em><b>{r.going}</b></span>
         <span className={cx("a2-cvp-bar__mark is-limit", end(limitAt), unsealed && "is-open")} style={pos(limitAt)}>
           <em>{v.persona.name.split(" ").slice(-1)[0]}'s limit</em>
           <b className="a2-cvp-seal"><span className="a2-cvp-seal__wax" aria-hidden="true">?</span><span className="a2-cvp-seal__num">{r.reservation}</span></b>

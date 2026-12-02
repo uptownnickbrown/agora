@@ -60,7 +60,7 @@ export function verdictWords(c: Cart): VerdictWords {
     // Stars for beating the Market with nobody else in it are praised as that, never as nerve against a rival.
     const alone = r.stars > 0 && (r.beatRival === false || (r.beatRival == null && r.rivals === 0));
     if (alone) {
-      const by = r.saved != null && r.saved > 0 ? ` That is ${r.saved.toLocaleString()} better than the Market for the lot.` : "";
+      const by = r.saved != null && r.saved > 0 ? ` That is ${r.saved.toLocaleString()} better than ${buy ? "buying from the stalls" : "selling at the Market"} for the lot.` : "";
       const more = r.limit != null && r.limit !== p ? (buy ? ` ${H} would have gone down to ${r.limit}.` : ` ${H} would have climbed to ${r.limit}.`) : "";
       return { head: buy ? "Under the Market" : "Over the Market", text: `${lead}${by} No rival was close this time.${more}`, sum, bad: false };
     }
@@ -145,16 +145,16 @@ export function refOf(c: Cart, done: boolean): RefPrice | null {
   // price to draw is that total a unit, and the comparison is named for the stalls (or buyers) together.
   if (done && mine && mine.qty > 1 && mine.market != null) {
     const each = Math.round(mine.market / mine.qty);
-    return buy ? { price: each, kind: "stall", short: `stalls ${each}`, long: "the Market's stalls", total: mine.market, qty: mine.qty }
-      : { price: each, kind: "buyer", short: `buyers ${each}`, long: "the Market's buyers", total: mine.market, qty: mine.qty };
+    return buy ? { price: each, kind: "stall", short: `stalls sell at ${each}`, long: "what stalls sell at", total: mine.market, qty: mine.qty }
+      : { price: each, kind: "buyer", short: `Market pays ${each}`, long: "what the Market pays", total: mine.market, qty: mine.qty };
   }
   const p = done ? (mine?.market ?? null) : live;
   if (p != null) return buy
-    ? { price: p, kind: "stall", short: `stalls ${p}`, long: "the cheapest stall" }
-    : { price: p, kind: "buyer", short: `buyers ${p}`, long: "the best Market buyer" };
+    ? { price: p, kind: "stall", short: `stalls sell at ${p}`, long: "what stalls sell at" }
+    : { price: p, kind: "buyer", short: `Market pays ${p}`, long: "what the Market pays" };
   return c.going ? { price: c.going, kind: "usual", short: `usual ${c.going}`, long: "the usual price" } : null;
 }
-/** "4 under the cheapest stall", "Same as the cheapest stall", "2 over the cheapest stall". `d` is in the ringer's favour. */
+/** "4 under what stalls sell at", "Same as what the Market pays". `d` is in the ringer's favour. */
 export function versusLine(buy: boolean, d: number, ref: RefPrice): string {
   if (d === 0) return `Same as ${ref.long}`;
   return buy ? `${Math.abs(d)} ${d > 0 ? "under" : "over"} ${ref.long}` : `${Math.abs(d)} ${d > 0 ? "over" : "under"} ${ref.long}`;

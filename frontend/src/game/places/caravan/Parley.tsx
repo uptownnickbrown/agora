@@ -25,6 +25,8 @@ import { MEMORY_TAG, POSE, sheetOf, stanceCopy, youSay } from "./personas";
 import { Reveal } from "./Reveal";
 import type { Mood, Parley as ParleyT, ParleyEvent, StanceId } from "./types";
 import "./parley.css";
+import { marketFlag, marketSays, noMarket, theOtherWay } from "./words";
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 const wait = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
@@ -352,8 +354,8 @@ function Table({ v, setV, arrived }: { v: ParleyT; setV: (x: ParleyT) => void; a
                 <span className="a2-cvp-shake__txt">
                   <b>Shake on {v.theirOffer} each</b>
                   <small>{!buying && v.theirOffer > maxPay ? `More than your purse holds (${maxPay} each at most)`
-                    : worseThanMarket ? `${lotLine(v.theirOffer)}, and the Market ${buying ? "pays" : "asks"} ${v.going}`
-                    : `${lotLine(v.theirOffer)} ${buying ? "to you" : "from you"}${overMarket > 0 ? `, ${overMarket.toLocaleString()} better than the Market` : ""}`}</small>
+                    : worseThanMarket ? `${lotLine(v.theirOffer)}, and ${marketSays(buying, v.going!)}`
+                    : `${lotLine(v.theirOffer)} ${buying ? "to you" : "from you"}${overMarket > 0 ? `, ${overMarket.toLocaleString()} better than ${theOtherWay(buying)}` : ""}`}</small>
                 </span>
               </Btn>
               <div className="a2-cvp-close__row">
@@ -370,7 +372,7 @@ function Table({ v, setV, arrived }: { v: ParleyT; setV: (x: ParleyT) => void; a
               {v.condition && <p className="a2-cvp-about__cond"><img src="/assets/ui/icon_scale.png" alt="" />{v.condition.note}</p>}
               {v.persona.blurb && <p><b>{name}.</b> {v.persona.blurb} {sheet.toyWarn}</p>}
               {offersSoFar.length > 1 && <p>{name}'s offers so far: {offersSoFar.join(", ")}.</p>}
-              {v.going != null && <p>{buying ? `The Market pays about ${v.going} for ${v.goodName.toLowerCase()} today. You hold ${held}.` : `The Market sells ${v.goodName.toLowerCase()} for about ${v.going} today.`}{v.stake ? ` This lot is worth about ${v.stake.value.toLocaleString()} coppers${v.stake.sharePct ? `, ${v.stake.sharePct >= 45 ? "half" : v.stake.sharePct >= 29 ? "a third" : v.stake.sharePct >= 22 ? "a quarter" : "a fifth"} of one of your rushes` : ""}.` : ""}</p>}
+              {(v.going != null || v.noQuote) && <p>{v.going == null ? `${noMarket(buying)}, so ${name} is the only ${buying ? "buyer" : "seller"} in town for this.${buying ? ` You hold ${held}.` : ""}` : buying ? `For ${v.goodName.toLowerCase()}, ${marketSays(true, v.going)} right now. You hold ${held}.` : `For ${v.goodName.toLowerCase()}, ${marketSays(false, v.going)} right now.`}{v.stake ? ` This lot is worth about ${v.stake.value.toLocaleString()} coppers${v.stake.sharePct ? `, ${v.stake.sharePct >= 45 ? "half" : v.stake.sharePct >= 29 ? "a third" : v.stake.sharePct >= 22 ? "a quarter" : "a fifth"} of one of your rushes` : ""}.` : ""}</p>}
             </div>
           </div>
         )}
@@ -427,12 +429,12 @@ function Gap({ v, preview, themRef, youRef }: { v: ParleyT; preview: number | nu
   const mkTag = mkRow === "top" ? themAt : youAt ?? 1;
   // Room to sit centred on its pole? Otherwise it hangs off the side away from the price tag in that row.
   const mkSide = mkAt == null ? "" : Math.max(dTop, dBot) >= 0.42 ? edge(mkAt) : mkTag > mkAt ? (mkAt < 0.16 ? "is-start" : "is-left") : mkAt > 0.84 ? "is-end" : "is-right";
-  const aria = `${v.persona.name} offers ${v.theirOffer}. ${v.yourAsk != null ? `You ${buying ? "ask" : "offer"} ${v.yourAsk}.` : ""} ${v.going != null ? `The Market is at ${v.going}.` : ""}`;
+  const aria = `${v.persona.name} offers ${v.theirOffer}. ${v.yourAsk != null ? `You ${buying ? "ask" : "offer"} ${v.yourAsk}.` : ""} ${v.going != null ? `${cap(marketSays(buying, v.going))}.` : ""}`;
 
   // The guess above works in fractions of the rope; on a narrow phone the tags are wide for
   // the rope and the Market's flag can land on one. Check in pixels and move it if it would.
   const boxRef = useRef<HTMLDivElement>(null);
-  const [fit, setFit] = useState<{ row: string; side: string } | null>(null);
+  const [fit, setFit] = useState<{ row: string; side: string; short?: boolean } | null>(null);
   useLayoutEffect(() => {
     const el = boxRef.current;
     if (!el || mkAt == null) { setFit(null); return; }
@@ -442,7 +444,9 @@ function Gap({ v, preview, themRef, youRef }: { v: ParleyT; preview: number | nu
       if (!W || !chip) return;
       const them = el.querySelector<HTMLElement>(".a2-cvp-tag.is-them");
       const you = el.querySelector<HTMLElement>(".a2-cvp-tag.is-you");
-      const cw = chip.offsetWidth, x = mkAt * W;
+      // Measure the full label: a crowded rope falls back to the short one ("pays 150"), never a clipped one.
+      const full = chip.dataset.full === "1" ? chip.offsetWidth : chip.offsetWidth / 0.6;
+      let cw = full; const x = mkAt * W;
       const span = (a: number, w: number) => { const lean = a < 0.14 ? 0.26 : a > 0.86 ? 0.74 : 0.5; return [a * W - lean * w, a * W + (1 - lean) * w]; };
       const tag = (row: string) => row === "top" ? (them ? span(themAt, them.offsetWidth) : null)
         : you ? span(youAt ?? (buying ? 1 : 0), you.offsetWidth) : null;
@@ -450,13 +454,15 @@ function Gap({ v, preview, themRef, youRef }: { v: ParleyT; preview: number | nu
         : side === "is-left" ? [x - 3 - cw, x - 3] : side === "is-right" ? [x + 3, x + 3 + cw] : [x - cw / 2, x + cw / 2];
       const clear = (row: string, side: string) => {
         const [a, b] = chipAt(side);
-        if (a < -30 || b > W + 30) return false;
+        if (a < -10 || b > W + 10) return false;   // the longer named flag must not run off the card
         const t = tag(row);
         return !t || b + 4 <= t[0] || t[1] + 4 <= a;
       };
       const tries = [[`${mkRow}`, mkSide], ...["bot", "top"].flatMap((r) => ["", "is-right", "is-left", "is-start", "is-end"].map((s) => [r, s]))];
-      const hit = tries.find(([r, s]) => clear(r, s));
-      setFit(hit && (hit[0] !== mkRow || hit[1] !== mkSide) ? { row: hit[0], side: hit[1] } : null);
+      let hit = tries.find(([r, s]) => clear(r, s));
+      let short = false;
+      if (!hit) { cw = full * 0.6; short = true; hit = tries.find(([r, s]) => clear(r, s)); }
+      setFit(hit && (short || hit[0] !== mkRow || hit[1] !== mkSide) ? { row: hit[0], side: hit[1], short } : short ? { row: mkRow, side: mkSide, short } : null);
     };
     place();
     const ro = new ResizeObserver(place);
@@ -471,7 +477,7 @@ function Gap({ v, preview, themRef, youRef }: { v: ParleyT; preview: number | nu
         {youAt != null && !dealt && <i className="a2-cvp-gap__between" style={{ left: `${Math.min(themAt, youAt) * 100}%`, width: `${Math.abs(youAt - themAt) * 100}%` }} />}
         {theirs.slice(0, -1).map((o, i) => <i key={`t${i}`} className="a2-cvp-gap__dot is-them" style={{ left: pct(o) }} />)}
         {asks.slice(0, preview != null ? undefined : -1).filter((a) => !off(a)).map((a, i) => <i key={`y${i}`} className="a2-cvp-gap__dot is-you" style={{ left: pct(a) }} />)}
-        {mkAt != null && <span className={cx("a2-cvp-gap__market", `is-${fit?.row ?? mkRow}`, fit ? fit.side : mkSide)} style={{ left: `${mkAt * 100}%` }}><b>Market {v.going}</b></span>}
+        {mkAt != null && <span className={cx("a2-cvp-gap__market", `is-${fit?.row ?? mkRow}`, fit ? fit.side : mkSide)} style={{ left: `${mkAt * 100}%` }}><b data-full={fit?.short ? "0" : "1"}>{fit?.short ? (buying ? `pays ${v.going}` : `stalls ${v.going}`) : marketFlag(buying, v.going!)}</b></span>}
         {gap != null && gap > 0 && !done && youAt != null && Math.abs(youAt - themAt) > 0.3 && (
           <span className="a2-cvp-gap__apart" style={{ left: `${((themAt + youAt) / 2) * 100}%` }}>{gap} apart</span>
         )}

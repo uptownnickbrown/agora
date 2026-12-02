@@ -50,7 +50,9 @@ export function PrizeCard({ prize, onRun }: { prize: Prize; onRun: (run: PrizeRu
     try { onRun(await ringPrize()); }
     catch (e) { sfx.play("deny"); game().notify(say(e), true); setBusy(false); }
   }
-  const thin = st === "open" && prize.openPrice != null && coins < prize.openPrice * 0.6;
+  // A purse that cannot reach the price the rivals let it fall to can never win: the go is not offered to it.
+  const short = st === "open" && !running && prize.reach != null && coins < prize.reach ? prize.reach - coins : 0;
+  const thin = !short && st === "open" && !running && prize.rivalsTo != null && coins < prize.rivalsTo;
 
   return (
     <Paper tone="solid" className={cx("a2-pz-card", `is-${st}`)} data-prize={st}>
@@ -68,9 +70,19 @@ export function PrizeCard({ prize, onRun }: { prize: Prize; onRun: (run: PrizeRu
         {st === "gone" && <p>This week's prize cart has rolled on. A new one is cried next week.</p>}
         {st === "open" && (
           <>
-            <Btn variant="gold" block shine={!busy} busy={busy} onClick={ring} sound={false} data-act="prize"
-                 icon={<img src="/assets/ui/bell.png" alt="" width={26} height={26} />}>{running ? "Back to the prize cart" : "Call the prize cart"}</Btn>
-            <small className="a2-pz-card__fine">{thin ? `You hold ${coins.toLocaleString()}. It may not fall that far, and you get one go.` : "Costs none of your carts. One go this week."}</small>
+            {short > 0 ? (
+              <>
+                <Btn variant="paper" block disabled data-act="prize-save"
+                     icon={<img src="/assets/ui/coin.png" alt="" width={24} height={24} />}>{`Save for it: ${short.toLocaleString()} to go`}</Btn>
+                <small className="a2-pz-card__fine">You hold {coins.toLocaleString()}. A rival always takes it before the price falls under {prize.reach!.toLocaleString()}, so a go now could only be lost. Your one go waits until your purse can reach it.</small>
+              </>
+            ) : (
+              <>
+                <Btn variant="gold" block shine={!busy} busy={busy} onClick={ring} sound={false} data-act="prize"
+                     icon={<img src="/assets/ui/bell.png" alt="" width={26} height={26} />}>{running ? "Back to the prize cart" : "Call the prize cart"}</Btn>
+                <small className="a2-pz-card__fine">{thin ? `You hold ${coins.toLocaleString()}. The keenest rival usually moves between ${prize.rivalsFrom!.toLocaleString()} and ${prize.rivalsTo!.toLocaleString()}, so you would have to wait for the price to fall near ${coins.toLocaleString()}. One go this week.` : "Costs none of your carts. One go this week."}</small>
+              </>
+            )}
           </>
         )}
       </div>

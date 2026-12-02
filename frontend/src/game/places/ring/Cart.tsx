@@ -391,7 +391,7 @@ export function CartStage({ initial, bellsLeft, onOver, onNext, onLeavePrice, on
           <h2>{cartTitle(cart)}{cart.rare && <span className="a2-rc-rare"><img src="/assets/fx/star.webp" alt="" />Rare</span>}</h2>
           <p className={cx(host.warn && !done && "is-warn", stakeLine && !host.warn && !done && !lost && "is-stake")} aria-live="polite">{done ? (buy ? `${nick(cart.host.name)} has rolled on.` : `${nick(cart.host.name)} has moved on.`) : lost ? "Lost the thread for a moment. Listening again." : host.warn ? host.text : stakeLine ?? host.text}</p>
         </div>
-        {refP && <div className="a2-rc__going"><small>{refP.total != null ? (buy ? "stalls, each" : "buyers, each") : refP.kind === "stall" ? "cheapest stall" : refP.kind === "buyer" ? "Market pays" : "usually"}</small><b><Coin size={18} />{refP.price}</b></div>}
+        {refP && <div className="a2-rc__going"><small>{refP.total != null ? (buy ? "stalls, each" : "buyers, each") : refP.kind === "stall" ? "stalls sell at" : refP.kind === "buyer" ? "Market pays" : "usually"}</small><b><Coin size={18} />{refP.price}</b></div>}
       </div>
 
       <div className="a2-rc__dialwrap">
