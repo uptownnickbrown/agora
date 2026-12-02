@@ -209,6 +209,11 @@ export const stage4Moments: Record<string, Moment> = {
   chestToken: { kind: "chest", streak: 7, coins: 80, week: 4, token: { granted: 1, tokens: 2, cap: 3, capped: false } },
   chestFull: { kind: "chest", streak: 14, coins: 80, week: 4, token: { granted: 0, tokens: 3, cap: 3, capped: true } },
   cratesToken: { kind: "crates", result: { ...fixtureCrates, bell_token: { granted: 1, tokens: 1, cap: 3, capped: false } } },
+  cratesStillOpen: { kind: "crates", at: "stamp", result: fixtureCrates, open: [
+    { id: "rush", text: "One rush left at your shop", place: "shop", icon: "/assets/ui/bell.png" },
+    { id: "call", text: "Pip's call on grain is not sealed yet", place: "roost", params: { view: "call" }, icon: "/assets/ui/feather_2.png" },
+    { id: "effort", text: "20 effort still to spend", place: "workshop", icon: "/assets/ui/effort_token.png" },
+  ] },
   cratesTokenStamp: { kind: "crates", at: "stamp", result: { ...fixtureCrates, bell_token: { granted: 1, tokens: 1, cap: 3, capped: false } } },
   rankupTrader: { kind: "rankup", from: "Shopkeeper", to: "Trader", index: 3, perks: RANKS[3].opens, token: true },
   rankupHawker: { kind: "rankup", from: "Peddler", to: "Hawker", index: 1, perks: RANKS[1].opens, token: true },

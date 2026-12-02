@@ -15,6 +15,8 @@ import { api } from "../../api";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../juice";
 import { Btn, cx, Icon } from "../../ui";
 import { rankOf, rewardScale, stillOpen, streakOf } from "../model";
+import type { OpenThing } from "../model";
+import { placeDef } from "../places";
 import { bellRope, useGame } from "../store";
 import type { BellToken, Crate, CrateOffer, CrateResult, GameState, Moment } from "../types";
 import { MomentCtx, MomentFrame } from "./MomentStage";
@@ -178,6 +180,13 @@ function Prize({ c, mine }: { c: Crate; mine: boolean }) {
   );
 }
 
+/** The big button under a stamped ticket, by what is still open. */
+const OPEN_CTA: Record<string, string> = {
+  call: "Make today's call with Pip", effort: "Spend your effort", rush: "Open the shop", wars: "Help your house",
+  order: "See the grand order", project: "Visit the lighthouse fund", ring: "Go to the Auction Ring", caravan: "Go to the caravan",
+  threads: "Solve the Threads board", letter: "Read Pip's letter",
+};
+
 export function CratesMoment({ m, ctx }: { m: Extract<Moment, { kind: "crates" }>; ctx: MomentCtx }) {
   const [stage, setStage] = useState<Stage>("choose");
   const [picked, setPicked] = useState<number | null>(null);
@@ -330,7 +339,11 @@ export function CratesMoment({ m, ctx }: { m: Extract<Moment, { kind: "crates" }
   const liveState = useGame((s) => s.state);
   const liveSignals = useGame((s) => s.signals);
   // What the day still has in it: the stamp only says "well spent" when the answer is nothing.
-  const openNow = m.result ? [] : stillOpen(liveState, liveSignals);
+  // Pip's call leads when it is still open: it is the day's ten-second lesson and the easiest one to walk past.
+  const openNow = [...(m.open ? (m.open as OpenThing[]) : m.result ? [] : stillOpen(liveState, liveSignals))].sort((a, b) => (b.id === "call" ? 1 : 0) - (a.id === "call" ? 1 : 0));
+  const goTo = (o: OpenThing) => { ctx.done(); useGame.getState().go(o.place, o.params ? { params: o.params } : undefined); };
+  const firstOpen = openNow[0];
+  const firstLabel = firstOpen ? OPEN_CTA[firstOpen.id] ?? `Go to ${placeDef(firstOpen.place)?.name ?? "it"}` : null;
   const crates: (Crate | null)[] = result ? result.crates : [null, null, null];
   const opened = past(stage, "open");
   const others = past(stage, "reveal");
@@ -343,9 +356,14 @@ export function CratesMoment({ m, ctx }: { m: Extract<Moment, { kind: "crates" }
   return (
     <MomentFrame ctx={ctx}
                  hint={failed ? null : done ? null : stage === "choose" ? "Pick one crate" : past(stage, "open") ? "Tap to skip" : null}
-                 foot={done || failed ? <Btn variant="gold" size="lg" shine onClick={() => { ctx.done(); useGame.getState().go("town"); }}>Back to town</Btn> : undefined}>
+                 foot={done && firstOpen && !failed
+                   ? <div className="a2-ticket__foot">
+                       <Btn variant="gold" size="lg" shine onClick={() => goTo(firstOpen)}>{firstLabel}</Btn>
+                       <Btn variant="ghost" className="a2-ticket__home" onClick={() => { ctx.done(); useGame.getState().go("town"); }}>Back to town</Btn>
+                     </div>
+                   : done || failed ? <Btn variant="gold" size="lg" shine onClick={() => { ctx.done(); useGame.getState().go("town"); }}>Back to town</Btn> : undefined}>
       <div className={cx("a2-rays", stage === "choose" && "a2-rays--soft")} />
-      <div ref={room} className={cx("a2-chestroom", `is-${stage}`, failed && "is-failed")}>
+      <div ref={room} className={cx("a2-chestroom", `is-${stage}`, failed && "is-failed", done && openNow.length > 0 && "has-open")}>
         <div className="a2-chestroom__spot" aria-hidden />
         <div className="a2-chestroom__head">
           <div className="a2-m-eyebrow">All three errands done</div>
@@ -412,8 +430,8 @@ export function CratesMoment({ m, ctx }: { m: Extract<Moment, { kind: "crates" }
               <p className="a2-m-sub">
                 {reward.label ?? `${heroAmount} ${NOUN[reward.kind] ?? reward.kind}`}
                 {reward.kind === "effort" && reward.gained != null && reward.gained < reward.amount ? " (the rest would not fit in your pack)" : ""}
-                {reward.kind === "stock" && reward.worth ? `, worth about ${reward.worth.toLocaleString()} at today's price and already in your pack` : ""}
-                {reward.kind === "fish" && reward.worth ? `, worth about ${reward.worth.toLocaleString()} at today's price` : ""}
+                {/* The crate's `worth` is priced off neither of the Market's two named prices, so no number is claimed for it. */}
+                {reward.kind === "stock" || reward.kind === "fish" ? ", already in your pack" : ""}
                 {reward.kind === "kit" ? " for your shop. It is waiting in Dress" : ""}
                 {result?.bonus_renown ? `, and +${result.bonus_renown} renown for the full set.` : "."}
               </p>
@@ -443,7 +461,9 @@ export function CratesMoment({ m, ctx }: { m: Extract<Moment, { kind: "crates" }
             {openNow.length > 0 ? (
               <div className="a2-ticket__tomorrow">
                 <span className="a2-ticket__eyebrow">Still open today</span>
-                <ul className="a2-ticket__open">{openNow.slice(0, 3).map((o) => <li key={o.id}><img src={o.icon} alt="" />{o.text}</li>)}</ul>
+                <ul className="a2-ticket__open">{openNow.slice(0, 3).map((o) => (
+                  <li key={o.id}><button type="button" onClick={() => { sfx.play("tap"); goTo(o); }}><img src={o.icon} alt="" /><span>{o.text}</span><Icon.chevron /></button></li>
+                ))}</ul>
               </div>
             ) : (
               <div className="a2-ticket__tomorrow">

@@ -21,6 +21,7 @@ const CARDS: { key: string; title: string; note: string; art: string }[] = [
   { key: "chestToken", title: "Streak purse with a bell token", note: "Week four: the purse holds twice what it did, and a token rings out last.", art: "/assets/ui/bell.png" },
   { key: "chestFull", title: "Streak purse, bell rope full", note: "Three tokens held: the Guild keeps this one, and says so.", art: "/assets/ui/bell.png" },
   { key: "cratesToken", title: "Errand crates with a bell token", note: "Pick a crate; after the others show their hands the token rings.", art: "/assets/ui/crate_2.png" },
+  { key: "cratesStillOpen", title: "Errands done, the day still open", note: "Each line on the ticket is a door, and Pip's call leads with the big button.", art: "/assets/ui/feather_2.png" },
   { key: "rankupTrader", title: "Rank up: Trader", note: "What it opens, one line at a time, and the bell token.", art: "/assets/rank/trader.webp" },
   { key: "rankupHawker", title: "Rank up: Hawker", note: "The first rank-up, and a way straight to the dressing room.", art: "/assets/rank/hawker.webp" },
   { key: "prestige", title: "Prestige star", note: "Past Magnate: a title, the Trophy Shelf, a token.", art: "/assets/rank/magnate.webp" },

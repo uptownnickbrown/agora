@@ -194,7 +194,7 @@ function Wagon() {
     api.maybe("GET", `/worlds/${wid}/shop/front`).then((f: any) => {
       if (!alive || !f || (Array.isArray(f.shelves) && f.shelves.some((x: any) => Number(x?.qty) > 0))) return;
       const row = (Array.isArray(f.stockable) ? f.stockable : []).find((x: any) => x?.good_id === apt);
-      const held = Number(row?.held) || 0, tag = Math.round(Number(row?.suggest?.tag) || Number(row?.going) || 0);
+      const held = Number(row?.held) || 0, tag = Math.round(Number(row?.suggest?.tag) || Number(row?.rec?.suggest) || 0);   // Pip's one tag for the day, or no plan at all
       const n = Math.min(held, Math.round(Number(row?.suggest?.qty) || 14));
       if (n > 0 && tag > 0) setPlan({ qty: n, tag });
     }).catch(() => {});

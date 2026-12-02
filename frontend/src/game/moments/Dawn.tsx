@@ -122,13 +122,20 @@ function OpenCard({ r }: { r: DawnReport }) {
 
 type Pay = (kind: "till" | "stalls", from: Element | null) => void;
 
-/** Yesterday at the shop. The rush was watched landing in the purse, so it is named and left alone; what the
-    shelves sold after dark is the new money, and that is what rolls in. */
-/** What the night did to the purse, line by line: the shelves in, the rent, the works' upkeep and the soot levy out,
-    and one figure for the lot. A morning that only shows the gains reads as a purse that leaks. */
-function NightLedger({ rep, rushLine }: { rep: DawnReport; rushLine?: boolean }) {
-  const sootRule = useGame((s) => (s.state?.world.conditions ?? []).find((c) => c.kind === "soot_levy") as { per_unit?: number } | undefined);
+type LedgerRow = { key: string; label: string; note?: string | null; coins: number };
+
+/** What the night did to the purse, line by line. When the server writes the ledger (`till.ledger`) it is printed as
+    sent and nothing is worked out here. Otherwise the same lines are read off the till's own fields: the rush at the
+    counter, its tips (on top of the prices, said once), a crate supplier's share as its own line, the shelves after
+    dark, then the levy, the rent, the works' upkeep and the soot levy, and one figure for the lot. */
+function nightLedger(rep: DawnReport, sootRule: { per_unit?: number } | undefined, rushLine: boolean): { rows: LedgerRow[]; net: number; netLabel: string; exact: boolean; sootNote?: string } | null {
   const till = rep.till, works = rep.works;
+  if (till?.ledger) {
+    const lg = till.ledger;
+    return { rows: lg.lines, net: lg.net, exact: true,
+             // the server's net is the purse at this close minus the purse at the one before: every line above, Market trades included
+             netLabel: lg.netLabel ?? "Your purse, close to close" };
+  }
   const overnight = till ? till.overnight ?? till.total : 0;
   const rent = till?.rent?.coins ?? 0;
   const levy = till?.levy ?? 0;
@@ -139,41 +146,58 @@ function NightLedger({ rep, rushLine }: { rep: DawnReport; rushLine?: boolean })
   const sootUnknown = !soot && ran && !!sootRule;
   // On the phone the rush is the first line of the sum, so the column adds up to the figure under it.
   const rush = rushLine ? till?.rush ?? 0 : 0;
+  const tips = rush > 0 ? till?.rushTips ?? 0 : 0;
+  const levyRush = rush > 0 ? till?.levyRush ?? 0 : 0;
   // A supplier's crate sold at the counter: his wholesale share left the till as it sold. Never the shop's takings.
   const cons = rush > 0 ? till?.consigned : undefined;
   const supplierCut = cons?.paid ?? 0;
   if (!rent && !upkeep && !soot && !sootUnknown && !levy && !rush) return null;
   const made = (works?.items ?? []).filter((w) => w.made && w.good).map((w) => `${w.made} ${w.good}`);
-  const net = rush - supplierCut + (rep.night ? rep.night.after - rep.night.before : overnight - rent - upkeep - soot - levy);
-  const exact = !!rep.night || !sootUnknown;
   const lease = till?.rent;
   // The lease (stage 5): a fixed part and a share of the day's takings, printed as the sum it is.
   const leaseLine = lease && lease.base != null && lease.sharePct ? `${lease.base.toLocaleString()} + ${lease.sharePct}% of the ${(lease.shareOf ?? 0).toLocaleString()} your shop took` : null;
+  const rows: LedgerRow[] = [];
+  if (rush > 0) rows.push({ key: "rush", label: "Yesterday's rush at the counter", coins: rush,
+    note: `${till?.rushUnits ? `${till.rushUnits} sold` : "Sold"} over the counter at the prices you asked.` });
+  if (tips > 0) rows.push({ key: "tips", label: "Tips at the counter", coins: tips, note: "Paid on top of the prices." });
+  if (supplierCut > 0) rows.push({ key: "supplier", label: cons?.supplier ? `${cons.supplier}'s share of the crate` : "The supplier's share of the crate", coins: -supplierCut,
+    note: `${cons?.sold || cons?.good ? `Wholesale for the ${cons?.sold ? `${cons.sold} ` : ""}${cons?.good ? `${cons.good} ` : ""}that sold` : "The crate's wholesale"} on consignment, paid out as each one sold. It was never yours.` });
+  if (levyRush > 0) rows.push({ key: "levy_rush", label: "The Crown's levy on the rush", coins: -levyRush, note: "Taken at the counter with each taxed sale." });
+  rows.push({ key: "overnight", label: "The shelves sold while you slept", coins: overnight });
+  if (levy > 0) rows.push({ key: "levy", label: "The Crown's levy on those sales", coins: -levy });
+  if (rent > 0) rows.push({ key: "rent", label: `Rent${lease?.front ? ` for the ${lease.front}` : ""}`, coins: -rent, note: leaseLine });
+  if (upkeep > 0) rows.push({ key: "upkeep", label: "Upkeep and wages at your works", coins: -upkeep,
+    note: made.length ? `They made ${made.slice(0, 4).join(", ")}${made.length > 4 ? " and more" : ""}.` : null });
+  if (soot > 0) rows.push({ key: "soot", label: "Soot levy on your smoke", coins: -soot });
+  const dayPart = rush + tips - supplierCut - levyRush;
+  // The night part is the purse's own movement across the close when the server says it, else the sum of the lines.
+  const nightPart = rep.night ? rep.night.after - rep.night.before : overnight - rent - upkeep - soot - levy;
+  const exact = !!rep.night || !sootUnknown;
+  return { rows, net: dayPart + nightPart, exact,
+           netLabel: rush > 0 ? (exact ? "The day's takings, after the night's bills" : "The day's takings, before the soot levy") : exact ? "Your purse since the bell" : "Your purse since the bell, before the soot levy",
+           sootNote: sootUnknown ? (sootRule?.per_unit ? `${sootRule.per_unit} coppers a measure, taken with the upkeep.` : "Taken with the upkeep.") : undefined };
+}
+
+function useSootRule() {
+  return useGame((s) => (s.state?.world.conditions ?? []).find((c) => c.kind === "soot_levy") as { per_unit?: number } | undefined);
+}
+
+function NightLedger({ rep, rushLine }: { rep: DawnReport; rushLine?: boolean }) {
+  const led = nightLedger(rep, useSootRule(), !!rushLine);
+  if (!led) return null;
   return (
     <div className="a2-d-ledger" aria-label="What the night did to your purse">
-      {!rushLine && <span className="a2-d-ledger__eyebrow">The night, all told</span>}
-      {rush > 0 && <div className="a2-d-ledger__row"><span>Yesterday's rush at the counter<small>Already in your purse when you went to bed{till?.rushTips ? `, ${till.rushTips.toLocaleString()} of it in tips` : ""}.</small></span><b className="is-up">+{rush.toLocaleString()}</b></div>}
-      {supplierCut > 0 && (
-        <div className="a2-d-ledger__row" data-consigned>
-          <span>{cons?.supplier ? `${cons.supplier}'s share of the crate` : "The supplier's share of the crate"}
-            <small>Wholesale for the {cons?.sold ? `${cons.sold} ` : ""}{cons?.good ? `${cons.good} ` : ""}that sold on consignment. It left the till as each one sold.</small></span>
-          <b className="is-down">−{supplierCut.toLocaleString()}</b>
+      {!led.rows.some((x) => x.key === "rush") && <span className="a2-d-ledger__eyebrow">The night, all told</span>}
+      {led.rows.map((x) => (
+        <div key={x.key} className="a2-d-ledger__row" data-line={x.key}>
+          <span>{x.label}{x.note ? <small>{x.note}</small> : null}</span>
+          <b className={x.coins >= 0 ? "is-up" : "is-down"}>{x.key === "overnight" && x.coins === 0 ? "0" : signed(x.coins)}</b>
         </div>
-      )}
-      <div className="a2-d-ledger__row"><span>The shelves sold while you slept</span><b className="is-up">+{overnight.toLocaleString()}</b></div>
-      {levy > 0 && <div className="a2-d-ledger__row"><span>The Crown's levy on those sales</span><b className="is-down">−{levy.toLocaleString()}</b></div>}
-      {rent > 0 && <div className="a2-d-ledger__row" data-rent><span>Rent{lease?.front ? ` for the ${lease.front}` : ""}{leaseLine ? <small>{leaseLine}</small> : null}</span><b className="is-down">−{rent.toLocaleString()}</b></div>}
-      {upkeep > 0 && (
-        <div className="a2-d-ledger__row">
-          <span>Upkeep and wages at your works{made.length ? <small>They made {made.slice(0, 4).join(", ")}{made.length > 4 ? " and more" : ""}.</small> : null}</span>
-          <b className="is-down">−{upkeep.toLocaleString()}</b>
-        </div>
-      )}
-      {soot > 0 && <div className="a2-d-ledger__row"><span>Soot levy on your smoke</span><b className="is-down">−{soot.toLocaleString()}</b></div>}
-      {sootUnknown && <div className="a2-d-ledger__row"><span>Soot levy on your smoke<small>{sootRule?.per_unit ? `${sootRule.per_unit} coppers a measure, taken with the upkeep.` : "Taken with the upkeep."}</small></span><b className="is-down">paid</b></div>}
+      ))}
+      {led.sootNote && <div className="a2-d-ledger__row"><span>Soot levy on your smoke<small>{led.sootNote}</small></span><b className="is-down">paid</b></div>}
       <div className="a2-d-ledger__row is-net">
-        <span>{rush > 0 ? (exact ? "The day's takings, after the night's bills" : "The day's takings, before the soot levy") : exact ? "Your purse since the bell" : "Your purse since the bell, before the soot levy"}</span>
-        <b className={net >= 0 ? "is-up" : "is-down"}>{signed(net)}</b>
+        <span>{led.netLabel}</span>
+        <b className={led.net >= 0 ? "is-up" : "is-down"}>{signed(led.net)}</b>
       </div>
     </div>
   );
@@ -186,14 +210,18 @@ function WalkedNote({ r, onShop }: { r: NonNullable<DawnReport["till"]>; onShop?
   const walked = r.walked ?? [];
   const lost = walked.reduce((n, w) => n + (w.n ?? 1), 0);
   const quote = walked.find((w) => w.why && !w.who)?.why;
-  if (!(lost > 0 || r.turnedAway)) return null;
+  const away = r.turnedAway ?? 0;
+  if (!(lost > 0 || away)) return null;
+  // The advice follows the bigger number: most walked past the tag, or most found nothing left to buy.
+  const tagWasIt = lost > away;
+  const dear = walked.find((w) => w.price && w.good);
   return (
     <p className="a2-d-note">
-      {lost > 0 && (bare && !r.turnedAway && !quote
+      {lost > 0 && (bare && !away && !quote
         ? <><b>{lost} came by and found {r.sales.length ? "the shelf bare after that" : "the shelf bare"}.</b> Nothing was left to sell them. Stock up before the bell. </>
-        : <><b>{lost} looked and walked on.</b>{quote ? ` "${quote}" ` : " "}{!r.turnedAway && "There was still stock on the shelf, so a tag that is too dear is the likely reason. "}</>)}
-      {r.turnedAway ? <><b>{r.turnedAway} found bare shelves.</b> Stock up before you sleep. </> : null}
-      {onShop && <button type="button" className="a2-d-link" onClick={onShop}>{bare ? "Stock your shelves" : "Look over your shelves"}</button>}
+        : <><b>{lost} looked{dear ? <> at your {dear.good} at {dear.price!.toLocaleString()}</> : null} and walked on.</b>{quote ? ` "${quote}" ` : " "}{tagWasIt && "There was still stock on the shelf, and overnight shoppers compare your tag with the stalls. Look over your tags. "}</>)}
+      {away ? <><b>{away} found bare shelves.</b> {tagWasIt ? "A few more on the shelf would have helped too. " : "Stock up before you sleep. "}</> : null}
+      {onShop && <button type="button" className="a2-d-link" onClick={onShop}>{bare && !tagWasIt ? "Stock your shelves" : "Look over your tags"}</button>}
     </p>
   );
 }
@@ -201,6 +229,7 @@ function WalkedNote({ r, onShop }: { r: NonNullable<DawnReport["till"]>; onShop?
 /** The one takings figure: what the counter and the shelves took, less a supplier's share of a consignment crate
     (the same base the landlord's share is worked out on). */
 const takingsOf = (r: NonNullable<DawnReport["till"]>) => {
+  if (r.takings != null) return r.takings;
   const split = r.rush != null && r.rush > 0;
   const gross = split ? (r.rush ?? 0) + (r.overnight ?? r.total) : r.total;
   return Math.max(0, gross - (r.consigned?.paid ?? 0));
@@ -232,7 +261,7 @@ function TillCard({ r, rep, also = [], pay, fresh, onShop, max = 5 }: { r: NonNu
       {split && !rep && (
         <div className="a2-d-rush">
           <img src="/assets/ui/bell.png" alt="" />
-          <span><b>{r.rush!.toLocaleString()}</b> of that came over the counter in yesterday's rush{r.rushTips ? <> ({r.rushTips} in tips)</> : null}, and was in your purse before you slept.</span>
+          <span><b>{Math.max(0, r.rush! - (r.consigned?.paid ?? 0)).toLocaleString()}</b> of that came over the counter in yesterday's rush{r.consigned?.paid ? <>, after {r.consigned.supplier ?? "the supplier"}'s share of the crate</> : null}{r.rushTips ? <>, and customers tipped <b>{r.rushTips.toLocaleString()}</b> on top</> : null}.</span>
         </div>
       )}
       {rep ? <NightLedger rep={rep} rushLine /> : r.rent && (
@@ -277,9 +306,9 @@ function NightBeat({ rep, pay, fresh, onShop, who }: { rep: DawnReport; pay: Pay
   const more = (l: string[]) => (l.length > 1 ? ` and ${l.length - 1} more` : "");
   // The whole of yesterday leads: who you passed, or what the day was worth. The night's small sums sit beneath it.
   // The ledger's last line, worked out the same way: when worth and the purse went opposite ways, say why in a clause.
-  const ledNet = (split ? (r!.rush ?? 0) - (r!.consigned?.paid ?? 0) : 0)
-    + (rep.night ? rep.night.after - rep.night.before : overnight - (r?.rent?.coins ?? 0) - (r?.levy ?? 0) - (rep.works?.upkeep ?? 0) - (rep.works?.smogTax ?? 0));
-  const ledShown = !!(r?.rent?.coins || r?.levy || rep.works?.upkeep || rep.works?.smogTax || split);
+  const led = nightLedger(rep, useSootRule(), true);
+  const ledNet = led?.net ?? 0;
+  const ledShown = !!led;
   const apart = ledShown && st?.delta != null && st.delta !== 0 && ledNet !== 0 && (st.delta > 0) !== (ledNet > 0);
   const lead = passed.length ? `You passed ${passed[0]}${more(passed)}`
     : passedBy.length ? `${passedBy[0]}${more(passedBy)} passed you in the night`
@@ -328,8 +357,16 @@ function StandingStrip({ r, open, onToggle, led }: { r: NonNullable<DawnReport["
   led?: boolean }) {
   const passed = r.passed ?? [], passedBy = r.passedBy ?? [];
   const near = useNear(r);
-  const chase = led && near?.ahead && near.ahead.gap > 0 ? `${near.ahead.merchant} is ${near.ahead.gap.toLocaleString()} ahead`
-    : led && r.place === 1 && near?.behind && near.behind.gap > 0 ? `${near.behind.merchant} is ${near.behind.gap.toLocaleString()} behind you` : null;
+  // One gap: the card is about yesterday, so the neighbours as the close left them (the same figure the fold shows).
+  // Only a server that does not send them falls back to this morning's, and says so.
+  const closeAhead = (r.rivals ?? []).find((x) => x.ahead && x.gap != null && x.gap > 0);
+  const closeBehind = (r.rivals ?? []).find((x) => !x.ahead && x.gap != null && x.gap > 0);
+  const chase = !led ? null
+    : closeAhead ? `${closeAhead.name} is ${closeAhead.gap!.toLocaleString()} ahead at the close`
+    : r.place === 1 && closeBehind ? `${closeBehind.name} is ${closeBehind.gap!.toLocaleString()} behind you at the close`
+    : (r.rivals ?? []).length ? null
+    : near?.ahead && near.ahead.gap > 0 ? `${near.ahead.merchant} is ${near.ahead.gap.toLocaleString()} ahead this morning`
+    : r.place === 1 && near?.behind && near.behind.gap > 0 ? `${near.behind.merchant} is ${near.behind.gap.toLocaleString()} behind you this morning` : null;
   const beat = chase ? chase
     : passed.length ? `You passed ${passed[0]}${passed.length > 1 ? ` and ${passed.length - 1} more` : ""}`
     : passedBy.length ? `${passedBy[0]}${passedBy.length > 1 ? ` and ${passedBy.length - 1} more` : ""} passed you in the night`
@@ -466,13 +503,23 @@ function Race({ r, who }: { r: NonNullable<DawnReport["standing"]>; who: string 
   const before: Seat[] = [...passed.map((n) => ({ id: n, name: n })), { id: "you", name: who, you: true }, ...passedBy.map((n) => ({ id: n, name: n }))];
   const now: Seat[] = [...passedBy.map((n) => ({ id: n, name: n, dir: "up" as const })), { id: "you", name: who, you: true }, ...passed.map((n) => ({ id: n, name: n, dir: "down" as const }))];
   const seats = after ? now : before;
-  const base = (r.place ?? seats.length) - (after ? passedBy.length : passed.length);
+  // Only true ranks are printed: yours before and after, and a neighbour's when the close names them as the shop
+  // directly above or below you. Nobody gets a place worked out from the shape of this little ladder.
+  const prevPlace = r.place != null && r.placeDelta != null ? r.place + r.placeDelta : null;
+  const aheadName = (r.rivals ?? []).find((x) => x.ahead)?.name, behindName = (r.rivals ?? []).find((x) => !x.ahead)?.name;
+  const posOf = (x: Seat): number | null => {
+    if (x.you) return after ? r.place ?? null : prevPlace;
+    if (!after || r.place == null) return null;
+    if (x.name === aheadName) return r.place - 1;
+    if (x.name === behindName) return r.place + 1;
+    return null;
+  };
   return (
     <div className="a2-d-rows a2-d-race" role="list">
-      {seats.map((x, i) => (
+      {seats.map((x) => (
         <motion.div key={x.id} layout role="listitem" className={cx("a2-d-row", x.you && "is-you")}
                     transition={{ type: "spring", stiffness: 260, damping: 26 }}>
-          <span className="a2-d-race__pos">{ordinal(Math.max(1, base + i))}</span>
+          <span className="a2-d-race__pos">{(() => { const p = posOf(x); return p != null && p >= 1 ? ordinal(p) : ""; })()}</span>
           <Portrait name={x.name} src={portraitUrl(x.you ? myFace : faces.get(x.name))} size={34} />
           <div className="a2-d-row__main">{x.you ? `${x.name} (you)` : x.name}
             {after && !x.you && <small>{x.dir === "up" ? "Passed you in the night" : "You passed them"}</small>}
@@ -520,16 +567,22 @@ function StandingCard({ r, who, wars, bare }: { r: NonNullable<DawnReport["stand
           )}
         </div>
       )}
+      {/* Top to bottom in the order the close left the class: the shop above you, the ladder you climbed (or slid
+          down), the shop below. A neighbour already on the ladder is not listed twice. */}
+      {ahead.slice(-1).some((x) => !passedBy.includes(x.name)) && (
+        <div className="a2-d-rows">
+          {ahead.slice(-1).filter((x) => !passedBy.includes(x.name)).map((x) => (
+            <Row key={`a${x.name}`} i={i++} icon={<Portrait name={x.name} src={x.portrait || undefined} size={34} />}
+                 main={x.name} sub={`${r.place != null && r.place > 1 ? `${ordinal(r.place - 1)}, ` : ""}${x.gap != null ? `${x.gap.toLocaleString()} ahead of you at the close` : "just ahead"}`} val={x.netWorth.toLocaleString()} />
+          ))}
+        </div>
+      )}
       {(passed.length > 0 || passedBy.length > 0) && <Race r={r} who={who} />}
       <div className="a2-d-rows">
-        {ahead.slice(-1).map((x) => (
-          <Row key={`a${x.name}`} i={i++} icon={<Portrait name={x.name} src={x.portrait || undefined} size={34} />}
-               main={x.name} sub={x.gap != null ? `${x.gap.toLocaleString()} ahead of you at the close` : "Just ahead"} val={x.netWorth.toLocaleString()} />
-        ))}
-        {rivals.length > 0 && passed.length === 0 && passedBy.length === 0 && <Row i={i++} className="is-you" icon={<Portrait name={who} size={34} />} main={who} sub="That's you" val={r.netWorth.toLocaleString()} />}
-        {behind.slice(0, 1).map((x) => (
+        {rivals.length > 0 && passed.length === 0 && passedBy.length === 0 && <Row i={i++} className="is-you" icon={<Portrait name={who} size={34} />} main={who} sub={r.place != null ? `${ordinal(r.place)}: that's you` : "That's you"} val={r.netWorth.toLocaleString()} />}
+        {behind.slice(0, 1).filter((x) => !passed.includes(x.name)).map((x) => (
           <Row key={`b${x.name}`} i={i++} icon={<Portrait name={x.name} src={x.portrait || undefined} size={34} />}
-               main={x.name} sub={x.gap != null ? `${x.gap.toLocaleString()} behind you at the close` : "On your heels"} val={x.netWorth.toLocaleString()} />
+               main={x.name} sub={`${r.place != null ? `${ordinal(r.place + 1)}, ` : ""}${x.gap != null ? `${x.gap.toLocaleString()} behind you at the close` : "on your heels"}`} val={x.netWorth.toLocaleString()} />
         ))}
         {r.house && !wars && (
           <Row i={i++} icon={<span className="a2-d-crest" style={{ background: r.house.color }} />}

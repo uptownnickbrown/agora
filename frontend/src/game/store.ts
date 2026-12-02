@@ -469,7 +469,7 @@ export const useGame = create<GameStore>((set, get) => {
         ls.set(psKey, String(stars));
         queue.push({ kind: "rankup", key: `prestige:${stars}`, from: rank.name, to: rank.prestige?.title ?? rank.name, index: rank.index,
                      prestige: { stars, title: rank.prestige?.title }, token: true,
-                     perks: [stars === 1 ? "The Trophy Shelf for your shop, earned and never sold" : `Prestige star ${stars}`, `The next star in ${PRESTIGE_STEP} renown`] });
+                     perks: [stars === 1 ? "The Trophy Shelf for your shop, earned and never sold" : `Prestige star ${stars}`, rank.prestige && rank.prestige.toNext > 0 ? `The next star: ${rank.prestige.toNext.toLocaleString()} renown away` : `The next star in ${PRESTIGE_STEP.toLocaleString()} renown`] });
       }
     }
 
@@ -749,6 +749,8 @@ export const useGame = create<GameStore>((set, get) => {
             ? { used: Number(r.used_today) || 0, limit: Number(r.limit) || 1, available: !!r.available, open: !!r.open_session_id,
                 freeLeft: typeof r.free_left === "number" ? r.free_left : undefined,
                 tokens: typeof r.tokens?.held === "number" ? r.tokens.held : undefined } : undefined,
+          rentTonight: front.rent?.tonight && typeof front.rent.tonight.due === "number"
+            ? { due: front.rent.tonight.due, line: typeof front.rent.tonight.line === "string" ? front.rent.tonight.line : null, soFar: !!front.rent.tonight.so_far } : undefined,
         };
         noteRush(state.player.id, wid, state.world.day, r?.last);
       }

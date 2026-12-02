@@ -394,6 +394,10 @@ export function tonightOf(state: GameState | null, signals: Signals, streak: num
       else out.push({ id: "shelf", text: `${units} ${units === 1 ? "thing" : "goods"} on your shelves for tonight's shoppers.`, place: "shop", icon: "/assets/places/shop.png" });
     }
   }
+  // The landlord's bill for tonight, exactly as the shop's own rent card states it (the same server figure).
+  const rt = signals.shop?.rentTonight;
+  if (rt && rt.due > 0) out.push({ id: "rent", place: "shop", icon: "/assets/ui/coin.png",
+    text: rt.line ? `${rt.line.replace(/\.$/, "")}.` : `Rent tonight: ${rt.due.toLocaleString()}${rt.soFar ? " so far" : ""}.` });
   const call = signals.call;
   if (call?.called && call.now != null && call.pick && call.goodId && call.upAt != null && call.downAt != null) {
     // The tape so far: where the called good stands today against the line the call needs. It can still turn before the bell.
@@ -519,18 +523,32 @@ export function normalizeDawn(raw: any, today = 0): DawnReport | null {
       ? { coins: num(rentRaw.coins), due: num(rentRaw.due), front: str(rentRaw.front_name) ?? null, short: optNum(rentRaw.short) || undefined,
           base: optNum(rentRaw.fixed), sharePct: optNum(rentRaw.share_pct), shareOf: optNum(rentRaw.takings), share: optNum(rentRaw.share) } : undefined;
     const levy = optNum(till.levy?.coins) || undefined;
+    const levyRush = optNum(till.levy?.rush) || undefined;
     const rushTotal = rushObj ? num(rushObj.total) : 0;
     // A consignment crate: the supplier's share left the till sale by sale. It is shown as its own line and never as takings.
+    // The server sends it as `till.rush.supplier` (coins) and `till.rush.supplier_name`.
     const cg = till.consigned ?? till.consignment;
-    const cPaid = cg && typeof cg === "object" ? num(cg.paid ?? cg.owed ?? cg.coins) : num(rushObj?.supplier_cut ?? till.supplier_cut);
-    const consigned = cPaid > 0 ? { paid: cPaid, supplier: str(cg?.supplier?.name ?? cg?.supplier ?? rushObj?.supplier) ?? null,
-                                    good: str(cg?.good ?? cg?.good_id) ?? null, sold: optNum(cg?.sold) } : undefined;
-    if (sales.length || total > 0 || walkedList.length || turnedAway || rushTotal > 0 || rent) {
+    const rushSupplier = rushObj && typeof rushObj.supplier === "number" ? rushObj.supplier : rushObj?.supplier_cut;
+    const cPaid = cg && typeof cg === "object" ? num(cg.paid ?? cg.owed ?? cg.coins) : num(rushSupplier ?? till.supplier_cut);
+    const supplierName = typeof rushObj?.supplier === "string" ? rushObj.supplier : rushObj?.supplier_name;
+    const consigned = cPaid > 0 ? { paid: cPaid, supplier: str(cg?.supplier?.name ?? cg?.supplier ?? supplierName) ?? null,
+                                    good: str(cg?.good ?? cg?.good_id ?? rushObj?.supplier_good) ?? null, sold: optNum(cg?.sold ?? rushObj?.supplier_units) } : undefined;
+    const takings = optNum(till.takings);
+    // The night's ledger, when the server writes one: every line once, and a net the purse agrees with.
+    const lg = till.ledger ?? src.ledger;
+    const ledgerLines = lg && typeof lg === "object" ? arr<any>(lg.lines ?? lg.items ?? lg.rows) : [];
+    const ledger = ledgerLines.length && typeof (lg.net ?? lg.total) === "number"
+      // the server signs each line as `amount` (dawn._ledger); `coins` is accepted too
+      ? { lines: ledgerLines.filter((l) => l && typeof (l.coins ?? l.amount) === "number" && l.label)
+            .map((l) => ({ key: String(l.key ?? l.kind ?? l.label), label: String(l.label), coins: Number(l.coins ?? l.amount), note: str(l.note ?? l.detail ?? l.line) ?? null })),
+          net: Number(lg.net ?? lg.total), netLabel: str(lg.net_label) ?? null }
+      : undefined;
+    if (sales.length || total > 0 || walkedList.length || turnedAway || rushTotal > 0 || rent || ledger) {
       if (rushObj) {
         out.till = { total: total + rushTotal, sales, walked: walkedList, turnedAway, rush: rushTotal, overnight: total,
-                     rushUnits: optNum(rushObj.units), rushTips: optNum(rushObj.tips) || undefined, rent, levy, consigned };
+                     rushUnits: optNum(rushObj.units), rushTips: optNum(rushObj.tips) || undefined, rent, levy, consigned, takings, levyRush, ledger };
       } else {
-        out.till = { total, sales, walked: walkedList, turnedAway, rent, levy, consigned };
+        out.till = { total, sales, walked: walkedList, turnedAway, rent, levy, consigned, takings, levyRush, ledger };
         // How the money was made, when the server says: the rush was watched landing, the overnight shelf was not.
         const tagged = sales.filter((x) => x.via);
         const rush = optNum(till.rush_total) ?? (tagged.length === sales.length && sales.length

@@ -59,16 +59,33 @@ export const dawnRawFirstPatron = {
     net of it (the same base the landlord worked the share on), and worth rose while the purse fell. */
 export const dawnRawConsign = {
   ...dawnRaw5, caravan_order: null, prize: null, bell_tokens: null, patrons: null, movers: [],
+  // The server's own shape (dawn._till): the crate's wholesale rides on the rush as `supplier`, and `takings` is the one
+  // figure the landlord bills on (the rush kept plus the overnight shelf). 5,143 + 120 tips - 1,712 + 650 - 198 = 4,003.
   till: {
-    sales: [{ good: "bread", qty: 6, price: 167, coins: 1002 }], total: 1002, units: 6, walked: 2, turned_away: 0,
-    rush: { total: 5041, units: 31, tips: 140 },
-    consigned: { supplier: "Brother Alms", good: "candles", sold: 12, paid: 1752 },
-    rent: { ...LEASE, coins: 207, due: 207, front: "front_fine", front_name: "Fine Front", fixed: 35, share_pct: 4, takings: 4291, share: 172, line: "Rent: 35 + 4% of 4,291 = 207" },
+    sales: [{ good: "bread", qty: 2, price: 325, coins: 650 }], total: 650, takings: 4081, units: 2, walked: 19, turned_away: 1,
+    rush: { total: 5143, units: 22, tips: 120, supplier: 1712, supplier_name: "Brother Alms", kept: 3431 },
+    rent: { ...LEASE, coins: 198, due: 198, front: "front_fine", front_name: "Fine Front", fixed: 35, share_pct: 4, takings: 4081, share: 163, line: "Rent: 35 + 4% of 4,081 = 198" },
     levy: null,
   },
-  works: { produced: [{ facility: "smithy", name: "Smithy", good: "tools", qty: 4, upkeep: 180 }], upkeep: 180, idle: [] },
-  worth: { now: 18440, prev: 18359, delta: 81 },
-  standing: { pos: 2, prev_pos: 2, of: 12, passed: [], passed_by: [] },
+  works: null,
+  worth: { now: 19138, prev: 14641, delta: 4497 },
+  // Two classmates passed in the night; the leader is named once, with the gap as the close left it.
+  standing: { pos: 2, prev_pos: 4, of: 12, passed: ["Ethan L.", "Jordan P."], passed_by: [],
+              ahead: { merchant: "Maya T.", shop_name: "Maya's", portrait: null, net_worth: 30910, gap: 11772 },
+              behind: { merchant: "Ethan L.", shop_name: "Ethan's", portrait: null, net_worth: 18890, gap: 248 } },
+};
+
+/** The same night as the server's ledger (numbers round): every line once, printed as sent. */
+export const dawnRawLedger = {
+  ...dawnRawConsign,
+  till: { ...dawnRawConsign.till,
+    ledger: { net: 4003, lines: [
+      { key: "rush", label: "Yesterday's rush at the counter", coins: 5143, note: "22 sold over the counter at the prices you asked." },
+      { key: "tips", label: "Tips at the counter", coins: 120, note: "On top of the prices." },
+      { key: "supplier", label: "Brother Alms's share of the crate", coins: -1712, note: "Wholesale for the candles that sold on consignment." },
+      { key: "overnight", label: "The shelves sold while you slept", coins: 650 },
+      { key: "rent", label: "Rent for the Fine Front", coins: -198, note: "35 + 4% of the 4,081 your shop took" },
+    ] } },
 };
 
 /** The first morning of week five. */
@@ -99,6 +116,7 @@ export const dawn5 = made(dawnRaw5, 26);
 export const dawnFirstPatron = made(dawnRawFirstPatron, 26);
 export const dawnWeek = made(dawnRawWeek, 28);
 export const dawnConsign = made(dawnRawConsign, 26);
+export const dawnLedger = made(dawnRawLedger, 26);
 export const dawnFinalDay = made(dawnRawFinalDay, 46);
 export const dawnFundFull = made(dawnRawFundFull, 40, (r) => { r.projectNow = { state: "funded", raised: 4800, target: 4800, sinceCoins: 470, sinceMatched: 235, lightDay: 42, inDays: 2 }; });
 
@@ -120,6 +138,7 @@ export const stage5Moments: Record<string, Moment> = {
   dawn5FirstPatron: { kind: "dawn", report: dawnFirstPatron, mode: "page" },
   dawn5Week: { kind: "dawn", report: dawnWeek, mode: "page" },
   dawn5Consign: { kind: "dawn", report: dawnConsign, mode: "page" },
+  dawn5Ledger: { kind: "dawn", report: dawnLedger, mode: "page" },
   dawn5FinalDay: { kind: "dawn", report: dawnFinalDay, mode: "page" },
   dawn5FundFull: { kind: "dawn", report: dawnFundFull, mode: "page" },
   dawn5FundShort: { kind: "dawn", report: dawnFundShort, mode: "page" },

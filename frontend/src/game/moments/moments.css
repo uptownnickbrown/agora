@@ -433,9 +433,32 @@
 @media (prefers-reduced-motion: reduce) {
   .a2-lg-tile, .a2-lg-tile .a2-d-row, .a2-d-seal img { animation: none; }
 }
-.a2-ticket__open { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
-.a2-ticket__open li { display: flex; align-items: center; gap: 8px; font: 600 13.5px/1.3 var(--f-ui); color: var(--ink-strong); }
+.a2-ticket__open { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.a2-ticket__open li { display: block; }
+.a2-ticket__open button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 3px 8px; border: 1px solid rgba(94, 70, 48, .2); border-radius: 10px; background: rgba(255, 250, 236, .7); font: 600 13.5px/1.3 var(--f-ui); color: var(--ink-strong); text-align: left; cursor: pointer; }
+.a2-ticket__open button:hover { background: #fffaf0; border-color: rgba(94, 70, 48, .4); }
+.a2-ticket__open button span { flex: 1; min-width: 0; }
+.a2-ticket__open button svg { flex: none; width: 16px; height: 16px; opacity: .6; }
 .a2-ticket__open img { width: 22px; height: 22px; object-fit: contain; flex: none; }
+.a2-ticket__foot { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.a2 .a2-ticket__foot .a2-ticket__home { color: #FFF6E0; min-height: 44px; }
+.a2-ticket:has(.a2-ticket__streak) { padding-top: 22px; }
+/* errands done with the day still open: the crates step back so the ticket's doors fit on a short phone */
+.a2-chestroom.has-open .a2-crates { margin-top: 6px; }
+.a2-chestroom.has-open .a2-crate-col { max-width: 96px; }
+.a2-chestroom.has-open .a2-chestroom__prize { min-height: 0; gap: 4px; }
+.a2-chestroom.has-open .a2-chestroom__slot { padding-top: 8px; }
+.a2-chestroom.has-open .a2-stampmark { width: 92px; height: 92px; padding: 8px; }
+.a2-chestroom.has-open .a2-stampmark b { font-size: 14px; }
+.a2-chestroom.has-open .a2-ticket { gap: 10px; padding: 20px 12px 10px 12px; }
+@media (max-height: 700px) {
+  .a2-chestroom.has-open .a2-crate-col { max-width: 60px; }
+  .a2-chestroom.has-open .a2-chestroom__prize p { display: none; }
+  .a2-chestroom.has-open .a2-m-hero { transform: scale(.8); margin: -6px 0; }
+  .a2-chestroom.has-open .a2-stampmark { width: 84px; height: 84px; padding: 6px; }
+  .a2-chestroom.has-open .a2-stampmark b { font-size: 13px; }
+  .a2-chestroom.has-open .a2-stampmark small { letter-spacing: .04em; }
+}
 
 /* the card ceremony on a wide screen: a card with room in it, not a phone-sized island */
 @media (min-width: 900px) and (min-height: 700px) {

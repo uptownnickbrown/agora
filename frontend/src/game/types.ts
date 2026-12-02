@@ -185,6 +185,8 @@ export interface Signals {
                 soldTotal?: number }[];
     /** today's rushes (v2) */
     rush?: { used: number; limit: number; available: boolean; open: boolean; freeLeft?: number; tokens?: number };
+    /** tonight's rent as the server bills it (`GET /shop/front rent.tonight`): the one figure, "so far" until the close */
+    rentTonight?: { due: number; line: string | null; soFar: boolean };
   };
   /** today's forecast question, as far as the hub needs it */
   call?: { open: boolean; called: boolean; good?: string | null; goodId?: string | null;
@@ -228,6 +230,13 @@ export interface DawnReport {
     /** a supplier's consignment crate sold at yesterday's counter: the supplier's wholesale share, which left the till as
         each unit sold and was never the shop's takings (`till.consigned` on the dawn, or `till.rush.supplier_cut`) */
     consigned?: { paid: number; supplier?: string | null; good?: string | null; sold?: number };
+    /** THE one takings figure for the day (`till.takings`: the rush net of a crate's supplier share, plus the overnight
+        shelf). The landlord's share is billed on the same number. */
+    takings?: number;
+    /** the Crown's levy already paid at yesterday's counter (`till.levy.rush`) */
+    levyRush?: number;
+    /** the night's ledger as the server writes it (numbers round): printed line by line, nothing worked out here */
+    ledger?: { lines: { key: string; label: string; coins: number; note?: string | null }[]; net: number; netLabel?: string | null };
   };
   /** what your works made, and what they cost */
   works?: { items: { name: string; kind?: string; good?: string | null; made?: number; upkeep?: number; idle?: string | null }[]; upkeep?: number;
@@ -412,6 +421,8 @@ export type Moment = { key?: string } & (
   /** the errands chest: pick one of three crates. `result` (fixtures, the
       Lab) plays the reveal without calling POST /errands/claim. */
   | { kind: "crates"; result?: CrateResult; teaser?: { title: string; detail?: string }; at?: "shake" | "open" | "reveal" | "stamp";
+      /** the Lab only: the "Still open today" list a played chest reads from the live state */
+      open?: { id: string; text: string; place: string; params?: Record<string, string>; icon: string }[];
       /** what KIND of thing each crate holds, in crate order (GET /errands chest.offer): the crates wear labels and the
           pick is a choice. Left out, the crates are unmarked and the copy says only what is true. */
       offer?: CrateOffer[] }

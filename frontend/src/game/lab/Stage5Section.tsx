@@ -7,7 +7,8 @@ import { Frame, shellUrl } from "./frames";
 
 const CARDS: { key: string; title: string; note: string; art: string }[] = [
   { key: "dawn5", title: "Dawn with the lease, the levy and a grand order", note: "Rent as 80 + 8% of the day's takings, the Crown's cut of the shelf, Mirela's order, the prize cart, a plaque of your own.", art: "/assets/places/shop.png" },
-  { key: "dawn5Consign", title: "The morning after a consignment crate", note: "The supplier's share is its own line and never counted as takings; worth up while the purse fell, and why.", art: "/assets/ui/crate_3.png" },
+  { key: "dawn5Consign", title: "The morning after a consignment crate", note: "One takings figure (the same one the rent is billed on), tips said once, the supplier's share as its own line; two classmates passed, true ranks and one gap.", art: "/assets/ui/crate_3.png" },
+  { key: "dawn5Ledger", title: "The night's ledger, as the server writes it", note: "Every line printed as sent, and the net under it: nothing worked out on the page.", art: "/assets/ui/coin.png" },
   { key: "dawn5Week", title: "The first morning of week five", note: "The opening card names the week, and the page leads with what it opens.", art: "/assets/goods/glowdye.png" },
   { key: "dawn5FinalDay", title: "The last day of the Market Wars", note: "The opening card says so, the button is the objective, and it goes to the shop.", art: "/assets/ui/icon_banner_wars.png" },
   { key: "dawn5FundFull", title: "Deadline day, read after the fund filled", note: "The tile says it is full, the last-call headline wears a stop press, and nothing offers a gift.", art: "/assets/ui/lighthouse_building.png" },
@@ -40,6 +41,7 @@ export function Stage5Section({ play }: { play: (key: string) => void }) {
       <div className="a2-lab__frames">
         <Frame label="Phone, the lease and a grand order" w={390} h={844} scale={0.6} src={shellUrl({ s4: 1, moment: "dawn5", variant: "day" })} />
         <Frame label="Phone, after a consignment crate" w={390} h={844} scale={0.6} src={shellUrl({ s4: 1, moment: "dawn5Consign", variant: "day" })} />
+        <Frame label="Phone, the server's ledger" w={390} h={844} scale={0.6} src={shellUrl({ s4: 1, moment: "dawn5Ledger", variant: "day" })} />
         <Frame label="Phone, week five opens" w={390} h={844} scale={0.6} src={shellUrl({ s4: 1, moment: "dawn5Week", variant: "day" })} />
         <Frame label="Short phone, the final day" w={360} h={640} scale={0.6} src={shellUrl({ s4: 1, moment: "dawn5FinalDay", variant: "tournament" })} />
         <Frame label="Phone, the fund filled since the bell" w={390} h={844} scale={0.6} src={shellUrl({ s4: 1, moment: "dawn5FundFull", variant: "day" })} />
