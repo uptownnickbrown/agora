@@ -2067,4 +2067,6 @@
 /* short phones: the shopfront gives up a little height so the shelves show above the doors */
 @media (max-width: 899px) and (max-height: 700px) { .a2 .a2-shop__stage { height: clamp(224px, 40svh, 288px); } }
 .a2 .a2-rush__odds.is-under { color: #9A2E16; font-weight: 800; }
+/* "under the 7 the Market pays" is too long for a third of a phone: it wraps inside its button instead of spilling out */
+.a2 .a2-rush__hag .a2-rush__odds { max-width: calc(100% - 8px); white-space: normal; text-align: center; line-height: 1.15; overflow-wrap: anywhere; }
 .a2 .a2-encore__why { display: block; margin-top: 2px; font-style: italic; color: #5D430A; }

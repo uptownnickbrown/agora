@@ -531,7 +531,8 @@ async def suggest_for(db: AsyncSession, world: World, player: Player,
         market_says = market_says[:1].upper() + market_says[1:]
         if thin:
             who = (f"only {n} out" if 0 < n < SUGGEST_MIN_UNITS
-                   else f"about {max(0, round(mine))} who will want {name}")
+                   # "too few" is under five, so it never reads "about 5"
+                   else f"about {max(0, min(round(mine), SUGGEST_MIN_CROWD - 1))} who will want {name}")
             line = (f"Too few customers to tell with {who}. "
                     + (f"{market_says}: try {tag}." if market_says else f"Try {tag}."))
         elif why == "scarce":

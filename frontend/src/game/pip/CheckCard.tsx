@@ -294,7 +294,7 @@ export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "
   const [tried, setTried] = useState<{ pos: number; note: string | null }[]>(from?.tried ?? []);
   const [firstPos, setFirstPos] = useState<number | null>(from?.firstPos ?? null);
   const [err, setErr] = useState<string | null>(null);
-  const [thread, setThread] = useState<{ me: string; out: CheckResult }[]>([]);
+  const [thread, setThread] = useState<{ me: string; out: CheckResult }[]>(() => (Array.isArray(from?.thread) ? from!.thread : []));
   const [follow, setFollow] = useState("");
   const [refining, setRefining] = useState(false);
   const stampRef = useRef<HTMLDivElement>(null);
@@ -307,8 +307,8 @@ export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "
   useEffect(() => {
     if (phase === "marking" || phase === "remarking") return;          // mid-mark: the last resting place stands
     if (phase === "ask" && pick == null && !text.trim()) return;       // nothing to remember yet
-    snapRef.current?.({ phase, pick, text, res, second, tried, firstPos });
-  }, [phase, pick, text, res, second, tried, firstPos]);
+    snapRef.current?.({ phase, pick, text, res, second, tried, firstPos, thread });
+  }, [phase, pick, text, res, second, tried, firstPos, thread]);
 
   // a written answer has to say something past the opening it was started from
   const starters = q.kind === "free" ? startersFor(q) : [];
@@ -600,7 +600,7 @@ export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "
             )}
 
             {graded!.effort_gained > 0 && <p className="a2-check__gain">{gainLine ? gainLine(graded!.effort_gained) : `+${graded!.effort_gained} effort for today's first right answer.`}</p>}
-            {graded!.mastery && (graded!.mastery.after != null || graded!.mastery.band) && <MasteryTick key={thread.length} m={graded!.mastery} short={q.skills[0]} lo={q.lo_ids[0] ?? null} good={markOf(q, graded!).tone === "good"} settled={from?.phase === "marked" && thread.length === 0} />}
+            {graded!.mastery && (graded!.mastery.after != null || graded!.mastery.band) && <MasteryTick key={thread.length} m={graded!.mastery} short={q.skills[0]} lo={q.lo_ids[0] ?? null} good={markOf(q, graded!).tone === "good"} settled={from?.phase === "marked" && thread.length === (from?.thread?.length ?? 0)} />}
             {!last!.counted && (
               <p className="a2-check__note">
                 {last!.not_counted === "cooldown" ? "This one is resting after a miss, so the ledger stays where it was. It counts again in a couple of days."

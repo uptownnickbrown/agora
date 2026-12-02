@@ -214,6 +214,8 @@ export interface CheckSnapshot {
   second: CheckResult | null;
   tried: { pos: number; note: string | null }[];
   firstPos: number | null;
+  /** a written answer's follow-up rounds, so a refined mark is still the mark after a reload */
+  thread?: { me: string; out: CheckResult }[];
 }
 
 /** What the card needs to run a question; the Roost and the Shop each supply their own. */
