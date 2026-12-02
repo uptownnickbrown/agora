@@ -1,0 +1,9 @@
+/* The house-crest chip a place can show while the Market Wars run (WarsPulse.tsx). */
+.a2-wars-chip {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 14px 4px 6px; border-radius: 999px;
+  background: var(--paper); color: var(--ink-strong); border: 1.5px solid var(--house, var(--wood)); box-shadow: 0 2px 0 var(--house, var(--wood));
+  font: 600 13.5px/1.2 var(--f-ui); text-align: left; transition: transform var(--t-press), box-shadow var(--t-press);
+}
+.a2-wars-chip:active { transform: translateY(2px); box-shadow: none; }
+.a2-wars-chip img { width: 30px; height: 36px; object-fit: contain; flex: none; }
+.a2-wars-chip b { font: 800 14px/1 var(--f-display); }

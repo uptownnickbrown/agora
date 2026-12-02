@@ -18,6 +18,7 @@ import { getHonours, getProject, getWars } from "./finale";
 import { HonoursRoom } from "./Honours";
 import { LIGHTHOUSE_ICON, LighthouseRoom } from "./Lighthouse";
 import { orlaLine, orlaQuip } from "./words";
+import { useWarsPulse } from "./WarsPulse";
 import "./guild.css";
 import "./finale.css";
 
@@ -45,6 +46,7 @@ export function Guild({ initial }: { initial?: string }) {
   const param = useGame((s) => s.params.room);
   const setParams = useGame((s) => s.setParams);
   const go = useGame((s) => s.go);
+  useWarsPulse();
   const [room, setRoom] = useState<RoomId>(() => roomOf(param) ?? roomOf(initial) ?? "hall");
   const [focus, setFocus] = useState<string | null>(() => (typeof param === "string" ? param : initial ?? null));
   useEffect(() => { const r = roomOf(param); if (r) { setRoom(r); setFocus(param as string); } }, [param]);

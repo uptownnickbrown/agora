@@ -102,7 +102,7 @@ export function Hall({ ranks, boards, errands, focus, reloadErrands, goTo, epilo
       <div className="a2-gh-hall__more">
         {wars && (wars.status === "active" || wars.status === "over") && <WarsCard wars={wars} goTo={goTo} />}
         {project && project.exists && <ProjectCard p={project} goTo={goTo} />}
-        <WhereYouStand boards={boards} goTo={goTo} epilogue={epilogue} onStory={onStory} />
+        <WhereYouStand boards={boards} goTo={goTo} epilogue={epilogue} onStory={onStory} wars={wars ?? null} />
         <Ladder st={st} worn={worn} wear={wear} />
       </div>
     </div>
@@ -203,7 +203,7 @@ function Ladder({ st, worn, wear }: { st: ReturnType<typeof useStanding>; worn: 
 }
 
 /* ───────── where you stand ───────── */
-function WhereYouStand({ boards, goTo, epilogue, onStory }: { boards: Boards | null; goTo: (r: RoomId, sub?: string) => void; epilogue: boolean; onStory: () => void }) {
+function WhereYouStand({ boards, goTo, epilogue, onStory, wars }: { boards: Boards | null; goTo: (r: RoomId, sub?: string) => void; epilogue: boolean; onStory: () => void; wars: Wars | null }) {
   const state = useGame((s) => s.state)!;
   const house = houseOf(state);
   const standing = state.player.standing;
@@ -243,13 +243,22 @@ function WhereYouStand({ boards, goTo, epilogue, onStory }: { boards: Boards | n
         <button type="button" className="a2-gh-myhouse" onClick={() => goTo("houses")}>
           <Banner house={{ key: myHouse?.key ?? ((state.player.house as { key?: string } | null)?.key) ?? "ledger", color: house.color ?? "#8A6A48", short: house.short }} size="sm" bare />
           <span className="a2-grow"><b>House {house.short}</b>
-            <small>{myHouse ? `${ordinal(myHouse.pos)} of ${boards?.houses.length} houses in worth` : "Your banner in the Guild Hall"}</small></span>
+            <small>{houseLine(wars, myHouse ? myHouse.pos : null, boards?.houses.length ?? 0)}</small></span>
           <Icon.chevron size={18} />
         </button>
       )}
       {epilogue && <Btn variant="gold" block onClick={onStory} style={{ marginTop: 10 }}>Read your story</Btn>}
     </Paper>
   );
+}
+
+/** While the Market Wars run (and after the final bell) a house has one place that matters: its place in the Wars.
+    Worth stays for the rest of the term, named for what it counts. */
+function houseLine(wars: Wars | null, worthPos: number | null, of: number): string {
+  const mine = wars && (wars.status === "active" || wars.status === "over") ? wars.race.find((h) => h.you) ?? null : null;
+  if (mine) return wars!.status === "over" ? `Finished ${ordinal(mine.pos)} of ${wars!.race.length} in the Market Wars` : `${ordinal(mine.pos)} of ${wars!.race.length} in the Market Wars`;
+  if (worthPos) return `${ordinal(worthPos)} of ${of} houses by coppers and goods`;
+  return "Your banner in the Guild Hall";
 }
 
 /* ───────── the notice board ───────── */
@@ -396,9 +405,8 @@ function WarsCard({ wars, goTo }: { wars: Wars; goTo: (r: RoomId, sub?: string) 
       <img src="/assets/events/market_wars.png" alt="" className="a2-gh-town__art" />
       <span className="a2-grow">
         <b>{over ? "The Market Wars are won" : `Market Wars, day ${wars.day ?? 1} of ${wars.of ?? 4}`}</b>
-        <small>{over ? `${wars.final?.champion?.name ?? "A house"} took the banner.`
-          : o ? (o.met ? `${o.title}: met. Your house has the bonus.` : `${o.title}: ${Math.min(o.progress, o.target)} of ${o.target} ${o.unit}.`)
-            : mine ? `${mine.short} is ${ordinal(mine.pos)}.` : lead ? `${lead.short} leads.` : ""}</small>
+        <small>{over ? `${wars.final?.champions && wars.final.champions.length > 1 ? wars.final.champions.map((c) => c.short).join(" and ") + " share" : `${wars.final?.champion?.name ?? "A house"} took`} the banner.${mine ? ` ${mine.short} finished ${ordinal(mine.pos)}.` : ""}`
+          : `${mine ? `${mine.short} is ${ordinal(mine.pos)}. ` : lead ? `${lead.short} leads. ` : ""}${o ? (o.met ? `${o.title}: met.` : `${o.title}: ${Math.min(o.progress, o.target)} of ${o.target} ${o.unit}.`) : ""}`}</small>
       </span>
       <Icon.chevron size={18} />
     </button>

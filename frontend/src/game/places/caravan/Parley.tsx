@@ -34,6 +34,7 @@ function bringUp(el: HTMLElement | null, still: boolean) {
   const view = el?.closest(".a2-view") as HTMLElement | null;
   if (!el || !view) return;
   const gap = el.getBoundingClientRect().top - view.getBoundingClientRect().top - 8;
+  // (Scrolling up only ever reveals more of the top bar, so this cannot half-hide the back button.)
   if (gap < 0) view.scrollBy({ top: gap, behavior: still ? "auto" : "smooth" });
 }
 
@@ -92,7 +93,15 @@ function Table({ v, setV, arrived }: { v: ParleyT; setV: (x: ParleyT) => void; a
       if (!scene || !close || !view) return;
       const vr = view.getBoundingClientRect();
       if (scene.getBoundingClientRect().top < vr.top) { bringUp(scene, still); return; }   // a new face walked in while the page was scrolled down
-      const want = Math.min(scene.getBoundingClientRect().top - vr.top - 6, close.getBoundingClientRect().bottom - vr.bottom + 10);
+      const toScene = scene.getBoundingClientRect().top - vr.top - 6;
+      let want = Math.min(toScene, close.getBoundingClientRect().bottom - vr.bottom + 10);
+      // Never leave the back button half under the HUD: keep the whole top bar in view, or (when the table
+      // really needs the room) go all the way to the table so the bar is cleanly off the top.
+      const bar = view.querySelector(".a2-scene__bar") as HTMLElement | null;
+      if (bar && want > 4) {
+        const keep = bar.getBoundingClientRect().top - vr.top - 4;
+        if (want > keep) want = want - keep < 56 ? keep : toScene;
+      }
       if (want > 4) view.scrollBy({ top: want, behavior: still ? "auto" : "smooth" });
     }, arrived ? 60 : 700);
     return () => window.clearTimeout(t);

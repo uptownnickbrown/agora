@@ -6,13 +6,14 @@
    Scores come from GET /tournament; nothing here is computed on the client
    except the heights. */
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Btn, Icon, Meter, Paper, Portrait, Tag, cx } from "../../../ui";
+import { Art, Btn, Icon, Meter, Paper, Portrait, Tag, cx } from "../../../ui";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../../juice";
 import { portraitUrl } from "../../model";
 import { useGame } from "../../store";
 import { Banner, Shield, tintOf } from "./crests";
 import { SOURCE_ART, WHERE, type Wars, type WarsHonour, type WarsHouse } from "./finale";
 import { ordinal } from "./hooks";
+import { handicapOf } from "./WarsPulse";
 
 const keyFor = (wid: string | null, what: string) => `a2_wars_${what}_${wid ?? "w"}`;
 const readNum = (k: string) => { try { const v = localStorage.getItem(k); return v == null ? null : Number(v); } catch { return null; } };
@@ -23,7 +24,7 @@ export function WarsRoom({ wars, reload }: { wars: Wars; reload: () => void }) {
   const over = wars.status === "over" && !!wars.final;
   return (
     <div className="a2-wr">
-      {over ? <Finish wars={wars} /> : <Head wars={wars} />}
+      {over ? <Finish wars={wars} /> : <><Head wars={wars} /><PlayFor wars={wars} /></>}
       <div className="a2-gh__grid2">
         <div className="a2-col" style={{ gap: 12, minWidth: 0 }}>
           <Climb wars={wars} />
@@ -57,6 +58,41 @@ function Head({ wars }: { wars: Wars }) {
       </div>
     </Paper>
   );
+}
+
+/* ───────── what winning gets you, and when the bell rings ───────── */
+function PlayFor({ wars }: { wars: Wars }) {
+  const secs = useGame((s) => s.state?.world.secs_to_close ?? null);
+  const left = Math.max(0, (wars.of ?? 4) - (wars.day ?? 1));
+  const title = wars.rules.prizes.house?.title ?? "Champion of the Market Wars";
+  const honours = wars.rules.prizes.honours.length ? wars.rules.prizes.honours : [
+    { key: "best_rush", label: "Best rush", title: "Bell of the Wars" }, { key: "best_forecaster", label: "Best forecaster", title: "Oracle of the Wars" },
+    { key: "best_steward", label: "Best steward", title: "Keeper of the Harbour" },
+  ];
+  return (
+    <Paper tone="solid" className="a2-wr-prize">
+      <div className="a2-wr-prize__art" aria-hidden="true">
+        <Art className="a2-wr-prize__banner" src="/assets/shopkit/banner_wars.webp"
+             fallback={<Art className="a2-wr-prize__banner" src="/assets/shopkit/pending/banner_wars.webp" fallback={<img className="a2-wr-prize__banner" src="/assets/ui/icon_banner_wars.png" alt="" />} />} />
+        <Art className="a2-wr-prize__cup" src="/assets/rank/wars_champion.webp" />
+      </div>
+      <div className="a2-wr-prize__txt">
+        <span className="a2-eyebrow">Playing for</span>
+        <b>{title}</b>
+        <span>Every member of the winning house hangs the Market Wars banner over their shop for the rest of term.</span>
+        <ul className="a2-wr-prize__hon" aria-label="Honours for single merchants">
+          {honours.map((h) => <li key={h.key}><img src={HONOUR_ART[h.key] ?? "/assets/ui/icon_medal.png"} alt="" /><span>{h.title}</span></li>)}
+        </ul>
+        <span className="a2-wr-prize__bell"><img src="/assets/ui/bell.png" alt="" />{bellLine(left, secs)}</span>
+      </div>
+    </Paper>
+  );
+}
+function bellLine(daysAfter: number, secs: number | null): string {
+  const hm = secs != null && secs > 0 ? (secs >= 3600 ? `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m` : `${Math.max(1, Math.floor(secs / 60))}m`) : null;
+  if (daysAfter === 0) return hm ? `Final bell tonight, in ${hm}` : "Final bell at tonight's close";
+  const d = `${daysAfter} ${daysAfter === 1 ? "day" : "days"}`;
+  return hm ? `Final bell in ${d} ${secs! >= 3600 ? `${Math.floor(secs! / 3600)}h` : hm}` : `Final bell in ${d}, at the close`;
 }
 
 function Schedule({ wars }: { wars: Wars }) {
@@ -155,7 +191,7 @@ function Climb({ wars }: { wars: Wars }) {
           );
         })}
       </div>
-      {sel && (
+      {sel && (<>
         <div className="a2-wr-sel" key={sel.id} style={{ "--house": tintOf(sel) } as React.CSSProperties}>
           <Banner house={sel} size="sm" bare />
           <div className="a2-grow">
@@ -168,10 +204,41 @@ function Climb({ wars }: { wars: Wars }) {
             </span>
           )}
         </div>
-      )}
+        {sel.you && <Sum wars={wars} house={sel} />}
+      </>)}
     </Paper>
   );
 }
+
+/* ───────── how your house's score is made ───────── */
+function Sum({ wars, house }: { wars: Wars; house: WarsHouse }) {
+  if (!wars.mates.length) return null;
+  const members = wars.mates.reduce((a, m) => a + m.points, 0);
+  const bonus = house.met * wars.rules.bonusPerMember * Math.max(1, house.members);
+  const mult = handicapOf(wars, house.members);
+  const lift = Math.max(0, house.score - members - bonus);
+  const parts = [
+    { k: "m", label: wars.mates.length === 1 ? `${wars.mates[0].you ? "You" : wars.mates[0].merchant}` : "What members added", v: members },
+    { k: "o", label: house.met === 1 ? "One objective met" : `${house.met} objectives met`, v: bonus },
+    ...(lift > 0 ? [{ k: "h", label: "Small-house bonus", v: lift }] : []),
+  ];
+  return (
+    <div className="a2-wr-sum" aria-label={`How ${house.short}'s ${house.score} points are made`}>
+      <span className="a2-wr-sum__cap">How {house.short}'s {house.score.toLocaleString()} is made</span>
+      <ol>
+        {parts.map((p, i) => (
+          <li key={p.k} className={`is-${p.k}`}>{i > 0 && <i aria-hidden="true">+</i>}<b>{p.v.toLocaleString()}</b><small>{p.label}</small></li>
+        ))}
+        <li className="is-eq"><i aria-hidden="true">=</i><b>{house.score.toLocaleString()}</b><small>{house.short}</small></li>
+      </ol>
+      {wars.mates.length > 1 && <p className="a2-wr-sum__who">{wars.mates.map((m) => `${m.you ? "You" : m.merchant} ${m.points.toLocaleString()}`).join(" + ")}</p>}
+      <p className="a2-wr-sum__next">{wars.status === "over" ? "Every point counted until the final bell."
+        : mult !== 1 ? `Your house is smaller than the largest, so every point you add counts ${fmtMult(mult)} for ${house.short}.`
+          : `Every point you add goes straight onto ${house.short}'s score. Meeting today's objective adds ${(wars.objective?.bonus ?? bonus).toLocaleString()} more.`}</p>
+    </div>
+  );
+}
+const fmtMult = (m: number) => `${(Math.round(m * 100) / 100).toLocaleString()} times`;
 
 function raceLine(race: WarsHouse[], mine: WarsHouse | null): string {
   if (!race.length || race[0].score === 0) return "Nobody has scored yet. The first star of the Wars could be yours.";
@@ -187,6 +254,7 @@ function raceLine(race: WarsHouse[], mine: WarsHouse | null): string {
 /* ───────── today's house objective ───────── */
 function Objective({ wars }: { wars: Wars }) {
   const go = useGame((s) => s.go);
+  const setParams = useGame((s) => s.setParams);
   const o = wars.objective!;
   const where = WHERE[o.where];
   const pct = Math.min(1, o.progress / o.target);
@@ -207,7 +275,9 @@ function Objective({ wars }: { wars: Wars }) {
         <span><b>{Math.min(o.progress, o.target).toLocaleString()}</b> / {o.target.toLocaleString()} {o.unit}</span>
       </div>
       <p className="a2-wr-obj__bonus">{o.met ? `Your house has the day's bonus: +${o.bonus.toLocaleString()} points.` : `Reach it together for a bonus of +${o.bonus.toLocaleString()} points.`}</p>
-      {!o.met && where && <Btn variant="gold" block shine onClick={() => go(where.place)}>Off to {where.label}</Btn>}
+      {!o.met && where && (where.place === "guild"
+        ? <Btn variant="gold" block shine onClick={() => setParams({ room: "errands" })}>To today's errands</Btn>
+        : <Btn variant="gold" block shine onClick={() => go(where.place)}>Off to {where.label}</Btn>)}
     </Paper>
   );
 }
@@ -215,6 +285,7 @@ function Objective({ wars }: { wars: Wars }) {
 /* ───────── what you have added ───────── */
 function YourPart({ wars, reload }: { wars: Wars; reload: () => void }) {
   const go = useGame((s) => s.go);
+  const setParams = useGame((s) => s.setParams);
   const me = wars.me!;
   const over = wars.status === "over";
   return (
@@ -243,7 +314,7 @@ function YourPart({ wars, reload }: { wars: Wars; reload: () => void }) {
                   <span className="a2-wr-src__bar"><Meter value={Math.min(1, s.units / Math.max(1, s.cap))} max={1} tone={full ? "forest" : "gold"} label={`${s.units} of ${s.cap} ${s.unit} today`} /><small>{s.units}/{s.cap}</small></span>
                 </div>
                 {full ? <em className="a2-wr-src__pts is-full">+{s.points}</em>
-                  : w ? <button type="button" className="a2-wr-src__go" onClick={() => go(w.place)} aria-label={`${s.label}: go to ${w.label}`}><em>+{s.points}</em><Icon.chevron size={16} /></button>
+                  : w ? <button type="button" className="a2-wr-src__go" onClick={() => (w.place === "guild" ? setParams({ room: "errands" }) : go(w.place))} aria-label={`${s.label}: go to ${w.place === "guild" ? "today's errands" : w.label}`}><em>+{s.points}</em><Icon.chevron size={16} /></button>
                     : <em className="a2-wr-src__pts">+{s.points}</em>}
               </li>
             );

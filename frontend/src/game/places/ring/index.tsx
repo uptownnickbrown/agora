@@ -25,6 +25,7 @@ import { AroundRing, LeavePrice, RecentCarts } from "./Recent";
 import type { Cart, CartKind, RingFront } from "./types";
 import "./ring.css";
 import "./cart.css";
+import { useWarsPulse } from "../guild/WarsPulse";
 
 type Load = { state: "loading" } | { state: "none" } | { state: "ready"; front: RingFront };
 
@@ -37,6 +38,7 @@ const watching = {
 };
 
 export function Ring() {
+  useWarsPulse();
   const week = useGame((s) => s.state?.world.week ?? 1);
   const day = useGame((s) => s.state?.world.day ?? 0);
   const [load, setLoad] = useState<Load>({ state: "loading" });

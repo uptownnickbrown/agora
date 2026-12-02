@@ -107,8 +107,8 @@ export function Lobby({ front, onCart, onReload, onPick, onLeavePrice }: {
           {offer && (
             <p className="a2-rl__pitch">
               {kind === "buy"
-                ? <>A caravanner rolls in with {lower(offer.name)}. The price opens above the going <b>{offer.going.toLocaleString()}</b> and drops until somebody grabs.</>
-                : <>A caller comes wanting {lower(offer.name)}. The offer opens under the going <b>{offer.going.toLocaleString()}</b> and climbs until somebody says yes.</>}
+                ? <>A caravanner rolls in with {lower(offer.name)}. The price opens above the usual <b>{offer.going.toLocaleString()}</b> and drops until somebody grabs.</>
+                : <>A caller comes wanting {lower(offer.name)}. The offer opens under the usual <b>{offer.going.toLocaleString()}</b> and climbs until somebody says yes.</>}
             </p>
           )}
           <Btn variant="gold" size="lg" block shine={!busy} busy={busy} disabled={!good} onClick={ring} sound={false} data-act="ring"

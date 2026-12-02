@@ -15,7 +15,7 @@ import { dealCart, readCart, tickCart } from "./data";
 import { Dial, DialDot, DialHandle, DialMark } from "./Dial";
 import { Face, Stars } from "./parts";
 import type { Cart, Rival, Taker, Who } from "./types";
-import { aUnit, cap, cartTitle, count, first, hostLine, lower, nick, poss, verdictWords } from "./words";
+import { aUnit, cap, cartTitle, count, first, hostLine, lower, nick, poss, refOf, useOf, verdictWords, versusLine } from "./words";
 import "./cart.css";
 
 /** How far toward the next mark the pointer may creep before the server confirms the step. */
@@ -141,7 +141,7 @@ export function CartStage({ initial, bellsLeft, onOver, onNext, onLeavePrice, on
       sfx.play("tick", { n: Math.round(t * 10) }); haptic("tick");
       const pb = prev.market?.best ?? v.market?.best ?? null, nb = v.market?.best ?? null;
       if (nb != null && pb != null && (isBuy ? prev.price >= pb && v.price < nb : prev.price <= pb && v.price > nb) && !fresh.length) {
-        sfx.play("chime"); pop(isBuy ? "Cheaper than the Market now" : "Better than the Market now", "good", 1600);
+        sfx.play("chime"); pop(isBuy ? "Under the cheapest stall now" : "Over the best Market buyer now", "good", 1600);
       }
     }
     if (v.status === "open" && v.phase === "last" && prev.phase !== "last") {
@@ -317,15 +317,16 @@ export function CartStage({ initial, bellsLeft, onOver, onNext, onLeavePrice, on
     return out;
   }, [cart, done]);
   const marketBest = cart.market?.best ?? null;
-  const flag: DialMark | null = !done ? (marketBest != null ? { price: marketBest, label: `Market ${marketBest}` } : cart.going ? { price: cart.going, label: `going ${cart.going}` } : null)
-    : cart.going ? { price: cart.going, label: `going ${cart.going}` } : null;
+  // One reference price, named the same on the header, the dial and the result (refOf).
+  const refP = refOf(cart, done);
+  const flag: DialMark | null = refP ? { price: refP.price, label: refP.short } : null;
   const marks: DialMark[] = done && cart.reveal?.limit != null ? [{ price: cart.reveal.limit, label: "limit", tone: "stop" }] : [];
   const host = hostLine(cart);
   const words = done ? verdictWords(cart) : null;
   const room = cart.can ? Math.min(cart.left, cart.can.maxQty) : cart.left;
   const whyNot = !done && room <= 0 && cart.left > 0 ? cart.can?.whyNot ?? null : null;
   const price = cart.price;
-  const versus = !done && price != null && marketBest != null ? (buy ? marketBest - price : price - marketBest) : null;
+  const versus = !done && price != null && refP && refP.kind !== "usual" ? (buy ? refP.price - price : price - refP.price) : null;
   const status: Flash | null = flash ?? (done ? null
     : cart.phase === "settling" ? { id: -3, text: buy ? "The cart is leaving" : "The caller is leaving", tone: "warn" }
     : cart.phase === "last" ? { id: -2, text: "Last call", tone: "warn" } : null);
@@ -373,7 +374,7 @@ export function CartStage({ initial, bellsLeft, onOver, onNext, onLeavePrice, on
           <h2>{cartTitle(cart)}</h2>
           <p className={cx(host.warn && !done && "is-warn")} aria-live="polite">{done ? (buy ? `${nick(cart.host.name)} has rolled on.` : `${nick(cart.host.name)} has moved on.`) : lost ? "Lost the thread for a moment. Listening again." : host.text}</p>
         </div>
-        <div className="a2-rc__going"><small>going for</small><b><Coin size={18} />{cart.going}</b></div>
+        {refP && <div className="a2-rc__going"><small>{refP.kind === "stall" ? "cheapest stall" : refP.kind === "buyer" ? "Market pays" : "usually"}</small><b><Coin size={18} />{refP.price}</b></div>}
       </div>
 
       <div className="a2-rc__dialwrap">
@@ -409,7 +410,7 @@ export function CartStage({ initial, bellsLeft, onOver, onNext, onLeavePrice, on
         </Dial>
         {status && !done && <div key={status.id} className={cx("a2-rc-status", `is-${status.tone}`)} aria-live="polite"><span>{status.text}</span></div>}
         {!done && versus != null && (
-          <div className={cx("a2-rc-vs", versus > 0 && "is-good")}>{versus > 0 ? `${versus} ${buy ? "under" : "over"} the Market` : versus === 0 ? "Same as the Market" : `${-versus} ${buy ? "over" : "under"} the Market`}</div>
+          <div className={cx("a2-rc-vs", versus > 0 && "is-good")}>{versusLine(buy, versus, refP!)}</div>
         )}
         {!done && versus == null && cart.market && marketBest == null && <div className="a2-rc-vs is-good">{buy ? "The Market has none" : "Nobody at the Market is buying"}</div>}
         {cart.phase === "last" && !done && <span className="a2-rc__lastring" aria-hidden="true" />}
@@ -450,9 +451,17 @@ export function CartStage({ initial, bellsLeft, onOver, onNext, onLeavePrice, on
           </div>
           <div className="a2-rc-reveal__chips">
             {(cart.reveal?.renown ?? 0) > 0 && <span className="a2-rc-chip is-star"><img src="/assets/fx/star.webp" alt="" />+{cart.reveal!.renown} renown</span>}
-            {(cart.reveal?.saved ?? 0) > 0 && <span className="a2-rc-chip is-good"><Coin size={16} />{cart.reveal!.saved} {buy ? "under" : "over"} the Market</span>}
-            {cart.mine.qty > 0 && (cart.reveal?.saved ?? 0) < 0 && <span className="a2-rc-chip"><Coin size={16} />{-cart.reveal!.saved!} {buy ? "over" : "under"} the Market</span>}
+            {cart.mine.qty > 0 && cart.reveal?.saved != null && refP && refP.kind !== "usual" && (
+              <span className={cx("a2-rc-chip", cart.reveal.saved > 0 && "is-good")}><Coin size={16} />
+                {cart.reveal.saved === 0 ? `Same as ${refP.long} (${refP.price})`
+                  : cart.reveal.saved > 0 ? `${buy ? "Saved" : "Earned"} ${cart.reveal.saved} against ${refP.long} (${refP.price})`
+                    : `${-cart.reveal.saved} ${buy ? "more than" : "less than"} ${refP.long} (${refP.price})`}
+              </span>
+            )}
           </div>
+          {buy && cart.mine.qty > 0 && useOf(cart.good) && (
+            <p className="a2-rc-use"><GoodIcon good={cart.good} size={26} /><span><b>{cap(lower(cart.goodName))}:</b> {useOf(cart.good)}{cart.going ? ` It usually goes for about ${cart.going}.` : ""}</span></p>
+          )}
           <Btn block onClick={() => onLeavePrice(cart.good, cart.kind)} data-act="leave">
             {buy ? `Leave a price for ${lower(cart.goodName)} in the Market` : `Leave ${lower(cart.goodName)} on a stall in the Market`}
           </Btn>
@@ -515,7 +524,7 @@ export function CartReveal({ cart }: { cart: Cart }) {
     <div className={cx("a2-rc a2-rc--still", `a2-rc--${cart.kind}`, words.bad && "is-bad")}>
       <div className="a2-rc__dialwrap">
         <Dial ref={dial} kind={cart.kind} open={cart.clock.open} end={cart.clock.end} step={cart.clock.step} dots={dots} className="is-done"
-              flag={cart.going ? { price: cart.going, label: `going ${cart.going}` } : null}
+              flag={(() => { const r = refOf(cart, true); return r ? { price: r.price, label: r.short } : null; })()}
               marks={cart.reveal?.limit != null ? [{ price: cart.reveal.limit, label: "limit", tone: "stop" }] : []}>
           <div className="a2-rc-vd">
             {cart.mine.qty > 0 ? <Stars n={cart.reveal?.stars ?? 0} size={34} play={false} /> : <img className="a2-rc-vd__empty" src={`/assets/goods/${cart.good}.png`} alt="" />}

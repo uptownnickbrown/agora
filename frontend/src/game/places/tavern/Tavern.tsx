@@ -15,12 +15,14 @@ import { say, source } from "../guild/source";
 import type { Boards, Threads } from "../guild/types";
 import "../guild/guild.css";
 import "./tavern.css";
+import { useWarsPulse } from "../guild/WarsPulse";
 
 const SHARE_SQUARE = ["\u{1F7E8}", "\u{1F7E9}", "\u{1F7E6}", "\u{1F7EA}"]; // share text only, never UI chrome
 const tierCls = (t: number) => `is-t${Math.max(0, Math.min(3, t))}`;
 const sizeFor = (t: string) => (t.length >= 10 ? "is-long" : t.length >= 8 ? "is-mid" : "");
 
 export function Tavern() {
+  useWarsPulse();
   const day = useGame((s) => s.state?.world.day ?? 0);
   const { data, error, reload, setData } = useLoad(getThreads, [day]);
   const [selected, setSelected] = useState<string[]>([]);

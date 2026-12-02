@@ -108,3 +108,45 @@ export function hostLine(c: Cart): { text: string; warn: boolean } {
 }
 
 export const WHY: Record<string, string> = { need: "you use it", food: "good eating", pack: "in your pack" };
+
+/* ───────── one reference price, named ───────── */
+export interface RefPrice { price: number; kind: "stall" | "buyer" | "usual"; short: string; long: string }
+/** The one price a cart is measured against, and what it is called. While the cart runs that is the Market
+    right now (the cheapest stall's ask for a buy cart, the best Market buyer for a sell call); after it, what the
+    Market would have done at the moment you dealt. With no Market to compare, the usual price the bell rang at. */
+export function refOf(c: Cart, done: boolean): RefPrice | null {
+  const buy = c.kind === "buy";
+  const mine = [...c.takers].reverse().find((t) => t.mine && t.market != null);
+  const live = c.market?.best ?? null;
+  const p = done ? (mine?.market ?? null) : live;
+  if (p != null) return buy
+    ? { price: p, kind: "stall", short: `stalls ${p}`, long: "the cheapest stall" }
+    : { price: p, kind: "buyer", short: `buyers ${p}`, long: "the best Market buyer" };
+  return c.going ? { price: c.going, kind: "usual", short: `usual ${c.going}`, long: "the usual price" } : null;
+}
+/** "4 under the cheapest stall", "Same as the cheapest stall", "2 over the cheapest stall". `d` is in the ringer's favour. */
+export function versusLine(buy: boolean, d: number, ref: RefPrice): string {
+  if (d === 0) return `Same as ${ref.long}`;
+  return buy ? `${Math.abs(d)} ${d > 0 ? "under" : "over"} ${ref.long}` : `${Math.abs(d)} ${d > 0 ? "over" : "under"} ${ref.long}`;
+}
+
+/** What a good is for, in one line, so a grab at the Ring has a reason. */
+const USE: Record<string, string> = {
+  grain: "Two sacks mill into a bag of flour at the Workshop.",
+  flour: "Bakes into bread at the Workshop.",
+  bread: "Sells over your counter in the rush, or eat a loaf for 5 effort.",
+  fish: "Sells over your counter in the rush, or eat one for 5 effort.",
+  wool: "Two bales spin into a bolt of cloth at the Workshop.",
+  wood: "Two bundles saw into a plank of lumber at the Workshop.",
+  lumber: "With a bar of iron it makes tools at the Workshop.",
+  cloth: "Sews into garments, or two bolts weave a tapestry.",
+  herbs: "Two bunches brew into medicine at the Workshop.",
+  ore: "Two lumps smelt into a bar of iron at the Workshop.",
+  iron: "With a plank of lumber it makes tools at the Workshop.",
+  garments: "Sells over your counter in the rush, or on a Market stall.",
+  tapestries: "Sells over your counter in the rush, or on a Market stall.",
+  medicine: "Sells over your counter in the rush, or on a Market stall.",
+  tools: "Sells over your counter in the rush, or on a Market stall.",
+  glowdye: "Sells over your counter in the rush, or on a Market stall.",
+};
+export const useOf = (good: string): string | null => USE[good] ?? null;

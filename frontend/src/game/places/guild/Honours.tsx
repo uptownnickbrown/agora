@@ -21,6 +21,8 @@ const ART: Record<string, string> = {
 const artOf = (h: Honour) => (h.art ? `/assets/${h.art}${/\.\w+$/.test(h.art) ? "" : ".webp"}` : ART[h.id] ?? "/assets/ui/icon_medal.png");
 
 type Filter = "all" | "earned" | "open";
+/** The count is reached but the Guild only hangs the seal at the close: it is yours, just not presented yet. */
+const ready = (h: Honour) => !h.earned && !!h.progress && h.progress.have >= h.progress.need;
 
 export function HonoursRoom({ data, error, reload }: { data: HonoursCase | null | undefined; error: string | null; reload: () => void }) {
   const [filter, setFilter] = useState<Filter>("all");
@@ -28,9 +30,10 @@ export function HonoursRoom({ data, error, reload }: { data: HonoursCase | null 
   const sorted = useMemo(() => {
     const items = [...(data?.items ?? [])];
     // Earned first (newest first), then the ones you are closest to, then the rest; trophies last.
-    const near = (h: Honour) => (h.progress ? h.progress.have / h.progress.need : 0);
+    const near = (h: Honour) => (h.progress ? Math.min(1, h.progress.have / h.progress.need) : 0);
     return items.sort((a, b) =>
-      Number(b.earned) - Number(a.earned)
+      Number(b.earned || ready(b)) - Number(a.earned || ready(a))
+      || Number(ready(b)) - Number(ready(a))
       || (a.earned && b.earned ? (b.day ?? 0) - (a.day ?? 0) : 0)
       || Number(a.kind === "trophy") - Number(b.kind === "trophy")
       || near(b) - near(a));
@@ -40,7 +43,8 @@ export function HonoursRoom({ data, error, reload }: { data: HonoursCase | null 
   if (!data) return error ? <Unreachable onRetry={reload} />
     : <Empty art="/assets/ui/icon_trophy.png" title="The honours case is being carved">The Guild is still hanging the shelves. Every honour you earn meanwhile is kept, and it will be here when the case opens.</Empty>;
 
-  const shown = sorted.filter((h) => filter === "all" || (filter === "earned" ? h.earned : !h.earned));
+  const shown = sorted.filter((h) => filter === "all" || (filter === "earned" ? h.earned || ready(h) : !h.earned && !ready(h)));
+  const soon = data.items.filter(ready).length;
   const honours = data.items.filter((h) => h.kind === "honour");
   const trophies = data.items.filter((h) => h.kind === "trophy");
   const pick = (h: Honour, el: HTMLElement) => {
@@ -59,11 +63,11 @@ export function HonoursRoom({ data, error, reload }: { data: HonoursCase | null 
           <div className="a2-ho-counts"><span>{honours.filter((h) => h.earned).length} of {honours.length} honours</span><span>{trophies.filter((h) => h.earned).length} of {trophies.length} trophy fish</span></div>
         </div>
       </Paper>
-      <Seg value={filter} onChange={setFilter} options={[{ id: "all", label: "All", count: data.of }, { id: "earned", label: "Earned", count: data.earned }, { id: "open", label: "To find", count: data.of - data.earned }]} />
+      <Seg value={filter} onChange={setFilter} options={[{ id: "all", label: "All", count: data.of }, { id: "earned", label: "Earned", count: data.earned + soon }, { id: "open", label: "To find", count: data.of - data.earned - soon }]} />
       <ul className="a2-ho-grid">
         {shown.map((h, i) => (
           <li key={h.id}>
-            <button type="button" className={cx("a2-ho-card", h.earned ? "is-earned" : "is-open", h.kind === "trophy" && "is-trophy", look === h.id && "is-look")}
+            <button type="button" className={cx("a2-ho-card", h.earned ? "is-earned" : ready(h) ? "is-ready" : "is-open", h.kind === "trophy" && "is-trophy", look === h.id && "is-look")}
                     style={{ animationDelay: `${Math.min(i, 14) * 35}ms` }} onClick={(e) => pick(h, e.currentTarget)} aria-expanded={look === h.id}>
               <span className="a2-ho-seal">
                 {h.kind !== "trophy" && <img className="a2-ho-seal__wax" src={h.earned ? "/assets/ui/seal_gold.png" : "/assets/ui/seal_bronze.png"} alt="" />}
@@ -73,8 +77,9 @@ export function HonoursRoom({ data, error, reload }: { data: HonoursCase | null 
                 <b>{h.kind === "trophy" && !h.earned ? "A trophy fish" : h.name}</b>
                 {h.earned
                   ? <small>Earned on day {h.day ?? "?"}{h.renown ? `, +${h.renown} renown` : ""}</small>
-                  : <small className="a2-ho-hint">{h.hint}</small>}
-                {!h.earned && h.progress && (
+                  : ready(h) ? <small className="a2-ho-ready"><img src="/assets/ui/seal_gold.png" alt="" />Earned. The Guild presents it at tonight's close.</small>
+                    : <small className="a2-ho-hint">{h.hint}</small>}
+                {!h.earned && !ready(h) && h.progress && (
                   <span className="a2-ho-prog"><Meter value={Math.min(h.progress.have, h.progress.need)} max={h.progress.need} tone="gold" label={`${h.progress.have} of ${h.progress.need}`} /><i>{Math.min(h.progress.have, h.progress.need)}/{h.progress.need}</i></span>
                 )}
                 {look === h.id && (

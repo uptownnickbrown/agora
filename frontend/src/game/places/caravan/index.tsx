@@ -14,6 +14,7 @@ import { loadVisitor } from "./api";
 import { HaggleClassic } from "./Haggle";
 import { Parley } from "./Parley";
 import { Route } from "./Route";
+import { useWarsPulse } from "../guild/WarsPulse";
 
 function Visitor() {
   const visit = useLoad(loadVisitor, []);
@@ -24,6 +25,7 @@ function Visitor() {
 }
 
 export function Caravan() {
+  useWarsPulse();
   const week1 = useGame((s) => s.state?.world.week === 1 || s.state?.world.state === "onboarding");
   return (
     <PlaceScene place="caravan" className="a2-cv-place" sub={week1 ? "A trade route is leaving, and a traveller wants a word." : undefined}>

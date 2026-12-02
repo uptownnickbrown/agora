@@ -301,3 +301,9 @@
   .a2-rc, .a2-rc__host, .a2-rc-price, .a2-rc-price b, .a2-rc-act__price b, .a2-rc-status, .a2-rc-tok, .a2-rc-tok__face, .a2-rc-tok__bub, .a2-rc-dial, .a2-rc-dial__dot, .a2-rc-slot__by,
   .a2-rc-bell, .a2-rc-stars img, .a2-rc-vd, .a2-rc-lu, .a2-rc-chip, .a2-rc-reveal__say, .a2-rc-act, .a2-rc-act__q i { animation: none !important; }
 }
+
+/* fun2 round 1: what the good you just grabbed is for */
+.a2-rc-use { display: flex; align-items: center; gap: 10px; margin: 0; padding: 8px 12px; border-radius: 14px; background: rgba(94, 70, 48, .07); font: 500 14px/1.4 var(--f-ui); color: var(--ink2); text-align: left; animation: a2-gh-in .4s 1.2s var(--out) both; }
+.a2-rc-use b { color: var(--ink-strong); }
+.a2-rc-use > :first-child { flex: none; }
+@media (prefers-reduced-motion: reduce) { .a2-rc-use { animation: none; } }
