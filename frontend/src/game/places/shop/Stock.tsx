@@ -59,7 +59,7 @@ function QtyControl({ good, value, max, onChange }: { good: string; value: numbe
         <button type="button" className="a2-tagstep__knob" aria-label="Put one more on the shelf" disabled={value >= max} {...more}><Icon.plus /></button>
       </div>
       <div className="a2-qty__quick">
-        <span className="a2-small">{max - value > 0 ? `${max - value} left in your pack` : "That is all of it: your pack is empty"}</span>
+        <span className="a2-small">{max - value > 0 ? `${max - value} left in your pack` : `No more ${goodName(good).toLowerCase()} in your pack`}</span>
         <span className="a2-spacer" />
         {value > 0 && <button type="button" className="a2-linkbtn" onClick={() => set(0)}>Clear the shelf</button>}
         {value < max && <button type="button" className="a2-linkbtn a2-linkbtn--strong" onClick={() => set(max)}>Put out all {max}</button>}

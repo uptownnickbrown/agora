@@ -82,7 +82,7 @@ export function PaysCard({ pays, onPick }: { pays: Pays; /** open the tag sheet 
               : edge == null ? `Nobody at the Market wants ${goodName(g!.good_id).toLowerCase()} today` : edge > 0 ? "Walk-ins pay more than the Market" : "The Market pays as much today"}
           </b>
           <small>
-            {y ? <><em className="a2-num">{fmt(y.took)}</em> against <em className="a2-num">{fmt(y.market_would_pay)}</em> for the last {fmt(y.units)} you sold</>
+            {y ? <><em className="a2-num">{fmt(y.took)}</em> for your last {fmt(y.units)} sold. The Market's buyers would have paid <em className="a2-num">{fmt(y.market_would_pay)}</em> for all of them at once, each one lower down its list</>
               : <>About <em className="a2-num">{fmt(g!.suggest)}</em> a {unit(g!.good_id)} here{g!.market_one > 0 ? <>, <em className="a2-num">{fmt(g!.market_one)}</em> there</> : ""}, for {goodName(g!.good_id).toLowerCase()}</>}
           </small>
           <span className="a2-pays__mini" aria-hidden>

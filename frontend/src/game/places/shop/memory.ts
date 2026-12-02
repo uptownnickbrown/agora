@@ -164,6 +164,18 @@ export function bestFor(crowd: [number, number][], stock: number): { price: numb
   return best;
 }
 
+/** The best steady tag for one good, worked from the very dots the reveal draws (budget and quantity per face), so the sentence
+    under the chart can never disagree with the chart. `shelf` caps the units: the shelf's size when the server sends it, else
+    the units sold when somebody found it bare, else no cap. Gross takings at the counter, like "You took". */
+export function dotsBest(people: { budget: number; qty: number; outcome: string; paid?: number | null }[], shelf?: number | null): { price: number; revenue: number; units: number } | null {
+  const crowd: [number, number][] = people.filter((p) => p.budget > 0).map((p) => [p.budget, Math.max(1, p.qty)]);
+  if (!crowd.length) return null;
+  const sold = people.filter((p) => p.outcome === "bought").reduce((n, p) => n + Math.max(1, p.qty), 0);
+  const cap = shelf != null && shelf > 0 ? shelf : people.some((p) => p.outcome === "bare") ? sold : 0;
+  const b = bestFor(crowd, cap);
+  return b.revenue > 0 ? { price: b.price, revenue: b.revenue, units: b.units } : null;
+}
+
 /** How many of a crowd would have paid `price`. */
 export const wouldPay = (crowd: [number, number][], price: number) => crowd.filter(([b]) => b >= price).length;
 

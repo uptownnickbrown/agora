@@ -124,8 +124,10 @@ export function tagVerdict(f: TagFacts): Verdict {
   // under what the Market's own buyers pay: the lane would take these off you for more
   if (m?.pays != null && price < m.pays) {
     const to = Math.max(rec.price, m.pays);
-    return { tone: "warn", short: `Under the ${fmt(m.pays)} the Market pays`, fix: { label: `Try ${fmt(to)}`, price: to }, aside: rivalAside,
-      line: `The Market pays ${fmt(m.pays)} for ${name} right now, more than this tag. Walk-ins will pay at least that, and the lane would too.` };
+    // Pip's tag is fixed for the day; when the Market has since climbed past it, the button names the Market's number as the Market's, never as a new tag from Pip
+    const past = rec.basis === "town" && m.pays > rec.price;
+    return { tone: "warn", short: `Under the ${fmt(m.pays)} the Market pays`, fix: { label: past ? `Match the Market: ${fmt(to)}` : `Try ${fmt(to)}`, price: to }, aside: rivalAside,
+      line: `The Market pays ${fmt(m.pays)} for ${name} right now, more than this tag.${past ? ` It has climbed past Pip's ${fmt(rec.price)} since the morning.` : ""} Walk-ins will pay at least that, and the lane would too.` };
   }
 
   if (rec.basis === "town") {
@@ -134,7 +136,9 @@ export function tagVerdict(f: TagFacts): Verdict {
     const sug = SUGGEST.get(good), step = stepFor(rec.price);
     const lead = rec.confidence === "lead" || rec.confidence === "rough";
     if (near(price, rec.price)) {
-      return { tone: "good", short: lead ? "on Pip's tag, from one crowd" : "right where Pip would put it", fix: moreOut,
+      // "right where Pip would put it" only when it IS Pip's tag; a step off says by how much, with his tag one tap away
+      const off = price - rec.price;
+      return { tone: "good", short: off === 0 ? (lead ? "on Pip's tag, from one crowd" : "right where Pip would put it") : `${fmt(Math.abs(off))} ${off < 0 ? "under" : "over"} Pip's ${fmt(rec.price)}`, fix: off === 0 ? moreOut : fix,
         aside: f.grand ? "Opening day brings the fat purses: a dearer tag can sell today. Tomorrow's crowd will not be this kind." : rivalAside ?? marketAside,
         line: cap1(why) };
     }
@@ -170,13 +174,15 @@ export function tagVerdict(f: TagFacts): Verdict {
       line: `Stalls sell ${name} at ${fmt(asks)}, and ${fmt(price)} is far over that. Most folks will walk. ${cap1(few)}` };
   }
   if (near(price, rec.price)) {
-    return { tone: "good", short: asks != null ? `about what stalls sell at (${fmt(asks)})` : "on Pip's tag", aside: rivalAside, fix: moreOut, line: cap1(few) };
+    const off = price - rec.price;
+    return { tone: "good", short: off !== 0 ? `${fmt(Math.abs(off))} ${off < 0 ? "under" : "over"} ${asks != null && rec.price === asks ? "what stalls sell at" : "Pip's tag"} (${fmt(rec.price)})` : asks != null && price === asks ? `what stalls sell at (${fmt(asks)})` : "on Pip's tag", aside: rivalAside, fix: off < 0 ? fix : moreOut, line: cap1(few) };
   }
+  // over the stalls but inside the band: walk-ins pay more than the Market for having it here and now, so this is never "too dear",
+  // and with too few customers to tell there is no tag to send the player DOWN to (never toward the stall price)
   if (asks != null && price > asks) {
     const bit = price <= asks * 1.15;
-    return { tone: bit ? "good" : "note", short: `${bit ? "a little " : ""}over the ${fmt(asks)} stalls sell at`, aside: rivalAside, fix: bit ? moreOut : fix,
-      line: bit ? `A little over the ${fmt(asks)} stalls sell at. Walk-ins pay something for having it here and now. ${cap1(few)}`
-        : `Over the ${fmt(asks)} stalls sell at, so fewer walk-ins will pay it. ${cap1(few)}` };
+    return { tone: "good", short: `${bit ? "a little " : ""}over the ${fmt(asks)} stalls sell at`, aside: rivalAside, fix: moreOut,
+      line: `${bit ? "A little over" : "Over"} the ${fmt(asks)} stalls sell at. Walk-ins pay something for having it here and now, so it can sell.${stock > 0 && stock <= 3 ? ` With only ${out} you need just ${stock === 1 ? "your keenest customer" : `your ${stock} keenest`}.` : ""} The next rush draws the dots that tell.` };
   }
   if (price < rec.price) {
     return { tone: "note", short: `Under Pip's ${fmt(rec.price)}`, fix, aside: rivalAside, line: `Under ${fmt(rec.price)}, so there is room to ask more. ${cap1(few)}` };

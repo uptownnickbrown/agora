@@ -108,10 +108,12 @@ export function TagRuler({ ctx, value, onChange, lo, hi, step }: {
   }, [ctx.rivals, lo, hi]);
   const dots = ctx.history.filter((d) => d.sold + d.walked > 0);
   const tried = nearestTried(dots, value);
-  const exact = tried && Math.abs(tried.price - value) < step;
   const n = tried ? tried.sold + tried.walked : 0;
   // a day has to pass before it is "yesterday": a rush rung an hour ago is "today"
   const when = tried && ctx.today != null ? (ctx.today - tried.day <= 0 ? "today" : ctx.today - tried.day === 1 ? "yesterday" : `${ctx.today - tried.day} days ago`) : "";
+  // with the last crowd's purses in hand, the count is worked from the very budgets the reveal drew, at the tag on the rail now
+  const crowd = ctx.crowd ?? [];
+  const could = crowd.length ? crowd.filter((b) => b >= value).length : 0;
   return (
     <div className="a2-tagruler">
       <div className="a2-tagruler__rail" ref={track} {...drag} role="slider" tabIndex={0}
@@ -132,7 +134,7 @@ export function TagRuler({ ctx, value, onChange, lo, hi, step }: {
           <div className="a2-tagruler__fill" style={{ width: `${pct(value)}%` }} />
           {dots.map((d) => {
             const share = d.sold / (d.sold + d.walked);
-            return <span key={d.day} className="a2-tagruler__dot" title={`${d.sold} of ${d.sold + d.walked} paid ${d.price}`}
+            return <span key={d.day} className="a2-tagruler__dot" title={`${d.sold} of ${d.sold + d.walked} bought, at ${d.price} on average`}
                          style={{ left: `${pct(d.price)}%`, background: `color-mix(in srgb, var(--sage-d) ${Math.round(share * 100)}%, var(--terra))` }} />;
           })}
           {(ctx.crowd ?? []).map((b, i) => (b >= lo && b <= hi ? <span key={`c${i}`} className={cx("a2-tagruler__crowd", b >= value && "is-in")} style={{ left: `${pct(b)}%` }} /> : null))}
@@ -154,13 +156,22 @@ export function TagRuler({ ctx, value, onChange, lo, hi, step }: {
         </div>
       </div>
       <div className="a2-tagruler__pips">
-        {tried ? (
+        {crowd.length > 0 ? (
+          <>
+            <span className="a2-tagruler__piprow" aria-hidden>
+              {Array.from({ length: Math.min(crowd.length, 16) }, (_, i) => <i key={i} className={i < Math.round((could / crowd.length) * Math.min(crowd.length, 16)) ? "is-on" : ""} />)}
+            </span>
+            <span className="a2-tagruler__piptext">
+              <b>{could} of {crowd.length}</b> in your last rush could have paid <b>{value}</b>
+            </span>
+          </>
+        ) : tried ? (
           <>
             <span className="a2-tagruler__piprow" aria-hidden>
               {Array.from({ length: Math.min(n, 16) }, (_, i) => <i key={i} className={i < Math.round((tried.sold / n) * Math.min(n, 16)) ? "is-on" : ""} />)}
             </span>
             <span className="a2-tagruler__piptext">
-              <b>{tried.sold} of {n}</b> paid {exact ? "this much" : <b>{tried.price}</b>} {when}
+              <b>{tried.sold} of {n}</b> bought {when}, at <b>{tried.price}</b> on average
             </span>
           </>
         ) : !ctx.crowd?.length ? (

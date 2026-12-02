@@ -7,7 +7,8 @@ import { haptic, sfx } from "../../../juice";
 import { Btn, Coin, cx, GoodIcon } from "../../../ui";
 import { tagRange, TagStepper } from "./TagRuler";
 import type { Reveal } from "./types";
-import { fmt, goodName, snap } from "./words";
+import { dotsBest } from "./memory";
+import { fmt, goodName } from "./words";
 
 export function PracticeDoor({ reveal, tags, going, again, busy, onGo, className }: {
   /** the real rush whose crowd comes back */
@@ -38,9 +39,10 @@ export function PracticeDoor({ reveal, tags, going, again, busy, onGo, className
         </div>
       </div>
       {goods.map((g) => {
-        const c = reveal.curves[g], sweet = c.sweet_spot.price;
+        // the chip names the chart's own best tag for this crowd, exactly (never rounded up past a dot)
+        const c = reveal.curves[g], best = dotsBest(reveal.customers.filter((x) => x.good_id === g), c.shelf_qty ?? null), sweet = best?.price ?? 0;
         const range = tagRange(going[g] || c.your_tag, [c.your_tag, sweet, mine[g], ...c.budgets.slice(0, 1)]);
-        const sweetTo = sweet > 0 ? Math.max(range.lo, Math.min(range.hi, snap(sweet, range.step))) : 0;
+        const sweetTo = sweet > 0 && sweet >= range.lo && sweet <= range.hi ? sweet : 0;
         return (
           <div className="a2-dry__row" key={g}>
             <div className="a2-dry__what">

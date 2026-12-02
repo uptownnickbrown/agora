@@ -206,13 +206,35 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
     agreed: null as { i: number; price: number } | null,
     /** per good, the tag the keep-or-lower question was last answered "keep" at */
     dearKept: {} as Record<string, number>,
+    /** per good, the tag a too-dear customer was let go at BY A TAP (a customer who walked by themselves chose nothing) */
+    keptByHand: {} as Record<string, number>,
+    /** per good, the tag the "put off" count belongs to: a count never follows the tag to a new number */
+    lostTag: {} as Record<string, number>,
     /** what a regular remembers of last time, and who said it first: one memory is one remark a rush */
     memSeen: new Map<string, number>(), starsScored: 0, lastI: -1, closingSaid: false,
   });
   const L = live.current;
   const phaseTo = (p: Phase) => { L.phase = p; setPhase(p); };
+  /** one more customer put off by `tag`: the count starts again whenever the tag they balked at is a different one */
+  const bumpLost = (g: string, tag: number) => {
+    const same = L.lostTag[g] === tag;
+    L.lostTag[g] = tag;
+    setLost((m) => ({ ...m, [g]: same ? (m[g] ?? 0) + 1 : 1 }));
+  };
 
   const fast = () => L.deadline - Date.now() < 10_000;
+  /* Pip's coaching reads the same tell the card shows: "meet halfway" is only his advice when the offer is not already close to
+     all they have. A folded-arms haggler is told the truth (take it or let them go), with the Market's own number beside it. */
+  const coachLine = (c: Customer): string | null => {
+    const line = c.coach ?? null;
+    if (!line || c.opening.kind !== "offer" || c.opening.offer == null) return line;
+    const floorTell = c.tells.some((t) => t.id === "arms_folded" || t.id === "purse_away");
+    const firmTell = c.tells.some((t) => t.id === "still_reaching" || t.id === "has_not_left");
+    const pays = marketFor(c.good_id)?.pays ?? null;
+    if (floorTell) return `That offer is close to all they have, so meeting halfway will not reach them. Take the ${fmt(c.opening.offer)} or let them go${pays != null ? `: the Market pays ${fmt(pays)}` : ""}.`;
+    if (firmTell) return "They still want it. Hold firm, or meet halfway if you would rather be sure of the sale.";
+    return line;
+  };
 
   /* ───────── the clock ───────── */
 
@@ -287,7 +309,7 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
     const shelfBare = c.opening.kind === "walk" && (L.shelves.find((x) => x.good_id === c.good_id)?.qty ?? 1) <= 0;
     setLine(shelfBare ? `Oh. No ${goodName(c.good_id).toLowerCase()} left? I will come earlier next time.` : tidyLine(voice.opening(c)));
     setDear(null); setMended(null); setAsking(null);
-    setCoach(grand ? c.coach ?? null : null);
+    setCoach(grand ? coachLine(c) : null);
     setWaitsForYou(false);
     L.heldAt = c.hold_clock ? Date.now() : 0;
     setHeld(!!c.hold_clock);
@@ -318,7 +340,7 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
       // too dear to even haggle. It stings, and it is a chance to fix the tag before the next face.
       const bare = (L.shelves.find((x) => x.good_id === c.good_id)?.qty ?? 1) <= 0;
       setEmote({ kind: "walk", text: bare ? "None left?" : "Too dear" });
-      if (!bare) { setDearRun((n) => n + 1); setLost((m) => ({ ...m, [c.good_id]: (m[c.good_id] ?? 0) + 1 })); setWalkedAt((m) => ({ ...m, [c.good_id]: Math.min(m[c.good_id] ?? Infinity, c.tag) })); }
+      if (!bare) { setDearRun((n) => n + 1); bumpLost(c.good_id, c.tag); setWalkedAt((m) => ({ ...m, [c.good_id]: Math.min(m[c.good_id] ?? Infinity, c.tag) })); }
       sfx.play("thud"); setTimeout(() => L.alive && sfx.play("sad"), 90); haptic("error");
       fx.shake(refs.scene.current);
       // the streak ends the moment they shake their head, whatever is tapped next: say so now, not after the tap
@@ -430,7 +452,7 @@ if (x.tip > 0 && !reducedMotion()) setTimeout(() => L.alive && fx.floatText({ at
       if (!practice) void game().refresh();
     } else {
       setEmote({ kind: "walk", text: pushed === "walked" ? "The cheek!" : timedOut ? "Hmph!" : "Too dear" });
-      if (!timedOut && c.opening.kind !== "walk" && !pushed) setLost((m) => ({ ...m, [c.good_id]: (m[c.good_id] ?? 0) + 1 }));
+      if (!timedOut && c.opening.kind !== "walk" && !pushed && !lowered) bumpLost(c.good_id, c.tag);
       if (!timedOut) setWalkedAt((m) => ({ ...m, [c.good_id]: Math.min(m[c.good_id] ?? Infinity, pushed ? x.asked ?? L.asked ?? c.tag : L.asked ?? c.tag) }));
       // a customer who walked in already shaking their head has had their sting
       if (c.opening.kind !== "walk") { sfx.play("thud"); setTimeout(() => L.alive && sfx.play("sad"), 90); haptic("error"); fx.shake(refs.scene.current); }
@@ -508,7 +530,7 @@ if (x.tip > 0 && !reducedMotion()) setTimeout(() => L.alive && fx.floatText({ at
     setProblem("");
     setWaitsForYou(false); setHeld(false);
     // a too-dear customer sent on their way with the tag as it stands: the question has had its answer for this tag
-    if (action === "next" && c.opening.kind === "walk" && !timedOut) L.dearKept[c.good_id] = c.tag;
+    if (action === "next" && c.opening.kind === "walk" && !timedOut) { L.dearKept[c.good_id] = c.tag; L.keptByHand[c.good_id] = c.tag; }
     else if (action === "next" && c.opening.kind === "walk" && L.dearKept[c.good_id] == null) L.dearKept[c.good_id] = c.tag;
     // a clock the server held for this customer starts again from where it stopped
     if (L.heldAt) { L.deadline += Date.now() - L.heldAt; L.heldAt = 0; }
@@ -658,9 +680,17 @@ if (x.tip > 0 && !reducedMotion()) setTimeout(() => L.alive && fx.floatText({ at
     else if (go) { setMended(to); send("next"); }
   };
   L.matchAndGo = () => { const c = L.cust, d = c && L.fixFor(c.good_id, c.tag, c); if (c && d) matchTo(d.to, c.good_id, true); };
-  const lostToTag = lost[good] ?? 0;
-  // a one-tap fix between customers only once the tag has cost a sale AND sits over the recommended tag
-  const quick = !pending && !dear && lostToTag > 0 && (((recs?.[good] ?? 0) > 0 && shownTag > recs![good]) || L.dearKept[good] === shownTag) ? L.fixFor(good, shownTag) : null;
+  // the count belongs to the tag those customers balked at: a new tag starts it again
+  const lostToTag = L.lostTag[good] === shownTag ? lost[good] ?? 0 : 0;
+  /* Pip's ONE tag for this good today (the shelf sheet's, unchanged all day), when he claims one. The counter never invents a
+     tag of its own: a chip points at this number, or offers one plain step down, and says which. */
+  const pipSays = suggestFor(good);
+  const pipTag = pipSays && pipSays.confidence !== "too_few" && pipSays.tag > 0 ? pipSays.tag : null;
+  const floorNow = marketFor(good)?.pays ?? 0;
+  // a one-tap fix between customers only once this very tag has cost a sale
+  const quick: { to: number; pip: boolean } | null = pending || dear || lostToTag <= 0 ? null
+    : pipTag != null && shownTag > pipTag && pipTag > floorNow ? { to: pipTag, pip: true }
+      : L.dearKept[good] === shownTag && shownTag - stepFor(shownTag) > floorNow ? { to: shownTag - stepFor(shownTag), pip: false } : null;
 
   const typed = useTyped(line);
   const o = cust?.opening;
@@ -670,6 +700,10 @@ if (x.tip > 0 && !reducedMotion()) setTimeout(() => L.alive && fx.floatText({ at
   const qty = cust && shelf && shelf.qty > 0 ? Math.min(want, shelf.qty) : want;
   const shortBy = want - qty;
   const tagNow = shelf?.price ?? 0;
+  /* the sign on the counter is always the price the customer in front of it is quoted (a callback's agreed price, else the
+     shelf tag they were dealt at); a tag changed meanwhile waits beside it as a small "next" card until it applies */
+  const signTag = cust ? (L.agreed?.i === cust.i ? L.agreed.price : tagNow) : tagNow || shownTag;
+  const nextTag = pending?.good_id === good && pending.price !== signTag ? pending.price : null;
   const mid = o?.halfway ?? (o?.offer != null ? Math.ceil((o.offer + tagNow) / 2) : 0);
   // "meet halfway" is only a choice when it is a different price from the other two
   L.halfOk = (c) => {
@@ -681,8 +715,8 @@ if (x.tip > 0 && !reducedMotion()) setTimeout(() => L.alive && fx.floatText({ at
   // a customer who said yes to a callback price rings up at that price, with no ask or pair on top of it
   const agreed = !!cust && L.agreed?.i === cust.i ? L.agreed.price : null;
   const half = !!cust && agreed == null && L.halfOk(cust);
-  const stealTo = cust && !gone && phase === "wait" && shownSteal(cust) && !pending ? Math.max(shownTag + 2 * step, snap(shownTag * 1.1, step)) : null;
-  const stealNudge = stealTo != null && stealTo < (walkedAt[good] ?? Infinity) ? stealTo : null;
+  // a steal at the counter is a fact about this customer; the only tag the chip ever names is Pip's own for the day
+  const stealNudge = cust && !gone && phase === "wait" && shownSteal(cust) && !pending && pipTag != null && pipTag > shownTag && pipTag < (walkedAt[good] ?? Infinity) ? pipTag : null;
   const has = (spot: string) => equipped.find((p) => spotOf(p.id, p.asset) === spot);
   const awning = has("awning"), cat = has("pet"), lantern = has("doorside"), bunting = has("eaves"), flag = equipped.find((p) => p.id === "banner_wars");
   // the pieces that live inside: one on the counter, one on the wall behind it
@@ -741,9 +775,10 @@ if (x.tip > 0 && !reducedMotion()) setTimeout(() => L.alive && fx.floatText({ at
             {asking
               ? <span className="a2-rush__pricetag is-ask"><Coin size={16} /><b className="a2-num">{asking.price}</b><i>{asking.pair ? "x2" : "?"}</i></span>
               : (
-                <button type="button" className={cx("a2-rush__pricetag a2-rush__pricetag--btn", pending && "is-pending", tagOpen && "is-open")} aria-expanded={tagOpen}
-                        aria-label={`Your ${goodName(good).toLowerCase()} tag: ${shownTag}. Change it.`} onClick={() => { sfx.play("tap"); setTagOpen((v) => !v); }}>
-                  <Coin size={16} /><b className="a2-num">{shownTag}</b>
+                <button type="button" className={cx("a2-rush__pricetag a2-rush__pricetag--btn", tagOpen && "is-open")} aria-expanded={tagOpen}
+                        aria-label={`Your ${goodName(good).toLowerCase()} tag: ${signTag}${nextTag != null ? `, ${nextTag} from a later customer` : ""}. Change it.`} onClick={() => { sfx.play("tap"); setTagOpen((v) => !v); }}>
+                  <Coin size={16} /><b className="a2-num">{signTag}</b>
+                  {nextTag != null && <i className="a2-rush__nexttag">next <b className="a2-num">{nextTag}</b></i>}
                 </button>
               )}
           </div>
@@ -934,7 +969,7 @@ if (x.tip > 0 && !reducedMotion()) setTimeout(() => L.alive && fx.floatText({ at
               <b>No sale</b>
               <em>{(shelf?.qty ?? 1) <= 0 ? `${folkName(cust.name)} wanted ${goodName(cust.good_id).toLowerCase()} and there is none left.` : mended != null ? `${folkName(cust.name)} had already gone. The next customer sees ${fmt(mended)}.`
                 : L.lowerFrom?.i === cust.i ? `${folkName(cust.name)} could not stretch to ${fmt(cust.tag)}. That was the gamble: your tag is still ${fmt(L.lowerFrom.tag)} for everyone after.`
-                  : L.dearKept[cust.good_id] === cust.tag ? `${folkName(cust.name)} would not pay ${fmt(cust.tag)}. You chose to keep that tag, so on they go.`
+                  : L.keptByHand[cust.good_id] === cust.tag ? `${folkName(cust.name)} would not pay ${fmt(cust.tag)}. You kept that tag a moment ago, so on they go.`
                   : mkt > 0 && cust.tag <= Math.round(mkt * 1.1) ? `${folkName(cust.name)} would not pay ${fmt(cust.tag)}. The Market pays ${fmt(mkt)} right now, so a lower tag would sell for less than the lane does. Some purses are light today.`
                   : `${folkName(cust.name)} would not pay ${fmt(cust.tag)}: a lighter purse than most.`}</em>
             </div>
@@ -944,7 +979,7 @@ if (x.tip > 0 && !reducedMotion()) setTimeout(() => L.alive && fx.floatText({ at
                 <>
                   <small>
                     {last.push === "landed" ? `Sold ${count(last.good, last.qty)}, ${fmt(last.extra)} over the tag`
-                      : last.push === "missed" ? `${folkName(last.name)} would not pay ${fmt(last.asked ?? last.price)}. Paid the tag.`
+                      : last.push === "missed" ? `${folkName(last.name)} would not pay ${fmt(last.asked ?? last.price)}. ${last.price < last.tag ? `Paid ${fmt(last.price)}, under your ${fmt(last.tag)}.` : "Paid the tag."}`
                         : last.upsell === "took" ? `Sold ${count(last.good, last.qty)} at ${fmt(last.price)} each` : `Sold ${count(last.good, last.qty)}`}
                   </small>
                   <b className="a2-num"><Coin size={30} />+{fmt(last.coins)}</b>
@@ -982,17 +1017,17 @@ if (x.tip > 0 && !reducedMotion()) setTimeout(() => L.alive && fx.floatText({ at
           <div className="a2-grow">
             {!pending && stealNudge && phase !== "closing" ? (
               <button type="button" className="a2-rush__quick a2-rush__quick--up a2-rush__quick--big" onClick={() => { setTag(stealNudge); fx.burst({ at: refs.tag.current, kind: "spark", n: 8, dist: 44 }); }}>
-                <small>That tag is a steal</small><span>Raise it to <b>{fmt(stealNudge)}</b></span>
+                <small>That tag is a steal</small><span>Raise to Pip's <b>{fmt(stealNudge)}</b></span>
               </button>
             ) : !pending && quick ? (
               <button type="button" className="a2-rush__quick a2-rush__quick--big" onClick={() => matchTo(quick.to, good, false)}>
-                <small>{lostToTag} put off by this tag</small><span>Try <b>{fmt(quick.to)}</b></span>
+                <small>{lostToTag} put off by {fmt(shownTag)}</small><span>{quick.pip ? <>Try Pip's <b>{fmt(quick.to)}</b></> : <>One step down: <b>{fmt(quick.to)}</b></>}</span>
               </button>
             ) : (
               <>
                 <span className="a2-shoplabel">{goodName(good)} tag</span>
                 <span className="a2-rush__rival">
-                  {pending ? <em>From the next customer on</em>
+                  {pending ? <em>{cust && !gone && (phase === "wait" || phase === "sending") ? `New tag after ${folkName(cust.name)}` : "New tag after the next customer"}</em>
                     : dearRun >= 2 ? <em className="a2-rush__nudge">Try a lower tag</em>
                     : cheapest ? <span className="a2-rush__rname"><b>{cheapest.price}</b> at {cheapest.name}</span>
                       : <>Priced per {unit(good)}</>}
