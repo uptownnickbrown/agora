@@ -93,7 +93,7 @@
   min-width: 104px; height: 46px; padding: 0 14px 1px;
   background: url(/assets/ui/wood_plaque.png) center / 100% 100% no-repeat; filter: drop-shadow(0 2px 1.5px rgba(60, 40, 20, .35));
 }
-.a2 .a2-lst__going small { font: 700 11px/1 var(--f-ui); letter-spacing: .12em; text-transform: uppercase; color: #F6DFB0; text-shadow: 0 1px 0 rgba(50, 25, 5, .7); }
+.a2 .a2-lst__going small { font: 700 13px/1 var(--f-ui); letter-spacing: .05em; text-transform: uppercase; color: #F6DFB0; text-shadow: 0 1px 0 rgba(50, 25, 5, .7); }
 .a2 .a2-lst__going b { display: inline-flex; align-items: center; gap: 4px; font: 800 22px/1 var(--f-display); color: #FFF4D8; text-shadow: 0 1.5px 0 rgba(50, 25, 5, .75); font-variant-numeric: tabular-nums; }
 .a2 .a2-lst__going.is-up { animation: a2-lst-tickup .5s var(--spring) 1; }
 .a2 .a2-lst__going.is-down { animation: a2-lst-tickdown .5s var(--spring) 1; }
@@ -103,7 +103,7 @@
 @keyframes a2-lst-tickdown { 0% { transform: translateY(0) scale(1); } 40% { transform: translateY(5px) scale(1.12); } 100% { transform: none; } }
 .a2 .a2-lst__talk { flex: 1; min-width: 0; display: flex; align-items: center; }
 .a2 .a2-lst__tick { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; font: 500 13px/1.2 var(--f-ui); color: var(--ink2); }
-.a2 .a2-lst__tick > b { display: flex; align-items: center; gap: 5px; font: 700 11px/1 var(--f-ui); letter-spacing: .1em; text-transform: uppercase; color: var(--forest); }
+.a2 .a2-lst__tick > b { display: flex; align-items: center; gap: 5px; font: 700 13px/1 var(--f-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--forest); }
 .a2 .a2-lst__tick > b i { width: 7px; height: 7px; border-radius: 50%; background: #6FA052; animation: a2-lst-live 1.6s ease-in-out infinite; }
 @keyframes a2-lst-live { 50% { opacity: .35; } }
 .a2 .a2-lst__tick > span { display: flex; align-items: center; gap: 4px; white-space: nowrap; overflow: hidden; color: var(--ink); }
@@ -460,7 +460,7 @@
   .a2 .a2-lst__row.is-buyers { padding: 16px 16px 8px; }
   .a2 .a2-lst__band { padding: 0 20px; gap: 16px; }
   .a2 .a2-lst__going { min-width: 136px; height: 58px; }
-  .a2 .a2-lst__going small { font-size: 11.5px; }
+  .a2 .a2-lst__going small { font-size: 13px; }
   .a2 .a2-lst__going b { font-size: 28px; }
   .a2 .a2-lst__tick, .a2 .a2-lst__tick > span small { font-size: 14px; }
   .a2 .a2-say__text { font-size: 15px; }
@@ -530,3 +530,37 @@
 @keyframes a2-stand-in { from { opacity: 0; transform: translateY(-8px) scale(.97); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .a2 .a2-lane__stand { animation: none; } }
 @media (max-width: 380px) { .a2 .a2-lane__standtxt small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } }
+
+/* ── a tag the price defies today: "Drought, yet falling", and Pip's why ── */
+.a2 .a2-against {
+  flex: none; display: flex; align-items: center; gap: 9px; margin: 0; padding: 5px 8px; min-height: 44px; width: 100%;
+  border-radius: 14px; border: 1.5px dashed var(--terra); background: #FFF6EA; color: var(--ink); cursor: pointer; text-align: left;
+  box-shadow: 0 2px 0 rgba(150, 70, 40, .18); transition: transform var(--t-press), box-shadow var(--t-press);
+}
+.a2 .a2-against:active { transform: translateY(2px); box-shadow: none; }
+.a2 .a2-against > img { width: 30px; height: 30px; object-fit: contain; flex: none; }
+.a2 .a2-against > span { flex: 1; min-width: 0; font: 500 13px/1.3 var(--f-ui); color: var(--ink2); }
+.a2 .a2-against > span b { font-weight: 700; color: var(--terra-d, #8C3A22); margin-right: 2px; }
+.a2 .a2-against > span small { font: inherit; }
+/* a short phone keeps the stage: the strip is one line, the sheet has the rest */
+@media (max-height: 700px) and (max-width: 899px) { .a2 .a2-against > span small { display: none; } .a2 .a2-against > img { width: 26px; height: 26px; } }
+.a2 .a2-against > i {
+  flex: none; display: inline-grid; place-items: center; min-width: 52px; height: 32px; padding: 0 10px; border-radius: 16px;
+  font: 800 14px/1 var(--f-ui); font-style: normal; background: var(--terra); color: #FFF4E6; box-shadow: 0 2px 0 rgba(90, 35, 15, .45);
+}
+.a2 .a2-against__sheet { display: flex; flex-direction: column; gap: 14px; }
+.a2 .a2-against__days { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; }
+.a2 .a2-against__days > i { font: 700 22px/1 var(--f-ui); font-style: normal; color: var(--ink3); }
+.a2 .a2-against__days > div {
+  display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 10px 8px; border-radius: 14px;
+  background: var(--cream); border: 1.5px solid var(--line); text-align: center;
+}
+.a2 .a2-against__days small { font: 700 13px/1 var(--f-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--ink3); }
+.a2 .a2-against__days b { font: 800 30px/1 var(--f-display); font-variant-numeric: tabular-nums; color: var(--ink-strong, var(--ink)); }
+.a2 .a2-against__days span { font: 500 13px/1.25 var(--f-ui); color: var(--ink2); }
+.a2 .a2-against__days .is-down b { color: var(--mk-down, #A8432A); }
+.a2 .a2-against__days .is-up b { color: var(--mk-up, #3F6A2E); }
+.a2 .a2-against__pip { display: flex; gap: 10px; align-items: flex-start; }
+.a2 .a2-against__pip img { width: 54px; height: auto; flex: none; }
+.a2 .a2-against__pip p { margin: 0; padding: 10px 12px; border-radius: 14px; background: #fff; border: 1.5px solid var(--line); font: 500 14.5px/1.45 var(--f-ui); color: var(--ink); }
+.a2 .a2-against__pip p b { display: block; font: 800 13px/1 var(--f-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--forest); margin-bottom: 5px; }

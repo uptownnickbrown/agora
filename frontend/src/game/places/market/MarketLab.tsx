@@ -6,7 +6,7 @@
      /src/game/places/market/lab.html?scenario=late&good=bread&side=sell    one full-page harness
      <MarketLabSection />                                                    the gallery block (drop into Lab.tsx)
 
-   scenario: fresh | mid | late | thin | rains (the morning a drought ended; shelf=0 drops the shop tag)     good: any good id (omit for the board)     side: sell | buy
+   scenario: fresh | mid | late | thin | rains (the morning a drought ended; shelf=0 drops the shop tag) | spike (bread falls in a drought)     good: any good id (omit for the board)     side: sell | buy
    view=curves opens on the staircase      alive=0 freezes the town (steady screenshots)
    beat=mysale | undercut | outbid | sellout | jump (&at=ms) stages that moment      click=<sel>|<sel> taps in turn */
 import React, { useEffect, useState } from "react";
@@ -109,6 +109,9 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "Leave my price: a sign for bread from the Ring", q: "scenario=mid&good=flour&side=buy&stand=88&qty=3&cart=1&alive=0" },
   { label: "Leave my price: a stall for wool from the Ring", q: "scenario=mid&good=wool&side=sell&stand=11&qty=6&alive=0" },
   { label: "See the curves", q: "scenario=mid&good=bread&view=curves" },
+  { label: "Board: Drought, yet falling (bread), and the figures named", q: "scenario=spike&alive=0" },
+  { label: "Lane: a tag the price defies, and Pip's why", q: "scenario=spike&good=bread&alive=0" },
+  { label: "Pip's why, opened", q: "scenario=spike&good=bread&alive=0&click=.a2-against" },
   { label: "A price cap on bread", q: "scenario=late&good=bread" },
   { label: "Taxed tools, two stalls open", q: "scenario=late&good=tools" },
   { label: "Glowdye needs a Crown licence", q: "scenario=late&good=glowdye&side=sell" },

@@ -58,10 +58,16 @@ export function Market() {
   const ended = useMemo(() => (board ? endedSpells(wid, board.day, conds, board.goods) : []), [wid, board, conds]);
   useEffect(() => { if (board) noteSpells(wid, board.day, conds, board.goods); }, [wid, board, conds]);
   const laneTold = useMemo(() => {
-    if (!lane || !ended.length) return lane;
-    const extra = overTagsFor(lane.good_id, ended);
-    return extra.length ? { ...lane, tags: extra.concat(lane.tags) } : lane;
-  }, [lane, ended]);
+    if (!lane) return lane;
+    let out = lane;
+    const extra = ended.length ? overTagsFor(lane.good_id, ended) : [];
+    if (extra.length) out = { ...out, tags: extra.concat(out.tags) };
+    // one price of record: the lane quotes the board's day price when the lane itself does not carry it
+    const b = board?.goods.find((g) => g.id === lane.good_id);
+    if (b && lane.day_price_yesterday == null && b.day_price_yesterday != null) out = { ...out, day_price: b.day_price ?? null, day_price_yesterday: b.day_price_yesterday };
+    return out;
+  }, [lane, ended, board]);
+  const tagged = useMemo(() => board?.goods.map((g) => ({ id: g.id, name: g.name, tags: g.tags })), [board]);
 
   useEffect(() => { if (lane) seed(lane.good_id, lane.recent); }, [lane, seed]);
   // seed the board's tape from the three busiest lanes, once
@@ -123,7 +129,7 @@ export function Market() {
     return (
       <LaneView key={good} src={src} good={good} name={board?.goods.find((g) => g.id === good)?.name}
                 lane={laneTold} error={laneError} side0={view.side} curves0={view.curves} mine0={view.mine} stand0={view.price ? { price: view.price, qty: view.qty, from: view.from } : undefined}
-                gated={gated} deals={deals} onStandSpent={spent}
+                gated={gated} deals={deals} tagged={tagged} onStandSpent={spent}
                 onBack={back} reload={reloadLane} onChanged={changed} />
     );
   }

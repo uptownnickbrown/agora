@@ -18,6 +18,12 @@ export interface BoardGood {
   spark: number[];
   best_buy: number | null; best_sell: number | null;
   held: number; my_stalls: number; tags: string[]; volume_today: number;
+  /** Stage 5 "one price of record": the units-weighted average of a day's deals, the
+      figure forecasts are judged on. Absent on older servers; null before any deal. */
+  day_price?: number | null;
+  day_price_yesterday?: number | null;
+  /** with the day price: yesterday's raw last trade (`last_close` is then the day price) */
+  last_print?: number | null;
 }
 export interface BoardNews { kind: string; title: string; day: number }
 export interface Board { day: number; week: number; goods: BoardGood[]; news: BoardNews[] }
@@ -39,7 +45,12 @@ export interface Lane {
   subsidy_per_made?: number;
   tags: string[];
   recent: { price: number; qty: number; secs_ago: number }[];
-  history: { day: number; close: number | null; volume: number }[];
+  /** On a Stage 5 server `close` is that day's DAY PRICE and `print` its raw last trade. */
+  history: { day: number; close: number | null; volume: number; print?: number | null }[];
+  /** as on the board, when the server sends it (the Market copies it in from the board otherwise) */
+  day_price?: number | null;
+  day_price_yesterday?: number | null;
+  last_print?: number | null;
 }
 
 export interface Fill { price: number; qty: number; with: Face }

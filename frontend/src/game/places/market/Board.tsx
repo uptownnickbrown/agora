@@ -11,6 +11,7 @@ import { ago, count, fmt, listOf, MADE_FROM, OVER, TAGS, TIERS } from "./logic";
 import { Arrow, CartChip, changeOf, Spark, StallMark } from "./parts";
 import type { Board, BoardGood, CatalogGood, Deal, Side } from "./types";
 import { Ended, firstSight, overTagsFor, reachOf } from "./weather";
+import { chipOf, contraryTag, contraryWhy, loudDir, PRICE_NAMES } from "./prices";
 
 /** What is on my shop shelves, as the town's signals report it. */
 export interface Shelf { good: string; name: string; qty: number; price: number; going?: number | null }
@@ -113,7 +114,11 @@ function flowLine(g: BoardGood, up: boolean): string {
 function HotToday({ list, all, ended, onOpen }: { list: ReturnType<typeof movers>; all: BoardGood[]; ended: Ended[]; onOpen: (id: string) => void }) {
   const { g, m } = list[0];
   const up = m.d > 0;
-  const why = whyOf(g, up, all, ended);
+  const against = contraryTag(g.tags, up ? "up" : "down");
+  const why = whyOf(g, up, all, ended)
+    ?? (against && g.last_close != null
+      ? contraryWhy({ id: g.id, name: g.name, tag: against, dir: up ? "up" : "down", going: g.going, lastClose: g.last_close, closes: g.spark, volToday: g.volume_today, tagged: all, lastIsDayPrice: g.day_price_yesterday != null && g.day_price_yesterday === g.last_close }, { short: true })
+      : null);
   const pctText = `${Math.round(m.pct * 100)}%`;
   return (
     <section className="a2-hot">
@@ -297,14 +302,35 @@ function MyStalls({ orders, board, onOpen }: { orders: OpenOrder[]; board: Board
   );
 }
 
+/** The figures you can act on, named the way every Market screen names them.
+    A card for something you hold leads with the best buyer; the rest lead with
+    the cheapest stall. The day price shows once the server sends it. */
+function touchOf(g: BoardGood, big: boolean): { label: string; value: number }[] {
+  const out: { label: string; value: number }[] = [];
+  const buyer = g.best_buy != null ? { label: PRICE_NAMES.buyer, value: g.best_buy } : null;
+  const stall = g.best_sell != null ? { label: PRICE_NAMES.stall, value: g.best_sell } : null;
+  if (big) {
+    if (buyer) out.push(buyer);
+    if (stall) out.push(stall);
+    if (g.day_price_yesterday != null) out.push({ label: PRICE_NAMES.day, value: g.day_price_yesterday });
+    return out;
+  }
+  const lead = stall ?? buyer;
+  return lead ? [lead] : [];
+}
+
 function GoodCard({ g, big, hot, onOpen }: { g: BoardGood; big?: boolean; hot?: boolean; onOpen: (id: string) => void }) {
   const ch = changeOf(g.going, g.last_close, g.change_pct);
   const loud = !!moveOf(g);
   const points = g.spark.concat([g.going]);
-  const tags = g.tags.filter((t) => TAGS[t]);
+  const dir = loudDir(g.going, g.last_close);
+  // a tag that pushes against today's move says so ("Drought, yet falling"), and comes first
+  const tags = g.tags.filter((t) => TAGS[t]).map((t) => chipOf(t, dir)).sort((a, b) => Number(b.contrary) - Number(a.contrary));
+  const touch = touchOf(g, !!big);
   return (
     <button type="button" className={cx("a2-gcard", big && "a2-gcard--big", `is-${ch.dir}`, hot && "is-hot")} data-arrival={`good-${g.id}`}
-            onClick={() => onOpen(g.id)} aria-label={`${g.name}, going for ${g.going}. Open the lane.`}>
+            onClick={() => onOpen(g.id)}
+            aria-label={`${g.name}, going for ${g.going}${touch.length ? `; ${touch.map((x) => `${x.label} ${x.value}`).join(", ")}` : ""}. Open the lane.`}>
       <span className="a2-gcard__icon"><GoodIcon good={g.id} size={big ? 52 : 42} /></span>
       <span className="a2-gcard__id">
         <b>{g.name}</b>
@@ -314,7 +340,7 @@ function GoodCard({ g, big, hot, onOpen }: { g: BoardGood; big?: boolean; hot?: 
         {(tags.length > 0 || g.my_stalls > 0) && (
           <span className="a2-gcard__tags">
             {g.my_stalls > 0 && <span className="a2-gcard__stall"><StallMark />{g.my_stalls === 1 ? "your stall" : `${g.my_stalls} stalls`}</span>}
-            {tags.slice(0, 2).map((t) => <Tag key={t} tone={TAGS[t].tone}>{TAGS[t].label}</Tag>)}
+            {tags.slice(0, 2).map((t) => <Tag key={t.label} tone={t.tone} className={cx(t.contrary && "a2-mk-against")}>{t.label}</Tag>)}
           </span>
         )}
       </span>
@@ -323,7 +349,30 @@ function GoodCard({ g, big, hot, onOpen }: { g: BoardGood; big?: boolean; hot?: 
         <b><Coin size={big ? 18 : 15} /><RollNumber value={g.going} /></b>
         <span className={cx("a2-gcard__chg", `is-${ch.dir}`, loud && "is-loud")}><Arrow dir={ch.dir} />{ch.text}</span>
       </span>
+      <span className="a2-gcard__touch">
+        {touch.length
+          ? touch.map((x) => <span key={x.label}>{x.label} <b><Coin size={13} />{fmt(x.value)}</b></span>)
+          : <span>no stalls or buyers yet</span>}
+      </span>
     </button>
+  );
+}
+
+/** What each figure on the board means, named once, in the words every screen uses. */
+function PriceKey({ dayServer }: { dayServer: boolean }) {
+  return (
+    <section className="a2-pkey" aria-label="How to read these prices">
+      <h2 className="a2-board__h">How to read these prices</h2>
+      <dl>
+        <div><dt>Big number</dt><dd>What it is <b>going</b> for now: the latest deal, kept between the best buyer and the cheapest stall.</dd></div>
+        <div><dt>{PRICE_NAMES.stall[0].toUpperCase() + PRICE_NAMES.stall.slice(1)}</dt><dd>The least you can pay this minute. The <b>{PRICE_NAMES.buyer}</b> is the most you can get.</dd></div>
+        <div><dt>Arrow</dt><dd>{dayServer
+          ? <>The change since <b>{PRICE_NAMES.day}</b>.</>
+          : <>The change since <b>{PRICE_NAMES.close}</b>, the last deal before the bell.</>}</dd></div>
+        <div><dt>Day price</dt><dd>The average of all of a day's deals. Pip judges forecasts on it, so one odd deal counts for little.</dd></div>
+        <div><dt>Little line</dt><dd>Two weeks of {dayServer ? "day prices" : "closing prices"}.</dd></div>
+      </dl>
+    </section>
   );
 }
 
@@ -419,7 +468,7 @@ export function BoardView({ board: raw, error, catalog, deals, orders, ended, sh
             </div>
           </section>
         )}
-        <p className="a2-board__foot">Prices move as folk deal. The little line on each card is its last two weeks of closing prices.</p>
+        <PriceKey dayServer={board.goods.some((g) => g.day_price_yesterday !== undefined)} />
       </div>
     </PlaceScene>
   );

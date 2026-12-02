@@ -5,29 +5,96 @@ import { sfx } from "../../../juice";
 import { Btn, cx, GoodIcon, Icon, IconBtn, Paper, PriceTag, Sheet } from "../../../ui";
 import { chanceWord, clamp, count, counterparts, fmt, makePlan, nick, ord, queueSpot, rowKey, rulerSpan, unit } from "./logic";
 import { Ruler, RulerMark } from "./parts";
+import { chipOf, contraryWhy, Dir, yesterdayOf } from "./prices";
 import type { Lane, MyOrder, Side } from "./types";
 
 /* ───────── Crown decrees, as signage ───────── */
 
-export function Decrees({ lane }: { lane: Lane }) {
+export function Decrees({ lane, children }: { lane: Lane; children?: React.ReactNode }) {
   const { ceiling, floor, tax, subsidy } = lane.rules;
   const name = lane.name.toLowerCase();
   const u = unit(lane.good_id, 1);
   const signs: { icon: string; text: React.ReactNode }[] = [];
-  if (ceiling != null) signs.push({ icon: "icon_license", text: <>Crown price cap: no {name} may sell above <b>{ceiling}</b>.</> });
-  if (floor != null) signs.push({ icon: "icon_license", text: <>Crown price floor: no {name} may sell below <b>{floor}</b>.</> });
+  if (ceiling != null) signs.push({ icon: "icon_ceiling", text: <>Crown price cap: no {name} may sell above <b>{ceiling}</b>.</> });
+  if (floor != null) signs.push({ icon: "icon_floor", text: <>Crown price floor: no {name} may sell below <b>{floor}</b>.</> });
   if (tax > 0) signs.push({ icon: "icon_tax", text: <>Crown tax: sellers give up <b>{tax}</b> on every {u}.</> });
   // the Crown pays makers when they gather or craft; it no longer tops up a sale (older servers still do)
   const perMade = lane.subsidy_per_made ?? 0;
   if (perMade > 0) signs.push({ icon: "icon_subsidy", text: <>Crown bonus: makers get <b>{perMade}</b> extra for every {u} they gather or craft.</> });
   else if (subsidy > 0) signs.push({ icon: "icon_subsidy", text: <>Crown bonus: sellers get <b>{subsidy}</b> extra on every {u}.</> });
-  if (!signs.length) return null;
+  if (!signs.length && !children) return null;
   return (
     <div className="a2-lane__signs">
       {signs.map((s, i) => (
         <div key={i} className="a2-lane__sign"><img src={`/assets/ui/${s.icon}.png`} alt="" /><span>{s.text}</span></div>
       ))}
+      {children}
     </div>
+  );
+}
+
+/* ───────── a tag the price is defying today: "Drought, yet falling. Why?" ───────── */
+
+/** The painted sign for each kind of push (art pass 3 has the weather shock, the cap and the floor). */
+const AGAINST_ICON: Record<string, string> = { drought: "icon_shock", bumper: "icon_shock", ceiling: "icon_ceiling", floor: "icon_floor" };
+
+/** One line under the lane's title when its tag and its price disagree. The
+    tap is the payoff: Pip lays the two days side by side and says what is
+    really moving the price. */
+export function AgainstStrip({ lane, tag, dir, tagged }: {
+  lane: Lane; tag: string; dir: Dir; tagged?: { id: string; name: string; tags: string[] }[];
+}) {
+  const [open, setOpen] = useState(false);
+  if (lane.last_close == null) return null;
+  const chip = chipOf(tag, dir);
+  // a Stage 5 server sends the day price, and then `last_close` IS yesterday's day price
+  const dayServer = lane.day_price_yesterday != null && lane.day_price_yesterday === lane.last_close;
+  const y = yesterdayOf(lane.history, lane.last_close);
+  const closes = lane.history.map((h) => h.close).filter((c): c is number => c != null);
+  const why = contraryWhy({
+    id: lane.good_id, name: lane.name, tag, dir, going: lane.going, lastClose: lane.last_close, closes,
+    volToday: lane.today.volume, volYesterday: y?.volume ?? null, tagged, lastIsDayPrice: dayServer,
+  });
+  const name = lane.name.toLowerCase();
+  const k = tag.startsWith("over:") ? tag.slice(5) : tag;
+  const icon = AGAINST_ICON[k];
+  const pct = Math.round((Math.abs(lane.going - lane.last_close) / lane.last_close) * 100);
+  return (
+    <>
+      <button type="button" className="a2-against" onClick={() => { sfx.play("page"); setOpen(true); }}
+              aria-label={`${chip.label}: ${lane.name} is ${dir === "down" ? "down" : "up"} ${pct}%. Why?`}>
+        {icon ? <img src={`/assets/ui/${icon}.png`} alt="" draggable={false} /> : <img src="/assets/pip/pip_pointing.png" alt="" draggable={false} />}
+        <span><b>{chip.label}</b><small> {lane.name} is {dir === "down" ? "down" : "up"} {pct}% against the {k === "ceiling" || k === "floor" ? "Crown's rule" : "news"}.</small></span>
+        <i>Why?</i>
+      </button>
+      <Sheet open={open} onClose={() => setOpen(false)} title={`Why is ${name} ${dir === "down" ? "falling" : "rising"}?`}
+             sub={`${chip.label.split(",")[0]} pushes it ${dir === "down" ? "up" : "down"}, and it went the other way.`}
+             icon={<GoodIcon good={lane.good_id} size={40} />}
+             footer={<Btn variant="gold" block onClick={() => setOpen(false)}>Back to the lane</Btn>}>
+        <div className="a2-against__sheet">
+          <div className="a2-against__days">
+            <div>
+              <small>Yesterday</small>
+              <b>{fmt(lane.last_close)}</b>
+              <span>{dayServer ? "day price" : "close"}{y ? (y.volume === 1 ? ", on 1 deal" : `, on ${y.volume} deals`) : ""}</span>
+              {dayServer && lane.last_print != null && lane.last_print !== lane.last_close && <span>last deal {fmt(lane.last_print)}</span>}
+              {!dayServer && lane.day_price_yesterday != null && <span>day price {fmt(lane.day_price_yesterday)}</span>}
+            </div>
+            <i aria-hidden="true">→</i>
+            <div className={cx(dir === "down" ? "is-down" : "is-up")}>
+              <small>Today so far</small>
+              <b>{fmt(lane.going)}</b>
+              <span>{lane.today.volume === 1 ? "on 1 deal" : `on ${lane.today.volume} deals`}</span>
+              {lane.today.low != null && lane.today.high != null && lane.today.low !== lane.today.high && <span>from {fmt(lane.today.low)} to {fmt(lane.today.high)}</span>}
+            </div>
+          </div>
+          <div className="a2-against__pip">
+            <img src="/assets/pip/pip_pointing.png" alt="" />
+            <p><b>Pip</b>{why}</p>
+          </div>
+        </div>
+      </Sheet>
+    </>
   );
 }
 
@@ -123,14 +190,16 @@ export function PriceChart({ lane }: { lane: Lane }) {
         <span>
           {steady ?? (
             <>
-              {lane.last_close != null && <>Yesterday closed at <b>{lane.last_close}</b>. </>}
+              {lane.last_close != null && (lane.day_price_yesterday !== undefined && lane.day_price_yesterday != null
+                ? <>Yesterday's day price, the average of its deals, was <b>{lane.day_price_yesterday}</b>{lane.last_print != null && lane.last_print !== lane.day_price_yesterday ? <>; its last deal was <b>{lane.last_print}</b></> : null}. </>
+                : <>Yesterday closed at <b>{lane.last_close}</b>. </>)}
               {high != null && low != null ? (high === low ? <>Today every deal was at <b>{high}</b>.</> : <>Today from <b>{low}</b> to <b>{high}</b>.</>) : "No deals yet today."}
             </>
           )}
         </span>
       </div>
       <div ref={ref}>
-        <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${lane.name} closing prices and today's range`}>
+        <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${lane.name} ${lane.day_price_yesterday !== undefined ? "day prices" : "closing prices"} and today's range`}>
           {[lo + pad, hi - pad].map((p, i) => (
             <g key={i}>
               <line x1={X0} x2={X1 + 8} y1={y(p)} y2={y(p)} className="a2-pc__grid" />

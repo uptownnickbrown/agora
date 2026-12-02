@@ -9,13 +9,14 @@ import type { WorldEvent } from "../../types";
 import type { MarketSource } from "./data";
 import type { Board, BoardGood, CatalogGood, Face, Lane, LaneRow, LaneRules, MyOrder, OrderBody, OrderResult, Side } from "./types";
 
-export type MarketScenario = "fresh" | "mid" | "late" | "thin" | "rains";
+export type MarketScenario = "fresh" | "mid" | "late" | "thin" | "rains" | "spike";
 export const MARKET_SCENARIOS: Record<MarketScenario, string> = {
   fresh: "Week 1, a wagon of wool and 200 coppers",
   mid: "Week 3, a drought, a stall of your own",
   late: "Week 6, Crown decrees on every lane",
   thin: "Week 2, lanes with nobody in them",
   rains: "Week 4, the morning the drought ended",
+  spike: "Week 4, a drought, and bread falling anyway",
 };
 
 const FOLK: Face[] = ([
@@ -51,6 +52,8 @@ interface Book {
   prints: { price: number; qty: number; at: number }[];
   volume: number; high: number | null; low: number | null;
   rules: LaneRules; tags: string[];
+  /** each history day's day price (the average of its deals), when this pretend server sends them */
+  dayHist: number[] | null;
 }
 
 interface Setup {
@@ -68,6 +71,10 @@ interface Setup {
   empty?: Record<string, "stalls" | "buyers" | "new">;
   /** last night's close as a multiple of today's price: 0.84 means the good jumped overnight */
   overnight?: Record<string, number>;
+  /** goods whose yesterday saw only a couple of deals (a thin close) */
+  thinYesterday?: string[];
+  /** an older server: no day price on the board */
+  noDayPrice?: boolean;
 }
 
 const SETUPS: Record<MarketScenario, Setup> = {
@@ -105,8 +112,16 @@ const SETUPS: Record<MarketScenario, Setup> = {
     mine: [{ good: "bread", side: "sell", price: 290, qty: 3 }],
     news: [{ kind: "market_report", title: "Day 25 Market Close: Garments soar!", day: 25 }],
   },
+  spike: {
+    week: 4, day: 25, coins: 1840, held: { bread: 5, flour: 4, grain: 6, cloth: 3 },
+    drift: { grain: 1.6, flour: 1.3, bread: 1.25, garments: 0.95 },
+    tags: { grain: ["drought"], flour: ["drought"], bread: ["drought"], garments: ["lull"] },
+    overnight: { bread: 1.36, grain: 0.8, flour: 0.97 },
+    thinYesterday: ["bread"],
+    news: [{ kind: "market_report", title: "Day 24 Market Close: Bread soars to 274!", day: 24 }, { kind: "news", title: "Drought! The fields crack and the grain withers.", day: 16 }],
+  },
   thin: {
-    week: 2, day: 9, coins: 340, held: { bread: 4, wool: 6, fish: 2 },
+    week: 2, day: 9, coins: 340, held: { bread: 4, wool: 6, fish: 2 }, noDayPrice: true,
     empty: { bread: "stalls", garments: "buyers", fish: "new" },
     news: [{ kind: "news", title: "Bakers wanted: not a loaf on any stall.", day: 9 }],
   },
@@ -209,6 +224,9 @@ export function makeMockMarket(sc: MarketScenario, opts: {
       closes.forEach((close, i) => history.push({ day: setup.day - days + i, close, volume: Math.floor(r() * 9) }));
     }
     if (history.length && setup.overnight?.[g.id]) history[history.length - 1].close = Math.max(1, Math.round(going * setup.overnight[g.id]));
+    if (history.length && setup.thinYesterday?.includes(g.id)) history[history.length - 1].volume = 2;
+    // a day's average sits between its open and its close: the mean of that close and the one before is near enough for a fixture
+    const dayHist = setup.noDayPrice ? null : history.map((h, i) => (i && history[i - 1].close != null && h.close != null ? Math.round((history[i - 1].close! + h.close) / 2) : h.close ?? 0));
     const last_close = history.length ? history[history.length - 1].close : null;
     const prints: Book["prints"] = [];
     const now = Date.now();
@@ -223,7 +241,7 @@ export function makeMockMarket(sc: MarketScenario, opts: {
     books.set(g.id, {
       id: g.id, name: g.name, tier: g.tier, stalls, buyers, mine: [], last_close, last: prints[0]?.price ?? going,
       history, prints, volume: prints.reduce((n, x) => n + x.qty, 0), high: ps.length ? Math.max(...ps) : null, low: ps.length ? Math.min(...ps) : null,
-      rules, tags: setup.tags?.[g.id] ?? [],
+      rules, tags: setup.tags?.[g.id] ?? [], dayHist,
     });
   }
   for (const m of setup.mine ?? []) {
@@ -264,9 +282,12 @@ export function makeMockMarket(sc: MarketScenario, opts: {
     const best_sell = stalls[0]?.price ?? null, best_buy = buyers[0]?.price ?? null;
     const going = Math.max(best_buy ?? 1, Math.min(best_sell ?? Infinity, b.last));
     const now = Date.now();
+    // the Stage 5 server: a past day's `close` is its DAY PRICE, and the raw last trade rides along as `print`
+    const dp = b.dayHist;
+    const last_close = dp && dp.length ? dp[dp.length - 1] : b.last_close;
     return {
-      good_id: b.id, name: b.name, tier: b.tier, going, last_close: b.last_close,
-      change_pct: b.last_close ? Math.round(((going - b.last_close) / b.last_close) * 1000) / 10 : 0,
+      good_id: b.id, name: b.name, tier: b.tier, going, last_close,
+      change_pct: last_close ? Math.round(((going - last_close) / last_close) * 1000) / 10 : 0,
       best_buy, best_sell,
       stalls: stalls.slice(0, 14).map((r) => ({ ...r })), buyers: buyers.slice(0, 14).map((r) => ({ ...r })),
       curve: { asks: levels(stalls), bids: levels(buyers) },
@@ -274,9 +295,20 @@ export function makeMockMarket(sc: MarketScenario, opts: {
       today: { volume: b.volume, high: b.high, low: b.low, last: b.prints.length ? b.last : null },
       rules: { ...b.rules }, ...(setup.makerBonus?.[b.id] ? { subsidy_per_made: setup.makerBonus[b.id] } : {}), tags: b.tags.slice(),
       recent: b.prints.map((x) => ({ price: x.price, qty: x.qty, secs_ago: Math.round((now - x.at) / 1000) })),
-      history: b.history.slice(),
+      history: dp ? b.history.map((h, i) => ({ day: h.day, close: dp[i], print: h.close, volume: h.volume })) : b.history.slice(),
+      ...dayPrices(b),
     };
   };
+  function dayPrices(b: Book): { day_price?: number | null; day_price_yesterday?: number | null; last_print?: number | null } {
+    if (setup.noDayPrice) return {};
+    const q = b.prints.reduce((n, x) => n + x.qty, 0);
+    const dp = b.dayHist;
+    return {
+      day_price: q ? Math.round(b.prints.reduce((n, x) => n + x.price * x.qty, 0) / q) : null,
+      day_price_yesterday: dp && dp.length ? dp[dp.length - 1] : null,
+      last_print: b.last_close,
+    };
+  }
   const wait = (ms = 220) => new Promise<void>((r) => setTimeout(r, ms));
   const need = (good: string): Book => {
     const b = books.get(good);
@@ -399,9 +431,9 @@ export function makeMockMarket(sc: MarketScenario, opts: {
         const l = laneOf(b);
         return {
           id: b.id, name: b.name, tier: b.tier, going: l.going, last_close: l.last_close, change_pct: l.change_pct,
-          spark: b.history.map((h) => h.close).filter((c): c is number => c != null),
+          spark: l.history.map((h) => h.close).filter((c): c is number => c != null),
           best_buy: l.best_buy, best_sell: l.best_sell, held: l.held, my_stalls: b.mine.filter((o) => o.side === "sell").length,
-          tags: l.tags, volume_today: b.volume,
+          tags: l.tags, volume_today: b.volume, ...dayPrices(b),
         };
       });
       return { day: setup.day, week: setup.week, goods, news: setup.news };

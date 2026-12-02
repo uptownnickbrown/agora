@@ -41,7 +41,7 @@
 }
 .a2 .a2-mkt-ticker__lbl {
   flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px 0 9px; border-radius: 14px;
-  background: var(--forest); color: #FFF4D8; font: 700 11.5px/1 var(--f-ui); letter-spacing: .04em; text-transform: uppercase;
+  background: var(--forest); color: #FFF4D8; font: 700 13px/1 var(--f-ui); letter-spacing: .04em; text-transform: uppercase;
 }
 .a2 .a2-mkt-ticker__lbl i {
   width: 7px; height: 7px; border-radius: 50%; background: var(--gold-l); box-shadow: 0 0 0 0 rgba(243, 214, 131, .7);
@@ -58,7 +58,7 @@
   background: var(--parch2); font: 500 13px/1 var(--f-ui); color: var(--ink); white-space: nowrap;
 }
 .a2 .a2-mkt-ticker__deal b { font-weight: 700; font-variant-numeric: tabular-nums; }
-.a2 .a2-mkt-ticker__deal small { font-size: 11.5px; color: var(--ink3); margin-left: 3px; }
+.a2 .a2-mkt-ticker__deal small { font-size: 13px; color: var(--ink3); margin-left: 3px; }
 .a2 .a2-mkt-ticker__deal.is-fresh { animation: a2-mkt-fresh 2.4s ease-out 1; }
 @keyframes a2-mkt-fresh { 0%, 35% { background: var(--gold-l); box-shadow: 0 0 0 2px var(--gold); } 100% { background: var(--parch2); box-shadow: 0 0 0 0 transparent; } }
 
@@ -70,24 +70,30 @@
 .a2 .a2-board__news:active { transform: translateY(2px); box-shadow: none; }
 .a2 .a2-board__news img { width: 38px; height: 38px; object-fit: contain; flex: none; }
 .a2 .a2-board__news span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.a2 .a2-board__news small { font: 700 11px/1 var(--f-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--terra-d); }
+.a2 .a2-board__news small { font: 700 13px/1 var(--f-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--terra-d); }
 .a2 .a2-board__news b { font: 700 15px/1.2 var(--f-display); }
 .a2 .a2-board__news svg { width: 18px; height: 18px; color: var(--terra-d); flex: none; }
 
 .a2 .a2-board__sec { display: flex; flex-direction: column; gap: 8px; }
 .a2 .a2-board__h {
   margin: 0; display: flex; align-items: baseline; gap: 8px;
-  font: 700 12px/1 var(--f-ui); letter-spacing: .09em; text-transform: uppercase; color: var(--ink2);
+  font: 700 13px/1 var(--f-ui); letter-spacing: .07em; text-transform: uppercase; color: var(--ink2);
 }
-.a2 .a2-board__h small { font: 500 12px/1 var(--f-ui); letter-spacing: 0; text-transform: none; color: var(--ink3); }
+.a2 .a2-board__h small { font: 500 13px/1 var(--f-ui); letter-spacing: 0; text-transform: none; color: var(--ink3); }
 .a2 .a2-board__empty { margin: 0; padding: 14px; border-radius: var(--r-md); border: 1.5px dashed var(--line); font: 500 14px/1.4 var(--f-ui); color: var(--ink2); }
 .a2 .a2-board__pack { display: grid; grid-template-columns: 1fr; gap: 8px; }
 .a2 .a2-board__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.a2 .a2-board__foot { margin: 2px 0 0; font: 500 12.5px/1.4 var(--f-ui); color: var(--ink3); text-align: center; }
+.a2 .a2-board__foot { margin: 2px 0 0; font: 500 13px/1.4 var(--f-ui); color: var(--ink3); text-align: center; }
+/* how to read these prices: one name per figure, the same on every Market screen */
+.a2 .a2-pkey { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: var(--r-md); border: 1.5px dashed var(--line); }
+.a2 .a2-pkey dl { margin: 0; display: grid; gap: 6px; }
+.a2 .a2-pkey dl > div { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 10px; font: 500 13px/1.35 var(--f-ui); color: var(--ink2); }
+.a2 .a2-pkey dt { font-weight: 700; color: var(--ink); }
+.a2 .a2-pkey dd { margin: 0; }
 
 .a2 .a2-gcard {
   position: relative; display: grid; align-items: center; text-align: left; cursor: pointer; width: 100%; min-width: 0;
-  grid-template-columns: 42px minmax(0, 1fr); grid-template-areas: "icon id" "spark price"; gap: 8px 8px;
+  grid-template-columns: 42px minmax(0, 1fr); grid-template-areas: "icon id" "spark price" "touch touch"; gap: 8px 8px;
   padding: 10px 11px 10px 9px; border-radius: 16px; color: var(--ink);
   background: linear-gradient(var(--cream), var(--paper)); border: 1.5px solid var(--line);
   box-shadow: inset 0 1px 0 #fff, 0 3px 0 rgba(94, 70, 48, .22);
@@ -97,21 +103,31 @@
 .a2 .a2-gcard__icon { grid-area: icon; display: grid; place-items: center; }
 .a2 .a2-gcard__id { grid-area: id; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .a2 .a2-gcard__id > b { font: 700 16px/1.1 var(--f-display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.a2 .a2-gcard__id > small { font: 500 12.5px/1.2 var(--f-ui); color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.a2 .a2-gcard__id > small { font: 500 13px/1.2 var(--f-ui); color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .a2 .a2-gcard__id > small > i { font-style: normal; display: none; }
 .a2 .a2-gcard__tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
-.a2 .a2-gcard__tags .a2-tag { font-size: 11px; }
+.a2 .a2-gcard__tags .a2-tag { font-size: 13px; }
+/* a tag the price is defying today ("Drought, yet falling"): dashed, so it reads as a question, not a cause */
+.a2 .a2-tag.a2-mk-against { border: 1.5px dashed currentColor; background: transparent; }
 .a2 .a2-gcard__stall {
   display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px 0 6px; border-radius: 10px;
-  background: var(--gold); color: #3B2A05; font: 700 11px/1 var(--f-ui); white-space: nowrap;
+  background: var(--gold); color: #3B2A05; font: 700 13px/1 var(--f-ui); white-space: nowrap;
 }
 .a2 .a2-gcard__spark { grid-area: spark; align-self: end; }
 .a2 .a2-gcard__price { grid-area: price; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
 .a2 .a2-gcard__price > b { display: inline-flex; align-items: center; gap: 4px; font: 700 24px/1 var(--f-display); font-variant-numeric: tabular-nums; }
-.a2 .a2-gcard__chg { display: inline-flex; align-items: center; font: 700 12.5px/1 var(--f-ui); font-variant-numeric: tabular-nums; color: var(--ink3); }
+.a2 .a2-gcard__chg { display: inline-flex; align-items: center; font: 700 13px/1 var(--f-ui); font-variant-numeric: tabular-nums; color: var(--ink3); }
 .a2 .a2-gcard__chg.is-up { color: var(--mk-up); }
 .a2 .a2-gcard__chg.is-down { color: var(--mk-down); }
-.a2 .a2-gcard--big { grid-template-columns: 52px minmax(0, 1fr) auto auto; grid-template-areas: "icon id spark price"; gap: 10px; padding: 12px 14px 12px 10px; }
+.a2 .a2-gcard--big { grid-template-columns: 52px minmax(0, 1fr) auto auto; grid-template-areas: "icon id spark price" "touch touch touch touch"; gap: 8px 10px; padding: 12px 14px 12px 10px; }
+/* the figures you can act on: cheapest stall, best buyer, yesterday's day price */
+.a2 .a2-gcard__touch {
+  grid-area: touch; display: flex; flex-wrap: wrap; gap: 2px 12px; margin: -2px -2px 0; padding-top: 7px;
+  border-top: 1px dashed var(--line); font: 500 13px/1.25 var(--f-ui); color: var(--ink3); min-width: 0;
+}
+.a2 .a2-gcard__touch > span { white-space: nowrap; }
+.a2 .a2-gcard__touch b { display: inline-flex; align-items: center; gap: 2px; color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+.a2 .a2-gcard--locked .a2-gcard__touch { display: none; }
 .a2 .a2-gcard--big .a2-gcard__id > b { font-size: 18px; }
 .a2 .a2-gcard--big .a2-gcard__price { min-width: 62px; }
 .a2 .a2-gcard--big .a2-gcard__price > b { font-size: 28px; }
@@ -138,7 +154,7 @@
   border: 3px solid #FFFDF4; box-shadow: 0 0 0 1.5px var(--mk-line), 0 3px 0 rgba(74, 59, 44, .35);
 }
 .a2 .a2-turn__txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.a2 .a2-turn__txt small { font: 800 11px/1 var(--f-ui); letter-spacing: .12em; text-transform: uppercase; color: #3F6650; }
+.a2 .a2-turn__txt small { font: 800 13px/1 var(--f-ui); letter-spacing: .08em; text-transform: uppercase; color: #3F6650; }
 .a2 .a2-turn.is-festival .a2-turn__txt small, .a2 .a2-turn.is-lull .a2-turn__txt small { color: #8A5A0A; }
 .a2 .a2-turn__txt > b { font: 800 21px/1.1 var(--f-display); letter-spacing: -.01em; color: var(--ink-strong); }
 .a2 .a2-turn__txt > span { font: 500 13.5px/1.35 var(--f-ui); color: var(--ink); }
@@ -162,7 +178,7 @@
 }
 .a2 .a2-turn__pip img { flex: none; width: 46px; height: 46px; object-fit: contain; }
 .a2 .a2-turn__pip p { flex: 1; min-width: 0; margin: 0; font: 500 13.5px/1.35 var(--f-ui); color: var(--ink); }
-.a2 .a2-turn__pip p b { display: block; margin-bottom: 2px; font: 800 11px/1 var(--f-ui); letter-spacing: .12em; text-transform: uppercase; color: #3F6650; }
+.a2 .a2-turn__pip p b { display: block; margin-bottom: 2px; font: 800 13px/1 var(--f-ui); letter-spacing: .08em; text-transform: uppercase; color: #3F6650; }
 .a2 .a2-turn__act {
   flex: none; height: 44px; padding: 0 14px; border-radius: 22px; cursor: pointer; white-space: nowrap; border: 1.5px solid var(--mk-line);
   background: var(--gold-l); color: #2B2410; font: 800 13.5px/1 var(--f-ui); box-shadow: 0 3px 0 rgba(74, 59, 44, .5);
@@ -188,7 +204,7 @@
 .a2 .a2-hot__icon { flex: none; display: grid; place-items: center; animation: a2-hot-bob 2.6s ease-in-out infinite; }
 @keyframes a2-hot-bob { 50% { transform: translateY(-3px) rotate(-4deg); } }
 .a2 .a2-hot__txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.a2 .a2-hot__txt small { font: 800 11px/1 var(--f-ui); letter-spacing: .12em; text-transform: uppercase; color: #8A5A0A; }
+.a2 .a2-hot__txt small { font: 800 13px/1 var(--f-ui); letter-spacing: .08em; text-transform: uppercase; color: #8A5A0A; }
 .a2 .a2-hot__card.is-down .a2-hot__txt small { color: #3D6276; }
 .a2 .a2-hot__txt > b { font: 800 20px/1.1 var(--f-display); letter-spacing: -.01em; }
 .a2 .a2-hot__txt > span { font: 500 13px/1.3 var(--f-ui); color: var(--ink); }
@@ -200,7 +216,7 @@
 .a2 .a2-hot__also::-webkit-scrollbar { display: none; }
 .a2 .a2-hot__also > span { flex: none; font: 600 13px/1 var(--f-ui); color: var(--ink3); margin-right: 2px; }
 .a2 .a2-hot__chip {
-  flex: none; display: inline-flex; align-items: center; gap: 5px; height: 36px; padding: 0 10px 0 6px; border-radius: 18px; cursor: pointer;
+  flex: none; display: inline-flex; align-items: center; gap: 5px; height: 44px; padding: 0 12px 0 7px; border-radius: 22px; cursor: pointer;
   border: 1.5px solid var(--line); background: var(--paper); color: var(--ink); font: 700 13px/1 var(--f-ui); box-shadow: 0 2.5px 0 rgba(94, 70, 48, .22);
   transition: transform var(--t-press), box-shadow var(--t-press);
 }
@@ -237,8 +253,8 @@
 /* the staircase strokes (the stage itself lives in lane.css) */
 .a2 .a2-curve__grid { stroke: rgba(74, 59, 44, .11); stroke-width: 1; }
 .a2 .a2-curve__axis { stroke: #4A3B2C; stroke-width: 1.6; stroke-linecap: round; }
-.a2 .a2-curve__tick { font: 500 12px var(--f-ui); fill: #8A7558; font-variant-numeric: tabular-nums; }
-.a2 .a2-curve__lbl { font: 600 12px var(--f-ui); fill: #6B5A45; }
+.a2 .a2-curve__tick { font: 500 13px var(--f-ui); fill: #8A7558; font-variant-numeric: tabular-nums; }
+.a2 .a2-curve__lbl { font: 600 13px var(--f-ui); fill: #6B5A45; }
 .a2 .a2-lst.is-wide .a2-curve__tick, .a2 .a2-lst.is-wide .a2-curve__lbl { font-size: 13px; }
 .a2 .a2-curve__dash { stroke: #A87F27; stroke-width: 1.4; stroke-dasharray: 4 4; }
 .a2 .a2-curve__dealt { fill: none; stroke: var(--gold-d); stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
@@ -276,7 +292,7 @@
 .a2 .a2-ruler__tape.is-hint { animation: a2-mkt-hint 1.5s ease-in-out .9s 1; }
 @keyframes a2-mkt-hint { 0%, 100% { margin-left: 0; } 25% { margin-left: -22px; } 60% { margin-left: 14px; } }
 .a2 .a2-ruler__tk { position: absolute; bottom: 0; width: 2px; height: 15px; margin-left: -1px; background: #4A3B2C; border-radius: 1px; }
-.a2 .a2-ruler__tk s { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); font: 600 11px/1 var(--f-ui); color: #6B5A45; text-decoration: none; font-variant-numeric: tabular-nums; }
+.a2 .a2-ruler__tk s { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); font: 600 13px/1 var(--f-ui); color: #6B5A45; text-decoration: none; font-variant-numeric: tabular-nums; }
 .a2 .a2-ruler__zone { position: absolute; top: 0; bottom: 0; background: linear-gradient(rgba(217, 169, 63, .55), rgba(217, 169, 63, .22)); transition: left .3s, width .3s; }
 .a2 .a2-ruler__zone.is-left { border-right: 2px dashed var(--gold-d); }
 .a2 .a2-ruler__zone.is-right { border-left: 2px dashed var(--gold-d); }
@@ -287,7 +303,7 @@
 .a2 .a2-ruler__mk .a2-mface.is-mine { box-shadow: 0 0 0 .32em var(--gold-d); }
 .a2 .a2-ruler__wall { position: absolute; top: 0; bottom: 0; left: 0; width: 600px; background: repeating-linear-gradient(-45deg, rgba(181, 72, 93, .32) 0 6px, rgba(181, 72, 93, .14) 6px 12px); border-left: 2.5px solid var(--rose); }
 .a2 .a2-ruler__wall.is-lo { left: auto; right: 100%; border-left: 0; border-right: 2.5px solid var(--rose); }
-.a2 .a2-ruler__wall i { position: absolute; top: 4px; left: 6px; font: 700 10.5px/1 var(--f-ui); font-style: normal; color: var(--rose-d); white-space: nowrap; text-transform: uppercase; letter-spacing: .05em; }
+.a2 .a2-ruler__wall i { position: absolute; top: 4px; left: 6px; font: 700 13px/1 var(--f-ui); font-style: normal; color: var(--rose-d); white-space: nowrap; text-transform: uppercase; letter-spacing: .05em; }
 .a2 .a2-ruler__wall.is-lo i { left: auto; right: 6px; }
 .a2 .a2-ruler__needle { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 3px; margin-left: -1.5px; background: var(--terra); border-radius: 2px; box-shadow: 0 0 0 1.5px rgba(255, 251, 240, .85); pointer-events: none; }
 .a2 .a2-ruler__needle::before { content: ""; position: absolute; left: 50%; top: -2px; transform: translateX(-50%); border: 8px solid transparent; border-top: 10px solid var(--terra); border-bottom: 0; filter: drop-shadow(0 1px 0 rgba(255, 251, 240, .9)); }
@@ -306,7 +322,7 @@
 .a2 .a2-cta__main { display: flex; align-items: center; justify-content: space-between; gap: 10px; font: 800 20px/1.05 var(--f-display); letter-spacing: -.005em; }
 .a2 .a2-cta__main > span:first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .a2 .a2-cta__amt { flex: none; display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
-.a2 .a2-cta__sub { font: 500 12.5px/1.2 var(--f-ui); opacity: .88; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.a2 .a2-cta__sub { font: 500 13px/1.2 var(--f-ui); opacity: .88; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .a2 .a2-cta.is-busy { pointer-events: none; filter: saturate(.7); }
 .a2 .a2-cta.is-shake { animation: a2-mkt-shake .36s ease-in-out 1; }
 @keyframes a2-mkt-shake { 20% { transform: translateX(-7px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(3px); } }
@@ -318,13 +334,13 @@
 .a2 .a2-lane__order { display: flex; align-items: center; gap: 10px; }
 .a2 .a2-lane__order span.a2-grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .a2 .a2-lane__order b { font: 700 14.5px/1.15 var(--f-ui); }
-.a2 .a2-lane__order small { font: 500 12.5px/1.2 var(--f-ui); color: var(--ink3); }
+.a2 .a2-lane__order small { font: 500 13px/1.2 var(--f-ui); color: var(--ink3); }
 .a2 .a2-lane__charthead { display: flex; flex-direction: column; gap: 3px; margin-bottom: 6px; }
 .a2 .a2-lane__charthead span { font: 500 13px/1.3 var(--f-ui); color: var(--ink2); }
 .a2 .a2-lane__charthead span b { font-weight: 700; color: var(--ink-strong); font-variant-numeric: tabular-nums; }
 .a2 .a2-lane__chart svg { display: block; overflow: visible; }
 .a2 .a2-pc__grid { stroke: rgba(74, 59, 44, .1); stroke-width: 1; }
-.a2 .a2-pc__tick { font: 500 11px var(--f-ui); fill: var(--ink3); font-variant-numeric: tabular-nums; }
+.a2 .a2-pc__tick { font: 500 13px var(--f-ui); fill: var(--ink3); font-variant-numeric: tabular-nums; }
 .a2 .a2-pc__tick.is-strong { font-weight: 700; fill: var(--ink2); }
 .a2 .a2-pc__close { stroke: var(--ink3); stroke-width: 1.3; stroke-dasharray: 4 4; }
 .a2 .a2-pc__fill { fill: rgba(138, 106, 72, .1); }
@@ -347,6 +363,7 @@
 
 /* ═════════ desktop ═════════ */
 @media (min-width: 900px) {
+  .a2 .a2-pkey dl { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 28px; }
   .a2 .a2-board { gap: 20px; }
   .a2 .a2-board__pack { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .a2 .a2-board__grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }

@@ -9,7 +9,8 @@ import { fx, haptic, reducedMotion, sfx } from "../../../juice";
 import { Btn, Coin, cx, Empty, GoodIcon, Icon, IconBtn, Loading, Paper, PriceTag, Tag, useIsDesktop } from "../../../ui";
 import { game, useGame } from "../../store";
 import type { MarketSource } from "./data";
-import { Decrees, OrderSheet, PriceChart, StandHint, withoutOrder } from "./lanebits";
+import { AgainstStrip, Decrees, OrderSheet, PriceChart, StandHint, withoutOrder } from "./lanebits";
+import { chipOf, contraryTag, loudDir } from "./prices";
 import {
   ago, bestInstant, chanceWord, clamp, count, counterparts, fairQty, fmt, friendly, makePlan, ord, queueSpot, quip, rowKey,
   nick, rulerSpan, shortName, suppressedLine, TAGS, unit,
@@ -152,8 +153,10 @@ function chatter(lane: Lane, n: number): { face: Face; from: Side; text: string 
 
 /* ───────── the lane ───────── */
 
-export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, stand0, gated, deals, onBack, reload, onChanged, onStandSpent }: {
+export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, stand0, gated, deals, tagged, onBack, reload, onChanged, onStandSpent }: {
   src: MarketSource;
+  /** every good's tags, from the board: names the input a drought is really on (bread is baked from flour) */
+  tagged?: { id: string; name: string; tags: string[] }[];
   good: string;
   /** shown while the lane loads */
   name?: string;
@@ -763,7 +766,12 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
   const c = busy ? agreed.current ?? cNow : cNow;
   const last = deals.find((d) => d.good === good);
   const open = desk || fine;
-  const tags = ready.tags.filter((t) => TAGS[t]).slice(0, desk ? 2 : 1);
+  // a tag the price defies today reads "Drought, yet falling", and a strip below asks why
+  const moveDir = loudDir(ready.going, ready.last_close);
+  const against = contraryTag(ready.tags, moveDir);
+  const showAgainst = !!against && !!moveDir && !stand && ready.last_close != null;
+  // the strip carries the defied tag, so the title row does not repeat it
+  const tags = ready.tags.filter((t) => TAGS[t] && !(showAgainst && t === against)).map((t) => chipOf(t, moveDir)).sort((a, b) => Number(b.contrary) - Number(a.contrary)).slice(0, desk ? 2 : 1);
   const gap = rowGap(ready, rowShops, myTag, coins);
 
   const ticker = (
@@ -887,7 +895,7 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
               <h1>{ready.name}</h1>
               <p>
                 <span className={cx("a2-lane__chg", `is-${change.dir}`)}><Arrow dir={change.dir} />{change.text}{change.dir !== "flat" && <small>today</small>}</span>
-                {tags.map((t) => <Tag key={t} tone={TAGS[t].tone}>{TAGS[t].label}</Tag>)}
+                {tags.map((t) => <Tag key={t.label} tone={t.tone} className={cx(t.contrary && "a2-mk-against")}>{t.label}</Tag>)}
                 {tags.length === 0 && ready.today.volume > 0 && <span>· {ready.today.volume} dealt</span>}
               </p>
             </div>
@@ -899,7 +907,9 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
             </button>
           </header>
 
-          <Decrees lane={ready} />
+          <Decrees lane={ready}>
+            {showAgainst && <AgainstStrip lane={ready} tag={against!} dir={moveDir!} tagged={tagged} />}
+          </Decrees>
           {stand && !gated && (
             <StandHint lane={ready} side={side} price={price} stand={stand}
                        onReset={() => { setPrice(clamp(stand.price, span.lo, span.hi)); setTouched(true); clearNote(); }}
