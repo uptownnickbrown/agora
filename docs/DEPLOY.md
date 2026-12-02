@@ -132,10 +132,9 @@ release but the worker and frontend do not: roll those two back (below).
 
 ### Right after it is live
 
-1. Rotate the demo so visitors land in a world seeded by the new code (it also
-   clears the one known deploy-day error: a student who played the v1 daily
-   puzzle in a world with a pinned seed gets a 500 from `/puzzle` until that
-   world's next close):
+1. Rotate the demo so visitors land in a world seeded by the new code (it
+   also confirms the worker has `AGORA_DEMO_ENABLED`: if the demo world id
+   does not change within a couple of minutes, it does not):
 
    ```sh
    curl -X POST https://agora.uptownnickbrown.com/api/admin/demo/rotate \
@@ -169,7 +168,10 @@ release but the worker and frontend do not: roll those two back (below).
 Leave the database alone. The migrations are additive and the old code runs
 on the new schema (rehearsed: v1 logins, Pip, checks, orders, demo visitors
 and the v1 nightly close all work on the upgraded data); `alembic downgrade`
-would only delete the new tables' rows.
+would only delete the new tables' rows. One thing does break until the next
+close: a student who played that day's Tavern puzzle under the new code gets
+a 500 from the old code's `/puzzle` (the board differs; the old code cannot
+skip the guesses it does not know). Rehearsed; it clears at midnight.
 
 1. **Clear the api's pre-deploy command first** (MCP `pre_deploy_command: []`,
    see Manual operations). The old release's `alembic upgrade head` cannot
