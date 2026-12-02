@@ -1,6 +1,7 @@
 /* An in-memory harbour for the Lab: a small port of the server's rules (one
    stock, two waters, species, trophies, let-go fish, the gauge), so the docks
    can be played with no backend. Seeded; `forced` picks the next outcomes. */
+import { labWarsRelease } from "./house";
 import type {
   Band, CastResult, DocksApi, DocksState, FishRow, Harbour, Haul, LogEntry, ReleaseResult, Trophy, Water, WaterInfo,
 } from "./types";
@@ -247,6 +248,7 @@ export function makeMock(o: MockOptions): DocksApi {
       if (!pick.length) throw Object.assign(new Error("those fish are already back in the water"), { status: 400 });
       pick.forEach((i) => { c.fish[i].released = true; });
       stock = Math.min(cap, stock + pick.length); held = Math.max(0, held - pick.length); released += pick.length;
+      labWarsRelease(pick.length);
       const ach = released >= 10 && released - pick.length < 10 ? { id: "harbour_steward", name: "Friend of the Harbour" } : null;
       return { released: pick.length, indices: pick, fish: structuredClone(c.fish), steward: stewardView(), achievement: ach, harbour: harbour(), fish_in_pack: held } satisfies ReleaseResult;
     },

@@ -69,7 +69,32 @@ function visibleSlots(n: number) {
 
 const FISH_PATH = "M-30,0 C-18,-12 8,-13 20,-3 L36,-13 L31,0 L36,13 L20,3 C8,13 -18,12 -30,0 Z";
 
-export function Stage({ a, harbour, band, leap, flourish, back, onTap, children }: {
+/** Where classmates' floats sit on the water (fractions of the painting): clear of the aim spots, the rod line and the pier,
+    the first two inside what a phone shows. */
+const MATE_SLOTS = [{ x: 0.425, y: 0.5 }, { x: 0.585, y: 0.715 }, { x: 0.7, y: 0.5 }];
+/** a phone shows only the middle of the painting: two floats, nearer in */
+const MATE_SLOTS_NARROW = [{ x: 0.425, y: 0.5 }, { x: 0.395, y: 0.635 }, null];
+export interface MateFloat { id: string; name: string; portrait: string | null; line: string; /** a housemate in the Wars: the house colour */ tint?: string }
+
+/** Classmates who are out on the water today: a float each, with a name. Decoration; the board lists them properly. */
+function Mates({ rows }: { rows: MateFloat[] }) {
+  return (
+    <div className="a2-dk__mates" aria-hidden>
+      {rows.slice(0, MATE_SLOTS.length).map((m, i) => (
+        <div key={m.id} className={`a2-dk__mate${m.tint ? " is-mate" : ""}`} style={{ "--x": `${MATE_SLOTS[i].x * 100}%`, "--y": `${MATE_SLOTS[i].y * 100}%`, "--xn": `${(MATE_SLOTS_NARROW[i] ?? MATE_SLOTS[i]).x * 100}%`, "--yn": `${(MATE_SLOTS_NARROW[i] ?? MATE_SLOTS[i]).y * 100}%`, "--i": i, "--house": m.tint } as React.CSSProperties}
+             data-wide-only={MATE_SLOTS_NARROW[i] ? undefined : ""}>
+          <span className="a2-dk__matetag">
+            {m.portrait && <img src={m.portrait} alt="" draggable={false} />}
+            <b>{m.name}</b><small>{m.line}</small>
+          </span>
+          <img className="a2-dk__matebob" src="/assets/fx/bobber.webp" alt="" draggable={false} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function Stage({ a, harbour, band, leap, flourish, back, onTap, mates, children }: {
   a: Angler;
   harbour: { shadows: number };
   band: Band;
@@ -80,6 +105,8 @@ export function Stage({ a, harbour, band, leap, flourish, back, onTap, children 
   /** a fish that was just let go: it drops back in, splashes and swims off. `key` replays it. */
   back?: { key: number; art: string } | null;
   onTap: () => void;
+  /** classmates fishing today */
+  mates?: MateFloat[];
   children?: React.ReactNode;
 }) {
   const rodRef = useRef<SVGPathElement>(null);
@@ -185,6 +212,7 @@ export function Stage({ a, harbour, band, leap, flourish, back, onTap, children 
       <div className="a2-dk__world">
         <img className="a2-dk__paint" src="/assets/scenes/docks_water.webp" alt="" draggable={false} />
         <div className="a2-dk__mood" aria-hidden />
+        {mates && mates.length > 0 && <Mates rows={mates} />}
         <svg className="a2-dk__svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden>
           {/* what the harbour is carrying: weed when it is thin, a lone boot when it is bare */}
           {(band === "scarce" || band === "bare") && (

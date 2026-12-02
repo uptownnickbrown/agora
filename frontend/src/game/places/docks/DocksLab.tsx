@@ -19,6 +19,7 @@ import { PLACES } from "../../places";
 import { useGame } from "../../store";
 import { Docks, DocksView } from "./Docks";
 import { useMockDocks } from "./api";
+import { setLabWars } from "./house";
 import type { MockOptions, MockPreset } from "./mock";
 import "../../../styles/base.css";
 import "../../game.css";
@@ -41,6 +42,7 @@ export function DocksLabPage() {
       closed: q.get("closed") === "1", effort: q.get("effort") != null ? Number(q.get("effort")) : undefined, forced,
     };
     useMockDocks(opts);
+    setLabWars(q.get("wars") ? labWars(q.get("wars")!) : null);
     const life = preset === "fresh" ? { coins: 120, renown: 0, day: 1 } : preset === "mid" ? { coins: 640, renown: 340, day: 24 } : { coins: 2480, renown: 1541, day: 41 };
     const state = fixtureState({ player: { coins: life.coins, renown: life.renown, effort: opts.effort ?? 34, shop_name: "The Woolly Ledger", portrait: "avatars/a07" }, world: { day: life.day } } as any);
     (state.player as any).rank = undefined;
@@ -55,6 +57,37 @@ export function DocksLabPage() {
   }, []);
   if (!views) return null;
   return <><GameShell me={ME} onLeave={() => { location.href = "/?lab"; }} views={views} /><FxLayer /></>;
+}
+
+/** GET /tournament mid-Wars, as the server shapes it. wars=docks: today's objective is a Docks one (one fish put back meets it);
+    wars=other: the objective is elsewhere, fish still score; wars=full: today's five fish are already in. */
+function labWars(kind: string) {
+  const H = (key: string, short: string, color: string) => ({ id: key, key, name: `House ${short}`, short, color });
+  const anchor = H("anchor", "Anchor", "#4F7F9B");
+  const docks = kind !== "other";
+  const units = kind === "full" ? 5 : 0;
+  return {
+    status: "active", title: "The Market Wars", today: 46, day: 3, of: 4, first_day: 44, last_day: 47,
+    objective: docks
+      ? { key: "harbour", title: "Mind the Harbour", blurb: "Put fish back. One from every house member.", source: "steward", unit: "fish", where: "docks", target: 1, progress: units ? 1 : 0, met: units > 0, bonus: 80, index: 2 }
+      : { key: "errands", title: "The Town's Business", blurb: "Tick off errands together.", source: "errands", unit: "errands", where: "guild", target: 4, progress: 1, met: false, bonus: 80, index: 2 },
+    race: [
+      { house: H("lantern", "Lantern", "#D9A93F"), pos: 1, score: 818, members: 2 },
+      { house: H("ledger", "Ledger", "#7A5C99"), pos: 2, score: 701, members: 2 },
+      { house: H("bellows", "Bellows", "#B5523B"), pos: 3, score: 664, members: 2 },
+      { house: anchor, pos: 4, score: 622, members: 2, you: true },
+      { house: H("quill", "Quill", "#5E8C61"), pos: 5, score: 540, members: 2 },
+    ],
+    me: { house: anchor, counts: true, points: 109, today: { day: 46, points: 31 + units * 5, sources: [
+      { key: "renown", label: "Renown earned", unit: "renown", units: 31, cap: 120, points: 31, where: "guild" },
+      { key: "steward", label: "Fish put back", unit: "fish", units, cap: 5, points: units * 5, where: "docks" },
+    ] } },
+    house: [
+      { player_id: "a", merchant: "Priya N.", shop_name: "The Painted Awning", portrait: "avatars/a10", house: anchor, points: 168, today: 30, you: false },
+      { player_id: "me", merchant: "Maya O.", shop_name: "The Woolly Ledger", portrait: "avatars/a07", house: anchor, points: 109, today: 31, you: true },
+    ],
+    rules: { sources: [{ key: "steward", label: "Fish put back", unit: "fish", points: 5, cap: 5, where: "docks" }] },
+  };
 }
 
 const SHOTS: { label: string; q: string }[] = [
@@ -75,6 +108,9 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "A royal quota", q: "preset=mid&quota=2" },
   { label: "Too tired to cast", q: "preset=mid&effort=2" },
   { label: "Closed by royal order", q: "preset=mid&closed=1" },
+  { label: "Market Wars: a Docks objective (let one go to meet it)", q: "preset=mid&wars=docks&forced=haul,haul&fast=1" },
+  { label: "Market Wars: the objective is elsewhere", q: "preset=mid&wars=other&forced=haul&fast=1" },
+  { label: "Market Wars: today's five fish are in", q: "preset=mid&wars=full&forced=haul&fast=1" },
 ];
 
 /** A gallery block for Lab.tsx: phone-sized frames of each state. */

@@ -27,8 +27,12 @@ import { docksApi, errorLine } from "./api";
 import { CatchCard } from "./CatchCard";
 import { Form, JUNK, MissPlan, noteForm, planMiss, recall, starsOf } from "./extras";
 import { Gauge, Hauls, Stewards, Today } from "./Harbour";
+import { ordinal } from "../guild/hooks";
+import { tintOf } from "../guild/crests";
+import { HouseLine, HouseRibbon, type HouseNote, useDocksWars } from "./house";
 import { Book } from "./Log";
-import { Stage } from "./Stage";
+import { type MateFloat, Stage } from "./Stage";
+import { portraitUrl } from "../../model";
 import type { CastResult, DocksState, Harbour, ReleaseResult, Water } from "./types";
 import { BAND_LINE, BAND_NAME, HONEST_LINE, oddsAfterMiss, oddsLine, oddsWords, plural, WATER_TAG } from "./words";
 import "./docks.css";
@@ -205,6 +209,7 @@ function Peek({ s, onOpen, countRef }: { s: DocksState; onOpen: () => void; coun
   const h = s.harbour;
   const tone = toneOf(h);
   const top = s.hauls[0];
+  const prev = s.hauls_yesterday.find((h) => !h.mine) ?? s.hauls_yesterday[0];
   const y0 = useRef<number | null>(null);
   return (
     <button type="button" className={cx("a2-dk__peek", `is-${tone}`)} onClick={onOpen}
@@ -222,7 +227,9 @@ function Peek({ s, onOpen, countRef }: { s: DocksState; onOpen: () => void; coun
       <span className="a2-dk__peeksub">
         <span>{top
           ? `Biggest today: ${top.mine ? "You" : top.player.shop_name}, ${top.trophy ?? plural(top.qty, "fish", "fish")}`
-          : `The class today: ${plural(s.class_today.casts, "cast")}, nothing landed yet`}</span>
+          : s.class_today.casts === 0 && prev
+            ? `Nobody out yet today. Yesterday: ${prev.mine ? "You" : prev.player.merchant}, ${prev.trophy ?? plural(prev.qty, "fish", "fish")}`
+            : `The class today: ${plural(s.class_today.casts, "cast")}, nothing landed yet`}</span>
         <em>Board<Icon.chevron /></em>
       </span>
     </button>
@@ -289,10 +296,17 @@ export function Docks({ initial }: { initial?: DocksView }) {
   }, []);
   useEffect(() => () => { later.current.forEach((t) => window.clearTimeout(t)); later.current.clear(); }, []);
 
+  // The Market Wars: a ribbon on the water, and what each fish put back did for the house.
+  const { wars, afterRelease } = useDocksWars();
+  const [house, setHouse] = useState<HouseNote | null>(null);
+  const [freed, setFreed] = useState(false);
+  const shieldRef = useRef<HTMLImageElement>(null);
+
   const a = useAngler({
     api: docksApi,
     canCast,
     onCast: (c: CastResult) => {
+      setHouse(null); setFreed(false);
       const d = dataRef.current;
       setBefore(Object.fromEntries((d?.mine.collection ?? []).map((e) => [e.species_id, e.best_weight])));
       setData((x) => (x ? { ...x, effort: { ...x.effort, have: c.effort, casts: Math.floor(c.effort / x.effort.cost) } } : x));
@@ -332,8 +346,10 @@ export function Docks({ initial }: { initial?: DocksView }) {
   }, [a.phase, load]);
   useEffect(() => () => { void game().refresh(); }, []);
   // A trophy plaque or a new rank waits for the card to be turned and put away.
+  // (Once a release has met the house objective the hold lifts: that card is the point of the release.)
   const casting = a.phase !== "idle";
-  useEffect(() => (casting ? holdMoments("cast") : undefined), [casting]);
+  useEffect(() => (casting && !freed ? holdMoments("cast") : undefined), [casting, freed]);
+  useEffect(() => { if (a.phase === "idle") setFreed(false); }, [a.phase]);
 
   /* Lab: open in a given moment of the cast */
   const seeded = useRef(false);
@@ -412,13 +428,43 @@ export function Docks({ initial }: { initial?: DocksView }) {
         soon(1350, () => setAside(false));
         soon(2000, () => setBack(null));
       }
+      // The house hears about it as the fish lands: the shield rises off the card with the number.
+      void afterRelease().then((note) => {
+        if (!note || !alive.current) return;
+        soon(reducedMotion() ? 0 : 560, () => scoreForHouse(note, from));
+      });
       return r;
     } catch (e) {
       sfx.play("deny");
       game().notify({ message: errorLine(e), tone: "error", sound: false });
       return null;
     }
-  }, [a.cast, soon]);
+  }, [a.cast, soon, afterRelease]);
+
+  const scoreForHouse = (note: HouseNote, from: Element | null) => {
+    setHouse(note);
+    if (!note.gained && !note.met) return;
+    const to = shieldRef.current ?? countRef.current;
+    const text = `+${note.gained || note.met?.bonus || 0} ${note.short}`;
+    haptic("success");
+    sfx.play(note.met ? "fanfare" : "star");
+    const land = () => { if (to) { fx.floatText({ at: to, text, tone: "star" }); fx.burst({ at: to, n: 12, kind: "spark", dist: 56 }); fx.bump(to as HTMLElement); } };
+    if (from && to && !reducedMotion()) fx.fly({ src: `/assets/rank/house_${note.key}.webp`, from, to, size: 56, spread: 0, dur: 720, arc: 60, spin: 0, onDone: land });
+    else land();
+    if (note.met) {
+      if (!reducedMotion()) window.setTimeout(() => fx.confetti(), 300);
+      const where = note.pos == null ? "" : note.pos === 1 ? `${note.short} leads the Market Wars.`
+        : note.climbed ? `${note.short} climbs to ${ordinal(note.pos)}.`
+        : `${note.short} is ${ordinal(note.pos)}${note.leader ? `, ${note.behind.toLocaleString()} behind ${note.leader}` : ""}.`;
+      game().pushMoment({
+        kind: "card", key: note.cardKey, eyebrow: note.eyebrow, title: `You did it: ${note.met.title} is met`,
+        body: `+${note.met.bonus.toLocaleString()} to House ${note.short}${note.gained ? `, and +${note.gained} from you` : ""}. ${where}`,
+        art: "/assets/events/market_wars.png", cta: "Back to the water",
+      });
+      // The card is the point of this release: let it play now, over the water, not after the next cast.
+      soon(reducedMotion() ? 200 : 1500, () => setFreed(true));
+    }
+  };
 
   // The book and the board: a sheet on a phone, the side column on a desktop.
   const openBoard = (which: "book" | "harbour" | "shelf") => {
@@ -433,6 +479,19 @@ export function Docks({ initial }: { initial?: DocksView }) {
     if (which === "shelf") soon(520, () => show(document.querySelector(".a2-dk-sheet")));
   };
   useEffect(() => { if (desktop) setSheet(""); }, [desktop]);
+
+  // Classmates out on the water today (the day's hauls), a float each; housemates wear the house colour in the Wars.
+  const housemates = useMemo(() => new Set((wars?.mates ?? []).filter((m) => !m.you).map((m) => m.id)), [wars]);
+  const mates = useMemo<MateFloat[]>(() => {
+    const seen = new Set<string>();
+    return (data?.hauls ?? []).filter((h) => !h.mine && h.player.merchant).flatMap((h) => {
+      const id = h.player.player_id ?? h.player.merchant;
+      if (seen.has(id)) return [];
+      seen.add(id);
+      return [{ id, name: h.player.merchant, portrait: h.player.portrait ? portraitUrl(h.player.portrait) ?? null : null,
+                line: h.trophy ? "a legend!" : plural(h.qty, "fish", "fish"), tint: housemates.has(id) && wars?.me?.house ? tintOf(wars.me.house) : undefined }];
+    });
+  }, [data?.hauls, housemates]);
 
   const band = data?.harbour.band ?? "steady";
   const shadowFor = useMemo(() => ({ shadows: data?.harbour.shadows ?? 8 }), [data?.harbour.shadows]);
@@ -478,7 +537,7 @@ export function Docks({ initial }: { initial?: DocksView }) {
 
   return (
     <div className={cx("a2-dk", desktop && "is-wide")} data-band={band}>
-      <Stage a={a} harbour={shadowFor} band={band} leap={leap} flourish={form.form != null} back={back} onTap={() => { if (a.phase === "waiting" || a.phase === "strike") a.tap(); }}>
+      <Stage a={a} harbour={shadowFor} band={band} leap={leap} flourish={form.form != null} back={back} mates={mates} onTap={() => { if (a.phase === "waiting" || a.phase === "strike") a.tap(); }}>
         <div className={cx("a2-dk__ui", resultOpen && "has-result")}>
           <header className="a2-dk__bar" data-nostage>
             <IconBtn label="Back to town" icon={<Icon.back />} dark onClick={() => go("town")} />
@@ -489,6 +548,7 @@ export function Docks({ initial }: { initial?: DocksView }) {
             </button>
             {desktop && <HarbourPill h={data.harbour} onTap={() => openBoard("harbour")} countRef={setCount} />}
           </header>
+          {wars && <HouseRibbon wars={wars} shieldRef={shieldRef} onOpen={() => { sfx.play("page"); go("guild", { params: { room: "wars" } }); }} />}
 
           {!resultOpen && (
             <div className="a2-dk__mid">
@@ -509,7 +569,8 @@ export function Docks({ initial }: { initial?: DocksView }) {
                          miss={miss} form={form.form} run={form.run} before={before}
                          odds={oddsAfterMiss(hitPct, a.cast!.water)} shelf={{ found: Math.max(Object.keys(mem.junk).length, miss?.kind === "junk" ? miss.found : 0), total: JUNK.length }}
                          onShelf={() => openBoard("shelf")}
-                         steward={{ released: data.mine.steward.released, next: data.mine.steward.next }} />
+                         steward={{ released: data.mine.steward.released, next: data.mine.steward.next }}
+                         house={house ? <HouseLine note={house} /> : null} />
             </div>
           )}
 

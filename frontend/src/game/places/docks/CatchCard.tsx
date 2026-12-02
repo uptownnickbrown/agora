@@ -36,7 +36,7 @@ const CardBack = () => (
   </div>
 );
 
-export function CatchCard({ cast, onRelease, onDone, steward, miss, form, run, before, odds, shelf, onShelf }: {
+export function CatchCard({ cast, onRelease, onDone, steward, miss, form, run, before, odds, shelf, onShelf, house }: {
   cast: CastResult;
   /** lets fish go; resolves with the server's answer or null if it did not work */
   onRelease: (indices: number[], from: Element | null) => Promise<ReleaseResult | null>;
@@ -56,6 +56,8 @@ export function CatchCard({ cast, onRelease, onDone, steward, miss, form, run, b
   /** the shelf of things that are not fish */
   shelf?: { found: number; total: number };
   onShelf?: () => void;
+  /** during the Market Wars: what letting go did for the house */
+  house?: React.ReactNode;
 }) {
   const still = reducedMotion();
   const fish = cast.fish;
@@ -140,7 +142,7 @@ export function CatchCard({ cast, onRelease, onDone, steward, miss, form, run, b
   const multi = fish.length > 1;
 
   return (
-    <div className="a2-dkc" role="group" aria-label={`Your catch: ${plural(fish.length, "fish", "fish")}`}>
+    <div className={cx("a2-dkc", settled && letGoCount === fish.length && "is-allback")} role="group" aria-label={`Your catch: ${plural(fish.length, "fish", "fish")}`}>
       {multi && <div className="a2-dkc__count" aria-hidden>{fish.map((_, i) => <i key={i} className={cx(i === at && "is-at", choice[i] && "is-done")} />)}</div>}
       <div className="a2-dkc__deck">
         {fish.map((x, i) => {
@@ -175,6 +177,7 @@ export function CatchCard({ cast, onRelease, onDone, steward, miss, form, run, b
       <div className="a2-dkc__foot">
         {settled ? (
           <div className="a2-dkc__done">
+            {letGoCount > 0 && house}
             {letGoCount > 0 && steward && (
               <p className="a2-dkc__steward">
                 {plural(letGoCount, "fish", "fish")} back in the harbour. You have let {steward.released} go in all
