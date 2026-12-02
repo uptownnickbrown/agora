@@ -74,7 +74,7 @@ fund (wk5–6), Gray Skies smog + soot levy + fishery quota (wk6), and the
 Market Wars house tournament (wk7). A prize cart rolls into the Auction Ring
 each week from week 2.
 
-## Tests (897, all green)
+## Tests (923, all green)
 
 ```bash
 cd backend
@@ -168,7 +168,7 @@ backend/
                    # crier, finale, patrons, instructor, admin, demo, dev, ws, auth, ...)
   app/template.py  # the "Agora Standard 7-Week" world definition
   sim/             # headless balance harness and income curves
-  tests/           # 897 tests incl. the full-semester simulation (bots.py), pg/ is opt-in
+  tests/           # 923 tests incl. the full-semester simulation (bots.py), pg/ is opt-in
 frontend/
   src/game/        # the game shell, the town hub, moments, Pip, one folder per place
   src/instructor.tsx  # the instructor console
