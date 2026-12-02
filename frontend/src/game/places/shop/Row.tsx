@@ -147,16 +147,61 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
     return () => { live = false; };
   }, []);
 
-  // a mouse wheel walks the street sideways; the dots follow the scroll
+  // a mouse wheel walks the street sideways, a mouse can drag it like a finger, and the dots and arrows follow the scroll
+  const [ends, setEnds] = useState({ l: false, r: false });
   useEffect(() => {
     const el = strip.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { el.scrollLeft += e.deltaY; e.preventDefault(); } };
-    const onScroll = () => { const span = el.scrollWidth - el.clientWidth; setAt(span > 0 ? el.scrollLeft / span : 0); };
+    const onScroll = () => {
+      const span = el.scrollWidth - el.clientWidth; setAt(span > 0 ? el.scrollLeft / span : 0);
+      const l = el.scrollLeft > 6, r = el.scrollLeft < span - 6;
+      setEnds((e) => (e.l === l && e.r === r ? e : { l, r }));
+    };
+    // a drag with the mouse (touch already swipes natively); a real drag swallows the click that ends it
+    let drag: { x: number; left: number; moved: boolean; id: number } | null = null;
+    const onDown = (e: PointerEvent) => { if (e.pointerType !== "mouse" || e.button !== 0) return; drag = { x: e.clientX, left: el.scrollLeft, moved: false, id: e.pointerId }; };
+    const onMove = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.x;
+      if (!drag.moved && Math.abs(dx) < 6) return;
+      if (!drag.moved) { drag.moved = true; el.classList.add("is-dragging"); try { el.setPointerCapture(e.pointerId); } catch { /* already gone */ } }
+      el.scrollLeft = drag.left - dx;
+    };
+    const onUp = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const moved = drag.moved; drag = null;
+      if (!moved) return;
+      el.classList.remove("is-dragging");
+      const swallow = (c: MouseEvent) => { c.stopPropagation(); c.preventDefault(); };
+      el.addEventListener("click", swallow, { capture: true, once: true });
+      setTimeout(() => el.removeEventListener("click", swallow, { capture: true }), 0);
+    };
+    const onDragStart = (e: DragEvent) => e.preventDefault();
     el.addEventListener("wheel", onWheel, { passive: false });
     el.addEventListener("scroll", onScroll, { passive: true });
-    return () => { el.removeEventListener("wheel", onWheel); el.removeEventListener("scroll", onScroll); };
+    el.addEventListener("pointerdown", onDown);
+    el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerup", onUp);
+    el.addEventListener("pointercancel", onUp);
+    el.addEventListener("dragstart", onDragStart);
+    onScroll();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(onScroll) : null;
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener("wheel", onWheel); el.removeEventListener("scroll", onScroll);
+      el.removeEventListener("pointerdown", onDown); el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerup", onUp); el.removeEventListener("pointercancel", onUp); el.removeEventListener("dragstart", onDragStart);
+      ro?.disconnect();
+    };
   }, [shops]);
+  const walk = (dir: 1 | -1) => {
+    const el = strip.current;
+    if (!el) return;
+    sfx.play("tick");
+    const still = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollBy({ left: dir * Math.max(160, el.clientWidth * 0.7), behavior: still ? "auto" : "smooth" });
+  };
 
   const sel = shops?.find((s) => s.player_id === open?.id) ?? null;
   const others = shops?.filter((s) => !s.you) ?? [];
@@ -320,10 +365,13 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
                     );
                   })}
                 </div>
+                {ends.l && <button type="button" className="a2-row2__arrow a2-row2__arrow--l" aria-label="Back along the Row" onClick={() => walk(-1)}><Icon.chevron size={22} /></button>}
+                {ends.r && <button type="button" className="a2-row2__arrow a2-row2__arrow--r" aria-label="Further along the Row" onClick={() => walk(1)}><Icon.chevron size={22} /></button>}
               </Street>
               <div className="a2-row2__walk" aria-hidden>
                 <span className="a2-row2__rail"><i style={{ left: `${at * 72}%` }} /></span>
-                <span>Swipe along the street</span>
+                <span className="a2-row2__hint--touch">Swipe along the street</span>
+                <span className="a2-row2__hint--mouse">Drag the street, or use the arrows</span>
               </div>
 
               {best && (

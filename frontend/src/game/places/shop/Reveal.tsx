@@ -369,6 +369,21 @@ export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags,
   });
   const [justNow, setJustNow] = useState(false);
   const starsRef = useRef<HTMLDivElement>(null);
+  // Escape on a keyboard is "Back to the shop" (or "Later"): the same way out as the paper button, never a sheet's own Escape
+  const homeRef = useRef(onHome);
+  homeRef.current = onHome;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.repeat) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (document.querySelector(".a2-sheet, .a2-moment, [role='dialog'][aria-modal='true']")) return;
+      e.preventDefault();
+      homeRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     if (stage >= 3) return;

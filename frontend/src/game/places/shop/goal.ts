@@ -133,7 +133,7 @@ export function nextGoal(kit: Kit | null, coins: number, rank: RankView, last?: 
   // a spot bought with coppers, and a finer grade on something already out: what a full shop climbs next
   const spot = kit.slots.next_spot ? [mk("spot", "spot", spotName(kit.slots.open + 1), "/assets/ui/coin.png", kit.slots.next_spot.price, "One more piece out front, for good")] : [];
   const grades = kit.pieces.filter((p) => p.owned && p.equipped && p.next_grade && !addsNothing(gainOf(kit, "grade", p.id, raw)))
-    .map((p) => mk("piece", p.id, `${p.next_grade!.name} ${p.name}`, pieceArt(p.id, p.asset), p.next_grade!.price, perkLine(p.next_grade!.perk, p.next_grade!.perk_text), p.next_grade!.grade));
+    .map((p) => mk("piece", p.id, gradedName(p.next_grade!.name, p.name), pieceArt(p.id, p.asset), p.next_grade!.price, perkLine(p.next_grade!.perk, p.next_grade!.perk_text), p.next_grade!.grade));
   // with every spot dressed, what opens a spot or sharpens what is out comes first
   const pool = free > 0 ? [...pieces, ...fronts] : [...fronts, ...spot, ...grades].length ? [...fronts, ...spot, ...grades] : pieces;
   /* what the last rush showed would pay off: when the street ran dry with seconds to spare, more feet through the door beat
@@ -162,7 +162,7 @@ export function nextGoal(kit: Kit | null, coins: number, rank: RankView, last?: 
   if (far) return far;
   // nothing out front can be bettered: the chest still has grades to climb
   const chest = kit.pieces.filter((p) => p.owned && p.next_grade).sort((a, b) => a.next_grade!.price - b.next_grade!.price)[0];
-  if (chest) return mk("piece", chest.id, `${chest.next_grade!.name} ${chest.name}`, pieceArt(chest.id, chest.asset), chest.next_grade!.price, perkLine(chest.next_grade!.perk, chest.next_grade!.perk_text), chest.next_grade!.grade);
+  if (chest) return mk("piece", chest.id, gradedName(chest.next_grade!.name, chest.name), pieceArt(chest.id, chest.asset), chest.next_grade!.price, perkLine(chest.next_grade!.perk, chest.next_grade!.perk_text), chest.next_grade!.grade);
   const c = collection(kit);
   const anyLeft = kit.pieces.some((p) => !p.owned && !p.earned_by) || finerFronts(kit).length > 0;
   return anyLeft ? null : { kind: "done", owned: c.owned, total: c.total };
@@ -193,7 +193,7 @@ export function ladder(kit: Kit, coins: number): Rung[] {
     ...finerFronts(kit).map((f) => mk("front", f.id, f.name ?? FRONT_NAME[f.id], frontArt(f.id), f.price, f.perk_text ? `${f.perk_text.charAt(0).toUpperCase()}${f.perk_text.slice(1)}` : "More spots to dress", f.locked ?? null, "building")),
     // every owned piece has a finer grade to climb to: the ladder has no top rung
     ...kit.pieces.filter((p) => p.owned && p.next_grade).map((p) => ({
-      ...mk("grade", p.id, `${p.next_grade!.name} ${p.name}`, pieceArt(p.id, p.asset), p.next_grade!.price, `${perkLine(p.next_grade!.perk, p.next_grade!.perk_text)}${p.equipped ? "" : " (in your chest)"}`, null, p.where), grade: p.next_grade!.grade,
+      ...mk("grade", p.id, gradedName(p.next_grade!.name, p.name), pieceArt(p.id, p.asset), p.next_grade!.price, `${perkLine(p.next_grade!.perk, p.next_grade!.perk_text)}${p.equipped ? "" : " (in your chest)"}`, null, p.where), grade: p.next_grade!.grade,
     })),
     ...(kit.slots.next_spot ? [mk("spot", "spot", spotName(kit.slots.open + 1), "/assets/ui/coin.png", kit.slots.next_spot.price, "One more piece out front, for good", null, "front")] : []),
   ].map((r) => (r.kind === "piece" || r.kind === "grade" ? { ...r, gain: gainOf(kit, r.kind, r.id, raw) } : r))

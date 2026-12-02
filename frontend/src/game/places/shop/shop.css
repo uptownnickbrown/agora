@@ -2090,3 +2090,52 @@
 .a2 .a2-restock__done img { width: 28px; height: 28px; object-fit: contain; flex: none; }
 @media (prefers-reduced-motion: reduce) { .a2 .a2-restock:active { transform: none; } }
 .a2 .a2-reveal__sum .a2-reveal__sum--day { flex-basis: 100%; background: #F3EBD7; color: #4E3D22; font-weight: 500; }
+
+/* ───────── devices round (fix-shop) ───────── */
+/* the Row's lamps: a soft glow behind the lantern flickers, the lantern itself carries no filter (WebKit drew the old
+   stacked drop-shadow layer as a black box over the street while the lots rose in) */
+.a2 .a2-lot.is-open .a2-lot__plate em img { filter: none; animation: none; position: relative; }
+.a2 .a2-lot.is-open .a2-lot__plate em { position: relative; }
+.a2 .a2-lot.is-open .a2-lot__plate em::before {
+  content: ""; position: absolute; left: -7px; top: 50%; width: 28px; height: 28px; margin-top: -14px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, rgba(255, 200, 90, .95), rgba(255, 176, 60, .45) 40%, rgba(255, 176, 60, 0) 70%);
+  animation: a2-shop-flicker 2.6s steps(1) infinite;
+}
+@media (prefers-reduced-motion: reduce) { .a2 .a2-lot.is-open .a2-lot__plate em::before { animation: none; opacity: .85; } }
+/* "Diego" kept its descender */
+.a2 .a2-lot__plate small > span:not(.a2-portrait) { line-height: 1.25; }
+/* the Row with a mouse: arrows at either end of the street, and the strip drags like a finger */
+.a2 .a2-row2__arrow {
+  position: absolute; z-index: 4; top: 38%; width: 48px; height: 48px; margin-top: -24px; display: none; place-items: center; border-radius: 50%; cursor: pointer; color: var(--ink-strong);
+  background: linear-gradient(#FFFBEF, #EFE3C4); border: 1.5px solid var(--wood-dd); box-shadow: 0 3px 0 var(--wood-dd), 0 6px 14px rgba(40, 25, 10, .3);
+}
+.a2 .a2-row2__arrow--l { left: 10px; }
+.a2 .a2-row2__arrow--l svg { transform: rotate(180deg); }
+.a2 .a2-row2__arrow--r { right: 10px; }
+.a2 .a2-row2__arrow:hover { background: linear-gradient(#FFFDF6, #F6EBCF); }
+.a2 .a2-row2__arrow:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--wood-dd); }
+@media (hover: hover) and (pointer: fine) {
+  .a2 .a2-row2__arrow { display: grid; }
+  .a2 .a2-row2__strip { cursor: grab; }
+}
+.a2 .a2-row2__strip.is-dragging { cursor: grabbing; scroll-snap-type: none; scroll-behavior: auto; }
+.a2 .a2-row2__strip.is-dragging * { pointer-events: none; }
+/* the reveal's two buttons wrap their words on a narrow phone instead of cutting "Ring it again, on the house" short */
+.a2 .a2-reveal__foot .a2-btn { white-space: normal; height: auto; min-height: 46px; padding-top: 6px; padding-bottom: 6px; line-height: 1.15; text-align: center; }
+.a2 .a2-reveal__foot .a2-btn:not(.a2-btn--block) { max-width: 46%; }
+/* a narrow price tag drops the good's picture (the sheet already names it) so "a garment" fits beside the number */
+.a2 .a2-tagstep__tag { container: a2tag / inline-size; }
+@container a2tag (max-width: 232px) { .a2 .a2-tagstep__good { display: none; } }
+
+/* big monitors: above 1600 by 900 the shop, the rush, the reveal and the Row are drawn a size up, and a size up again
+   above 2200 by 1200, so a 27-inch screen is not a phone-sized game in a sea of parchment */
+@media (min-width: 1600px) and (min-height: 900px) {
+  .a2 .a2-shop:not(.a2-shop--wait), .a2 .a2-dress { grid-template-columns: minmax(0, 1fr) 576px; }
+  .a2 .a2-shop__deck, .a2 .a2-dress__deck, .a2 .a2-rush, .a2 .a2-reveal__inner, .a2 .a2-row2 { zoom: 1.2; }
+}
+@media (min-width: 2200px) and (min-height: 1200px) {
+  .a2 .a2-shop:not(.a2-shop--wait), .a2 .a2-dress { grid-template-columns: minmax(0, 1fr) 720px; }
+  .a2 .a2-shop__deck, .a2 .a2-dress__deck, .a2 .a2-rush, .a2 .a2-reveal__inner, .a2 .a2-row2 { zoom: 1.5; }
+}
+.a2 .a2-row2__hint--mouse { display: none; }
+@media (hover: hover) and (pointer: fine) { .a2 .a2-row2__hint--mouse { display: inline; } .a2 .a2-row2__hint--touch { display: none; } }
