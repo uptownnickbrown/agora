@@ -149,6 +149,14 @@ const PUSH_MISSED: Bank = {
   shopper: ["{ask}? I saw the tag. {tag}, or I walk.", "Nice try. {tag}."],
   caravan: ["We read tags for a living. {tag} each.", "{tag}, as posted. Do not test the caravan."],
 };
+/** A bold push on a purse nobody vouched for: they knock the price UNDER the tag (the server's PUSH_KNOCKED). */
+const PUSH_KNOCKED: Bank = {
+  regular: ["{ask}? Then I will have it for {paid}, and we will call it even.", "That is a cheeky price. {paid}, and I am doing you a favour."],
+  thrifty: ["{ask}?! For that I want it at {paid}. Take it or I go.", "You asked too much, so now I ask less. {paid}."],
+  flush: ["Sized me up, did you? {paid}, and count yourself lucky.", "I will pay {paid} for the cheek of it."],
+  shopper: ["{ask}? Across town it is less. {paid}, final.", "Now I want a deal. {paid}."],
+  caravan: ["Squeeze a caravan and it squeezes back. {paid} each.", "{paid}, or the wagons roll on."],
+};
 const PUSH_WALKED: Bank = {
   regular: ["{ask}? When the tag says {tag}? Good day to you.", "I do not shop where the price climbs while I stand here."],
   thrifty: ["{ask}?! The cheek. I am leaving, and I am telling the neighbours.", "Well! I have never. Good DAY."],
@@ -479,8 +487,10 @@ export function makeVoice(seed: string, noticed?: Noticed | null, rivalName?: (g
       return line;
     },
     result(c, x, serverLine) {
-      const extra = { ask: x.asked ?? "", each: x.price, tag: c.tag };
+      const extra = { ask: x.asked ?? "", each: x.price, tag: c.tag, paid: x.price };
       if (x.push === "landed") return speak(c, "pushLanded", PUSH_LANDED, extra, serverLine);
+      // knocked under the tag: never a line that says they paid the tag
+      if (x.push === "missed" && x.sold && x.price < c.tag) return serverLine || fill(choose(PUSH_KNOCKED[c.type] ?? PUSH_KNOCKED.regular ?? [], c, "pushKnocked") ?? "{paid}, then.", c, extra);
       if (x.push === "missed") return speak(c, "pushMissed", PUSH_MISSED, extra, serverLine);
       if (x.push === "walked") return speak(c, "pushWalked", PUSH_WALKED, extra, serverLine);
       if (x.upsell === "took") return speak(c, "pair", PAIR, extra, serverLine);
@@ -494,6 +504,6 @@ export function makeVoice(seed: string, noticed?: Noticed | null, rivalName?: (g
 /** For the Lab and tests: every line in the banks, to check for a repeat or a stray token. */
 export const allLines = (): string[] => {
   const flat = (b: Bank) => Object.values(b).flat().map((l) => (typeof l === "string" ? l : l!.t));
-  return [...[BUY, STEAL, OFFER, RIVAL, WALK, HAPPY, STOLE, GRUMBLE, WALKED, PUSH_LANDED, PUSH_MISSED, PUSH_WALKED, PAIR, JUST_ONE].flatMap(flat),
+  return [...[BUY, STEAL, OFFER, RIVAL, WALK, HAPPY, STOLE, GRUMBLE, WALKED, PUSH_LANDED, PUSH_MISSED, PUSH_KNOCKED, PUSH_WALKED, PAIR, JUST_ONE].flatMap(flat),
     ...Object.values(FOLK).flatMap((f) => Object.values(f).flat().map((l) => (typeof l === "string" ? l : l!.t)))];
 };

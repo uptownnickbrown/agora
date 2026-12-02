@@ -51,6 +51,12 @@ async def create_world(body: CreateWorldIn, db: DB, user: CurrentUser):
     )
     user.is_instructor = True
     await refresh_npc_orders(db, world)  # markets alive before the first student
+    # Numbers round: day 0 opens with the Market's numbers stored, as every
+    # later day does at the close, so Pip's one tag is fixed from the first
+    # morning (shops.day_tag).
+    from ..services.shops import store_day_open
+
+    await store_day_open(db, world)
     return {"world_id": str(world.id), "join_code": world.join_code}
 
 
