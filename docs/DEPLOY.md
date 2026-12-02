@@ -61,10 +61,12 @@ SRC=working ./run.sh     # head + uncommitted working-tree changes
 
 ### Before merging, in this order
 
-1. **Commit the deploy-file fixes onto the branch**: `frontend/nginx.conf.template`
+1. **Make sure the deploy files are on the branch**: `frontend/nginx.conf.template`
    (`tour.vtt` as `text/vtt`, 404s for missing `/landing/` and `/assets/`
    files instead of the SPA shell, `Cache-Control: no-cache` on
-   `index.html`), `frontend/.dockerignore`, `backend/.dockerignore`, this file.
+   `index.html`, gzip for text), `frontend/Dockerfile` (`npm ci`),
+   `backend/Dockerfile` + `backend/constraints.txt` (pinned versions, see
+   "Pinned versions"), both `.dockerignore` files, this file.
 2. **api and worker variables** (Railway → service → Variables; both services
    unless noted):
    - `AGORA_ENV=prod`. The api already has it (`/api/health` says `prod`).
@@ -217,6 +219,26 @@ line-oriented JSON-RPC on stdio. Two sharp edges:
   a bare string fails — sometimes silently (empty response text = failure).
 - The process exits when stdin closes, so drive it from a script that keeps
   the pipe open and reads replies before exiting.
+
+## Pinned versions
+
+The images install exactly what the tests ran on. The backend installs with
+`pip install -c constraints.txt .` (`backend/constraints.txt` pins every
+package, transitive ones included; `pyproject.toml` stays the list of direct
+dependencies). The frontend runs `npm ci`, so `package-lock.json` decides,
+and a lockfile out of step with `package.json` fails the build.
+
+After changing `backend/.venv` (adding or upgrading a dependency and running
+the tests on it), refresh the pins from the repo root with:
+
+```sh
+{ grep '^#' backend/constraints.txt; backend/.venv/bin/pip freeze --exclude-editable | docker run --rm -i -v "$PWD/backend/pyproject.toml:/p/pyproject.toml:ro" python:3.11-slim sh -c 'cat >/venv.txt && cp -r /p /q && pip install -q --root-user-action=ignore -c /venv.txt /q && pip freeze --exclude agora-backend --exclude packaging'; } > backend/constraints.new && mv backend/constraints.new backend/constraints.txt
+```
+
+It resolves `pyproject.toml` in the image's Python at the venv's versions, so
+tooling that lives only in the venv (whisper, playwright, pytest) stays out.
+If it fails, a venv version has no wheel for the image's Python 3.11. The
+frontend needs nothing extra: `npm install <pkg>` updates the lockfile.
 
 ## Demo world (landing-page "jump into a course")
 

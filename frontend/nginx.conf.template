@@ -17,6 +17,17 @@ server {
     # serve. Relative redirects survive any proxy.
     absolute_redirect off;
 
+    # Compress text (html is always included); never video or images, which
+    # are already compressed and must keep answering Range requests.
+    # gzip_proxied any: requests arrive through Railway's edge proxy.
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_types text/css application/javascript text/javascript application/json
+               image/svg+xml text/vtt text/plain;
+
     location /api/ {
         # Re-resolve the upstream per request: a static proxy_pass caches the
         # api's IP at startup and serves 502s after every api redeploy.
