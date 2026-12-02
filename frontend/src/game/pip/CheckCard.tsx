@@ -34,11 +34,11 @@ const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 const LETTER = (i: number) => String.fromCharCode(65 + i);
 
 /** Build a question from loose parts (for callers that are not the tutor). */
-export function checkQuestion(p: { id: string; prompt: string; choices?: string[]; choice_ids?: number[]; context?: string | null; skills?: string[]; diagram?: CheckQuestion["diagram"] }): CheckQuestion {
+export function checkQuestion(p: { id: string; prompt: string; choices?: string[]; choice_ids?: number[]; context?: string | null; skills?: string[]; lo_ids?: string[]; diagram?: CheckQuestion["diagram"] }): CheckQuestion {
   const choices = p.choices ?? [];
   return {
     id: p.id, kind: choices.length ? "mcq" : "free", prompt: p.prompt, choices, choice_ids: p.choice_ids ?? choices.map((_, i) => i),
-    diagram: p.diagram ?? null, context: p.context ?? null, skills: p.skills ?? [], lo_ids: [], generated: false, contract: "pos",
+    diagram: p.diagram ?? null, context: p.context ?? null, skills: p.skills ?? [], lo_ids: (p.lo_ids ?? []).filter(Boolean), generated: false, contract: "pos",
   };
 }
 
@@ -65,7 +65,7 @@ function markOf(q: CheckQuestion, r: CheckResult): { tone: StampTone; title: str
 const generalOf = (explain: string) => explain.replace(/^(not quite\.\s*)?the answer:\s*["“][^"”]*["”]\.?\s*/i, "").trim();
 
 /** The skill's seal after an answer: the ring fills from where it was to where it is now. */
-export function MasteryTick({ m, short, good, settled }: { m: CheckMastery; short?: string | null; /** the answer just marked was a good one */ good?: boolean; /** shown again later: no roll, no chime */ settled?: boolean }) {
+export function MasteryTick({ m, short, lo, good, settled }: { m: CheckMastery; short?: string | null; /** the objective, to name it and count its answers from the ledger */ lo?: string | null; /** the answer just marked was a good one */ good?: boolean; /** shown again later: no roll, no chime */ settled?: boolean }) {
   const after = m.after ?? 0;
   // A good answer never shows the seal sliding back: a slip is only ever the price of a miss.
   const held = !!good && m.before != null && after <= m.before;
@@ -73,6 +73,13 @@ export function MasteryTick({ m, short, good, settled }: { m: CheckMastery; shor
   const band: Band = m.band ?? bandOf(after, 1);
   const rose = !!m.band_before && m.band_before !== band && ["unseen", "bronze", "silver", "gold"].indexOf(band) > ["unseen", "bronze", "silver", "gold"].indexOf(m.band_before);
   const ref = useRef<HTMLDivElement>(null);
+  const skills = usePipData((s) => s.skills);
+  const known = m.short ?? short ?? null;
+  const sk = skills?.find((k) => (lo && k.lo_id === lo) || (known && k.short === known)) ?? null;
+  const name = known ?? sk?.short ?? null;
+  // a seal with one or two answers on it has no figure worth quoting yet: 80% after one answer reads as fake or finished
+  const answers = sk ? sk.attempts : null;
+  const early = answers != null ? answers < 3 : m.before == null;
   useEffect(() => {
     if (settled) return;
     const t = window.setTimeout(() => {
@@ -82,22 +89,25 @@ export function MasteryTick({ m, short, good, settled }: { m: CheckMastery; shor
     }, 500);
     return () => window.clearTimeout(t);
   }, [after]);                                                         // eslint-disable-line react-hooks/exhaustive-deps
-  const name = m.short ?? short ?? "This skill";
   const delta = m.before != null ? after - m.before : 0;
+  const n = Math.max(1, Math.min(3, answers ?? 1));
   return (
-    <div className={cx("a2-check__tick", rose && "is-rose")} ref={ref}>
-      <WaxSeal tone={band} size={54} pct={pct} />
+    <div className={cx("a2-check__tick", rose && "is-rose", early && "is-early")} ref={ref}>
+      <WaxSeal tone={early ? "wax" : band} size={54} pct={early ? (n / 3) * 100 : pct} />
       <div className="a2-grow">
-        <b>{name}</b>
+        <b>{name ?? "Your Ledger of Seals"}</b>
         <span>
-          {rose ? <>The seal turns <em>{BAND_WORD[band].toLowerCase()}</em>.</>
+          {early ? (n <= 1 ? "A first mark on this seal. It shows a figure after three answers." : "Two answers in. One more and the seal shows its figure.")
+            : rose ? <>The seal turns <em>{BAND_WORD[band].toLowerCase()}</em>.</>
             : delta > 0 ? "The seal fills a little more."
             : held ? (after >= 85 ? "Pressed deep, and it holds." : "A good answer. The seal holds firm.")
             : delta < 0 ? "The seal slips a touch. One good answer wins it back."
             : "Steady on the ledger."}
         </span>
       </div>
-      <span className="a2-check__tickpct a2-num"><RollNumber value={pct} />%</span>
+      {early
+        ? <span className="a2-check__tickdots" role="img" aria-label={`${n} of 3 answers`}>{[0, 1, 2].map((i) => <i key={i} className={cx(i < n && "is-on")} />)}</span>
+        : <span className="a2-check__tickpct a2-num"><RollNumber value={pct} />%</span>}
     </div>
   );
 }
@@ -590,7 +600,7 @@ export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "
             )}
 
             {graded!.effort_gained > 0 && <p className="a2-check__gain">{gainLine ? gainLine(graded!.effort_gained) : `+${graded!.effort_gained} effort for today's first right answer.`}</p>}
-            {graded!.mastery && (graded!.mastery.after != null || graded!.mastery.band) && <MasteryTick key={thread.length} m={graded!.mastery} short={q.skills[0]} good={markOf(q, graded!).tone === "good"} settled={from?.phase === "marked" && thread.length === 0} />}
+            {graded!.mastery && (graded!.mastery.after != null || graded!.mastery.band) && <MasteryTick key={thread.length} m={graded!.mastery} short={q.skills[0]} lo={q.lo_ids[0] ?? null} good={markOf(q, graded!).tone === "good"} settled={from?.phase === "marked" && thread.length === 0} />}
             {!last!.counted && (
               <p className="a2-check__note">
                 {last!.not_counted === "cooldown" ? "This one is resting after a miss, so the ledger stays where it was. It counts again in a couple of days."

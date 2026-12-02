@@ -491,3 +491,45 @@
   .a2-tape__pin.is-now::before, .a2-call__watchcap i { animation: none !important; }
 }
 .a2-call .a2-btn--ghost { min-height: 44px; }
+
+/* ───────── stage 5: the reason, stamped apart from the result ───────── */
+.a2-callreason { display: flex; flex-direction: column; gap: 8px; padding: 11px 13px 12px; border-radius: var(--r-md); background: #FFFDF6; box-shadow: 0 0 0 1.5px rgba(94, 70, 48, .22); }
+.a2-callreason.is-good { background: #EEF4E4; } .a2-callreason.is-near { background: #FBF1DA; } .a2-callreason.is-miss { background: #FAE9E1; }
+.a2-callreason__top { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; margin-bottom: 8px; }
+.a2-callreason__top .a2-callreason__cap { white-space: nowrap; }
+.a2-callreason__cap, .a2-callreason__fit > span { font: 800 13px/1.2 var(--f-ui); letter-spacing: .05em; text-transform: uppercase; color: var(--ink3); }
+.a2-callreason__stamp { transform-origin: 100% 50%; scale: .82; margin-right: 4px; }
+.a2-callreason__quote { margin: 0; padding-left: 10px; border-left: 3px solid rgba(94, 70, 48, .28); font: italic 600 14.5px/1.4 var(--f-ui); color: var(--ink-strong); }
+.a2-callreason__body { margin: 0; font: 600 14px/1.42 var(--f-ui); color: var(--ink2); }
+.a2-callreason__body b { color: var(--ink-strong); }
+.a2-callreason__fit { display: flex; flex-direction: column; gap: 5px; padding: 9px 11px; border-radius: 12px; background: rgba(255, 255, 255, .7); box-shadow: inset 0 0 0 1.5px rgba(79, 122, 61, .35); }
+.a2-callreason__fit > span { display: flex; align-items: center; gap: 7px; color: #3F6B2F; }
+.a2-callreason__fit p { margin: 0; font: 700 14.5px/1.4 var(--f-ui); color: var(--ink-strong); }
+.a2-callreason__more { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; min-height: 44px; padding: 0 2px; background: none; border: 0; font: 700 14px/1.2 var(--f-ui); color: var(--wood-d); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.a2-callreason__more svg { flex: none; width: 16px; height: 16px; transition: transform .2s; }
+.a2-callreason__more[aria-expanded="true"] svg { transform: rotate(90deg); }
+.a2-callreason__all { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.a2-callreason__all li { display: flex; align-items: flex-start; gap: 9px; padding: 8px 10px; border-radius: 10px; background: rgba(255, 255, 255, .6); font: 600 14px/1.38 var(--f-ui); color: var(--ink2); }
+.a2-callreason__all li.is-fit { box-shadow: inset 0 0 0 1.5px rgba(79, 122, 61, .45); color: var(--ink-strong); }
+.a2-callreason__all li.is-mine { background: #FFF6D8; }
+.a2-callreason__all li.is-trap { opacity: .8; }
+.a2-callreason__tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 2px; }
+.a2-callreason__tags small { font: 800 13px/1.3 var(--f-ui); color: var(--ink3); }
+.a2-callreason__tags em { font: 800 13px/1.3 var(--f-ui); font-style: normal; padding: 0 7px; border-radius: 999px; background: var(--gold); color: #4A3406; }
+.a2-callreason__tags em.is-fit { background: #DCE8CC; color: #2F4B24; }
+.a2-callreason__tags em.is-trap { background: #F3DAD0; color: #7A2E1E; }
+
+/* the Why step: which side each reason argues for, and a word when it is not your side */
+.a2-call__reason i.is-dir { background: none; box-shadow: none; width: 30px; height: 30px; }
+.a2-call__reason.is-on i.is-dir { background: none; }
+.a2-call__reasondir { display: block; margin-top: 3px; font: 700 13px/1.2 var(--f-ui); color: var(--ink3); }
+.a2-call__mismatch { margin: -2px 0 2px; padding: 10px 12px; border-radius: var(--r-md); background: #FAE9E1; box-shadow: inset 0 0 0 1.5px rgba(168, 79, 47, .3); }
+.a2-call__mismatch p { margin: 0 0 8px; font: 600 14px/1.4 var(--f-ui); color: var(--ink2); }
+.a2-call__mismatch p b { color: var(--ink-strong); }
+.a2-call__mismatchbtns { display: flex; flex-wrap: wrap; gap: 8px; }
+.a2-call__mismatchbtns .a2-btn { min-height: 44px; }
+
+/* a sealed call: the wax sets, then the tape opens */
+.a2-call__watch.is-setting .a2-call__watchcap i { background: var(--gold-d); box-shadow: 0 0 0 3px rgba(196, 150, 46, .25); }
+.a2-call__locked { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; font: 700 14px/1.3 var(--f-ui); color: var(--ink3); }
+.a2-call__locked svg { width: 16px; height: 16px; }

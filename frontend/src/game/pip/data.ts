@@ -133,7 +133,7 @@ export const PIP_GREETING = GREETING;
 
 const EVENT_WORD: Record<string, string> = { festival: "the festival", drought: "the drought", smog: "the smog", tournament: "the tournament", ceiling: "the price ceiling", price_ceiling: "the price ceiling", tax: "the new tax", quota: "the fishing quota", subsidy: "the subsidy" };
 
-export function suggestPrompts(state: GameState | null, forecast: Forecast | null): string[] {
+export function suggestPrompts(state: GameState | null, forecast: Forecast | null, asked: string[] = []): string[] {
   const out: string[] = [];
   const add = (s: string) => { if (!out.includes(s)) out.push(s); };
   if (state) {
@@ -158,5 +158,9 @@ export function suggestPrompts(state: GameState | null, forecast: Forecast | nul
   if (!(forecast?.today && !forecast.today.mine)) add("Why did prices move today?");
   add("What should I do first tomorrow?");
   add("Explain supply and demand using my shop.");
-  return out.slice(0, 3);
+  add("What is the one idea from this week I should not miss?");
+  add("Quiz me on something I got wrong lately.");
+  // a chip that has been asked in this conversation is retired
+  const gone = new Set(asked.map((a) => a.trim().toLowerCase()));
+  return out.filter((p) => !gone.has(p.toLowerCase())).slice(0, 3);
 }

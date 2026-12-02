@@ -11,14 +11,14 @@ const OPTIONS = (up: string, same: string, down: string) => [
 ];
 
 export const fixtureToday = {
-  id: "fc-day-25", day: 25, template: "festival_bread", kicker: "Festival tomorrow", good_id: "bread", good_name: "Bread", metric: "close", unit: "coppers",
+  id: "fc-day-25", day: 25, template: "festival_eve", kicker: "Festival tomorrow", good_id: "bread", good_name: "Bread", metric: "close", unit: "coppers",
   prompt: "The Lantern Festival opens tomorrow. Bread settled at 132 yesterday. Where will it settle today?",
   options: OPTIONS("139 coppers or more", "126 to 138 coppers", "125 coppers or less"),
   reasons: [
-    { id: "r1", text: "Festival crowds want more bread at every price, and ovens cannot double overnight." },
-    { id: "r2", text: "Bakers saw this coming and stocked up, so extra loaves meet the extra buyers." },
-    { id: "r3", text: "Bread rose three days running, so it is due to come back down." },
-    { id: "r4", text: "Visitors bring their own food, so fewer loaves get bought in town." },
+    { id: "r1", text: "Sharp traders stock up early and bid the price up before the crowds arrive." },
+    { id: "r2", text: "Makers hurry to finish goods for the festival, and a bigger supply pushes the price down first." },
+    { id: "r3", text: "Prices always rise the day a festival is announced." },
+    { id: "r4", text: "The crowds are not here yet, so today's buyers and sellers are the same as yesterday's." },
   ],
   context: {
     series: [118, 121, 119, 124, 127, 131, 132], condition: null, base: 132, up_at: 139, down_at: 125, unit: "coppers",
@@ -36,10 +36,10 @@ export const fixtureTodayRains = {
   prompt: "Grain jumped 56% yesterday and settled at 14. Nothing else is in the news. Where will it settle today?",
   options: OPTIONS("16 coppers or more", "13 to 15 coppers", "12 coppers or less"),
   reasons: [
-    { id: "r1", text: "A price that jumps keeps jumping, so it climbs again." },
-    { id: "r2", text: "A high price draws out sellers who were holding back, and the extra grain pulls it back down." },
-    { id: "r3", text: "With no news, nothing has shifted supply or demand, so it stays where the jump left it." },
-    { id: "r4", text: "Buyers get used to a new price within a day." },
+    { id: "r1", text: "A price that rose will keep rising because it is rising." },
+    { id: "r2", text: "A jump above the usual price draws in new sellers, and their supply pulls it back." },
+    { id: "r3", text: "With no news today, the new price is where buyers and sellers last agreed, so it mostly holds." },
+    { id: "r4", text: "Whatever pushed the price up is still working its way through the market." },
   ],
   context: { ...fixtureToday.context, series: [6, 5, 5, 6, 8, 9, 14], base: 14, up_at: 16, down_at: 12 },
   lo: { id: "ch3-equilibrium", short: "Equilibrium" },
@@ -77,7 +77,7 @@ const yesterdayBase = {
   options: OPTIONS("24 coppers or more", "19 to 23 coppers", "18 coppers or less"),
   reasons: [
     { id: "r1", text: "A drought hurts farmers, so the price of what they sell must fall.", sound: false },
-    { id: "r2", text: "Grain has been dear for days, so it is due a fall.", sound: false },
+    { id: "r2", text: "Anyone with grain in the barn sells early out of worry, which briefly swamps the buyers.", sound: false },
     { id: "r3", text: "Millers hold grain in store, so the shortage takes a few days to bite.", sound: false },
     { id: "r4", text: "Less grain reaches the market, so supply shifts left and the price rises.", sound: true },
   ],
@@ -99,7 +99,7 @@ export const fixturePouch = {
 
 export const fixtureYesterday = {
   right: { ...yesterdayBase, mine: { pick: "up", confidence: 2, reason: "r4", because: "Fewer sacks, same hungry millers." }, correct: true, reward: { coins: 10, renown: 10, reason_score: 100, reason_note: "sound", because_score: 85, streak: 3, right_streak: 3 } },
-  wrong: { ...yesterdayBase, mine: { pick: "down", confidence: 3, reason: "r2", because: null }, correct: false, reward: { coins: 0, renown: 2, reason_score: 0, reason_note: "fallacy", because_score: null, streak: 3, right_streak: 0 } },
+  wrong: { ...yesterdayBase, mine: { pick: "down", confidence: 3, reason: "r1", because: null }, correct: false, reward: { coins: 0, renown: 2, reason_score: 0, reason_note: "tempting", because_score: null, streak: 3, right_streak: 0 } },
   sat: { ...yesterdayBase, mine: null, correct: null, reward: null },
   /** right when most of the class was wrong */
   bold: {
@@ -113,10 +113,10 @@ export const fixtureYesterday = {
     prompt: "Grain jumped 56% yesterday and settled at 14. Nothing else is in the news. Where will it settle today?",
     options: OPTIONS("16 coppers or more", "13 to 15 coppers", "12 coppers or less"),
     reasons: [
-      { id: "r1", text: "A price that jumps keeps jumping, so it climbs again.", sound: false },
-      { id: "r2", text: "A high price draws out sellers who were holding back, and the extra grain pulls it back down.", sound: false },
-      { id: "r3", text: "With no news, nothing has shifted supply or demand, so it stays where the jump left it.", sound: true },
-      { id: "r4", text: "Buyers get used to a new price within a day.", sound: false },
+      { id: "r1", text: "A price that rose will keep rising because it is rising.", sound: false },
+      { id: "r2", text: "A jump above the usual price draws in new sellers, and their supply pulls it back.", sound: false },
+      { id: "r3", text: "With no news today, the new price is where buyers and sellers last agreed, so it mostly holds.", sound: true },
+      { id: "r4", text: "Whatever pushed the price up is still working its way through the market.", sound: false },
     ],
     context: { series: [6, 5, 5, 6, 8, 9, 14], condition: null, base: 14, up_at: 16, down_at: 12, unit: "coppers" },
     outcome: { option: "down", label: "Lower", actual: 9, base: 14, void: false },
@@ -124,6 +124,41 @@ export const fixtureYesterday = {
     class_split: { n: 9, options: [{ id: "up", label: "Higher", n: 1, pct: 11, mine: false }, { id: "same", label: "About the same", n: 6, pct: 67, mine: true }, { id: "down", label: "Lower", n: 2, pct: 22, mine: false }] },
     reward: { coins: 0, renown: 3, reason_score: 100, reason_note: "sound", because_score: null, streak: 3, right_streak: 0 },
     explanation: "Grain settled at 9 for the day (the average of the day's trades by units, held inside the town's price band; yesterday 14). The price came back. A price above where sellers would happily offer draws new supply that pulls it down. The textbook reasoning pointed to \"about the same\" and the tape went the other way. That happens when other news or a small sample pushes back, and it does not make the reasoning wrong.",
+  },
+  /** the professor's day: fish jumped with no news and came back; "mostly holds" was the server's sound chip */
+  jump: {
+    ...yesterdayBase, template: "quiet_jump", kicker: "A price jumped", good_id: "fish", good_name: "Fish",
+    prompt: "Fish jumped 26% yesterday and settled at 58. Nothing else is in the news. Where will it settle today?",
+    options: OPTIONS("64 coppers or more", "53 to 63 coppers", "52 coppers or less"),
+    reasons: [
+      { id: "r1", text: "With no news today, the new price is where buyers and sellers last agreed, so it mostly holds.", sound: true },
+      { id: "r2", text: "A jump above the usual price draws in new sellers, and their supply pulls it back.", sound: false },
+      { id: "r3", text: "Whatever pushed the price up is still working its way through the market.", sound: false },
+      { id: "r4", text: "A price that rose will keep rising because it is rising.", sound: false },
+    ],
+    context: { series: [54, 49, 55, 55, 55, 46, 58], condition: null, base: 58, up_at: 64, down_at: 52, unit: "coppers" },
+    outcome: { option: "down", label: "Lower", actual: 52, base: 58, void: false },
+    mine: { pick: "same", confidence: 3, reason: "r1", because: null }, correct: false,
+    class_split: { n: 8, options: [{ id: "up", label: "Higher", n: 2, pct: 25, mine: false }, { id: "same", label: "About the same", n: 6, pct: 75, mine: true }, { id: "down", label: "Lower", n: 0, pct: 0, mine: false }] },
+    reward: { coins: 0, renown: 5, reason_score: 100, reason_note: "sound", because_score: null, streak: 5, right_streak: 0 },
+    explanation: "Fish settled at 52 for the day (the average of the day's trades by units, held inside the town's price band; yesterday 58). The price came back. A price above where sellers would happily offer draws new supply that pulls it down. The textbook reasoning pointed to \"about the same\" and the tape went the other way. That happens when other news or a small sample pushes back, and it does not make the reasoning wrong.",
+  },
+  /** the regular's day 28: right on Higher, with a reason that argues the opposite */
+  shaky: {
+    ...yesterdayBase, template: "caravan_rush", kicker: "A caravan has come to town", good_id: "garments", good_name: "Garments",
+    prompt: "A trade caravan has arrived, hungry for garments. Garments settled at 154 yesterday. Where will it settle today?",
+    options: OPTIONS("173 coppers or more", "136 to 172 coppers", "135 coppers or less"),
+    reasons: [
+      { id: "r1", text: "The caravan only buys so much, and the town's own supply covers it.", sound: false },
+      { id: "r2", text: "A big buyer gets a bulk discount, so the price falls.", sound: false },
+      { id: "r3", text: "More buyers means demand shifts right, so the price rises.", sound: true },
+      { id: "r4", text: "Merchants who see a caravan pour goods onto the market, and supply swamps the new buyers.", sound: false },
+    ],
+    context: { series: [150, 158, 169, 154], condition: null, base: 154, up_at: 173, down_at: 135, unit: "coppers" },
+    outcome: { option: "up", label: "Higher", actual: 181, base: 154, void: false },
+    mine: { pick: "up", confidence: 2, reason: "r1", because: null }, correct: true,
+    reward: { coins: 60, renown: 8, reason_score: 30, reason_note: "tempting", because_score: null, streak: 4, right_streak: 1 },
+    explanation: "Garments settled at 181 for the day (the average of the day's trades by units, held inside the town's price band; yesterday 154). The price rose. A caravan is a burst of extra buyers, which shifts demand right.",
   },
   /** a thin day: one sale set the price, and the textbook reasoning lost to the tape */
   thin: {
@@ -144,6 +179,17 @@ const ceiling: DiagramSpec = {
 };
 
 export const fixtureQuestions = {
+  /** the professor's letter: a bank question about "your bakery" for a student who owns none */
+  bakery: {
+    question_id: "w5-cost-types", kind: "mcq", lo_ids: ["ch7-fixed-variable"], shorts: ["Cost types"], bloom: "Understand", generated: false, diagram: null, context: null,
+    prompt: "Your bakery's build cost vs the flour it consumes daily are, respectively:",
+    choices: ["Fixed cost and variable cost", "Variable cost and fixed cost", "Both variable costs", "Both sunk costs"],
+    choice_ids: [0, 1, 2, 3],
+    _answer: 0,
+    _why: "The bakery is paid for once whatever you bake (**fixed**); the flour rises and falls with every loaf (**variable**).",
+    _split: { 0: 61, 1: 18, 2: 14, 3: 7 },
+    _why_wrong: { 1: "The labels are swapped: flour comes and goes with each batch, the building does not.", 2: "Both feel like running costs, but the building does not change with how much you bake.", 3: "Sunk means already spent and gone. The flour you buy tomorrow is not spent yet." } as Record<number, string>,
+  },
   mcq: {
     question_id: "w3-revenue-own", kind: "mcq", lo_ids: ["ch5-total-revenue"], shorts: ["Revenue test"], bloom: "Apply", generated: false, diagram: null,
     context: "Yesterday you tagged bread at 150 and sold 4 loaves. The day before, at 130, you sold 7.",

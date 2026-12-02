@@ -21,6 +21,7 @@ import { LINES, pickLine, pipReact } from "../../pip/mood";
 import { CapCount, FeatherFan, FeatherRow, Feathers, featherWord, Md, PipFace, PouchMeter, Spark, SplitBars, Stamp, WaxSeal } from "../../pip/parts";
 import { CallNews, fixExplanation, fixPrompt, newsFor, past, saysQuiet, WorldNews } from "../../pip/news";
 import { calibLine, calibTease, capIsLossy, FEATHER_LOSS, featherLoss, Plume, plumeOf, pouchTease } from "../../pip/plume";
+import { Dir, fitReason, isTrap, judgeReason, keyFor } from "../../pip/reasons";
 import type { CallBand, Forecast, ForecastOption, ForecastToday, ForecastYesterday, Pouch, SplitRow, Tape } from "../../pip/types";
 
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
@@ -35,9 +36,9 @@ function lean(o: ForecastOption, i: number, n: number): "up" | "flat" | "down" {
   return n === 3 ? (["up", "flat", "down"] as const)[i] : "flat";
 }
 
-function Arrow({ dir }: { dir: "up" | "flat" | "down" }) {
+function Arrow({ dir, size = 40 }: { dir: "up" | "flat" | "down"; size?: number }) {
   return (
-    <svg className={`a2-call__arrow a2-call__arrow--${dir}`} viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
+    <svg className={`a2-call__arrow a2-call__arrow--${dir}`} viewBox="0 0 40 40" width={size} height={size} aria-hidden="true">
       <circle cx="20" cy="20" r="19" />
       {dir === "flat" ? <path d="M10 20h20M24 14l6 6-6 6" /> : <path d="M20 30V10M12 18l8-8 8 8" transform={dir === "down" ? "rotate(180 20 20)" : undefined} />}
     </svg>
@@ -153,7 +154,7 @@ function tapeLine(t: ForecastToday, tape: Tape | null): React.ReactNode {
   const g = (t.good_name ?? "it").toLowerCase();
   if (t.metric === "close") {
     const sold = tape.volume != null ? (tape.volume > 0 ? `, with ${tape.volume} sold so far today` : ", and nothing has sold yet today") : "";
-    return <>{cap1(g)} is trading near <b className="a2-num">{tape.now}</b> right now{sold}.</>;
+    return tape.judged ? <>{cap1(g)}'s day price so far is <b className="a2-num">{tape.now}</b>{sold}.</> : <>{cap1(g)} is trading near <b className="a2-num">{tape.now}</b> right now{sold}.</>;
   }
   if (t.metric === "volume") return <><b className="a2-num">{tape.now}</b> {g} sold so far today. The count only climbs from here.</>;
   return <><b className="a2-num">{tape.now}</b> units have changed hands so far today. The count only climbs from here.</>;
@@ -172,7 +173,7 @@ function standing(t: ForecastToday, tape: Tape | null, pick: string | null): { t
     return z === "up" ? { tone: "wait", line: `Already past your call and into ${there}.` } : { tone: "wait", line: `Not there yet. It needs more trade before the bell to reach ${mineLabel}.` };
   }
   return z === pick ? { tone: "good", line: "Right now it sits inside your call. The bell judges the whole day, so keep an eye on it." }
-    : { tone: "wait", line: `Right now it sits in ${there}. There is time before the bell for it to come your way, or for you to change your call.` };
+    : { tone: "wait", line: `Right now it sits in ${there}. There is time before the bell for it to come your way.` };
 }
 
 /** Where the student stands against the class, on a call that is still open. */
@@ -195,6 +196,32 @@ function readDraft(pid: string | undefined, id: string | undefined): Draft | nul
 function writeDraft(pid: string | undefined, d: Draft | null) {
   if (!pid) return;
   try { if (d) localStorage.setItem(draftKey(pid), JSON.stringify(d)); else localStorage.removeItem(draftKey(pid)); } catch { /* private mode */ }
+}
+
+/* ───────── the wax sets: two minutes to take a call back, then it is locked ───────── */
+
+const GRACE_MS = 120_000;
+const sealedKey = (pid: string) => `a2_call_sealed_${pid}`;
+function readSealedAt(pid: string | undefined, id: string | undefined): number | null {
+  if (!pid || !id) return null;
+  try { const v = JSON.parse(localStorage.getItem(sealedKey(pid)) ?? "null"); return v && v.id === id && typeof v.at === "number" ? v.at : null; } catch { return null; }
+}
+function writeSealedAt(pid: string | undefined, id: string, at: number) {
+  if (!pid) return;
+  try { localStorage.setItem(sealedKey(pid), JSON.stringify({ id, at })); } catch { /* private mode: the call is simply locked */ }
+}
+const mmss = (ms: number) => { const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+
+/** Milliseconds left to take a sealed call back on this device (0 once the wax has set, or when it was sealed elsewhere). */
+function useGrace(at: number | null): number {
+  const [now, setNow] = useState(() => Date.now());
+  const left = at == null ? 0 : Math.max(0, GRACE_MS - (now - at));
+  useEffect(() => {
+    if (left <= 0) return;
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [left > 0]);                                                      // eslint-disable-line react-hooks/exhaustive-deps
+  return left;
 }
 
 /* ───────── the rail: where you are in the ritual ───────── */
@@ -234,6 +261,14 @@ function Rides({ t, conf, lossy }: { t: ForecastToday; conf: number; lossy: bool
       </div>
     </div>
   );
+}
+
+/** What a cap of feathers is for, in one line: the forecaster's title it is building toward. */
+function capPurpose(p: Plume | null): string {
+  const next = p?.next;
+  const tail = "Feathers never touch your grade or your purse.";
+  if (!p || !next) return `A full cap is your name as a forecaster. ${tail}`;
+  return `A fuller cap is your name as a forecaster: ${plural(next.need, "more feather")} and Pip calls you ${next.title === "Sharp eye" ? "a Sharp eye" : next.title === "Oracle of the Roost" ? "the Oracle of the Roost" : next.title}. ${tail}`;
 }
 
 /* ───────── yesterday's reveal ───────── */
@@ -403,13 +438,7 @@ function Reveal({ y, rightStreak, plume, lossy, next }: { y: ForecastYesterday; 
           )}
           {told.cause && <NewsCard n={told.cause} then />}
           {told.text && <div className="a2-pipmsg a2-pipmsg--pip"><PipFace size={32} pose={y.correct ? "celebrating" : "talking"} /><p><Md text={told.text} /></p></div>}
-          {mine && y.reason_ok != null && (
-            <p className={cx("a2-callrev__reason", y.reason_ok ? "is-ok" : "is-off")}>
-              <b>{y.reason_ok ? (told.cause && !y.correct ? "Your reason was the best of the four on offer." : "Your reason held up.") : y.reason_partial ? "Your reason was fair, though not the strongest." : "Your reason was the tempting one."}</b>{" "}
-              {y.reason_text ?? (y.reason_ok ? (told.cause && !y.correct ? "None of them had the morning's news in it, so it still goes on your ledger as sound." : "That is the part that goes on your ledger, luck or no luck.") : y.sound_reason ? `The one that held: ${y.sound_reason}` : "It sounds right and is not. Read Pip's note above.")}
-              {y.because_score != null && <> Your own line earned {y.because_score} of 100.</>}
-            </p>
-          )}
+          <ReasonCard y={y} fresh={fresh} />
           {(cap != null && mine && (lossy || y.correct)) || (rightStreak > 1 && y.correct) ? (
             <div className="a2-callrev__tally">
               {cap != null && mine && (lossy || y.correct) && <span className="a2-cap"><FeatherFan n={cap >= 12 ? 3 : cap >= 5 ? 2 : 1} size={22} /><b className="a2-num"><RollNumber value={cap} /></b><span>in your cap{plume?.next && plume.next.need > 0 ? `, ${plume.next.need} more to ${plume.next.title}` : ""}</span></span>}
@@ -423,14 +452,72 @@ function Reveal({ y, rightStreak, plume, lossy, next }: { y: ForecastYesterday; 
   );
 }
 
+/** The student's reason, stamped apart from the result, and the reason that fit what happened. */
+const arrowOf = (d: Dir): "up" | "flat" | "down" => (d === "same" ? "flat" : d);
+function ReasonCard({ y, fresh }: { y: ForecastYesterday; fresh: boolean }) {
+  const [all, setAll] = useState(false);
+  const label = (d: string) => y.options.find((o) => o.id === d)?.label ?? d;
+  const note = y.reason_note ?? (y.reason_ok == null ? null : y.reason_ok ? "sound" : y.reason_partial ? "partial" : "tempting");
+  const v = useMemo(() => (y.void ? null : judgeReason({ reasons: y.reasons, mine: y.mine, outcome: y.outcome, correct: y.correct, note, label })), [y]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const own = y.mine?.reason ? y.reasons.find((r) => r.id === y.mine!.reason) ?? null : null;
+  const ownText = own?.text ?? y.reason_text;
+  // no reason of your own on the call: still say which reason fit what happened
+  const fit = v ? v.fit : y.void ? null : fitReason(y.reasons, y.outcome);
+  const keyed = y.reasons.length > 1 && y.reasons.every((r) => r.key);
+  if (!v && !fit) return null;
+  return (
+    <div className={cx("a2-callreason", v && `is-${v.tone}`)}>
+      {v && (
+        <>
+          <div className="a2-callreason__top">
+            <span className="a2-callreason__cap">Your reason</span>
+            <Stamp key={fresh ? "f" : "s"} tone={v.tone} title={v.stamp} className={cx("a2-callreason__stamp", !fresh && "is-still")} />
+          </div>
+          {ownText && <p className="a2-callreason__quote">{ownText}</p>}
+          <p className="a2-callreason__body"><b>{v.headline}.</b> {v.body}{y.because_score != null && <> Your own line earned {y.because_score} of 100.</>}</p>
+        </>
+      )}
+      {fit && (
+        <div className="a2-callreason__fit">
+          <span><Arrow dir={arrowOf(fit.key!.supports)} size={22} />The reason that fit what happened</span>
+          <p>{fit.text}</p>
+        </div>
+      )}
+      {keyed && (
+        <button type="button" className="a2-callreason__more" aria-expanded={all} onClick={() => { setAll(!all); sfx.play("page"); }}>
+          {all ? "Hide the four reasons" : "All four reasons, and which way each pointed"} <Icon.chevron />
+        </button>
+      )}
+      {keyed && all && (
+        <ul className="a2-callreason__all">
+          {y.reasons.map((r) => (
+            <li key={r.id} className={cx(r.key!.supports === y.outcome && !isTrap(r.key) && "is-fit", r.id === y.mine?.reason && "is-mine", isTrap(r.key) && "is-trap")}>
+              <Arrow dir={arrowOf(r.key!.supports)} size={24} />
+              <span className="a2-grow">
+                <span className="a2-callreason__tags">
+                  <small>For {label(r.key!.supports).toLowerCase()}</small>
+                  {r.id === y.mine?.reason && <em>Yours</em>}
+                  {r.key!.supports === y.outcome && !isTrap(r.key) && <em className="is-fit">Fit what happened</em>}
+                  {isTrap(r.key) && <em className="is-trap">A trap</em>}
+                </span>
+                {r.text}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /* ───────── today's question and the stake ───────── */
 
 /** The line under the numbers: what the pin means, and how the call is scored for anyone who wants to know. */
-function Scored({ t, tape }: { t: ForecastToday; tape: Tape | null }) {
+function Scored({ t, tape, live = true }: { t: ForecastToday; tape: Tape | null; /** false before the seal: today's trading stays hidden */ live?: boolean }) {
   const [open, setOpen] = useState(false);
   const howRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (open) howRef.current?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" }); }, [open]);
-  const line = tapeLine(t, tape);
+  const line = live ? tapeLine(t, tape) : null;
   const b = t.band;
   // the Crier prints the day's last trade; the call is judged on the day's average. Say so when the two differ.
   const differs = t.metric === "close" && b && tape?.last_close != null && tape.last_close !== b.base;
@@ -452,7 +539,8 @@ function Scored({ t, tape }: { t: ForecastToday; tape: Tape | null }) {
         <div className="a2-scored__how" ref={howRef}>
           <p>{t.how}</p>
           {differs && !gap && <p>That is why yesterday counts as <b className="a2-num">{b!.base}</b> here while the Crier printed <b className="a2-num">{tape!.last_close}</b>: the Crier prints the day's last trade, and Call It is judged on the whole day's average.</p>}
-          {line && t.metric === "close" && <p>The pin on the bar is the going price this minute, a hint and no more. The bell judges the whole day.</p>}
+          {line && t.metric === "close" && <p>The pin on the bar is {tape?.judged ? "the day's price so far" : "the going price this minute"}, a hint and no more. The bell judges the whole day.</p>}
+          {!live && <p>Today's trading stays off this page until your call is sealed and locked. After that you can watch it come in.</p>}
         </div>
       )}
     </div>
@@ -517,6 +605,9 @@ function CallRoom({ forecast, onDone }: { forecast: Forecast; onDone?: () => voi
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [justSealed, setJustSealed] = useState(false);
+  // a call sealed on this device can be taken back for two minutes; after that (or sealed elsewhere) it is locked
+  const [sealedAt, setSealedAt] = useState<number | null>(() => (t?.mine ? readSealedAt(player?.id, t.id) : null));
+  const grace = useGrace(sealedAt);
   const [peeked, setPeeked] = useState(false);
   const sealRef = useRef<HTMLDivElement>(null);
   const topRef = useRef<HTMLDivElement>(null);
@@ -556,6 +647,8 @@ function CallRoom({ forecast, onDone }: { forecast: Forecast; onDone?: () => voi
       const next = await pipApi().call({ pick: pick!, confidence: conf!, reason, because });
       if (!live.current) return;
       const mine = { pick: pick!, confidence: conf!, reason, because: because.trim() };
+      // the two minutes run from the first seal; a revision inside them does not restart the clock
+      if (!t.mine) { const at = Date.now(); writeSealedAt(player?.id, t.id, at); setSealedAt(at); }
       const cur = usePipData.getState().forecast;
       // trust the server's copy when it sends one; otherwise keep what was just sealed
       usePipData.getState().setForecast(next?.today ? next : cur ? { ...cur, today: cur.today ? { ...cur.today, mine } : null } : cur);
@@ -610,9 +703,9 @@ function CallRoom({ forecast, onDone }: { forecast: Forecast; onDone?: () => voi
         </div>
         <p className="a2-call__prompt">{promptBrief}</p>
         {news.filter((n) => n.touches || stale).slice(0, 2).map((n) => <NewsCard key={n.kind + n.when} n={n} />)}
-        <Facts t={t} tape={tape} />
+        <Facts t={t} tape={null} />
         <div className={cx("a2-call__sides", banded(t) && "is-banded")}>
-          {banded(t) && <TapePins b={t.band!} now={tape?.now ?? null} />}
+          {banded(t) && <TapePins b={t.band!} now={null} />}
           <div className="a2-call__opts" role="radiogroup" aria-label="Your call">
             {(banded(t) ? ZONES.map((z) => t.options.find((o) => o.id === z)!) : t.options).map((o) => {
               const i = t.options.indexOf(o);
@@ -620,7 +713,7 @@ function CallRoom({ forecast, onDone }: { forecast: Forecast; onDone?: () => voi
                 <button key={o.id} type="button" role="radio" aria-checked={pick === o.id} className={cx("a2-call__opt", pick === o.id && "is-on", pick != null && pick !== o.id && "is-off")}
                         onPointerDown={() => { sfx.play("pop"); haptic("tap"); }}
                         onClick={() => {
-                          if (pick !== o.id) pipReact("thinking", pickLine(LINES.picked, t.id + o.id), 3200);
+                          if (pick !== o.id) pipReact("thinking", pickLine(needReason ? LINES.pickedWhy : LINES.picked, t.id + o.id), 3200);
                           setPick(o.id);
                           window.setTimeout(() => { if (live.current) go(needReason && reason == null ? "why" : "stake"); }, still ? 0 : 360);
                         }}>
@@ -632,8 +725,8 @@ function CallRoom({ forecast, onDone }: { forecast: Forecast; onDone?: () => voi
             })}
           </div>
         </div>
-        <Scored t={t} tape={tape} />
-        <p className="a2-call__fine">Tap a side. You can change your mind until the bell.</p>
+        <Scored t={t} tape={tape} live={false} />
+        <p className="a2-call__fine">Tap a side. Once the wax is on you have two minutes to take it back, then the call is locked.</p>
         {sealed && <Btn variant="ghost" onClick={keep}>Keep it as it was</Btn>}
       </div>
     );
@@ -650,21 +743,44 @@ function CallRoom({ forecast, onDone }: { forecast: Forecast; onDone?: () => voi
         </div>
         {stale && <div className="a2-pipmsg a2-pipmsg--pip a2-call__stale"><PipFace size={32} pose="pointing" /><p>I wrote these four before the Crier came round, so none of them has this morning's news in it. Pick the closest, then add the news in your own words on the next page. I mark that line too.</p></div>}
         <div className="a2-call__reasons" role="radiogroup" aria-label="Your reason">
-          {t.reasons.map((r, i) => (
-            <motion.button key={r.id} type="button" role="radio" aria-checked={reason === r.id} className={cx("a2-call__reason", reason === r.id && "is-on", reason != null && reason !== r.id && "is-off")}
-                    initial={still ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, delay: 0.05 * i }}
-                    onPointerDown={() => { sfx.play("tick"); haptic("tick"); }}
-                    onClick={() => {
-                      if (reason !== r.id) pipReact("thinking", pickLine(LINES.reasoned, t.id + r.id), 3200);
-                      setReason(r.id);
-                      if (stale) setOwnLine(true);
-                      window.setTimeout(() => { if (live.current) go("stake"); }, still ? 0 : 380);
-                    }}>
-              <i aria-hidden="true">{String.fromCharCode(65 + i)}</i><span>{r.text}</span>
-            </motion.button>
-          ))}
+          {t.reasons.map((r, i) => {
+            const k = keyFor(t.template, r.text);
+            const dirLabel = k ? (t.options.find((o) => o.id === k.supports)?.label ?? k.supports) : null;
+            const off = !!k && pick != null && k.supports !== pick && reason === r.id;
+            return (
+              <React.Fragment key={r.id}>
+                <motion.button type="button" role="radio" aria-checked={reason === r.id} className={cx("a2-call__reason", reason === r.id && "is-on", reason != null && reason !== r.id && "is-off", k && "is-keyed")}
+                        aria-label={dirLabel ? `${r.text} Argues for ${dirLabel}.` : undefined}
+                        initial={still ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, delay: 0.05 * i }}
+                        onPointerDown={() => { sfx.play("tick"); haptic("tick"); }}
+                        onClick={() => {
+                          setReason(r.id);
+                          if (stale) setOwnLine(true);
+                          // a reason that argues for another side than the call: say so and wait, rather than sail on
+                          if (k && pick != null && k.supports !== pick) {
+                            pipReact("concerned", `That one argues for ${(dirLabel ?? "another side").toLowerCase()}, and you called ${(picked?.label ?? "it").toLowerCase()}. Sure?`, 4200);
+                            return;
+                          }
+                          if (reason !== r.id) pipReact("thinking", pickLine(LINES.reasoned, t.id + r.id), 3200);
+                          window.setTimeout(() => { if (live.current) go("stake"); }, still ? 0 : 380);
+                        }}>
+                  {k ? <i className="is-dir" aria-hidden="true"><Arrow dir={arrowOf(k.supports)} size={26} /></i> : <i aria-hidden="true">{String.fromCharCode(65 + i)}</i>}
+                  <span>{r.text}{dirLabel && <small className="a2-call__reasondir">For {dirLabel.toLowerCase()}</small>}</span>
+                </motion.button>
+                {off && (
+                  <div className="a2-call__mismatch" role="note">
+                    <p>This reason argues for <b>{dirLabel!.toLowerCase()}</b>, and your call is <b>{(picked?.label ?? "").toLowerCase()}</b>. Pip marks a reason that points the other way as shaky, even when the call comes good.</p>
+                    <div className="a2-call__mismatchbtns">
+                      <Btn size="sm" onClick={() => go("pick")}>Change my call</Btn>
+                      <Btn size="sm" variant="ghost" onClick={() => go("stake")}>Keep it anyway</Btn>
+                    </div>
+                  </div>
+                )}
+              </React.Fragment>
+            );
+          })}
         </div>
-        {!stale && <p className="a2-call__fine">Pip marks the reason apart from the result. A sound reason counts even when the market surprises you.</p>}
+        {!stale && <p className="a2-call__fine">Pip marks the reason apart from the result. A sound reason counts even when the market surprises you.{t.reasons.some((r) => keyFor(t.template, r.text)) ? " Each reason shows which side it argues for." : ""}</p>}
         {sealed && <Btn variant="ghost" onClick={keep}>Keep it as it was</Btn>}
       </div>
     );
@@ -703,7 +819,7 @@ function CallRoom({ forecast, onDone }: { forecast: Forecast; onDone?: () => voi
                     pipReact(n === 3 ? "astonished" : "talking", pouch ? pouchTease(n, pouch.allowance - otherUsed, plume) : (plume && calibTease(n, plume)) ?? LINES.feathers[n - 1], 4200);
                   }} />
         {conf != null ? <Rides t={t} conf={conf} lossy={lossy} />
-          : <p className="a2-call__hint">{pouch ? "Feathers come out of this week's pouch, right or wrong. A right call brings them home to your cap, with renown to match." : "Right, and the feathers go in your cap. Wrong, and Certain takes three back out."}</p>}
+          : <p className="a2-call__hint">{pouch ? "Feathers come out of this week's pouch, right or wrong. A right call brings them home to your cap, with renown to match." : "Right, and the feathers go in your cap. Wrong, and Certain takes three back out."} {capPurpose(plume)}</p>}
 
         {!sealed && t.split.length > 0 && (
           <div className="a2-call__crowd">
@@ -758,13 +874,20 @@ function CallRoom({ forecast, onDone }: { forecast: Forecast; onDone?: () => voi
             {justSealed && !still && <img className="a2-call__sealer" src="/assets/ui/sealer.png" alt="" />}
           </div>
         </div>
-        {t.band && tape?.now != null && (
-          <div className={cx("a2-call__watch", stand && `is-${stand.tone}`)}>
-            <span className="a2-call__watchcap"><i aria-hidden="true" />How it stands right now</span>
-            <TapeBar t={t} tape={tape} mine={pick} />
-            <p className="a2-call__watchline">{tapeLine(t, tape)}{stand ? <> {stand.line}</> : null}</p>
-          </div>
-        )}
+        {t.band && (grace > 0
+          ? (
+            <div className="a2-call__watch is-setting">
+              <span className="a2-call__watchcap"><i aria-hidden="true" />The wax is setting</span>
+              <p className="a2-call__watchline">Today's tape opens here once your call is locked, in <b className="a2-num">{mmss(grace)}</b>. Then you can watch it come in, right up to the bell.</p>
+            </div>
+          )
+          : tape?.now != null && (
+            <div className={cx("a2-call__watch", stand && `is-${stand.tone}`)}>
+              <span className="a2-call__watchcap"><i aria-hidden="true" />How it stands right now</span>
+              <TapeBar t={t} tape={tape} mine={pick} />
+              <p className="a2-call__watchline">{tapeLine(t, tape)}{stand ? <> {stand.line}</> : null}</p>
+            </div>
+          ))}
         {t.split.length > 0
           ? (
             <div className="a2-call__crowd">
@@ -785,6 +908,7 @@ function CallRoom({ forecast, onDone }: { forecast: Forecast; onDone?: () => voi
             <span>
               {pouch ? <>Your cap holds {plural(plume.feathers, "feather")}. Right at dawn, and it holds <b>{plume.feathers + n}</b>.</>
                 : <>Your cap holds {plural(plume.feathers, "feather")}. Dawn makes it <b>{plume.feathers + n}</b>{loss > 0 ? <> or <b>{Math.max(0, plume.feathers - loss)}</b></> : " or leaves it be"}.</>}
+              {plume.next && plume.next.need > 0 ? ` ${plume.next.need + plume.feathers} makes you ${plume.next.title === "Sharp eye" ? "a Sharp eye" : plume.next.title === "Oracle of the Roost" ? "the Oracle of the Roost" : plume.next.title}.` : ""}
               {record ? ` ${record}` : ""}
             </span>
           </p>
@@ -800,7 +924,9 @@ function CallRoom({ forecast, onDone }: { forecast: Forecast; onDone?: () => voi
           </button>
         )}
         <div className="a2-call__foot">
-          <Btn variant="ghost" onClick={() => { setJustSealed(false); go("pick"); }}>Change my call</Btn>
+          {grace > 0
+            ? <Btn variant="ghost" onClick={() => { setJustSealed(false); go("pick"); }}>Take it back <span className="a2-num">({mmss(grace)})</span></Btn>
+            : <span className="a2-call__locked"><Icon.lock /> Locked in wax. The bell decides.</span>}
           {onDone && <Btn variant="gold" block onClick={onDone}>Back to the desk</Btn>}
         </div>
       </div>

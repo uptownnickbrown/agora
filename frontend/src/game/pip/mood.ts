@@ -85,6 +85,12 @@ export const LINES = {
     "A side is chosen. Now, how many feathers is it worth?",
     "Noted. I have my own view, and I am not telling.",
   ],
+  /** a side picked on a call that asks for a reason next */
+  pickedWhy: [
+    "Noted. Now tell me why.",
+    "A side is chosen. Now, the part I actually mark: why?",
+    "Interesting. Are you sure, or just fond of it? Tell me why.",
+  ],
   feathers: [
     "One feather. A cautious merchant lives to trade another day.",
     "Two feathers. Confident, with an exit.",
@@ -98,7 +104,7 @@ export const LINES = {
   ],
   sealed: [
     "Sealed in wax. We will see at dawn which of us is cleverer.",
-    "It is in the ledger now. No take-backs after the bell.",
+    "It is in the ledger now. Two minutes to take it back, then the wax sets.",
     "Done. I shall try not to look smug either way.",
   ],
   calledIt: [

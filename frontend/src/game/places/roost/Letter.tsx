@@ -12,7 +12,7 @@ import { Btn, cx, Eyebrow } from "../../../ui";
 import { useGame } from "../../store";
 import { CheckCard, TutorCheck, tutorDriver, useDeal } from "../../pip/CheckCard";
 import { usePipData } from "../../pip/data";
-import { LetterDraft, markPosted, openerFor, postRun, postWeek, readLetter, saveLetter, Sender, senderArt, senderById, senderFor, weakestSkill } from "../../pip/letters";
+import { LetterDraft, markPosted, openerFor, ownPrompt, postRun, postWeek, readLetter, saveLetter, Sender, senderArt, senderById, senderFor, weakestSkill } from "../../pip/letters";
 import { pipReact } from "../../pip/mood";
 import { WaxSeal } from "../../pip/parts";
 
@@ -109,7 +109,9 @@ export function Letter({ lo, loName, onDone, onLedger }: {
   const q = question;
   const sender = useMemo(() => (q ? senderFor(q) : null), [q]);
   // frozen when the letter is opened, so the till in the greeting does not tick while you read
-  const opener = useMemo(() => (sender ? openerFor(sender, useGame.getState().state) : ""), [sender]);
+  const opener = useMemo(() => (sender && q ? openerFor(sender, useGame.getState().state, q) : ""), [sender]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // the writer asks about their own bakery or smithy, not one the student does not have
+  const shown = useMemo(() => (q && sender ? { ...q, prompt: ownPrompt(sender, q.prompt).prompt } : q), [q, sender]);
   // the pile: a question on the seal that most needs one (kept steady while you work through it)
   const weakRef = useRef<ReturnType<typeof weakestSkill>>(null);
   const weak = extra && weakRef.current ? weakRef.current : (weakRef.current = weakestSkill(skills, nowWeek));
@@ -195,8 +197,8 @@ export function Letter({ lo, loName, onDone, onLedger }: {
   return (
     <div className="a2-letter">
       <motion.div className="a2-letter__paper a2-letter__paper--post" initial={still ? false : { opacity: 0, y: 40, scale: 0.94, rotate: -1.5 }} animate={{ opacity: 1, y: 0, scale: 1, rotate: 0 }} transition={{ type: "spring", stiffness: 240, damping: 24 }}>
-        {q && driver && sender && (
-          <CheckCard key={`${q.id}:${round}`} question={q} driver={driver}
+        {q && shown && driver && sender && (
+          <CheckCard key={`${q.id}:${round}`} question={shown} driver={driver}
                      intro={(
                        <div className="a2-letter__from">
                          <FolkFace sender={sender} size={56} />

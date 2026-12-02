@@ -2,6 +2,8 @@
    of a normaliser in pip/api.ts, so a screen never touches a field the server
    might not have sent. */
 
+import type { KeyedReason } from "./reasons";
+
 export type Band = "unseen" | "bronze" | "silver" | "gold";
 
 /* ───────── Call It ───────── */
@@ -58,6 +60,8 @@ export interface Tape {
   volume: number | null;
   /** the last trade of yesterday, as the Crier prints it */
   last_close: number | null;
+  /** `now` is the day price so far (the figure the call is judged on), not the last trade */
+  judged?: boolean;
 }
 
 /** The week's allowance of feathers, spread over the week's calls (null on a server without one). */
@@ -105,6 +109,11 @@ export interface ForecastYesterday {
   /** the number it started from and the number it came to, when the server gives them */
   base: number | null;
   value: number | null;
+  /** the four reasons with which way each pointed and how sound it is (pip/reasons.ts; key null when unknown) */
+  reasons: KeyedReason[];
+  /** the server's mark on the student's chip */
+  reason_note: "sound" | "partial" | "tempting" | null;
+  template: string | null;
 }
 
 /** One resolved call from the student's own record. */

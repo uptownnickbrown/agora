@@ -44,7 +44,8 @@ function Desk({ current, rail, onOpen, onAsk }: { current: RoostView; rail?: boo
   const closes = untilClose(today?.closes_in_s ?? state.world.secs_to_close);
   const pressed = skills ? skills.filter((s) => s.band !== "unseen").length : null;
   const top = useMemo(() => (skills ?? []).filter((s) => s.band !== "unseen").sort((a, b) => (b.pct ?? 0) - (a.pct ?? 0)).slice(0, 3), [skills]);
-  const prompts = useMemo(() => suggestPrompts(state, forecast), [state, forecast]);
+  const msgs = usePipData((s) => s.msgs);
+  const prompts = useMemo(() => suggestPrompts(state, forecast, msgs.filter((m) => m.role === "user").map((m) => m.content)), [state, forecast, msgs]);
   // the question as the room shows it: a "no news" line is put right when the morning's news says otherwise
   const todayPrompt = useMemo(() => (today ? fixPrompt(today.prompt, newsFor(state.world as WorldNews, today.day, today.good_id, (id) => state.goods?.find((g) => g.id === id)?.name ?? id), today.good_name) : ""), [today, state.world, state.goods]);
   const past = usePipData((s) => s.past);

@@ -237,3 +237,8 @@
   .a2-pouch__f { transition: none; }
   .a2-pouch__f.is-stake { transform: none; }
 }
+
+/* a seal with fewer than three answers: dots, not a percentage */
+.a2-check__tickdots { display: inline-flex; gap: 5px; flex: none; }
+.a2-check__tickdots i { width: 11px; height: 11px; border-radius: 50%; background: rgba(94, 70, 48, .18); box-shadow: inset 0 0 0 1.5px rgba(94, 70, 48, .3); }
+.a2-check__tickdots i.is-on { background: var(--gold); box-shadow: inset 0 0 0 1.5px var(--gold-d); }

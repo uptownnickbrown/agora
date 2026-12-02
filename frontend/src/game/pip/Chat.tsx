@@ -46,7 +46,8 @@ export function Chat({ className, placeholder = "Ask Pip anything..." }: { class
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: msgs.length > 1 ? "smooth" : "auto" });
   }, [msgs.length, busy]);
 
-  const prompts = useMemo(() => suggestPrompts(state, forecast), [state, forecast]);
+  const asked = useMemo(() => msgs.filter((m) => m.role === "user").map((m) => m.content), [msgs]);
+  const prompts = useMemo(() => suggestPrompts(state, forecast, asked), [state, forecast, asked]);
   const send = (text: string) => {
     if (!text.trim() || busy) return;
     sfx.play("whoosh"); haptic("tap");

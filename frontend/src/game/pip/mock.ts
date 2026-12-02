@@ -13,14 +13,14 @@ export interface MockPipOptions {
   life?: Life;
   /** today's call is already sealed */
   called?: boolean;
-  yesterday?: "right" | "wrong" | "sat" | "bold" | "thin" | "rains" | "none";
+  yesterday?: "right" | "wrong" | "sat" | "bold" | "thin" | "rains" | "jump" | "shaky" | "none";
   /** today's question: the festival call, a quiet-day question the morning the drought broke, or a first quiet morning */
   today?: "festival" | "rains" | "quiet";
   /** the class's leaning is sent before the student seals (a server that shows the crowd first) */
   crowdFirst?: boolean;
   /** no forecasts on this server at all */
   noForecast?: boolean;
-  letter?: "mcq" | "diagram" | "free";
+  letter?: "mcq" | "diagram" | "free" | "bakery";
   chat?: "empty" | "history" | "spent" | "down";
   /** which server to imitate (default 4) */
   stage?: 3 | 4;
@@ -44,7 +44,7 @@ export function createMockPip(o: MockPipOptions = {}): PipApi {
   const skills = fixtureSkills(life);
   let dealt = 0, replies = 0, rounds = 2, appealsLeft = 3;
   const answered = new Set<string>(), appealed = new Set<string>();
-  const order: (keyof typeof fixtureQuestions)[] = o.letter === "free" ? ["free", "mcq", "diagram"] : o.letter === "diagram" ? ["diagram", "free", "mcq"] : ["mcq", "diagram", "free"];
+  const order: (keyof typeof fixtureQuestions)[] = o.letter === "free" ? ["free", "mcq", "diagram"] : o.letter === "diagram" ? ["diagram", "free", "mcq"] : o.letter === "bakery" ? ["bakery", "mcq", "diagram"] : ["mcq", "diagram", "free"];
   const history: ChatMsg[] = o.chat === "history" || o.chat === "spent" ? fixtureHistory.map((m) => ({ role: m.role as ChatMsg["role"], content: m.content })) : [];
 
   const feathers = () => {
@@ -65,7 +65,7 @@ export function createMockPip(o: MockPipOptions = {}): PipApi {
     }
     if (stage === 4) today.feathers = feathers();
     else today.context = { ...base.context, how: undefined };
-    return normForecast({ today, yesterday: y, streak: { days: life === "late" ? 31 : life === "fresh" ? 0 : 3, right: o.yesterday === "wrong" || o.yesterday === "thin" || o.yesterday === "rains" ? 0 : life === "late" ? 6 : 3 } });
+    return normForecast({ today, yesterday: y, streak: { days: life === "late" ? 31 : life === "fresh" ? 0 : 3, right: o.yesterday === "wrong" || o.yesterday === "thin" || o.yesterday === "rains" || o.yesterday === "jump" ? 0 : life === "late" ? 6 : 3 } });
   };
   const bump = (lo: string, up: boolean) => {
     const s = skills.find((x) => x.lo_id === lo);
@@ -96,7 +96,7 @@ export function createMockPip(o: MockPipOptions = {}): PipApi {
       await wait(Math.min(delay, 150));
       if (life === "fresh") return [];
       // a merchant who says Certain more often than the record supports
-      const rows: [boolean, number][] = [[o.yesterday !== "wrong" && o.yesterday !== "thin" && o.yesterday !== "rains", o.yesterday === "wrong" || o.yesterday === "bold" ? 3 : 2], [true, 3], [false, 3], [true, 1], [false, 3], [true, 2], [true, 3], [false, 1], [false, 3], [true, 2]];
+      const rows: [boolean, number][] = [[o.yesterday !== "wrong" && o.yesterday !== "thin" && o.yesterday !== "rains" && o.yesterday !== "jump", o.yesterday === "wrong" || o.yesterday === "bold" ? 3 : 2], [true, 3], [false, 3], [true, 1], [false, 3], [true, 2], [true, 3], [false, 1], [false, 3], [true, 2]];
       return rows.slice(o.yesterday === "none" || o.yesterday === "sat" ? 1 : 0).map(([correct, confidence], i) => ({ day: 24 - i, correct, confidence, kicker: null }));
     },
     async tape(good, metric) { await wait(Math.min(delay, 200)); return stage === 4 ? normTape(fixtureBoard, good, metric) : null; },

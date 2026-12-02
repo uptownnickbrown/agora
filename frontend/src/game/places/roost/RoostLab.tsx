@@ -6,13 +6,13 @@
      <RoostLabSection />                                        the gallery block (drop into Lab.tsx)
 
    view: desk | call | letter | ledger | chat | sheet (the nav sheet over the town)
-   life=fresh|mid|late   called=1 (today's call already sealed)   y=right|wrong|sat|bold|thin|rains|none (yesterday)
+   life=fresh|mid|late   called=1 (today's call already sealed)   y=right|wrong|sat|bold|thin|rains|jump|shaky|none (yesterday)   grace=1 (today's call sealed a moment ago)
    t=festival|rains|quiet (today's question: rains = a quiet-day question the morning the drought broke; quiet = a first morning)
    crowd=1 (the server sends the class's leaning before you seal)
    stage=4|3 (which server: 4 = positions, why_wrong, appeals, the week's feathers; 3 = the old contract)
    pouch=fresh|mid|low (the week's feathers before today's call)   appeal=judge|offline
    seen=1 (yesterday's reveal already opened)   noforecast=1 (a server with no forecasts)
-   letter=mcq|diagram|free   answered=1 (today's letter done)   lo=<id> (practice on one skill)
+   letter=mcq|diagram|free|bakery   answered=1 (today's letter done)   lo=<id> (practice on one skill)
    chat=empty|history|spent|down   delay=N (ms per call) */
 import React, { useEffect, useState } from "react";
 import type { Me } from "../../../api";
@@ -59,6 +59,10 @@ export function RoostLabPage() {
     if (ended != null) (state.world as any).ended_conditions = [{ kind: "drought", title: "Drought! The fields crack and the grain withers.", goods: ["grain"], ended_day: ended }];
     try { localStorage.removeItem(`a2_call_draft_${state.player.id}`); } catch { /* private mode */ }
     try {
+      if (q.get("grace") === "1") localStorage.setItem(`a2_call_sealed_${state.player.id}`, JSON.stringify({ id: "fc-day-25", at: Date.now() - 15_000 }));
+      else localStorage.removeItem(`a2_call_sealed_${state.player.id}`);
+    } catch { /* private mode */ }
+    try {
       if (q.get("seen") === "1") localStorage.setItem(`a2_call_seen_${state.player.id}`, "999");
       else localStorage.removeItem(`a2_call_seen_${state.player.id}`);
     } catch { /* private mode */ }
@@ -92,6 +96,9 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "Call It: a server with no forecasts", q: "view=call&noforecast=1" },
   { label: "Call It: the week's pouch running low (play the stake)", q: "view=call&y=none&pouch=low" },
   { label: "Call It: a thin day, judged on the day's average", q: "view=call&y=thin" },
+  { label: "Call It: a no-news jump that came back (your reason stamped, the reason that fit named)", q: "view=call&y=jump" },
+  { label: "Call It: right call, shaky reason", q: "view=call&y=shaky" },
+  { label: "Call It: sealed a moment ago (two minutes to take it back, the tape waits)", q: "view=call&called=1&y=none&grace=1" },
   { label: "Call It: a quiet-day question the morning the drought broke (the news is on the card)", q: "view=call&y=none&t=rains" },
   { label: "Call It: yesterday's miss, and the news that moved it", q: "view=call&y=rains" },
   { label: "Call It: a first morning, with the live pin", q: "view=call&life=fresh&t=quiet" },
@@ -99,6 +106,7 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "Call It on an older server (no pouch, the cap can lose)", q: "view=call&y=wrong&stage=3" },
   { label: "Today's letter: sealed, from someone in town (break it)", q: "view=letter" },
   { label: "Today's letter: a diagram question", q: "view=letter&letter=diagram" },
+  { label: "Today's letter: the baker asks about her own bakery (a cost question quotes your works)", q: "view=letter&letter=bakery" },
   { label: "Today's letter: a written answer and the refine loop", q: "view=letter&letter=free" },
   { label: "Today's letter: answered, the week's post and the pile", q: "view=letter&answered=1" },
   { label: "Practice on one skill", q: "view=letter&lo=ch3-shortage-surplus" },

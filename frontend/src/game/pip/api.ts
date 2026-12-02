@@ -4,6 +4,7 @@
    (store.offline) the same interface is answered by pip/mock.ts. */
 import { api } from "../../api";
 import { game } from "../store";
+import { keyFor } from "./reasons";
 import type {
   AppealResult, Band, ChatMsg, ChatReply, CheckDeal, CheckMastery, CheckQuestion, CheckResult, EvidenceRow, Forecast, ForecastFact,
   ForecastMine, ForecastOption, ForecastPast, ForecastReason, ForecastStake, ForecastToday, ForecastYesterday, PipApi, Pouch, Skill, SplitRow, Tape,
@@ -175,8 +176,11 @@ export function normTape(board: any, good: string | null, metric: string): Tape 
   if (!g) return null;
   const volume = numOrNull(g.volume_today), going = numOrNull(g.going ?? g.price);
   if (metric === "volume") return volume == null ? null : { now: volume, volume, last_close: null };
-  if (metric !== "close" || going == null || going <= 0) return null;
-  return { now: going, volume, last_close: numOrNull(g.last_close) };
+  // the day price so far is the figure the call is judged on (stage 5 sends it); the going price is the fallback
+  const day = numOrNull(g.day_price);
+  const now = day != null && day > 0 && (volume ?? 1) > 0 ? day : going;
+  if (metric !== "close" || now == null || now <= 0) return null;
+  return { now, volume, last_close: numOrNull(g.last_close), judged: now === day };
 }
 
 /** The week's feathers (`today.feathers`), or null on a server that does not ration them. */
@@ -218,13 +222,15 @@ function normYesterday(y: any): ForecastYesterday | null {
   const chosen = mine?.reason != null ? reasons.find((r) => str(r?.id) === mine.reason) : null;
   const sound = reasons.find((r) => r?.sound === true);
   const reasonScore = numOrNull(rw?.reason_score);
+  const template = str(y.template, "") || null;
+  const note = rw?.reason_note === "sound" || rw?.reason_note === "partial" || rw?.reason_note === "tempting" ? rw.reason_note : null;
   return {
     day: numOrNull(y.day), prompt: str(y.prompt), options, mine, outcome, actual,
     correct: boolOrNull(y.correct) ?? (mine && outcome ? mine.pick === outcome : null),
     reward: typeof rw === "number" ? { renown: rw, coins: 0 } : { renown: num(rw?.renown), coins: num(rw?.coins ?? rw?.coppers) },
     split: normSplit(y.class_split ?? y.split, options),
     // the server opens its note by restating the number; the card already shows it
-    explanation: ex.head ? ex.rest : ex.rest.replace(/^[^.]*\((yesterday|this morning) [\d,]+\)\.\s*/, ""),
+    explanation: noShrug(ex.head ? ex.rest : ex.rest.replace(/^[^.]*\((yesterday|this morning) [\d,]+\)\.\s*/, "")),
     figure: ex.figure && /average|band|weighted|clamp|trades/i.test(ex.figure) ? ex.figure : how,
     reason_ok: mine?.reason == null ? null : rw?.reason_note === "sound" ? true : rw?.reason_note === "tempting" || rw?.reason_note === "partial" ? false
       : boolOrNull(y.reason_ok ?? y.reason_correct ?? y.reason_sound ?? rs.ok ?? rs.sound ?? rs.correct ?? chosen?.sound) ?? (reasonScore != null ? reasonScore >= 60 : null),
@@ -236,8 +242,14 @@ function normYesterday(y: any): ForecastYesterday | null {
     good_id: str(y.good_id, "") || null, good_name: str(y.good_name, "") || null, metric: str(y.metric, "close"),
     base: typeof oc === "object" && oc ? numOrNull(oc.base ?? y.context?.base) : numOrNull(y.context?.base),
     value: typeof n === "number" ? n : null,
+    reasons: reasons.map((r, i) => { const text = str(r?.text ?? r?.label ?? r); return { id: str(r?.id, `r${i + 1}`), text, key: keyFor(template, text, typeof r === "object" ? r : null) }; }).filter((r) => r.text),
+    reason_note: note, template,
   };
 }
+
+/** The server's shrug when the tape went against its own key ("The textbook reasoning pointed to ... and the tape
+    went the other way. That happens when ..."): the reveal names the reason that fit what happened instead. */
+export const noShrug = (s: string) => s.replace(/\s*The textbook reasoning pointed to [^.]*? and the tape went the other way\.(\s*(That happens when other news or a small sample pushes back, and it does not make the reasoning wrong\.|One quiet day does not make the reasoning wrong\.))?/, "").trim();
 
 function actualLine(metric: string, name: string, n: number, settled = false): string {
   if (metric === "close") return settled ? `${name || "It"} settled at ${n} for the day` : `${name || "It"} closed at ${n}`;
