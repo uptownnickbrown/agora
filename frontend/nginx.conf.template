@@ -31,6 +31,33 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     }
 
+    # The SPA shell must be revalidated on every load: a browser that keeps
+    # an old index.html after a deploy asks for chunk hashes the new image no
+    # longer has.
+    location = /index.html {
+        add_header Cache-Control "no-cache";
+    }
+
+    # Static trees are files or 404, never the SPA shell: a missing chunk or
+    # picture served as 200 text/html breaks a module import or an <img> in
+    # a way nobody can see in the logs.
+    location /assets/ {
+        try_files $uri =404;
+    }
+    location /landing/ {
+        try_files $uri $uri/ =404;
+    }
+
+    # Captions for the landing tour. nginx's mime.types has no vtt entry, and
+    # browsers ignore a <track> served as application/octet-stream.
+    location ~* \.vtt$ {
+        types { }
+        default_type text/vtt;
+        charset utf-8;
+        charset_types text/vtt;
+        try_files $uri =404;
+    }
+
     location / {
         try_files $uri $uri/ /index.html;
     }

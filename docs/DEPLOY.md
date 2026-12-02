@@ -34,13 +34,154 @@ open  https://frontend-production-1bbf.up.railway.app/landing/
 service fails closed. Set `AGORA_ENV=prod` on api and worker anyway, and never
 set `AGORA_DEV_TOOLS` there: the playtest kit (`/dev/*`: mint coins, close
 days, jump weeks) mounts only with `AGORA_DEV_TOOLS=true` AND `AGORA_ENV` of
-`dev` or `test`. The api logs `dev tools: off (env=prod, ...)` at startup;
-`dev tools: ON` in a production log is an incident.
+`dev` or `test`. The api has no logging config of its own, so the INFO line
+`dev tools: off` never reaches Railway's logs; the WARNING `dev tools: ON`
+does, and in a production log it is an incident. To confirm the kit is off,
+`curl -s -o /dev/null -w '%{http_code}' https://agora.uptownnickbrown.com/api/dev/presets`
+must print `404`.
 
 A frontend-only change still rebuilds api/worker (no watch paths configured —
 deliberate, to keep the pipeline simple). Rebuilds are harmless: migrations
 are idempotent and the nginx proxy re-resolves the api's address per request,
 so brief api restarts don't strand stale connections.
+
+## Deploying the Agora 2 rebuild (agora2-fun-overhaul → main)
+
+The first push of the rebuild changes every service at once and runs eleven
+or more migrations on the live database. Rehearsed end to end on a copy of
+production's shape (origin/main's schema and demo seed, then the branch over
+it, in production mode, then the old code back on the upgraded data). The
+rehearsal is one script, `shipcheck/run.sh`, which lives outside the repo
+with the readiness report; re-run it on the final commit before merging:
+
+```sh
+./run.sh                 # the branch head: what the PR merges
+SRC=working ./run.sh     # head + uncommitted working-tree changes
+```
+
+### Before merging, in this order
+
+1. **Commit the deploy-file fixes onto the branch**: `frontend/nginx.conf.template`
+   (`tour.vtt` as `text/vtt`, 404s for missing `/landing/` and `/assets/`
+   files instead of the SPA shell, `Cache-Control: no-cache` on
+   `index.html`), `frontend/.dockerignore`, `backend/.dockerignore`, this file.
+2. **api and worker variables** (Railway → service → Variables; both services
+   unless noted):
+   - `AGORA_ENV=prod`. The api already has it (`/api/health` says `prod`).
+     Check the **worker** too: on main an unset `AGORA_ENV` meant `dev`, which
+     ran the nightly demo rotation without `AGORA_DEMO_ENABLED`; now it means
+     `prod`, and the rotation silently does nothing unless the next line holds.
+   - `AGORA_DEMO_ENABLED=true` on both (api: `/demo/*` entries; worker:
+     nightly rotation).
+   - `AGORA_DEV_TOOLS` absent (or `false`).
+   - `AGORA_OPS_TOKEN` set on the api (needed for the post-deploy rotation
+     below).
+   - `AGORA_ANTHROPIC_API_KEY` on both. The worker calls the model for the
+     Monday Brief's playbook and, new in the rebuild, the Crier's polish after
+     each close. Without the key every path serves its canned text (rehearsed).
+   - `AGORA_MODEL_CLASSIFY`, `AGORA_MODEL_TUTOR`, `AGORA_MODEL_GRADER`,
+     `AGORA_MODEL_PLAYBOOK`: **delete them if present**. The defaults are now
+     `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`, and each
+     route's thinking and effort is tuned to those. An old id still works but
+     runs untuned.
+   - `AGORA_LLM_DAILY_BUDGET_CENTS`: new and optional, default `400` per world
+     per world-day, counted separately by api and worker. The demo world
+     counts as a world. Set it lower if visitors to the demo worry you.
+   - `AGORA_CARAVAN_LLM=off` (optional): turns off model-written caravan lines
+     only; everything else keeps its key.
+   - Unchanged: `AGORA_DATABASE_URL`, `AGORA_REDIS_URL`, the email variables,
+     `AGORA_APP_BASE_URL`, `BIND_HOST=::`. The frontend service's `PORT`,
+     `API_HOST`, `DNS_RESOLVER` are unchanged.
+   Change variables with deploys skipped, so nothing restarts on the old code
+   with new settings.
+3. **Pick the time**: not between 04:50 and 07:00 UTC (the three nightly
+   closes at 04:59, 05:04 and 05:14, the demo rotations at 05:30 and 06:45).
+
+### What the deploy does
+
+Railway builds all three images from `main`. Before the new api starts, its
+pre-deploy command runs `alembic upgrade head`: from `d4f7b3a9e2c1`
+(players.is_visitor, main's head) through `e5a1c3f7b9d2` economy v2 …
+`d6f2b4c8e0a3` rush depth (plus any revision committed after this note).
+Every step is additive: new tables, nullable columns, or NOT NULL columns
+with a constant server default (no table rewrite on Postgres 11+), one
+unique key widened on `haggle_sessions`, and two plain `CREATE INDEX` on
+`econ_events` and `trades`, which block writes to those tables for the few
+seconds the build takes. On the rehearsal data (23k events) the whole chain
+took about a second. The old code runs fine against the new schema, which is
+what makes rollback safe (below).
+
+The worker and frontend do **not** wait for the api's migration. For a minute
+the new worker may hit the old schema (fast-tick errors, retried every five
+minutes) and the new frontend may call routes the old api lacks. Both clear
+once the api is up. If the migration **fails**, the api stays on the old
+release but the worker and frontend do not: roll those two back (below).
+
+### Watch the first deploy
+
+- api deployment → pre-deploy logs: one `Running upgrade A -> B` line per
+  revision, ending at the head, and no traceback. Then
+  `Application startup complete`, and no `dev tools: ON`.
+- worker logs: `Starting worker for 8 functions: daily_market_close, fast_tick,
+  email_sweep, demo_reset, …`, then every five minutes
+  `fast_tick ● N` with no traceback. `DAILY CLOSE FAILED` or
+  `demo seed failed` would be the bad lines.
+- frontend: deployment SUCCESS; nginx prints no `emerg` line.
+
+### Right after it is live
+
+1. Rotate the demo so visitors land in a world seeded by the new code (it also
+   clears the one known deploy-day error: a student who played the v1 daily
+   puzzle in a world with a pinned seed gets a 500 from `/puzzle` until that
+   world's next close):
+
+   ```sh
+   curl -X POST https://agora.uptownnickbrown.com/api/admin/demo/rotate \
+        -H "X-Agora-Ops-Token: $AGORA_OPS_TOKEN"
+   ```
+
+2. Check, a minute or two later:
+
+   ```sh
+   B=https://agora.uptownnickbrown.com
+   curl -s $B/api/health                                   # {"status":"ok","env":"prod"}
+   curl -s -o /dev/null -w '%{http_code}\n' $B/api/dev/presets            # 404
+   curl -sI $B/landing/tour.vtt | grep -i content-type     # text/vtt; charset=utf-8
+   curl -sI -H 'Range: bytes=0-99' $B/landing/tour.mp4 | head -1          # 206
+   curl -s -o /dev/null -w '%{http_code}\n' $B/landing/missing.png        # 404
+   curl -s -X POST $B/api/demo/student | head -c 120       # a token and the new demo world_id
+   ```
+
+   Then in a browser: `$B/landing/` (video plays, captions show),
+   `$B/?demo=student` (lands in the town, not the sign-in page),
+   `$B/?demo=instructor` (dashboard, heatmap, gradebook, playbook load), and
+   one real account if any class is running.
+3. Expect every existing student, on their first visit, to meet the new
+   arrival ("A new face at the gate") because v1 players have no shop name or
+   portrait yet. It is skippable and only runs once per device.
+4. The next morning, check the worker log for the 04:59 close and the 05:30
+   rotation.
+
+### Rolling back
+
+Leave the database alone. The migrations are additive and the old code runs
+on the new schema (rehearsed: v1 logins, Pip, checks, orders, demo visitors
+and the v1 nightly close all work on the upgraded data); `alembic downgrade`
+would only delete the new tables' rows.
+
+1. **Clear the api's pre-deploy command first** (MCP `pre_deploy_command: []`,
+   see Manual operations). The old release's `alembic upgrade head` cannot
+   find the rebuild's revision in the database and fails with
+   `Can't locate revision identified by '<head>'` (rehearsed), so a plain
+   redeploy of the old api would be refused at pre-deploy.
+2. Railway dashboard → each of **api, worker, frontend** → Deployments → the
+   last deployment before the merge → Redeploy. All three: the new frontend
+   calls routes the old api does not have.
+3. Put `main` back so the next push does not redeploy the rebuild, but keep
+   the rebuild's migration files: `git revert -m 1 <merge>`, then
+   `git checkout <merge> -- backend/alembic/versions/` and commit. With the
+   revisions present, the old code's `upgrade head` is a no-op again; restore
+   the api's pre-deploy command (`["alembic upgrade head"]`) and push.
 
 ## Architecture
 
