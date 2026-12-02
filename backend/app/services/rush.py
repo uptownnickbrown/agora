@@ -56,7 +56,7 @@ from . import renown as renown_svc
 from . import rushfolk, shopkit
 from . import rush_questions as rq
 from .common import GameError, adjust_coins, emit
-from .shops import edge_pct, going_map, market_quotes, ref_of
+from .shops import collect_due, edge_pct, going_map, market_quotes, ref_of
 from .worlds import seed_root
 
 BASE_DURATION_S = 60
@@ -102,6 +102,7 @@ CONSIGN_VALUE = 1200                 # coppers of goods a crate aims to hold, at
 # what it takes, a real reason to hold a token, for no stock and no effort.
 CONSIGN_WHOLESALE = 0.80             # of today's going price
 CONSIGN_LOOKBACK_DAYS = 14
+CONSIGN_PACK_SHARE = 4               # no crate while the pack holds a quarter of one's worth
 _CONVERTING: contextvars.ContextVar[bool] = contextvars.ContextVar("bell_converting",
                                                                     default=False)
 
@@ -400,7 +401,10 @@ def _expired(s: RushSession, now: datetime | None = None) -> bool:
 
 def _last_summary(s: RushSession) -> dict:
     reveal = s.reveal or {}
+    crate = (s.context or {}).get("consign") or {}
     return {"session_id": str(s.id), "revenue": s.revenue, "units": s.units,
+            # what the shop kept of it (a crate's supplier took the rest)
+            "kept": int(s.revenue) - int(crate.get("paid") or 0),
             "stars": s.stars, "best_streak": s.best_streak, "renown": s.renown,
             "walked": s.walked, "tips": s.tips,
             "grand_opening": bool((s.context or {}).get("grand")),
@@ -457,6 +461,7 @@ async def status(db: AsyncSession, world: World, player: Player,
             if consignment is not None:
                 needs_token = True
             else:
+                # No crate: nothing to offer, or the pack has goods of its own.
                 reason = ("Your shelves are bare. Stock a good and set its tag, then open "
                           "the shop.")
         elif a["free_left"] <= 0:
@@ -506,7 +511,7 @@ def _regular_purse(standing: int) -> float:
 
 def _deal(rng: random.Random, world_ctx: dict, stock: dict[str, int], perks: dict,
           rivals: dict[str, dict], book: list[dict] | None = None,
-          grand: dict | None = None) -> list[dict]:
+          grand: dict | None = None, exclude: set[str] | None = None) -> list[dict]:
     """The queue: typed, named, with a hidden budget each.
 
     `book` is the shop's regulars as [{persona, visits, standing, note,
@@ -554,8 +559,12 @@ def _deal(rng: random.Random, world_ctx: dict, stock: dict[str, int], perks: dic
                 j = next((m for m, (u, _r) in enumerate(rest) if u != "caravan"), 0)
             rest.pop(j)
         types = [("regular", False), ("flush", False), ("regular", False)] + rest
-    back = _returnees(rng, book or [], perks) if book and not grand else []
-    taken = {b["persona"] for b in back}
+    # `exclude`: faces who may not be seated in this rush (the supplier whose
+    # crate is on the shelf does not buy back his own goods).
+    exclude = set(exclude or ())
+    back = [b for b in (_returnees(rng, book or [], perks) if book and not grand else [])
+            if b["persona"] not in exclude]
+    taken = {b["persona"] for b in back} | exclude
     known = {b["persona"]: b for b in (book or [])}
     seen_today = {b["persona"] for b in (book or []) if b.get("today")}
     used: set[str] = set()
@@ -584,7 +593,8 @@ def _deal(rng: random.Random, world_ctx: dict, stock: dict[str, int], perks: dic
                      or [p for p in pool if p not in avoid])
             if fresh:
                 return T.FOLK[rng.choice(fresh)]
-        return T.FOLK[rng.choice(likes or pool)]
+        return T.FOLK[rng.choice([p for p in (likes or pool) if p not in exclude]
+                                 or [p for p in pool if p not in exclude] or pool)]
 
     def customer(typ: str, returning: bool, persona_id: str | None = None,
                  want: str | None = None, bonus: float | None = None) -> dict:
@@ -838,13 +848,13 @@ def _shown_mood(session: RushSession, c: dict, op: dict) -> str | None:
 
 
 def _lower_to(session: RushSession, c: dict, tag: int) -> int | None:
-    """The tag the rescue suggests: the shelf's own recommendation when that
-    is under the tag, else a tenth off. From the tag and the going price
-    alone: it says nothing about THIS customer's purse."""
+    """The price the rescue names: one THIS customer will pay (the most they
+    can), for this customer alone. Never under the going price (a sale that
+    cheap is better made at the Market, so they are let go instead), and no
+    rescue when they could not be reached at all."""
     going = int(((session.context or {}).get("going") or {}).get(c["good_id"]) or 0)
-    best = rushfolk.sensible_tag(going, c["good_id"]) if going else 0
-    to = best if 0 < best < tag else int(math.floor(tag * 0.9))
-    return to if 1 <= to < tag else None
+    to = min(int(tag) - 1, _cap(c))
+    return to if to >= max(1, going) else None
 
 
 def _make_current(session: RushSession, c: dict, tag: int, shelf_qty: int | None = None,
@@ -880,7 +890,9 @@ def _make_current(session: RushSession, c: dict, tag: int, shelf_qty: int | None
     if kind == "walk":
         to = None if relowered else _lower_to(session, c, tag)
         if to is not None:
-            cur["lower"] = {"suggest": to, "min": 1}
+            # `sure`: they will pay `suggest`. `shelf_tag_moves` False: the
+            # price is for this customer; the tag on the shelf stays.
+            cur["lower"] = {"suggest": to, "min": 1, "sure": True, "shelf_tag_moves": False}
     if relowered:
         cur["relowered"] = True
     if kind == "buy":
@@ -1052,17 +1064,45 @@ async def consignment_offer(db: AsyncSession, world: World, player: Player,
     going = int(goings[good]["going"])
     wholesale = max(1, int(round(going * CONSIGN_WHOLESALE)))
     qty = max(CONSIGN_UNITS[0], min(CONSIGN_UNITS[1], round(CONSIGN_VALUE / wholesale)))
+    # A crate is for a shop with nothing of its own to sell. Goods in the pack
+    # worth a real share of the crate go on the shelf first (they are free to
+    # ring, and all of the takings are the shop's).
+    from ..models import Inventory
+
+    pack = sum(int(q) * int(goings[g]["going"]) for g, q in (await db.execute(
+        select(Inventory.good_id, Inventory.qty).where(
+            Inventory.world_id == world.id, Inventory.player_id == player.id,
+            Inventory.qty > 0))).all() if g in goings)
+    if pack * CONSIGN_PACK_SHARE >= qty * wholesale:
+        return None
     from .dawn import conditions
 
     mood = rushfolk.mood_of(await conditions(db, world), good)
-    shelf = next((l for l in listings if l.good_id == good), None)
     tag = rushfolk.recommend_tag(going, good, mood)["tag"]
     return _consign_public({"supplier": T.GOOD_SELLERS[good][0], "good_id": good, "qty": qty,
                             "wholesale": wholesale,
-                            # never under the recommendation: an old, timid tag on
-                            # that shelf would hand the whole margin to the supplier
-                            "tag": max(tag, wholesale + 1,
-                                       int(shelf.price) if shelf is not None else 0)})
+                            # today's walk-in recommendation, never the shelf's old
+                            # tag: a stale greedy price would send the crate back unsold
+                            "tag": max(tag, wholesale + 1)})
+
+
+def _consign_take(player: Player, s: RushSession, good_id: str, units: int) -> int:
+    """The supplier's cut of a sale, taken the moment the coppers land: the
+    wholesale price of each crate unit just sold, out of that sale's proceeds.
+    Settling as the rush sells means the purse cannot be emptied (into a
+    resting bid, a kit piece, a plaque) before the supplier is paid."""
+    ctx = dict(s.context or {})
+    c = ctx.get("consign")
+    if not c or c.get("settled") or c["good_id"] != good_id or units <= 0:
+        return 0
+    left = int(c["qty"]) - int(c.get("units_live") or 0)
+    units = max(0, min(int(units), left))
+    cut = max(0, min(units * int(c["wholesale"]), int(player.coins or 0)))
+    if cut:
+        adjust_coins(player, -cut)
+    s.context = {**ctx, "consign": {**c, "units_live": int(c.get("units_live") or 0) + units,
+                                    "paid_live": int(c.get("paid_live") or 0) + cut}}
+    return cut
 
 
 async def _settle_consignment(db: AsyncSession, world: World, player: Player,
@@ -1084,9 +1124,11 @@ async def _settle_consignment(db: AsyncSession, world: World, player: Player,
         listing.qty = on_shelf - returned
     gone = int(c["qty"]) - returned
     owed = gone * int(c["wholesale"])
-    paid = max(0, min(owed, int(player.coins or 0)))
-    if paid:
-        adjust_coins(player, -paid)
+    # Most of it was taken sale by sale (`_consign_take`); what is left (a
+    # unit sold under wholesale) comes out of the purse now, and a purse
+    # parked in resting bids is called in to cover it.
+    already = min(owed, int(c.get("paid_live") or 0))
+    paid = already + await collect_due(db, world, player, owed - already)
     sup = T.FOLK[c["supplier"]]
     c = {**c, "settled": True, "sold": gone, "returned": returned, "owed": owed, "paid": paid}
     s.context = {**ctx, "consign": c}
@@ -1220,8 +1262,8 @@ async def start(db: AsyncSession, world: World, player: Player,
                             "to ring today." if a["held"] <= 0 else _no_rush_reason(a))
         offer = await consignment_offer(db, world, player, listings_list)
         if offer is None:
-            raise GameError("No supplier has a crate for your shop today. Stock a shelf and "
-                            "ring the bell on that.")
+            raise GameError("No supplier leaves a crate while you have goods of your own to "
+                            "sell. Stock a shelf from your pack and ring the bell on that.")
         shelf = next((l for l in listings_list if l.good_id == offer["good_id"]), None)
         if shelf is None:
             shelf = ShopListing(world_id=world.id, player_id=player.id,
@@ -1276,7 +1318,8 @@ async def start(db: AsyncSession, world: World, player: Player,
             for r in await _book(db, player)]
     tags = {l.good_id: int(l.price) for l in listings_list if l.qty > 0}
     customers = _deal(rng, ctx, stock, perks, rivals, book=book,
-                      grand={"tags": tags} if a["grand"] else None)
+                      grand={"tags": tags} if a["grand"] else None,
+                      exclude={crate["supplier"]} if crate else None)
     _place_notice(customers, await _notice(db, world, player, seed), seed)
     duration = BASE_DURATION_S + int(perks["duration"])
     quotes = await market_quotes(db, world, player, stock)
@@ -1421,15 +1464,14 @@ async def act(db: AsyncSession, world: World, player: Player, session_id: str, i
         cur = {**cur, "hold": False}
         s.current = cur
     if action == "lower":
-        # The rescue for a too-dear tag: save a lower one on this shelf and let
-        # THIS customer look again. Once per customer; no sale is decided here.
+        # The rescue for a too-dear tag: name a lower price for THIS customer
+        # and let them look again. Once per customer; no sale is decided here,
+        # and the tag on the shelf does not move (a rescue that still loses
+        # the sale must not cost every customer after).
         if (not isinstance(price, int) or isinstance(price, bool)
                 or not 1 <= price < int(cur["tag"])):
-            raise GameError(f"Name a lower tag: between 1 and {int(cur['tag']) - 1} coppers.")
+            raise GameError(f"Name a lower price: between 1 and {int(cur['tag']) - 1} coppers.")
         shelf = by_good[c["good_id"]]
-        shelf.price = int(price)
-        s.tag_log = list(s.tag_log) + [{"i": c["i"], "good_id": c["good_id"],
-                                        "price": int(price)}]
         s.current = _make_current(s, c, int(price), int(shelf.qty), relowered=True)
         player.last_active_day = world.world_day
         return {"result": None, **_progress(s, listing_rows, now),
@@ -1477,6 +1519,7 @@ async def act(db: AsyncSession, world: World, player: Player, session_id: str, i
             ctx_now = dict(s.context or {})
             ctx_now["levy"] = int(ctx_now.get("levy") or 0) + levy
             s.context = ctx_now
+        supplier_cut = _consign_take(player, s, c["good_id"], qty)
         s.revenue += coins
         s.tips += tip
         s.units += qty
@@ -1497,6 +1540,8 @@ async def act(db: AsyncSession, world: World, player: Player, session_id: str, i
             sale["push"] = pushed
         if upsold == "took":
             sale["upsell"] = True
+        if supplier_cut:
+            sale["supplier_cut"] = supplier_cut
         await emit(db, world, "shop_sale", sale, actor=player.id)
         if pushed:
             key = "push_landed" if pushed == "landed" else "push_missed"
@@ -1582,6 +1627,7 @@ def _facts(session: RushSession, final_tags: dict[str, int], stock_end: dict[str
                     "tag": r["tag"], "rival": r.get("rival"),
                     "ask": r.get("ask"), "push": r.get("push"), "upsell": r.get("upsell"),
                     "second": c.get("second"), "returning": bool(c.get("returning"))})
+    consign = (session.context or {}).get("consign")
     tags: dict[str, list[int]] = {}
     for e in session.tag_log:
         tags.setdefault(e["good_id"], []).append(e["price"])
@@ -1592,6 +1638,8 @@ def _facts(session: RushSession, final_tags: dict[str, int], stock_end: dict[str
             "tags": tags, "going": session.context.get("going", {}),
             "names": {g: T.GOODS[g].name for g in T.GOODS}, "perks": session.perks,
             "equipped": equipped, "reason": reason,
+            # what each unit sold owed somebody else: a crate's wholesale price
+            "cost": ({consign["good_id"]: int(consign["wholesale"])} if consign else {}),
             "unmet": max(0, len(session.customers) - len(session.results))}
 
 
@@ -1600,12 +1648,21 @@ def _curves(facts: dict, final_tags: dict[str, int], market: dict | None = None)
     for good in sorted({c["good_id"] for c in facts["customers"]}):
         met = [c for c in facts["customers"] if c["good_id"] == good]
         stock = facts["stock_start"].get(good, 0)
-        price, revenue = rq.sweet_spot(met, stock)
+        cost = rq.cost_of(facts, good)
+        # On a crate the best steady tag is the one that KEEPS most after the
+        # supplier's price, not the one that rings up most.
+        price, revenue = rq.sweet_spot(met, stock, cost)
         budgets = sorted((c["budget"] for c in met), reverse=True)
         units = sum(c["sold_qty"] for c in met)
         took = sum(c["paid"] for c in met)
+        spot_units = min(stock, rq.wanted(met, price)) if price else 0
         curves[good] = {"budgets": budgets, "your_tag": final_tags.get(good),
-                        "sweet_spot": {"price": price, "revenue": revenue},
+                        "sweet_spot": {"price": price, "revenue": revenue,
+                                       "units": spot_units,
+                                       "kept": revenue - cost * spot_units},
+                        "cost": cost or None,
+                        "your_kept": took - cost * units,
+                        "stock_start": stock,
                         # reading customers one by one can beat the best single tag
                         "beat_single_tag": bool(revenue and took > revenue),
                         "your_revenue": took, "your_units": units,
@@ -1813,7 +1870,8 @@ async def finish(db: AsyncSession, world: World, player: Player, s: RushSession,
     # The generator checks its own inputs and returns None when this rush
     # cannot honestly illustrate anything (services/rush_questions.py).
     question = (None if void else
-                rq.build_question(facts, s.seed, str(s.id)[:8], avoid=avoid, grand=grand_now))
+                rq.build_question(facts, s.seed, str(s.id)[:8], avoid=avoid, grand=grand_now,
+                                  week=int(world.current_week or 1)))
     s.question = question
     by_i = {c["i"]: c for c in s.customers}
     tally = _tally(s, facts)

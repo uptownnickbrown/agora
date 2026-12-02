@@ -930,7 +930,21 @@ async def _standings(db: AsyncSession, world: World, player: Player,
         passed_by = [players[pid].merchant_name for pid in now_order
                      if pid in ahead_now and pid in behind_before]
     standing = {"pos": pos, "prev_pos": prev_pos, "of": len(now_order),
-                "passed": passed[:MAX_NAMES], "passed_by": passed_by[:MAX_NAMES]}
+                "passed": passed[:MAX_NAMES], "passed_by": passed_by[:MAX_NAMES],
+                "ahead": None, "behind": None}
+    if pos is not None:
+        # The neighbours as this close saw them: the same snapshot as `pos`
+        # and the passed lists, so the report tells one story.
+        def neighbour(pid: uuid.UUID) -> dict:
+            p = players[pid]
+            return {"merchant": p.merchant_name, "shop_name": profile_svc.shop_name_of(p),
+                    "portrait": profile_svc.portrait_of(p), "net_worth": int(now[pid]),
+                    "gap": abs(int(now[pid]) - int(mine_now))}
+
+        if pos > 1:
+            standing["ahead"] = neighbour(now_order[pos - 2])
+        if pos < len(now_order):
+            standing["behind"] = neighbour(now_order[pos])
 
     house = None
     if player.team_id is not None:

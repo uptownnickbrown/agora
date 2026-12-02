@@ -19,7 +19,7 @@ from . import renown as renown_svc
 from . import rush as rush_svc
 from . import shopkit
 from .common import GameError, adjust_coins, adjust_goods, emit, get_inventory
-from .shops import ROW_PAIR_UNITS_PER_DAY, going_map, row_band
+from .shops import ROW_PAIR_UNITS_PER_DAY, collect_due, going_map, row_band
 
 HISTORY_DAYS = 14
 
@@ -79,9 +79,13 @@ async def front_view(db: AsyncSession, world: World, player: Player) -> dict:
     # for what is on the shelf, and for a pack good as if a rush's worth went out.
     from .shops import suggest_for
 
+    # ... and it knows how many there are to sell: a good waiting in the pack
+    # is advised for what the pack holds (one loaf only needs the keenest
+    # customer), so the stock sheet and the pre-open check name the same tag.
+    in_pack = {g: int(q) for g, q in held if g in goings}
     tips = await suggest_for(
         db, world, player,
-        {**{g: 0 for g, _q in held if g in goings}, **{l.good_id: int(l.qty) for l in listings}})
+        {**in_pack, **{l.good_id: int(l.qty) or in_pack.get(l.good_id, 0) for l in listings}})
     shelves = []
     for l in listings:
         rows = hist.get(l.good_id, [])
@@ -253,6 +257,10 @@ async def visit_buy(db: AsyncSession, world: World, buyer: Player, seller_id: st
         raise GameError("There is no such shop.")
     if listing is None or listing.qty <= 0:
         raise GameError("That shelf is bare.")
+    if await rush_svc.consigned_good(db, world, seller) == good_id:
+        # A supplier's crate is not the shop's to sell down the Row.
+        raise GameError("That shelf is a supplier's crate until the bell rings. "
+                        "Come back when the rush is over.")
     if qty > listing.qty:
         raise GameError(f"They only have {listing.qty} left.")
     price = int(listing.price)
@@ -363,7 +371,10 @@ async def takings_by_day(db: AsyncSession, world: World, days: list[int],
         p = payload or {}
         if p.get("via") not in TAKINGS_VIA:
             continue
-        coins = int(p.get("qty") or 0) * int(p.get("price") or 0)
+        # A consignment crate's takings are the shop's part: the supplier's
+        # cut of each sale (taken as it sold) was never the shop's to share.
+        coins = (int(p.get("qty") or 0) * int(p.get("price") or 0)
+                 - int(p.get("supplier_cut") or 0))
         if coins > 0:
             mine = out.setdefault(actor, {})
             mine[day] = mine.get(day, 0) + coins
@@ -412,9 +423,8 @@ async def charge_rent(db: AsyncSession, world: World) -> dict:
         due = bill["due"]
         if due <= 0:
             continue
-        paid = max(0, min(due, int(p.coins or 0)))
-        if paid:
-            adjust_coins(p, -paid)
+        # A purse parked in resting bids over the close still pays the landlord.
+        paid = await collect_due(db, world, p, due)
         total += paid
         merchants += 1
         await emit(db, world, "rent_paid",
@@ -471,7 +481,16 @@ async def rent_view(db: AsyncSession, world: World, player: Player, front: str) 
                         "owned": fid in have, "current": fid == front,
                         "days": rows, "total": sum(r["rent"] for r in rows)})
     last = await rent_line(db, world, player, world.world_day - 1) if world.world_day >= 1 else None
-    return {"per_day": terms["fixed"], "front": front,
+    # Tonight's bill as it stands: the fixed part plus the share of what the
+    # shop has taken today (the overnight shoppers can still add to it).
+    today = (await takings_by_day(db, world, [world.world_day], player)).get(
+        player.id, {}).get(world.world_day, 0)
+    bill = shopkit.rent_for(front, today)
+    tonight = {**bill, "so_far": bool(bill["share_pct"]),
+               "line": (rent_sentence(bill).replace("Rent:", "Rent tonight:", 1)
+                        .replace(" of ", " of today's ", 1)
+                        + (" so far" if bill["share_pct"] else ""))}
+    return {"per_day": terms["fixed"], "front": front, "tonight": tonight,
             "starts": "when the shop first has goods on a shelf",
             "fixed": terms["fixed"], "share_pct": terms["share_pct"], "text": terms["text"],
             "last": ({"day": world.world_day - 1, **{k: last[k] for k in

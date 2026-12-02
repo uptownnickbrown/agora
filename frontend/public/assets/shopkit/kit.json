@@ -593,6 +593,36 @@
      "anchor": "bottom"
     }
    }
+  },
+  "banner_wars": {
+   "slot": "shopkit/banner_wars",
+   "file": "/assets/shopkit/banner_wars.webp",
+   "px": [
+    303,
+    512
+   ],
+   "spot": "banner",
+   "z": 8,
+   "on": {
+    "front_base": {
+     "x": -0.04,
+     "y": 0.285,
+     "w": 0.23,
+     "anchor": "top"
+    },
+    "front_fine": {
+     "x": -0.04,
+     "y": 0.285,
+     "w": 0.23,
+     "anchor": "top"
+    },
+    "front_grand": {
+     "x": -0.04,
+     "y": 0.285,
+     "w": 0.23,
+     "anchor": "top"
+    }
+   }
   }
  }
 }

@@ -303,29 +303,29 @@ async def test_two_tabs_opening_the_caravan_together_see_one_visitor(quiet, monk
             HaggleSession.player_id == pid))).all()) == 1
 
 
-async def test_two_tabs_opening_the_merchant_puzzle_together_share_one_run(quiet, monkeypatch):
+async def test_two_tabs_opening_the_merchant_puzzle_together_share_one_run(quiet):
+    """GET /merchant is a pure read now (a GET never writes): however many
+    tabs open the page, no row is written and every tab sees the same voyage.
+    The run's row is written by the first POST, under the player's lock."""
     ann = quiet.students[0]
     pid = uuid.UUID(ann["player_id"])
-    real = fun_svc._merchant_run
-    calls = {"n": 0}
-
-    async def stale_first_look(db, world, player):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            async with quiet.factory() as other, other.begin():
-                w = await other.get(World, quiet.wid)
-                p = await other.get(Player, pid)
-                await fun_svc.merchant_state(other, w, p)
-            return None
-        return await real(db, world, player)
-
-    monkeypatch.setattr(fun_svc, "_merchant_run", stale_first_look)
-    r = await quiet.client.get(quiet.url("merchant"), headers={"Authorization": f"Bearer {ann['token']}"})
+    from app.models import MerchantRun
+    auth = {"Authorization": f"Bearer {ann['token']}"}
+    first = await quiet.client.get(quiet.url("merchant"), headers=auth)
+    second = await quiet.client.get(quiet.url("merchant"), headers=auth)
+    assert first.status_code == 200 and second.status_code == 200, first.text
+    assert first.json() == second.json() and first.json()["completed"] is False
+    async with quiet.factory() as db:
+        assert (await db.scalars(select(MerchantRun).where(
+            MerchantRun.player_id == pid))).all() == []
+    ports = first.json()["ports"]
+    legs = [{"port": p, "buy": {}} for p in ports[:-1]]
+    r = await quiet.client.post(quiet.url("merchant/submit"), headers=auth, json={"legs": legs})
     assert r.status_code == 200, r.text
     async with quiet.factory() as db:
-        from app.models import MerchantRun
-        assert len((await db.scalars(select(MerchantRun).where(
-            MerchantRun.player_id == pid))).all()) == 1
+        rows = (await db.scalars(select(MerchantRun).where(MerchantRun.player_id == pid))).all()
+        assert len(rows) == 1 and rows[0].completed
+    assert (await quiet.client.get(quiet.url("merchant"), headers=auth)).json()["completed"] is True
 
 
 # -- tonight's three close runs must agree on what "today" is (3, 17 sideways) ----------

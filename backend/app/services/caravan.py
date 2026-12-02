@@ -59,12 +59,13 @@ import re
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import template as T
-from ..models import Facility, GrandOrder, HaggleSession, Inventory, Player, ShopListing, World
+from ..models import (DbOrder, Facility, GrandOrder, HaggleSession, Inventory, Player,
+                      ShopListing, World)
 from . import caravan_lines as lines
 from .common import GameError, adjust_coins, adjust_goods, emit
 from .worlds import seed_root
@@ -454,7 +455,13 @@ def _view(world: World, player: Player, session: HaggleSession, *, held: int,
     limit = visitor_limit(player)
     ask = offers[-1] if offers else None
     buys = _buys(session)
-    can_cover = (held >= session.qty) if buys else (player.coins >= terms.current * session.qty)
+    # A buying visitor never asks for more than the pack holds now (goods can
+    # leave it after they sat down: a grand order, a rush). The stored lot is
+    # trimmed by the next POST (`_trim_to_pack`); the view already shows it.
+    qty = int(session.qty)
+    if buys and not done and 1 <= held < qty:
+        qty = held
+    can_cover = (held >= qty) if buys else (player.coins >= terms.current * qty)
     stances = []
     if not done and not final:
         stances = [{"id": s, "label": STANCE_LABELS[s], "ask": _stance_ask(session, terms, s)}
@@ -471,7 +478,7 @@ def _view(world: World, player: Player, session: HaggleSession, *, held: int,
         "side": session.side, "good": session.good_id,
         "good_name": T.GOODS[session.good_id].name if session.good_id in T.GOODS
         else session.good_id,
-        "qty": session.qty,
+        "qty": qty,
         "state": session.state,
         "going": terms.going,
         "opening": terms.opening,
@@ -490,7 +497,7 @@ def _view(world: World, player: Player, session: HaggleSession, *, held: int,
         "stake": meta.get("stake"), "market_ref": terms.going,
         "in_chain": bool(meta.get("in_chain")),
         "you_hold": held, "purse": player.coins, "can_cover": can_cover,
-        "most_you_can_pay": None if buys else player.coins // max(1, session.qty),
+        "most_you_can_pay": None if buys else player.coins // max(1, qty),
         "talk": talk,
         "reveal": _reveal(session, terms) if done else None,
         "visitors": {"seen": max(seen, int(session.slot or 0) + 1), "limit": limit,
@@ -584,6 +591,12 @@ async def _deal(db: AsyncSession, world: World, player: Player, slot: int,
     rng = deal_rng(world, player, slot)
     conds = await world_conditions(db, world)
     board = await going_map(db, world)
+    town_asks = {g: int(p) for g, p in (await db.execute(
+        select(DbOrder.good_id, func.min(DbOrder.price))
+        .join(Player, Player.id == DbOrder.player_id)
+        .where(DbOrder.world_id == world.id, DbOrder.status == "open",
+               DbOrder.side == "sell", DbOrder.remaining > 0, Player.is_npc.is_(True))
+        .group_by(DbOrder.good_id))).all()}
 
     def ref_for(good_id: str, selling: bool) -> int:
         # The traveller anchors on what the square is paying TODAY, inside the
@@ -606,6 +619,13 @@ async def _deal(db: AsyncSession, world: World, player: Player, slot: int,
             return max(1, min(today, live))
         settle = int(info.get("settle") or info.get("last_close") or live)
         settle = max(lo, min(hi, settle))
+        # ... but never from more than the town's own cheapest stall today:
+        # on a morning the price has halved, a traveller still quoting last
+        # night's price has nothing to offer anyone. A student cannot lower a
+        # townsperson's ask, so this cannot be talked down either.
+        stall = town_asks.get(good_id)
+        if stall:
+            settle = min(settle, max(lo, min(hi, int(stall))))
         return max(1, settle, live)
 
     async def going(good_id: str, selling: bool = False) -> int:
@@ -803,6 +823,18 @@ async def _seat_first(db: AsyncSession, world: World, player: Player) -> HaggleS
     return session
 
 
+async def seat_for_the_day(db: AsyncSession, world: World, player: Player) -> bool:
+    """Fix today's first visitor now (the morning's POST /dawn/seen calls it,
+    under the player's lock): who comes and what for is settled before the
+    day's play changes the pack, so stocking a shelf or filling an order no
+    longer swaps the traveller waiting at the camp. True if one was seated."""
+    if world.state not in ("onboarding", "active", "tournament"):
+        return False
+    if await session_today(db, world, player) is not None:
+        return False
+    return await _seat_first(db, world, player) is not None
+
+
 async def open_visitor(db: AsyncSession, world: World, player: Player) -> dict:
     """POST /haggle/open. Brings today's next visitor to the stall. Safe to
     call again: while one is at the table (or nobody else is coming today) it
@@ -834,6 +866,7 @@ async def _open_session(db: AsyncSession, world: World, player: Player,
         # the answer, and a different visitor took the seat.
         raise GameError("The visitor at your table has changed. Take another look "
                         "before you name a price.")
+    _trim_to_pack(session, await _held(db, world, player, session.good_id))
     return session
 
 
@@ -856,9 +889,28 @@ def _adopt(world: World, session: HaggleSession) -> Terms:
     return terms
 
 
+def _trim_to_pack(session: HaggleSession, held: int) -> None:
+    """A buying visitor's lot, re-checked against the pack (POST only): when
+    some of what they came for has left it since they sat down, they take
+    what is there. With none left the lot stands and `_cover` says so."""
+    if _buys(session) and session.state == "open" and 1 <= held < int(session.qty):
+        session.qty = int(held)
+        meta = dict(session.meta or {})
+        stake = dict(meta.get("stake") or {})
+        if stake:
+            going = int(session.going or 0)
+            avg = int(stake.get("avg_rush") or 0)
+            stake["value"] = going * int(held)
+            stake["share_pct"] = max(1, round(going * held * 100 / avg)) if avg else None
+            session.meta = {**meta, "stake": stake}
+
+
 def _cover(player: Player, session: HaggleSession, price: int, held: int) -> None:
     """Refuse, before anything is said, a price the player could not settle."""
     if _buys(session):
+        if held <= 0:
+            raise GameError(f"They came for {_good_name(session.good_id)} and your pack has "
+                            "none now. Wave them on, or come back with some.")
         if held < session.qty:
             raise GameError(f"You hold {held} of the {session.qty} "
                             f"{_good_name(session.good_id)} they want.")

@@ -11,6 +11,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from ..deps import DB, CurrentPlayer, WorldDep
+from .game import OPEN_WORLD
 from ..services import rush as rush_svc
 from ..services import shopfront, shopkit
 from ..services import shops as shops_svc
@@ -67,7 +68,7 @@ class AnswerIn(BaseModel):
     choice: int
 
 
-@router.post("/worlds/{world_id}/shop/rush")
+@router.post("/worlds/{world_id}/shop/rush", dependencies=OPEN_WORLD)
 async def rush_start(db: DB, world: WorldDep, player: CurrentPlayer,
                      body: StartIn | None = None):
     return await rush_svc.start(db, world, player, use_token=bool(body and body.use_token),
@@ -79,7 +80,7 @@ async def rush_view(session_id: str, db: DB, world: WorldDep, player: CurrentPla
     return await rush_svc.view(db, world, player, session_id)
 
 
-@router.post("/worlds/{world_id}/shop/rush/act")
+@router.post("/worlds/{world_id}/shop/rush/act", dependencies=OPEN_WORLD)
 async def rush_act(body: ActIn, db: DB, world: WorldDep, player: CurrentPlayer):
     tag = body.tag.model_dump() if body.tag else None
     return await rush_svc.act(db, world, player, body.session_id, body.i, body.action, tag,
@@ -112,7 +113,7 @@ async def kit(db: DB, world: WorldDep, player: CurrentPlayer):
     return await shopkit.kit_view(db, player)
 
 
-@router.post("/worlds/{world_id}/shop/kit/buy")
+@router.post("/worlds/{world_id}/shop/kit/buy", dependencies=OPEN_WORLD)
 async def kit_buy(body: PieceIn, db: DB, world: WorldDep, player: CurrentPlayer):
     done = await shopkit.buy(db, world, player, body.id)
     return {**await shopkit.kit_view(db, player), **done}
@@ -125,14 +126,14 @@ async def kit_equip(body: EquipIn, db: DB, world: WorldDep, player: CurrentPlaye
     return {**await shopkit.kit_view(db, player), **done}
 
 
-@router.post("/worlds/{world_id}/shop/front")
+@router.post("/worlds/{world_id}/shop/front", dependencies=OPEN_WORLD)
 async def front_buy(body: PieceIn, db: DB, world: WorldDep, player: CurrentPlayer):
     done = await shopkit.buy_front(db, world, player, body.id)
     await db.flush()
     return {**await shopkit.kit_view(db, player), **done}
 
 
-@router.post("/worlds/{world_id}/shop/front/move")
+@router.post("/worlds/{world_id}/shop/front/move", dependencies=OPEN_WORLD)
 async def front_move(body: PieceIn, db: DB, world: WorldDep, player: CurrentPlayer):
     """Trade down (or back up) to a front already owned (stage 5: rent is a
     lease share, so which front to keep is a decision)."""
@@ -141,7 +142,7 @@ async def front_move(body: PieceIn, db: DB, world: WorldDep, player: CurrentPlay
     return {**await shopkit.kit_view(db, player), **done}
 
 
-@router.post("/worlds/{world_id}/shop/kit/grade")
+@router.post("/worlds/{world_id}/shop/kit/grade", dependencies=OPEN_WORLD)
 async def kit_grade(body: PieceIn, db: DB, world: WorldDep, player: CurrentPlayer):
     """Raise an owned piece one grade: Plain, Fine, Gilded."""
     done = await shopkit.grade_up(db, world, player, body.id)
@@ -149,7 +150,7 @@ async def kit_grade(body: PieceIn, db: DB, world: WorldDep, player: CurrentPlaye
     return {**await shopkit.kit_view(db, player), **done}
 
 
-@router.post("/worlds/{world_id}/shop/kit/spot")
+@router.post("/worlds/{world_id}/shop/kit/spot", dependencies=OPEN_WORLD)
 async def kit_spot(db: DB, world: WorldDep, player: CurrentPlayer):
     """Buy the next extra dressing spot."""
     done = await shopkit.buy_spot(db, world, player)
@@ -169,7 +170,7 @@ async def shop_row(db: DB, world: WorldDep, player: CurrentPlayer):
     return await shopfront.row_view(db, world, player)
 
 
-@router.post("/worlds/{world_id}/shops/{player_id}/buy")
+@router.post("/worlds/{world_id}/shops/{player_id}/buy", dependencies=OPEN_WORLD)
 async def shop_row_buy(player_id: str, body: VisitBuyIn, db: DB, world: WorldDep,
                        player: CurrentPlayer):
     return await shopfront.visit_buy(db, world, player, player_id, body.good_id, body.qty)

@@ -396,7 +396,7 @@ async def test_two_extra_spots_can_be_bought_and_never_pass_ten(game):
     assert (await _get(game, alice, "shop/front"))["slots"]["used"] == 4
     # never past the ten the art supports: a Magnate under the Grand Front has ten
     bob = game["students"][1]
-    await _grant(game, bob, coins=30000, renown=2400)
+    await _grant(game, bob, coins=30000, renown=renown_svc.RANKS[-1].floor)
     await _post(game, bob, "shop/front", {"id": "front_fine"})
     await _post(game, bob, "shop/front", {"id": "front_grand"})
     kit = await _get(game, bob, "shop/kit")
@@ -412,9 +412,10 @@ def test_the_patron_ladder_rises_and_pays_one_renown_per_hundred_coppers():
     prices = [t[2] for t in patron_svc.TIERS]
     assert prices == sorted(prices) and patron_svc.STONE_STEP == 1000
     assert [patron_svc.renown_for(p) for p in prices] == [12, 25, 50, 90, 150]
-    # a rich merchant can buy their way to a prestige star: every fixture is
-    # 327 renown, and each star is 600, so the stone is what gets them there
-    assert sum(patron_svc.renown_for(p) for p in prices) < renown_svc.PRESTIGE_STEP
+    # a rich merchant can buy their way to a prestige star: every fixture
+    # together is 327 renown, one star and a good part of the next
+    assert renown_svc.PRESTIGE_STEP < sum(patron_svc.renown_for(p) for p in prices) \
+        < 2 * renown_svc.PRESTIGE_STEP
 
 
 async def test_endowing_is_public_permanent_named_after_the_shop_and_in_order(game):
@@ -527,8 +528,12 @@ async def test_the_title_changes_hands_and_the_town_hears_about_it(game):
     await _close(game)
     d = (await _get(game, carol, "dawn"))["patrons"]
     lines = [n["line"] for n in d["news"]]
-    assert "The Rosy Loaf endowed a street lamp." in lines
-    assert "The Golden Fleece is First Patron of Agora." in lines
+    # the latest six, newest first: the day's LAST change of title is in, and
+    # the first lamp of the morning is what a busy day leaves out
+    assert len(lines) == 6 and lines[0] == "The Golden Fleece endowed a well."
+    assert lines.index("The Rosy Loaf is First Patron of Agora.") \
+        < lines.index("The Golden Fleece is First Patron of Agora.")
+    assert "The Rosy Loaf endowed a street lamp." not in lines
     assert d["first_patron"]["shop_name"] == "The Rosy Loaf" and not d["first_patron"]["mine"]
     assert all(not n["mine"] for n in d["news"])
     assert any(n["mine"] for n in (await _get(game, alice, "dawn"))["patrons"]["news"])
@@ -577,7 +582,8 @@ async def test_the_stone_is_open_ended_and_buys_standing_but_no_wars_points(game
 
 async def test_buying_standing_can_reach_a_prestige_star_and_the_trophy_shelf(game):
     alice = game["students"][0]
-    await _grant(game, alice, coins=200000, renown=2400)        # a Magnate with no stars
+    await _grant(game, alice, coins=200000,
+                 renown=renown_svc.RANKS[-1].floor)             # a Magnate with no stars
     assert renown_svc.prestige_stars(int((await _row(game, alice)).renown)) == 0
     for tier in patron_svc.TIER_IDS:
         await _post(game, alice, "patrons/endow", {"tier": tier})
@@ -760,7 +766,7 @@ async def test_merchants_see_rare_goods_carts_and_the_rest_do_not(game, clock):
     async with game["session_factory"]() as db:
         async with db.begin():
             (await db.get(World, uuid.UUID(game["world_id"]))).current_week = 5
-    await _grant(game, ann, coins=90000, renown=1200)             # Merchant
+    await _grant(game, ann, coins=90000, renown=1200)             # Merchant or better
     await _grant(game, ben, coins=90000, renown=300)              # Shopkeeper
     front = await _ring(game, ann, get=True)
     assert front["limits"]["max_units"] == 60
@@ -934,7 +940,11 @@ async def test_the_prize_raises_a_piece_already_owned_and_the_last_week_sells_th
     # week 7: the Ringmaster's Bell, a keepsake only the Ring sells
     await _week(game, 7)
     p = (await _ring(game, ann, get=True))["prize"]
-    assert p["kind"] == "trophy" and p["piece"]["id"] == "bell_ring" and p["worth"] == 6000
+    # sized to the merchant: three average rushes, never under 1,500 or over 6,000
+    assert p["kind"] == "trophy" and p["piece"]["id"] == "bell_ring"
+    assert p["worth"] == ring_svc.PRIZE_TROPHY_FLOOR == 1500
+    assert ring_svc.short_name("Sir Percival Fopp") == "Sir Percival"
+    assert ring_svc.short_name("Old Tam") == "Old Tam" and ring_svc.short_name("Mirela Voss") == "Mirela"
     await _post(game, ann, "shop/kit/buy", {"id": "bell_ring"}, expect=400)   # not for sale
     cart = await _ring(game, ann, "/prize")
     row = await _prize(game, cart["id"])
@@ -1321,12 +1331,23 @@ async def _session(game, sid) -> RushSession:
         return await db.get(RushSession, uuid.UUID(sid))
 
 
+async def _bare(game, who, good="bread", price=150):
+    """Take the shelf down and empty the pack: a shop with nothing of its own
+    to sell, which is who a supplier leaves a crate for."""
+    await _post(game, who, "shop", {"good_id": good, "price": price, "qty": 0})
+    async with game["session_factory"]() as db:
+        async with db.begin():
+            for inv in (await db.scalars(select(Inventory).where(
+                    Inventory.player_id == uuid.UUID(who["player_id"])))).all():
+                inv.qty = 0
+
+
 # -- B5: a reason to hold a bell token --------------------------------------------------------
 
 async def test_a_token_rung_with_bare_shelves_brings_a_consignment_crate(game):
     alice = game["students"][0]
     await _day_one_done(game, alice, qty=4)
-    await _post(game, alice, "shop", {"good_id": "bread", "price": 150, "qty": 0})   # shelves bare
+    await _bare(game, alice)                                   # shelves bare, pack empty
     front = await _get(game, alice, "shop/front")
     in_pack = {g["good_id"]: g["held"] for g in front["stockable"]}
     st = front["rush"]
@@ -1396,7 +1417,7 @@ async def test_a_token_rung_with_bare_shelves_brings_a_consignment_crate(game):
 async def test_a_crate_left_open_is_settled_by_the_close_before_the_night_shoppers(game):
     alice = game["students"][0]
     await _day_one_done(game, alice, qty=4)
-    await _post(game, alice, "shop", {"good_id": "bread", "price": 150, "qty": 0})
+    await _bare(game, alice)
     await _tokens(game, alice, 1)
     s = await _post(game, alice, "shop/rush", {"use_token": True, "consign": True})
     qty = s["consignment"]["qty"]
@@ -1601,35 +1622,39 @@ async def test_a_too_dear_tag_can_be_rescued_once_for_this_customer(game):
     await _day_one_done(game, alice, qty=4)
     await _stock(game, alice, price=400, qty=20)
     sid = (await _post(game, alice, "shop/rush"))["session_id"]
-    cur = await _pin(game, sid, 0, budget=170)
+    going = (await _session(game, sid)).context["going"]["bread"]
+    cur = await _pin(game, sid, 0, budget=going + 20)
     assert cur["kind"] == "walk"
     v = await _get(game, alice, f"shop/rush/{sid}")
     cust = v["customer"]
     assert cust["actions"] == ["next", "lower"]                   # the old first button is still first
     low = cust["opening"]["lower"]
-    assert low["min"] == 1 and low["suggest"] < 400
-    # the suggestion is the shelf's own recommendation: it says nothing about this purse
-    assert low["suggest"] == rushfolk.sensible_tag(
-        (await _session(game, sid)).context["going"]["bread"], "bread")
+    # the price named is one THIS customer will pay, and the shelf's tag stays put
+    assert low == {"suggest": going + 20, "min": 1, "sure": True, "shelf_tag_moves": False}
     for bad in (None, 400, 500, 0):
         await _act(game, alice, sid, 0, "lower", expect=400, **({"price": bad} if bad is not None else {}))
-    r = await _act(game, alice, sid, 0, "lower", price=160)
+    r = await _act(game, alice, sid, 0, "lower", price=low["suggest"])
     assert r["result"] is None and r["relowered"] is True and r["done"] is False
-    assert r["customer"]["i"] == 0 and r["customer"]["tag"] == 160
+    assert r["customer"]["i"] == 0 and r["customer"]["tag"] == low["suggest"]
     assert r["customer"]["opening"]["kind"] == "buy" and "lower" not in r["customer"]["actions"]
-    assert r["shelves"][0]["price"] == 160                        # the new tag is saved
+    assert r["shelves"][0]["price"] == 400                        # the tag on the shelf did not move
     out = await _act(game, alice, sid, 0, "ring")
-    assert out["result"]["sold"] and out["result"]["price"] == 160
-    # still too dear after the rescue: no second go with the same customer
-    await _post(game, alice, "shop", {"good_id": "bread", "price": 400, "qty": 19})
-    await _pin(game, sid, 1, budget=100)
+    assert out["result"]["sold"] and out["result"]["price"] == low["suggest"]
+    assert out["shelves"][0]["price"] == 400
+    assert out["customer"]["tag"] == 400                          # the next customer meets the tag
+    # a price of the shopkeeper's own that is still too dear: no second go, and
+    # it cost nobody after this customer anything
+    await _pin(game, sid, 1, budget=going + 5)
     r = await _act(game, alice, sid, 1, "lower", price=300)
     assert r["customer"]["opening"]["kind"] == "walk" and r["customer"]["actions"] == ["next"]
-    assert r["customer"]["relowered"] is True
+    assert r["customer"]["relowered"] is True and r["shelves"][0]["price"] == 400
     await _act(game, alice, sid, 1, "lower", expect=400, price=90)
-    # a bare shelf is not a tag problem: no rescue is offered for it
+    await _act(game, alice, sid, 1, "next")
+    # somebody who could only pay under the going price is let go: no rescue
+    cur = await _pin(game, sid, 2, budget=going - 1)
+    assert cur["kind"] == "walk" and "lower" not in cur
     row = await _session(game, sid)
-    assert [e["price"] for e in row.tag_log if e["i"] >= 0] == [160, 300]
+    assert [e["price"] for e in row.tag_log if e["i"] >= 0] == []
 
 
 async def test_one_customer_a_rush_notices_something_the_shopkeeper_did(game):

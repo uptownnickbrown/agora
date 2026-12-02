@@ -112,7 +112,12 @@ RARE_RANK = "merchant"
 # stand in, each with a hidden trigger price somewhere past the going price
 # and, between them, appetite for the whole cart: waiting can lose all of it.
 TOWN_RIVALS = (2, 3)
-RIVAL_ZONE = (0.05, 0.85)            # share of the way from the going price to the limit
+# Final fix round: a rival's price used to come up from 5% of the way to the
+# limit, so the first one fired at the going price and the best grab saved a
+# copper or four a unit. From a quarter of the way, waiting is a real bet: the
+# first townsperson now jumps about 7% under the going price on a buy cart
+# (it was about 3%), and a deep limit with patient rivals can be 20% under.
+RIVAL_ZONE = (0.25, 0.90)            # share of the way from the going price to the limit
 RIVAL_FIRST_MS = 6000                # nobody jumps before the ringer has had a look
 # Where the dial sits around the going price G (fractions of G, with a floor
 # in coppers so a cheap good still has a dial to walk):
@@ -125,7 +130,7 @@ OPEN_AWAY_MIN = 4
 # G (it was under 1% to 9%, so a perfectly timed grab saved about a twentieth
 # and the lane's own touch often beat the cart). Rivals in the lane still jump
 # first when their price comes up, so a deep limit is a prize, not a promise.
-DIAL_PAST = 0.20                     # the dial runs this far past G on the other side
+DIAL_PAST = 0.26                     # the dial runs this far past G on the other side (was 0.20)
 DIAL_PAST_MIN = 4
 LIMIT_SHARE = (0.30, 0.90)           # the hidden limit: this share of the way past G
 # A cart is dealt around the retail reference (shops.going_map), which follows
@@ -349,9 +354,24 @@ def _host_face(cart_or_host) -> dict:
     return {"id": p.id, "name": p.name, "kind": p.kind, "portrait": p.portrait}
 
 
+_TITLES = {"sir", "lady", "master", "mother", "brother", "sister", "grandmother", "auntie",
+           "old", "big", "little", "dusty", "captain", "madame", "father", "uncle"}
+
+
+def short_name(name: str) -> str:
+    """A townsperson's name for a tight label: never the title alone ("Sir
+    Percival Fopp" is "Sir Percival", "Old Tam" stays "Old Tam", "Mirela
+    Voss" is "Mirela")."""
+    words = str(name).split()
+    if len(words) >= 2 and words[0].lower() in _TITLES:
+        return " ".join(words[:2])
+    return words[0] if words else str(name)
+
+
 def _rival_face(persona_id: str) -> dict:
     p = T.FOLK[persona_id]
-    return {"name": p.name, "kind": p.kind, "portrait": p.portrait}
+    return {"name": p.name, "short": short_name(p.name), "kind": p.kind,
+            "portrait": p.portrait}
 
 
 def _trade_face(host: str) -> dict:
@@ -625,11 +645,19 @@ async def _advance(db: AsyncSession, world: World, cart: RingCart, ringer: Playe
                 fills, rest, filled = await book.submit(npc, side, qty, price, forever)
                 if rest is not None:           # a cart never rests in the lane
                     await book.withdraw(rest)
+                grab_seq = extra.get("grab_seq")
                 for f in fills:
-                    _add_taker(takers, {
+                    row = {
                         "step": k, "t_ms": k * cart.step_ms, "price": f.price, "qty": f.qty,
                         "who": {k2: f.with_[k2] for k2 in ("name", "kind", "portrait")},
-                        "mine": False})
+                        "mine": False}
+                    # An order placed in the lane AFTER the ringer dealt is not
+                    # a rival the ringer beat (a second account could plant one
+                    # a copper under the grab): it still fills, it never scores.
+                    if (grab_seq is not None and not f.town
+                            and int(f.resting.seq or 0) > int(grab_seq)):
+                        row["late"] = True
+                    _add_taker(takers, row)
                     if f.town:
                         town_deals.append((f.price, f.qty))
                 left -= filled
@@ -774,6 +802,7 @@ async def act(db: AsyncSession, world: World, player: Player, cart_id: str,
     # the cart and nobody else, through the ordinary settlement.
     seq = [(await db.scalar(select(func.max(DbOrder.seq)).where(
         DbOrder.world_id == world.id)) or 0) + 1]
+    lane_seq = seq[0] - 1          # the newest order in the world before this deal
     book = Book(db, world, cart.good_id, [], seq, {npc.id: npc, player.id: player})
     book.faces[npc.id] = _trade_face(cart.host)
     if kind == "buy":
@@ -795,6 +824,10 @@ async def act(db: AsyncSession, world: World, player: Player, cart_id: str,
     if quote["units"] >= qty:
         saved = (quote["total"] - current * qty if kind == "buy"
                  else current * qty - quote["total"])
+    if (cart.extra or {}).get("grab_seq") is None:
+        # The lane as it stood when the ringer first dealt: only orders already
+        # resting then can count as the rival that deal beat.
+        cart.extra = {**(cart.extra or {}), "grab_seq": lane_seq}
     takers.append({"step": k, "t_ms": max(0, now - cart.started_ms), "price": current,
                    "qty": qty, "who": _me_face(player), "mine": True,
                    "market": quote["total"] if quote["units"] >= qty else None,
@@ -824,6 +857,9 @@ async def _next_rival(db: AsyncSession, world: World, cart: RingCart) -> dict | 
          .where(DbOrder.world_id == world.id, DbOrder.good_id == cart.good_id,
                 DbOrder.status == "open", DbOrder.side == contra, DbOrder.remaining > 0,
                 DbOrder.player_id != cart.player_id))
+    grab_seq = (cart.extra or {}).get("grab_seq")
+    if grab_seq is not None:
+        q = q.where(DbOrder.seq <= int(grab_seq))     # resting before the ringer dealt
     if contra == "buy":
         q = q.where(DbOrder.price >= cart.limit_price).order_by(DbOrder.price.desc(), DbOrder.seq)
     else:
@@ -861,7 +897,7 @@ async def _finish(db: AsyncSession, world: World, cart: RingCart, ringer: Player
     mine_at = max((i for i, t in enumerate(takers) if t["mine"]), default=None)
     if mine_at is not None:
         last_price = takers[mine_at]["price"]
-        later = [t for t in takers[mine_at + 1:] if not t["mine"]]
+        later = [t for t in takers[mine_at + 1:] if not t["mine"] and not t.get("late")]
         if later:
             ref = {"kind": "rival", "price": later[0]["price"], "who": later[0]["who"]}
         elif nxt is not None:
@@ -929,6 +965,8 @@ async def _finish(db: AsyncSession, world: World, cart: RingCart, ringer: Player
         "stars": stars, "renown": grant["amount"], "rank_up": grant["rank_up"],
         "last_price": last_price, "ref": ref, "margin": margin, "could_have": could,
         "next_rival": nxt, "unsold": cart.left,
+        # how far the host would have gone, now the cart is over
+        "host_limit": int(cart.limit_price),
         "saved": saved,
         # `nerve` is what the timing alone would have earned (1 to 3); `stars`
         # is what the deal earned once the Market is counted. `rivals` says
@@ -1245,7 +1283,9 @@ async def stake_preview(db: AsyncSession, world: World, player: Player) -> dict:
 PRIZE_ALTS = ("bench", "window_box", "bunting", "display_stand", "scales", "awning_gold",
               "cart", "stall_gold", "peacock")
 PRIZE_TROPHY = "bell_ring"
-PRIZE_TROPHY_WORTH = 6000
+PRIZE_TROPHY_WORTH = 6000            # ... for the richest shops: the top of the range
+PRIZE_TROPHY_FLOOR = 1500            # ... and the least it is ever worth
+PRIZE_TROPHY_RUSHES = 3              # between them: this many of the merchant's average rushes
 PRIZE_GRADE = 1
 PRIZE_OPEN_OVER = 1.20               # the price opens this far over what it is worth
 PRIZE_FLOOR = (0.45, 0.62)           # the hidden floor, as a share of worth
@@ -1285,8 +1325,14 @@ async def prize_of_the_week(db: AsyncSession, world: World, player: Player) -> d
         return None
     owned = await shopkit.owned_rows(db, player)
     if named == PRIZE_TROPHY and PRIZE_TROPHY not in owned:
+        # The last week's keepsake is sized to the merchant, like every other
+        # stake at the Ring: three of their average rushes, so the bottom of
+        # the class can win the honour too and the top still pays 6,000.
+        mine = await avg_rush(db, world, player)
+        worth = max(PRIZE_TROPHY_FLOOR,
+                    min(PRIZE_TROPHY_WORTH, int(round(PRIZE_TROPHY_RUSHES * mine / 100.0)) * 100))
         return {"kind": "trophy", "piece_id": PRIZE_TROPHY, "grade": 0,
-                "worth": PRIZE_TROPHY_WORTH, "owned": False}
+                "worth": worth, "owned": False}
     for pid in (named, *PRIZE_ALTS):
         piece = shopkit.PIECES.get(pid)
         if piece is None or piece["earned_by"] or piece["price"] is None:

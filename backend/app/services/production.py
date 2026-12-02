@@ -150,7 +150,14 @@ async def meals_today(db: AsyncSession, world: World, player: Player) -> int:
 async def meal_status(db: AsyncSession, world: World, player: Player) -> dict:
     eaten = await meals_today(db, world, player)
     per_day = T.BALANCE["meals_per_day"]
-    held = {g: (await get_inventory(db, world.id, player.id, g)).qty for g in T.MEAL_GOODS}
+    # A plain read: `get_inventory` would insert a zero row, and a GET never writes.
+    from ..models import Inventory
+
+    have = dict((await db.execute(
+        select(Inventory.good_id, Inventory.qty).where(
+            Inventory.world_id == world.id, Inventory.player_id == player.id,
+            Inventory.good_id.in_(T.MEAL_GOODS)))).all())
+    held = {g: int(have.get(g) or 0) for g in T.MEAL_GOODS}
     return {"meals_today": eaten, "meals_left": max(0, per_day - eaten),
             "meals_per_day": per_day, "effort_per_meal": T.BALANCE["meal_effort"],
             "effort": player.effort, "effort_cap": T.BALANCE["effort_cap"],

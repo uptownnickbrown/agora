@@ -26,6 +26,37 @@ from .common import GameError, adjust_coins, adjust_goods, emit
 from .market import day_marks, going_price, town_states
 from .worlds import ensure_seed, good_unlocked, seed_root
 
+async def collect_due(db: AsyncSession, world: World, player: Player, due: int) -> int:
+    """Take up to `due` coppers that this merchant owes (rent, a supplier's
+    crate) and return what was taken. A purse parked in resting bids is not
+    out of reach: when the coins in hand fall short, the merchant's own open
+    BUY orders are called in, newest first, each refunded through the ledger
+    (market._release), until the bill is covered. The caller holds the
+    player's row and writes the event."""
+    due = max(0, int(due))
+    if due <= 0:
+        return 0
+    if int(player.coins or 0) < due:
+        from .market import _release
+
+        rows = (await db.scalars(
+            select(DbOrder).where(
+                DbOrder.world_id == world.id, DbOrder.player_id == player.id,
+                DbOrder.status == "open", DbOrder.side == "buy", DbOrder.remaining > 0)
+            .order_by(DbOrder.seq.desc(), DbOrder.id.desc()).with_for_update())).all()
+        for row in rows:
+            if int(player.coins or 0) >= due:
+                break
+            await _release(db, world, row, "cancelled", player)
+            await emit(db, world, "order_cancelled",
+                       {"order": str(row.id), "good": row.good_id, "side": row.side,
+                        "why": "called in to pay a bill"}, actor=player.id)
+    paid = max(0, min(due, int(player.coins or 0)))
+    if paid:
+        adjust_coins(player, -paid)
+    return paid
+
+
 # -- tuning (sim/retail.py explains where these come from) --------------------------
 POOL_BASE = 4          # shoppers per good per night, before the class adds its own
 POOL_PER_STUDENT = 0.4
@@ -477,7 +508,8 @@ async def pays_view(db: AsyncSession, world: World, player: Player) -> dict:
     # actually on it (a good only in the pack is advised as a full shelf).
     tips = await suggest_for(
         db, world, player,
-        {g: (int(shelves[g].qty) if g in shelves and shelves[g].qty > 0 else 0) for g in goods},
+        {g: (int(shelves[g].qty) if g in shelves and shelves[g].qty > 0 else held.get(g, 0))
+         for g in goods},
         ctx)
     rows = []
     for g in goods:

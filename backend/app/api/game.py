@@ -7,21 +7,40 @@ route is written up in the overhaul's GAME_API.md.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter
+import logging
+
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from ..deps import DB, CurrentPlayer, WorldDep
 from ..models import CrierPost, EconEvent, Team
+from ..services import caravan as caravan_svc
 from ..services import crier as crier_svc
 from ..services import dawn as dawn_svc
 from ..services import errands as errands_svc
 from ..services import patron as patron_svc
 from ..services import profile as profile_svc
 from ..services import renown as renown_svc
-from ..services.common import emit
+from ..services.common import GameError, emit
 
 router = APIRouter(tags=["game"])
+log = logging.getLogger(__name__)
+
+ENDED_STATES = ("epilogue", "archived")
+ENDED_LINE = ("The final bell has rung and the town's books are closed. Your shop, your "
+              "honours and the Crier are still here to look over.")
+
+
+async def require_open_world(world: WorldDep) -> None:
+    """Refuse a paying action once the instructor has ended the world. After
+    the final bell nothing may earn coins, stars or renown (standings are
+    final); reads, profile edits and finishing an open rush still work."""
+    if world.state in ENDED_STATES:
+        raise GameError(ENDED_LINE)
+
+
+OPEN_WORLD = [Depends(require_open_world)]
 
 
 # -- identity ------------------------------------------------------------------------
@@ -73,7 +92,7 @@ async def errands(db: DB, world: WorldDep, player: CurrentPlayer):
     return await errands_svc.view(db, world, player)
 
 
-@router.post("/worlds/{world_id}/errands/collect")
+@router.post("/worlds/{world_id}/errands/collect", dependencies=OPEN_WORLD)
 async def collect_errands(db: DB, world: WorldDep, player: CurrentPlayer):
     return await errands_svc.collect(db, world, player)
 
@@ -82,7 +101,7 @@ class ClaimIn(BaseModel):
     crate: int = 0
 
 
-@router.post("/worlds/{world_id}/errands/claim")
+@router.post("/worlds/{world_id}/errands/claim", dependencies=OPEN_WORLD)
 async def claim_chest(body: ClaimIn, db: DB, world: WorldDep, player: CurrentPlayer):
     return await errands_svc.claim(db, world, player, body.crate)
 
@@ -105,6 +124,13 @@ async def dawn_seen(db: DB, world: WorldDep, player: CurrentPlayer,
     today's errands are frozen (they were just shown)."""
     seen = await dawn_svc.mark_seen(db, world, player, body.day if body else None)
     await errands_svc.ensure_row(db, world, player)
+    # ... and the moment today's caravan visitor is fixed (in a savepoint: the
+    # camp can never stop the morning).
+    try:
+        async with db.begin_nested():
+            await caravan_svc.seat_for_the_day(db, world, player)
+    except Exception:  # noqa: BLE001
+        log.exception("caravan: seating the day's visitor failed for world %s", world.id)
     return {"seen_day": seen, "dawn": await dawn_svc.dawn_pending(db, world, player)}
 
 

@@ -241,6 +241,25 @@ def table(result: dict) -> str:
         f"d{day}: {_pct([r['renown'] for r in days[day - 1].values()], .5)}"
         f"/{max(r['renown'] for r in days[day - 1].values())}"
         for day in (7, 14, 21, 28, 35, 42, 49) if day <= len(days)))
+    # The ladder, as the class finishes on it (final fix round: is the top
+    # rank and a star within a term's reach?).
+    from app.services import renown as renown_svc
+
+    lines.append("RENOWN p75 by day: " + ", ".join(
+        f"d{day}: {_pct([r['renown'] for r in days[day - 1].values()], .75)}"
+        for day in (7, 14, 21, 28, 35, 42, 49) if day <= len(days)))
+    for day in (35, 49):
+        if day > len(days):
+            continue
+        xs = sorted((r["renown"] for r in days[day - 1].values()), reverse=True)
+        ranks: dict[str, int] = {}
+        for x in xs:
+            name = renown_svc.rank_of(x).name
+            ranks[name] = ranks.get(name, 0) + 1
+        stars = [renown_svc.prestige_stars(x) for x in xs]
+        lines.append(f"RANKS at day {day}: " + ", ".join(
+            f"{n} {ranks[n]}" for n in (r.name for r in renown_svc.RANKS) if n in ranks)
+            + f"; prestige stars held: {sorted((s for s in stars if s), reverse=True) or 'none'}")
     sk = skilled_table(result)
     if sk:
         lines += ["", sk]

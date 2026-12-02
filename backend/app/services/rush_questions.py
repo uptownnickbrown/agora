@@ -80,16 +80,28 @@ def wanted(met: list[dict], price: int) -> int:
     return sum(c["qty"] for c in met if c["budget"] >= price)
 
 
-def sweet_spot(met: list[dict], stock: int) -> tuple[int, int]:
+def sweet_spot(met: list[dict], stock: int, cost: int = 0) -> tuple[int, int]:
     """(price, revenue) of the single tag that would have earned most from these
-    customers, selling at most `stock` units to the highest budgets first."""
+    customers, selling at most `stock` units to the highest budgets first.
+    With a `cost` on every unit sold (a consignment crate's wholesale price)
+    "earned most" means what the shop KEEPS, (price - cost) x units: the tag
+    that takes most over the counter is not the best one when each sale owes
+    a supplier."""
+    cost = max(0, int(cost or 0))
     best = (0, 0)
+    best_kept = 0
     for p in sorted({c["budget"] for c in met}):
         units = min(stock, wanted(met, p))
-        rev = p * units
-        if rev > best[1] or (rev == best[1] and p > best[0]):
-            best = (p, rev)
+        kept = (p - cost) * units
+        if kept > best_kept or (kept == best_kept and kept > 0 and p > best[0]):
+            best, best_kept = (p, p * units), kept
     return best
+
+
+def cost_of(facts: dict, good: str) -> int:
+    """What each unit of `good` sold in this rush owed somebody else (the
+    supplier of a consignment crate), or 0 for the shop's own stock."""
+    return max(0, int((facts.get("cost") or {}).get(good) or 0))
 
 
 def _focus_good(facts: dict, at_least: int = MIN_CROWD) -> str | None:
@@ -136,7 +148,7 @@ def _two_prices(facts: dict, good: str) -> tuple[int, int] | None:
     if not met or not tag:
         return None
     stock = facts["stock_start"].get(good, 0)
-    sweet, _ = sweet_spot(met, stock)
+    sweet, _ = sweet_spot(met, stock, cost_of(facts, good))
     other = sweet if sweet and sweet != tag else int(round(tag * 1.25))
     if other == tag:
         other = tag + 1
@@ -153,6 +165,10 @@ def revenue_test(facts: dict, rng: random.Random) -> dict | None:
     a, b = pair
     qa, qb = min(stock, wanted(met, a)), min(stock, wanted(met, b))
     ra, rb = a * qa, b * qb
+    cost = cost_of(facts, good)
+    if cost:
+        # Every unit owed a supplier: the question is what the shop KEEPS.
+        return _kept_test(facts, good, cost, (a, qa, ra), (b, qb, rb))
     # Two different prices, two different takings, and at least a couple of
     # units behind the comparison: otherwise there is nothing to compare.
     if ra == rb or max(qa, qb) < 2 or a == b:
@@ -187,6 +203,52 @@ def revenue_test(facts: dict, rng: random.Random) -> dict | None:
                       "over the counter: the tag times the units sold."],
         "context": {"good_id": good, "tag_a": a, "units_a": qa, "revenue_a": ra,
                     "tag_b": b, "units_b": qb, "revenue_b": rb},
+    }
+
+
+def _kept_test(facts: dict, good: str, cost: int, one: tuple[int, int, int],
+               two: tuple[int, int, int]) -> dict | None:
+    """The two-tag comparison for a consignment crate: each unit sold owes the
+    supplier `cost`, so the tag that earns more is the one that leaves more
+    after that, (tag - cost) x units, whichever rings up more."""
+    (a, qa, ra), (b, qb, rb) = one, two
+    ka, kb = (a - cost) * qa, (b - cost) * qb
+    if ka == kb or max(qa, qb) < 2 or a == b:
+        return None
+    win, lose = ((a, qa, ra, ka), (b, qb, rb, kb)) if ka > kb else ((b, qb, rb, kb), (a, qa, ra, ka))
+    name = _name(facts, good)
+    met = _met(facts, good)
+    rings_more = lose[2] > win[2]
+    lose_why = ("it rings up more over the counter" if rings_more else
+                "it sells more of them" if lose[1] > win[1] else "each sale keeps more")
+    return {
+        "prompt": (f"Look at the {len(met)} {name} customers you met. The supplier takes {cost} "
+                   f"coppers for every one you sell. At a tag of {a}, {qa} would have sold: "
+                   f"{ra} over the counter, {ka} left for you. At {b}, {qb} would have sold: "
+                   f"{rb} over the counter, {kb} left for you. Which tag earns you more, and why?"),
+        "choices": [f"The {win[0]} tag: you keep {win[0] - cost} on each of {win[1]} sales, "
+                    f"which is the larger sum",
+                    f"The {lose[0]} tag: {lose_why}",
+                    "They earn you the same, because the supplier takes the same from every sale",
+                    "Whichever rings up more over the counter, because the supplier is paid "
+                    "either way"],
+        "explanation": (f"What you keep is the tag less the supplier's {cost}, times the units: "
+                        f"({win[0]} - {cost}) x {win[1]} = {win[3]} beats "
+                        f"({lose[0]} - {cost}) x {lose[1]} = {lose[3]}. What comes in over the "
+                        "counter is revenue; what is left after the cost of each unit is yours."),
+        "why_wrong": ["",
+                      (f"It does ring up more, {lose[2]} against {win[2]}, but {cost} of every "
+                       "sale goes to the supplier. Take that off each unit first, then multiply."
+                       if rings_more else
+                       f"Take the supplier's {cost} off each tag first, then multiply by the "
+                       "units and compare the two sums."),
+                      f"The supplier's {cost} is the same on every unit, but the two tags leave "
+                      "different amounts above it and sell different numbers of units.",
+                      "The supplier is paid for every unit either way, so more units sold means "
+                      "more owed. Compare what is left after the supplier, not what comes in."],
+        "context": {"good_id": good, "tag_a": a, "units_a": qa, "revenue_a": ra,
+                    "tag_b": b, "units_b": qb, "revenue_b": rb, "cost": cost,
+                    "kept_a": ka, "kept_b": kb},
     }
 
 
@@ -742,8 +804,14 @@ def ready_shapes(facts: dict, seed: str = "") -> list[tuple[str, dict]]:
     return ready
 
 
+# Shapes that use a term of art are not asked before the week that teaches it
+# (a day-0 shop was asked to classify demand as "unit elastic").
+TAUGHT_FROM_WEEK = {"elasticity_two_tags": 3}
+
+
 def build_question(facts: dict, seed: str, session_key: str,
-                   avoid: str | None = None, grand: bool = False) -> dict | None:
+                   avoid: str | None = None, grand: bool = False,
+                   week: int | None = None) -> dict | None:
     """The one question for this rush, with the answer key, or None if the rush
     was too thin to ask anything honest (fewer than three customers at the
     counter, or no shape whose inputs hold up). `grand` is a merchant's first,
@@ -753,6 +821,8 @@ def build_question(facts: dict, seed: str, session_key: str,
     recall = (counter_recall(facts, rng)
               if grand and len(_served(facts)) >= MIN_MET else None)
     ready = ready_shapes(facts, seed)
+    if week is not None:
+        ready = [r for r in ready if TAUGHT_FROM_WEEK.get(r[0], 0) <= int(week)]
     if recall is None and not ready:
         return None
     rng = random.Random(f"q:{seed}")

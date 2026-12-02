@@ -439,13 +439,16 @@ async def test_the_chest_grows_with_the_week(game):
 def test_rank_floors_fit_a_seven_week_term():
     floors = {r.id: r.floor for r in renown_svc.RANKS}
     assert floors == {"peddler": 0, "hawker": 80, "shopkeeper": 250, "trader": 600,
-                      "merchant": 1200, "magnate": 2400}
-    # A strong player earns about 60 renown a day (three errands 45, the set 5,
-    # a starred rush, a called forecast): Magnate around the end of week 6.
-    strong, engaged = 60, 35
-    assert 5 * 7 < floors["magnate"] / strong <= 6 * 7
-    assert floors["hawker"] / engaged <= 3                    # a first rank-up inside three days
-    assert floors["merchant"] / engaged <= 5 * 7              # an engaged student gets most of the way
+                      "merchant": 950, "magnate": 1500}
+    # Measured through the real service layer (sim/income.py, n=12, 49 days):
+    # the top of the class holds about 1,630 renown at day 35 and 2,090 to
+    # 2,220 at the final bell; the class median ends near 950.
+    top_d35, top_end, median_end = 1526, 2116, 1002
+    assert floors["magnate"] <= top_d35                       # Magnate by about day 35
+    stars = (top_end - floors["magnate"]) // renown_svc.PRESTIGE_STEP
+    assert 1 <= stars <= 3                                    # one to three stars by the bell
+    assert floors["merchant"] <= median_end                   # an engaged student makes Merchant
+    assert floors["hawker"] / 35 <= 3                         # a first rank-up inside three days
     # the errands alone (10 + 15 + 20 + 5 for the set) carry a daily player to Trader by mid-term
     daily = sum(renown_svc.ERRAND_RENOWN.values()) + errands_svc.FULL_SET_RENOWN
     assert floors["trader"] / daily <= 14
@@ -456,15 +459,15 @@ def test_rank_floors_fit_a_seven_week_term():
 
 def test_prestige_keeps_renown_meaning_something_after_magnate():
     top, step = renown_svc.RANKS[-1].floor, renown_svc.PRESTIGE_STEP
-    assert step == 600 and renown_svc.prestige_view(top - 1) is None
+    assert step == 250 and renown_svc.prestige_view(top - 1) is None
     assert renown_svc.rank_view(top - 1)["prestige"] is None
     v = renown_svc.prestige_view(top)
-    assert v == {"stars": 0, "title": None, "step": 600, "next_at": top + 600,
-                 "to_next": 600, "progress": 0.0, "next_title": "Magnate of the Row",
+    assert v == {"stars": 0, "title": None, "step": 250, "next_at": top + 250,
+                 "to_next": 250, "progress": 0.0, "next_title": "Magnate of the Row",
                  "next_prize": "trophy_shelf"}
-    v = renown_svc.prestige_view(top + 600 + 150)
+    v = renown_svc.prestige_view(top + 250 + 50)
     assert v["stars"] == 1 and v["title"] == "Magnate of the Row"
-    assert v["to_next"] == 450 and v["progress"] == 0.25 and v["next_prize"] is None
+    assert v["to_next"] == 200 and v["progress"] == 0.2 and v["next_prize"] is None
     assert renown_svc.prestige_stars(top + 10 * step) == 10            # no ceiling
     assert renown_svc.prestige_title(10) == renown_svc.PRESTIGE_TITLES[-1]
     assert renown_svc.rank_brief(top + 2 * step) == {"id": "magnate", "name": "Magnate",
@@ -481,7 +484,7 @@ async def test_a_prestige_star_hangs_the_trophy_shelf_and_rings_a_bell(game):
             world, player = await db.get(World, wid), await db.get(Player, pid)
             up = await renown_svc.award(db, world, player, top, "test")
             assert up["rank_up"]["to"]["id"] == "magnate" and up["prestige_up"] is None
-            star = await renown_svc.award(db, world, player, 600, "test")
+            star = await renown_svc.award(db, world, player, renown_svc.PRESTIGE_STEP, "test")
             assert star["rank_up"] is None
             assert star["prestige_up"]["stars"] == 1
             assert star["prestige_up"]["title"] == "Magnate of the Row"

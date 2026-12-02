@@ -574,13 +574,29 @@ async def _set_coins(player, coins):
 
 
 async def test_a_buyer_cannot_be_sold_goods_the_merchant_no_longer_holds(game):
+    """Goods can leave the pack after the visitor sat down (a grand order, a
+    rush). With none left nothing can be agreed; with some left the visitor
+    takes what is there, and never more."""
     alice = game["students"][0]
-    await _pin(game, alice, reservation=150, opening=100, going=100, qty=4, stock=3)
+    await _pin(game, alice, reservation=150, opening=100, going=100, qty=4, stock=0)
     for tail, body in (("haggle/counter", {"price": 120}), ("haggle/accept", None)):
         err = await _post(game, alice, tail, body, expect=400)
-        assert "You hold 3 of the 4 grain" in err["detail"]
+        assert "your pack has none now" in err["detail"]
     row = await _row(game, alice)
-    assert row.state == "open" and row.offers == [] and row.patience == 5
+    assert row.state == "open" and row.offers == [] and row.patience == 5 and row.qty == 4
+
+
+async def test_a_buyers_lot_is_trimmed_to_what_the_pack_still_holds(game):
+    alice = game["students"][0]
+    await _pin(game, alice, reservation=150, opening=100, going=100, qty=4, stock=3)
+    seen = await _get(game, alice, "haggle")
+    assert seen["qty"] == 3 and seen["can_cover"] is True       # the screen already says 3
+    coins = (await _player(game, alice)).coins
+    out = await _post(game, alice, "haggle/accept", None)
+    assert out["state"] == "accepted" and out["qty"] == 3
+    row = await _row(game, alice)
+    assert row.qty == 3 and row.accepted_price == 100
+    assert (await _player(game, alice)).coins == coins + 300    # three units, not four
 
 
 async def test_counter_wants_a_price_or_a_stance(game):

@@ -200,10 +200,10 @@ PIECES: dict[str, dict] = {
            blurb="The bell that opens the Ring. The caravans know its sound, and one "
                  "more of them stops at your door."),
         # Market Wars (services/tournament.py hands it to the winning house at
-        # the final bell). It has no shopfront layer yet, so the frontend draws
-        # it from `icon` like the keepsakes; the perk works either way.
-        _p("banner_wars", "Market Wars Banner", "banner", "regulars", 1, layer=None,
-           icon="ui/icon_banner", earned_by="market_wars_champion",
+        # the final bell): the champions' banner, painted in art pass 3
+        # (assets/shopkit/banner_wars.webp, placed by shopkit/kit.json).
+        _p("banner_wars", "Market Wars Banner", "banner", "regulars", 1, layer="banner_wars",
+           icon="ui/icon_banner_wars", earned_by="market_wars_champion",
            earn_hint="Win Market Wars with your house",
            blurb="The champions' colours over the door. The town remembers who won."),
     ]

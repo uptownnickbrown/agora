@@ -265,7 +265,7 @@ async def test_preset_tycoon_and_a_night_of_it(game):
     state = await _state(game, alice)
     me = state["player"]
     assert me["coins"] == 6000 and me["effort"] == 40     # balance v3 (was 9,500)
-    assert me["renown"] == 3200 and me["rank"]["id"] == "magnate"
+    assert me["renown"] == 1950 and me["rank"]["id"] == "magnate"
     assert me["rank"]["next_at"] is None and me["rank"]["slots"] == 8
     assert me["shop_name"] == "The Gilded Ledger"
     assert me["standing"]["pos"] == 1

@@ -26,35 +26,40 @@ class Rank:
     perk: str      # one plain line for the Guild Hall ladder
 
 
-# Floors are calibrated to a seven-week term (balance v3; sim/income.py and
-# S/design/BALANCE.md). A strong student earns about 60 renown a day (most
-# errands, a starred rush, a called forecast, the odd trophy), an engaged one
-# about 35, a casual one about 15:
-#   rank         floor   strong (60/day)   engaged (35/day)   casual (15/day)
-#   Hawker          80   day 2             day 3              day 6
-#   Shopkeeper     250   day 5             day 8              week 3
-#   Trader         600   week 2            week 3             week 6
-#   Merchant      1200   week 3            week 5             -
-#   Magnate       2400   week 6            -                  -
-# The v2 ladder (100 / 300 / 700 / 1500 / 3000) put Magnate past the end of
-# term for everyone but a perfect player. Past Magnate, prestige stars.
+# Floors are calibrated to a seven-week term against what sim/income.py
+# measures through the real service layer (n=12, 2 skilled; S/design/BALANCE.md
+# section 11). Renown at the close of day 35 / 49: top of the class 1,526 to
+# 1,632 / 2,116 to 2,194; the upper quartile 1,094 / 1,773; the median 750 / 1,002.
+#   rank         floor   top of the class     upper quartile     class median
+#   Hawker          80   day 2                day 3              day 4
+#   Shopkeeper     250   day 5                week 2             week 2
+#   Trader         600   week 2               week 3             week 4
+#   Merchant       950   week 3               week 5             week 7
+#   Magnate       1500   day 35               week 7             -
+# (Each rank is at least as far from the last as the one before it.)
+# The first v3 ladder (Merchant 1,200, Magnate 2,400, a star every 600) left
+# the top rank past the end of term for every simulated player, so nobody
+# ever earned a star. Past Magnate, prestige stars every 250: two by the final
+# bell for the top of the class, one for the upper quartile, a third with the
+# Patrons' Wall. The same run on this ladder ends: Hawker 2, Trader 4,
+# Merchant 2, Magnate 4, with stars 2, 1, 1.
 RANKS: tuple[Rank, ...] = (
     Rank("peddler", "Peddler", 0, 2,
          "A pack, a patch of cobbles and two spots to dress your shop."),
     Rank("hawker", "Hawker", 80, 3,
-         "A third dressing spot, and the Fine Front and the showpieces go on sale."),
+         "One more dressing spot, and the Fine Front and the showpieces go on sale."),
     Rank("shopkeeper", "Shopkeeper", 250, 4,
-         "A fourth dressing spot, and the Grand Front goes on sale."),
+         "One more dressing spot, and the Grand Front goes on sale."),
     Rank("trader", "Trader", 600, 5,
-         "A fifth dressing spot and a second rush each day."),
-    Rank("merchant", "Merchant", 1200, 6,
-         "A sixth dressing spot. The Row measures itself against your window."),
-    Rank("magnate", "Magnate", 2400, 8,
-         "Eight dressing spots. The town sets its clocks by your shutters."),
+         "One more dressing spot and a second rush each day."),
+    Rank("merchant", "Merchant", 950, 6,
+         "One more dressing spot. The Row measures itself against your window."),
+    Rank("magnate", "Magnate", 1500, 8,
+         "Two more dressing spots. The town sets its clocks by your shutters."),
 )
 
 # What things are worth. Three errands a day pay 10 + 15 + 20.
-PRESTIGE_STEP = 600
+PRESTIGE_STEP = 250
 ERRAND_RENOWN = {"easy": 10, "trade": 15, "work": 20}
 ACHIEVEMENT_RENOWN = 30
 TROPHY_RENOWN = 40

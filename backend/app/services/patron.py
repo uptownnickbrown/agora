@@ -397,7 +397,9 @@ async def dawn_block(db: AsyncSession, world: World, player: Player, day: int) -
         p = everyone[lead]
         first = {"name": p.merchant_name, "shop_name": profile_svc.shop_name_of(p),
                  "total": int(totals[lead]["total"]), "mine": lead == player.id}
-    return {"news": news[:6], "first_patron": first}
+    # The latest six, newest first: on a busy day the last change of title is
+    # the news, not the first lamp of the morning.
+    return {"news": news[::-1][:6], "first_patron": first}
 
 
 # -- seeds and the dev kit ---------------------------------------------------------------

@@ -60,13 +60,16 @@ def _match_group(groups: list[dict], guess: list[str]) -> dict | None:
 
 
 def _puzzle_view(p: dict, attempt: PuzzleAttempt | None) -> dict:
-    # Ignore rows from the retired number-guessing game (ints, not term lists)
-    # so a mid-day deploy can't strand anyone who already played.
-    guesses: list[list[str]] = [g for g in (attempt.guesses if attempt else [])
-                                if isinstance(g, list)]
+    # Keep only guesses made on TODAY's board. Rows from the retired
+    # number-guessing game (ints, not term lists) are ignored, and so is a
+    # guess naming a term that is not on this board: a deploy that changes how
+    # the day's board is drawn must not strand anyone who already played.
+    tier_of = {t.lower(): g["tier"] for g in p["groups"] for t in g["terms"]}
+    guesses: list[list[str]] = [
+        g for g in (attempt.guesses if attempt else [])
+        if isinstance(g, list) and all(isinstance(t, str) and t.lower() in tier_of for t in g)]
     found = [g for g in (_match_group(p["groups"], guess) for guess in guesses) if g]
     mistakes = len(guesses) - len(found)
-    tier_of = {t.lower(): g["tier"] for g in p["groups"] for t in g["terms"]}
     return {
         "guesses": guesses,
         "guess_tiers": [[tier_of[t.lower()] for t in guess] for guess in guesses],
@@ -155,8 +158,7 @@ async def guess_puzzle(db: AsyncSession, world: World, player: Player,
     found_terms = {t.lower() for g in view["found"] for t in g["terms"]}
     if gset & found_terms:
         raise GameError("some of those are already solved")
-    if any(isinstance(old, list) and {t.lower() for t in old} == gset
-           for old in attempt.guesses):
+    if any({t.lower() for t in old} == gset for old in view["guesses"]):
         return {"result": "already_guessed", "mistakes_left": view["mistakes_left"],
                 "solved": False, "finished": False, "effort_gained": 0}
 
@@ -170,7 +172,7 @@ async def guess_puzzle(db: AsyncSession, world: World, player: Player,
             attempt.solved = True
             attempt.finished = True
             await _bump_streak(db, world, player, "puzzle")
-            mistakes = len(attempt.guesses) - 4
+            mistakes = len(_puzzle_view(p, attempt)["guesses"]) - 4
             effort_gained = PUZZLE_REWARD_EFFORT + (
                 PUZZLE_FLAWLESS_BONUS if mistakes == 0 else 0)
             player.effort = min(T.BALANCE["effort_cap"], player.effort + effort_gained)
@@ -569,23 +571,19 @@ async def _merchant_run(db: AsyncSession, world: World, player: Player) -> Merch
     )
 
 
+def _merchant_seed(player: Player) -> int:
+    return random.Random(str(player.id)).randint(0, 2**30)
+
+
 async def merchant_state(db: AsyncSession, world: World, player: Player) -> dict:
+    """GET /merchant: a pure read. The run's seed comes from the player, so
+    the voyage can be shown before any row exists; the row is written by the
+    first POST (`merchant_submit`), under the player's lock."""
     run = await _merchant_run(db, world, player)
-    if run is None:
-        run = MerchantRun(world_id=world.id, player_id=player.id,
-                          seed=random.Random(str(player.id)).randint(0, 2**30))
-        # This is a GET, so it holds no lock: a second tab loading the page at
-        # the same moment inserts the same row. The loser of that race reads
-        # the winner's row instead of failing on the unique key.
-        try:
-            async with db.begin_nested():
-                db.add(run)
-                await db.flush()
-        except IntegrityError:
-            run = await _merchant_run(db, world, player)
-    inst = _merchant_instance(run.seed)
-    out = {**inst, "completed": run.completed, "profit": run.profit}
-    if run.completed:
+    inst = _merchant_instance(run.seed if run is not None else _merchant_seed(player))
+    completed = bool(run and run.completed)
+    out = {**inst, "completed": completed, "profit": run.profit if run is not None else 0}
+    if completed:
         best = _optimal_profit(inst)
         out["best_profit"] = best
         out["pct_of_best"] = round(100 * run.profit / best) if best > 0 else 100
@@ -600,7 +598,13 @@ async def merchant_submit(db: AsyncSession, world: World, player: Player,
         select(MerchantRun).where(MerchantRun.world_id == world.id,
                                   MerchantRun.player_id == player.id)
     )
-    if run is None or run.completed:
+    if run is None:
+        # The first visit no longer writes (a GET never does): the run is
+        # opened here, under the acting player's row lock.
+        run = MerchantRun(world_id=world.id, player_id=player.id, seed=_merchant_seed(player))
+        db.add(run)
+        await db.flush()
+    if run.completed:
         raise GameError("the Traveling Merchant has moved on")
     inst = _merchant_instance(run.seed)
     coins = inst["bankroll"]

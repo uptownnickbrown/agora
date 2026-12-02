@@ -278,9 +278,9 @@ PRESETS: dict[str, dict] = {
                  "trophy, a Crown licence. Magnate rank.",
         "min_week": 6,
         # balance v3: the richest purse in a seeded week 6 is 6-8 thousand (the
-        # wealth is in the works and the kit); 3,200 renown is Magnate with one
+        # wealth is in the works and the kit); 1,950 renown is Magnate with one
         # prestige star, so the Trophy Shelf is on the wall.
-        "coins": 6000, "effort": 40, "renown": 3200,
+        "coins": 6000, "effort": 40, "renown": 1950,
         "goods": {"raw": 60, "processed": 40, "finished": 24, "fish": 12, "bread": 14,
                   "garments": 10, "herbs": 20, "ore": 18, "medicine": 8, "iron": 10,
                   "tapestries": 6, "tools": 8, "glowdye": 5, "lumber": 12,

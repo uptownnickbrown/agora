@@ -299,14 +299,14 @@ def test_shop_name_rules():
 
 def test_rank_ladder_math():
     floors = [(r.name, r.floor) for r in renown_svc.RANKS]
-    # balance v3: floors calibrated to a seven-week term (Magnate around week 6
-    # for a strong player; the v2 ladder topped out at 3000, past the end of term)
+    # floors calibrated to what a seven-week term really earns (sim/income.py:
+    # the top of the class is a Magnate by about day 35, with stars to follow)
     assert floors == [("Peddler", 0), ("Hawker", 80), ("Shopkeeper", 250),
-                      ("Trader", 600), ("Merchant", 1200), ("Magnate", 2400)]
+                      ("Trader", 600), ("Merchant", 950), ("Magnate", 1500)]
     for renown, name in [(0, "Peddler"), (79, "Peddler"), (80, "Hawker"),
                          (249, "Hawker"), (250, "Shopkeeper"), (599, "Shopkeeper"),
-                         (600, "Trader"), (1199, "Trader"), (1200, "Merchant"),
-                         (2399, "Merchant"), (2400, "Magnate"), (10**6, "Magnate")]:
+                         (600, "Trader"), (949, "Trader"), (950, "Merchant"),
+                         (1499, "Merchant"), (1500, "Magnate"), (10**6, "Magnate")]:
         assert renown_svc.rank_of(renown).name == name, renown
     mid = renown_svc.rank_view(165)
     assert mid == {"id": "hawker", "name": "Hawker", "index": 1, "floor": 80,
@@ -315,9 +315,9 @@ def test_rank_ladder_math():
     top = renown_svc.rank_view(5000)
     assert top["id"] == "magnate" and top["next_at"] is None and top["progress"] == 1.0
     # ... and renown keeps meaning something past the top rank: prestige stars
-    assert top["prestige"]["stars"] == (5000 - 2400) // renown_svc.PRESTIGE_STEP == 4
-    assert top["prestige"]["to_next"] == 2400 + 5 * renown_svc.PRESTIGE_STEP - 5000
-    assert renown_svc.rank_view(2400)["prestige"]["stars"] == 0
+    assert top["prestige"]["stars"] == (5000 - 1500) // renown_svc.PRESTIGE_STEP == 14
+    assert top["prestige"]["to_next"] == 1500 + 15 * renown_svc.PRESTIGE_STEP - 5000
+    assert renown_svc.rank_view(1500)["prestige"]["stars"] == 0
     assert renown_svc.rank_view(0)["progress"] == 0.0
     assert renown_svc.rank_view(-50)["id"] == "peddler"
     slots = [r.slots for r in renown_svc.RANKS]

@@ -893,6 +893,7 @@ KIT = {
     "easel": ("shopkit/easel", "pavement_left", 9, _p(0.12, 1.0, 0.14, "bottom")),
     "fountain": ("shopkit/fountain", "yard", 9, _p(-0.10, 1.0, 0.30, "bottom")),
     "cart": ("shopkit/cart", "yard", 9, _p(-0.12, 1.0, 0.34, "bottom")),
+    "banner_wars": ("shopkit/banner_wars", "banner", 8, _p(-0.04, 0.285, 0.23)),
 }
 # Per-front nudges where an upgraded front moved a feature.
 KIT_NUDGE: dict[str, dict[str, dict]] = {}

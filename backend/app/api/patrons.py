@@ -10,6 +10,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from ..deps import DB, CurrentPlayer, WorldDep
+from .game import OPEN_WORLD
 from ..services import patron as patron_svc
 
 router = APIRouter(tags=["patrons"])
@@ -25,7 +26,7 @@ async def patrons(db: DB, world: WorldDep, player: CurrentPlayer):
     return await patron_svc.view(db, world, player)
 
 
-@router.post("/worlds/{world_id}/patrons/endow")
+@router.post("/worlds/{world_id}/patrons/endow", dependencies=OPEN_WORLD)
 async def endow(db: DB, world: WorldDep, player: CurrentPlayer, body: EndowIn | None = None):
     return await patron_svc.endow(db, world, player, tier=body.tier if body else None,
                                   coins=body.coins if body else None)
