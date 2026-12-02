@@ -620,7 +620,7 @@ def _idle_row(kind: str, reason: str) -> dict:
 async def _till(db: AsyncSession, world: World, player: Player, day: int) -> dict:
     sales, walked, saw_walkout = [], 0, False
     bare, to_rival = 0, 0
-    rush = {"total": 0, "units": 0, "tips": 0}
+    rush = {"total": 0, "units": 0, "tips": 0, "supplier": 0, "supplier_name": None}
     levy = {"coins": 0, "rush": 0}
     for kind, p in await _events(db, world, player, day,
                                  ("shop_sale", *_WALKOUT_KINDS)):
@@ -637,6 +637,9 @@ async def _till(db: AsyncSession, world: World, player: Player, day: int) -> dic
                 rush["total"] += qty * price
                 rush["units"] += qty
                 rush["tips"] += int(p.get("tip") or 0)
+                # a consignment crate's wholesale, paid to its supplier as it
+                # sold: never the shop's takings (trust round, directive 5)
+                rush["supplier"] += int(p.get("supplier_cut") or 0)
             elif qty > 0:
                 sales.append({"good": p.get("good"), "qty": qty, "price": price,
                               "coins": qty * price})
@@ -651,7 +654,16 @@ async def _till(db: AsyncSession, world: World, player: Player, day: int) -> dic
     rows = _merge(sales, ("good", "price"))
     from .shopfront import rent_line   # late: shopfront imports the rush
 
-    return {"sales": rows, "total": sum(r["coins"] for r in rows),
+    if rush["supplier"]:
+        for _k, p in await _events(db, world, player, day, ("consignment_settled",)):
+            rush["supplier_name"] = p.get("supplier") or rush["supplier_name"]
+    rush["kept"] = rush["total"] - rush["supplier"]
+    overnight = sum(r["coins"] for r in rows)
+    return {"sales": rows, "total": overnight,
+            # THE one takings figure for the day (the rush's own part net of a
+            # crate's supplier share, plus the overnight shelf): the same base
+            # the landlord's share is billed on (shopfront.takings_by_day)
+            "takings": rush["kept"] + overnight,
             "units": sum(r["qty"] for r in rows),
             # Three different mornings: `walked` found the tag too dear (price it
             # down), `turned_away` found the shelf bare (stock more), `lost_to_rival`
@@ -1045,8 +1057,10 @@ def _empty_report(world: World) -> dict:
     return {
         "day": None, "week": world.current_week, "today": world.world_day,
         "latest": True, "seen": True,
-        "till": {"sales": [], "total": 0, "units": 0, "walked": None,
-                 "rush": {"total": 0, "units": 0, "tips": 0}, "levy": None, "rent": None},
+        "till": {"sales": [], "total": 0, "takings": 0, "units": 0, "walked": None,
+                 "rush": {"total": 0, "units": 0, "tips": 0, "supplier": 0,
+                          "supplier_name": None, "kept": 0},
+                 "levy": None, "rent": None},
         "works": {"produced": [], "upkeep": 0, "idle": []},
         "stalls": {"sold": [], "more": 0, "returned": [], "refunded": 0,
                    "total": 0, "units": 0},

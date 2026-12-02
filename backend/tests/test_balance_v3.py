@@ -346,7 +346,10 @@ async def test_the_dawn_till_does_not_recount_rush_money(game):
     # for the record and is NOT in the total: it was banked at the counter.
     assert till["total"] == 4 * 150 and till["units"] == 4
     assert till["sales"] == [{"good": "bread", "qty": 4, "price": 150, "coins": 600}]
-    assert till["rush"] == {"total": 6 * 150 + 2 * 140, "units": 8, "tips": 9}
+    assert till["rush"] == {"total": 6 * 150 + 2 * 140, "units": 8, "tips": 9,
+                            "supplier": 0, "supplier_name": None, "kept": 6 * 150 + 2 * 140}
+    # one takings figure: the rush's own part plus the overnight shelf
+    assert till["takings"] == 6 * 150 + 2 * 140 + 4 * 150
 
 
 # -- standings never punish spending -----------------------------------------------------

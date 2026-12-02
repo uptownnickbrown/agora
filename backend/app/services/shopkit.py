@@ -460,6 +460,36 @@ def _locked(player: Player, piece: dict, owned: bool) -> str | None:
     return None
 
 
+_CAP_WORDS = {"walk_ins": "walk-ins", "flush": "big spenders", "regulars": "regulars",
+              "caravan": "caravan traders", "patience": "patience", "duration": "seconds on the clock",
+              "tip_pct": "tips", "overnight_pct": "overnight shoppers", "charm": "charm",
+              "stretch_pct": "stretch"}
+
+
+def _gain(before: dict, after: dict) -> dict[str, int]:
+    """What a change to the dressing really adds, after the caps: {kind: +n}."""
+    out: dict[str, int] = {}
+    for k in PERK_ZERO:
+        if k == "forecast":
+            d = int(bool(after[k])) - int(bool(before[k]))
+        elif k == "streak_start":
+            d = int(before[k]) - int(after[k])          # an earlier first star is better
+        else:
+            d = int(after[k]) - int(before[k])
+        if d:
+            out[k] = d
+    return out
+
+
+def _cap_note(perk: dict, now: dict) -> str:
+    kind = perk.get("kind")
+    cap = PERK_CAPS.get(kind)
+    if cap is not None and int(now.get(kind, 0)) >= cap:
+        return (f"Adds nothing: {_CAP_WORDS.get(kind, kind)} are already at the cap of "
+                f"{cap}.")
+    return "Adds nothing to what your shop already has."
+
+
 def _grade_ladder(piece: dict) -> list[dict]:
     return [{"grade": g, "name": GRADE_NAMES[g], "price": grade_price(piece, g),
              "perk_text": perk_text(piece, g)} for g in range(max_grade(piece) + 1)]
@@ -471,6 +501,7 @@ async def kit_view(db: AsyncSession, player: Player) -> dict:
     eq = equipped_ids(owned)
     grades = grades_of(owned)
     coins = int(player.coins or 0)
+    now = perks_of(eq, front, grades)
     pieces = []
     for pid, p in PIECES.items():
         is_owned = pid in owned
@@ -482,6 +513,22 @@ async def kit_view(db: AsyncSession, player: Player) -> dict:
             nxt = {"grade": g + 1, "name": GRADE_NAMES[g + 1], "price": cost,
                    "affordable": coins >= cost, "short": max(0, cost - coins),
                    "perk": perk_at(p, g + 1), "perk_text": perk_text(p, g + 1)}
+            if pid in eq:
+                # Trust round: what the next grade REALLY adds, after the caps.
+                adds = _gain(now, perks_of(eq, front, {**grades, pid: g + 1}))
+                nxt["adds"] = adds
+                nxt["capped"] = not adds
+                nxt["cap_note"] = None if adds else _cap_note(perk_at(p, g + 1), now)
+        # What hanging this piece would really add (trust round): in place of
+        # whatever holds its spot now, after the caps. A recolour that swaps a
+        # perk for the same perk adds nothing and says whose look it copies.
+        adds = recolour_of = None
+        if pid not in eq:
+            clash = [e for e in eq if PIECES[e]["slot"] == p["slot"]]
+            trial = [e for e in eq if e not in clash] + [pid]
+            adds = _gain(now, perks_of(trial, front, grades))
+            if not adds and clash and PIECES[clash[0]]["perk"]["kind"] == p["perk"]["kind"]:
+                recolour_of = {"id": clash[0], "name": PIECES[clash[0]]["name"]}
         pieces.append({
             "id": pid, "name": p["name"], "slot": p["slot"], "layer": p["layer"],
             "icon": p["icon"], "where": p["where"], "place": p["place"],
@@ -491,6 +538,12 @@ async def kit_view(db: AsyncSession, player: Player) -> dict:
             "perk": perk_at(p, g), "perk_text": perk_text(p, g), "base_perk": p["perk"],
             "grade": g, "grade_name": GRADE_NAMES[g], "max_grade": top,
             "grade_perk": grade_perk_at(pid, g), "next_grade": nxt,
+            # null for an equipped piece; {} when it would add nothing
+            "adds": adds, "capped": adds == {},
+            "cap_note": (None if adds is None or adds else
+                         (f"A new look, the same perk as your {recolour_of['name']}."
+                          if recolour_of else _cap_note(p["perk"], now))),
+            "recolour_of": recolour_of,
             "grades": _grade_ladder(p),
             "blurb": p["blurb"],
             "owned": is_owned, "equipped": pid in eq,

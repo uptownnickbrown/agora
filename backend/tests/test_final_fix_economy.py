@@ -335,13 +335,14 @@ async def test_the_reveal_of_a_crate_counts_the_suppliers_price(game):
     await _tokens(game, alice, 1)
     s = await _post(game, alice, "shop/rush", {"use_token": True, "consign": True})
     crate, sid = s["consignment"], s["session_id"]
-    for i in range(2):
-        await _pin(game, sid, i, budget=crate["tag"] * 2)
+    # five customers who wanted it (trust round: fewer claim no sweet spot)
+    for i in range(5):
+        await _pin(game, sid, i, budget=crate["tag"] * 2, good_id="bread", qty=1)
         await _act(game, alice, sid, i, "ring")
     reveal = await _post(game, alice, "shop/rush/finish", {"session_id": sid})
     cv = reveal["curves"]["bread"]
     assert cv["cost"] == crate["wholesale"] and cv["stock_start"] == crate["qty"]
-    assert cv["your_kept"] == 2 * (crate["tag"] - crate["wholesale"])
+    assert cv["your_kept"] == 5 * (crate["tag"] - crate["wholesale"])
     spot = cv["sweet_spot"]
     assert spot["kept"] == spot["revenue"] - crate["wholesale"] * spot["units"] > 0
     assert spot["price"] > crate["wholesale"]

@@ -329,6 +329,23 @@ WALKED = {
     "shopper": ["Off to the rival it is.", "Good day. {rival} will be hearing from me."],
     "caravan": ["We are wasting daylight. Farewell.", "The caravan moves on."],
 }
+# Trust round: a callback is settled at once, so its lines are the server's.
+CALLBACK_TOOK = {
+    "regular": ["{paid}? Now that I can do. Thank you.", "{paid}, just for me? Wrap it up, then.",
+                "Oh, go on then. {paid} it is."],
+    "thrifty": ["{paid}. I knew patience would pay.", "{paid}? Done, before you change your mind."],
+    "flush": ["{paid}? How kind. I shall tell my friends.", "Very well, {paid}. You charm me."],
+    "shopper": ["{paid} I can do. The tag stays dear, mind.", "{paid}. That is a fair price at last."],
+    "caravan": ["{paid}. We shake on it.", "{paid} each. Load it up."],
+}
+CALLBACK_REFUSED = {
+    "regular": ["{paid}? Kind of you to try. Still more than I have.",
+                "Even {paid} is past my purse today. Another time."],
+    "thrifty": ["{paid}? Still too rich for me. Good day.", "Not even at {paid}. Sorry."],
+    "flush": ["{paid}? No, the moment has passed. Good day.", "Not today, even at {paid}."],
+    "shopper": ["{paid}? I will still do better elsewhere.", "No, {paid} is not enough of a cut."],
+    "caravan": ["{paid}? The caravan cannot wait for that. Farewell.", "No. We move on."],
+}
 # A few people say the same thing their own way.
 PERSONA_LINES = {
     ("folk:nobleman", "open_offer"): ["I do not haggle. The tag is {tag}. ...Though {offer} might be amusing."],
@@ -683,7 +700,8 @@ def line_for(key: str, typ: str, persona_id: str, seed: str, **fmt) -> str:
              "push_landed": PUSH_LANDED, "push_missed": PUSH_MISSED, "push_walked": PUSH_WALKED,
              "upsell_took": UPSELL_TOOK, "upsell_declined": UPSELL_DECLINED,
              "memory_fond": MEMORY_FOND, "memory_warm": MEMORY_WARM,
-             "memory_wary": MEMORY_WARY}
+             "memory_wary": MEMORY_WARY,
+             "callback_took": CALLBACK_TOOK, "callback_refused": CALLBACK_REFUSED}
     rng = random.Random(f"{seed}:{key}")
     own = PERSONA_LINES.get((persona_id, key))
     pool = list(own or []) + _bank(banks[key], typ) * (1 if own is None else 0)

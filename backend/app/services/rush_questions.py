@@ -57,6 +57,8 @@ FALLBACK_SHAPES = ("demand_dots", "dressing_differentiation")
 
 MIN_MET = 3              # customers served or lost at the counter before Pip asks anything
 MIN_CROWD = 4            # customers for one good before a claim about "your customers"
+MIN_SWEET_CROWD = 5      # customers who wanted the good before a "best single tag" is claimed
+MIN_SWEET_STOCK = 4      # units on the shelf before a "best single tag" is claimed
 MIN_ELASTIC_CROWD = 5    # ... before an elasticity
 MIN_ELASTIC_UNITS = 3    # units wanted at the lower price before an elasticity
 MIN_PRICE_GAP = 0.05     # two prices closer than this are one price
@@ -96,6 +98,13 @@ def sweet_spot(met: list[dict], stock: int, cost: int = 0) -> tuple[int, int]:
         if kept > best_kept or (kept == best_kept and kept > 0 and p > best[0]):
             best, best_kept = (p, p * units), kept
     return best
+
+
+def sweet_ok(met: list[dict], stock: int) -> bool:
+    """Trust round: a sweet spot (the best single tag) is claimed only from
+    at least MIN_SWEET_CROWD customers who wanted the good and a shelf of at
+    least MIN_SWEET_STOCK units. Under that, scarcity or two deep purses set it."""
+    return len(met) >= MIN_SWEET_CROWD and int(stock or 0) >= MIN_SWEET_STOCK
 
 
 def cost_of(facts: dict, good: str) -> int:
@@ -148,6 +157,8 @@ def _two_prices(facts: dict, good: str) -> tuple[int, int] | None:
     if not met or not tag:
         return None
     stock = facts["stock_start"].get(good, 0)
+    if not sweet_ok(met, stock):
+        return None                      # never a question from a thin sample
     sweet, _ = sweet_spot(met, stock, cost_of(facts, good))
     other = sweet if sweet and sweet != tag else int(round(tag * 1.25))
     if other == tag:
@@ -543,15 +554,21 @@ def counter_recall(facts: dict, rng: random.Random) -> dict | None:
                 and c.get("sold_qty") and c["paid"] // max(1, c["sold_qty"]) >= c["tag"]]
     if not paid_tag:
         return None
+    # Trust round: the premise says what really happened. Someone who paid
+    # exactly the tag is the cleanest example; a pushed sale is told as one.
+    paid_tag.sort(key=lambda c: c["paid"] // max(1, c["sold_qty"]) != c["tag"])
     a = paid_tag[0]
     good, tag = a["good_id"], int(a["tag"])
     name = _name(facts, good)
+    unit = a["paid"] // max(1, a["sold_qty"])
+    paid_words = (f"paid your {tag} tag for {name}" if unit == tag else
+                  f"paid {unit} for {name}, over your {tag} tag,")
     balked = [c for c in served if c["good_id"] == good and c["tag"] == tag
               and c.get("kind") in ("walk", "offer", "rival") and c["name"] != a["name"]]
     if balked:
         b = balked[0]
         return {
-            "prompt": (f"{a['name']} paid your {tag} tag for {name}. {b['name']} looked at the "
+            "prompt": (f"{a['name']} {paid_words.rstrip(',')}. {b['name']} looked at the "
                        "same tag and would not. What is the simplest reading of that?"),
             "choices": [f"{name.capitalize()} was worth {tag} or more to {a['name']}, and less than {tag} to {b['name']}",
                         f"{b['name']} wanted it more than {a['name']} did",
@@ -572,7 +589,7 @@ def counter_recall(facts: dict, rng: random.Random) -> dict | None:
         }
     n = sum(1 for c in paid_tag if c["good_id"] == good and c["tag"] == tag)
     return {
-        "prompt": (f"{a['name']} paid your {tag} tag for {name} without a murmur"
+        "prompt": (f"{a['name']} {paid_words.rstrip(',')} without a murmur"
                    + (f", and so did {n - 1} more" if n > 1 else "")
                    + ". What does that tell you about the tag?"),
         "choices": [f"It was at or below what each of them would pay, so a slightly higher tag might still have sold",

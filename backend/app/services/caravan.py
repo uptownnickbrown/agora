@@ -321,6 +321,14 @@ def _when(days_ago: int) -> str:
     return "a while back"
 
 
+def market_of(session: HaggleSession) -> int:
+    """The Market number a deal is measured against: the live outside option
+    kept at the deal (what the Market paid a seller, or what its cheapest
+    stall charged a buyer), else the visitor's own reference (an old row)."""
+    ref = (session.meta or {}).get("market_ref")
+    return int(ref) if ref else int(session.going or T.GOODS[session.good_id].anchor)
+
+
 def share_pct(session: HaggleSession, price: int | None = None) -> int | None:
     """The player's share of the surplus on the table, in percent. The surplus
     is the gap between the visitor's limit and what the Market would have paid
@@ -328,7 +336,7 @@ def share_pct(session: HaggleSession, price: int | None = None) -> int | None:
     price = session.accepted_price if price is None else price
     if price is None:
         return None
-    going = int(session.going or T.GOODS[session.good_id].anchor)
+    going = market_of(session)
     if _buys(session):
         total, mine = session.reservation - going, price - going
     else:
@@ -342,7 +350,7 @@ def _reveal(session: HaggleSession, terms: Terms) -> dict:
     """What the table shows once it clears: the limit they never said out
     loud, and how the surplus was split."""
     buys = _buys(session)
-    qty, limit, going = session.qty, session.reservation, terms.going
+    qty, limit, going = session.qty, session.reservation, market_of(session)
     per_unit = max(0, (limit - going) if buys else (going - limit))
     surplus = per_unit * qty
     out = {
@@ -480,7 +488,7 @@ def _view(world: World, player: Player, session: HaggleSession, *, held: int,
         else session.good_id,
         "qty": qty,
         "state": session.state,
-        "going": terms.going,
+        "going": market_of(session),
         "opening": terms.opening,
         "their_offer": terms.current,
         "your_ask": ask,
@@ -494,7 +502,8 @@ def _view(world: World, player: Player, session: HaggleSession, *, held: int,
         "condition": meta.get("condition"),
         # Stage 5: what the lot is worth at today's price, against the
         # merchant's average rush, and the one number "the Market pays" means.
-        "stake": meta.get("stake"), "market_ref": terms.going,
+        "stake": meta.get("stake"), "market_ref": market_of(session),
+        "market_side": meta.get("market_side") or ("market_pays" if buys else "market_asks"),
         "in_chain": bool(meta.get("in_chain")),
         "you_hold": held, "purse": player.coins, "can_cover": can_cover,
         "most_you_can_pay": None if buys else player.coins // max(1, qty),
@@ -707,6 +716,10 @@ async def _deal(db: AsyncSession, world: World, player: Player, slot: int,
     else:
         side = "npc_sells"
         pool = [g for g in unlocked if g not in seen_goods] or unlocked
+        # Never the merchant's own specialty: a wool shop gathers its own wool
+        # (fun4 docks #1), so a traveller selling it has nothing to offer.
+        own = player.aptitude_good
+        pool = [g for g in pool if g != own] or pool
         # A selling visitor brings what this merchant's chain is made from,
         # when there is such a thing on the wagons today.
         inputs = [g for g in pool if g in needs]
@@ -760,6 +773,13 @@ async def _deal(db: AsyncSession, world: World, player: Player, slot: int,
                             "share_pct": (max(1, round(ref * qty * 100 / avg_rush))
                                           if avg_rush else None)},
                   "in_chain": bool(good in makes or good in needs)}
+    # Trust round, directive 1: "the Market" at the Caravan is the live
+    # outside option: what the Market pays when you sell to the visitor,
+    # what its stalls sell at when you buy from them (null: nobody there).
+    live = board.get(good) or {}
+    outside = live.get("market_pays") if side == "npc_buys" else live.get("market_asks")
+    meta["market_ref"] = int(outside) if outside else None
+    meta["market_side"] = "market_pays" if side == "npc_buys" else "market_asks"
     if cond:
         meta["condition"] = {**cond, "note": _condition_note(side, good, cond["kinds"],
                                                               cond["lean"])}
@@ -1182,15 +1202,24 @@ async def _order_terms(db: AsyncSession, world: World, player: Player) -> dict |
         return None
     makes, _needs = await chain_of(db, world, player)
     board = await going_map(db, world)
+    # Trust round: the order is quoted ONCE, from the price of record on the
+    # morning it arrives (the day price of the day before), so the dawn card
+    # and the camp name the same total all day and the next. The live board
+    # moves; the order does not.
+    from .prices import latest, record
+
+    rec = await record(db, world, max(0, offered - 22), offered - 1)
+    anchor = {g: int((latest(rec.get(g)) or {}).get("price") or board[g]["going"])
+              for g in board}
     made = sorted((g for g in makes if g in board and g in T.RECIPES
                    and not T.GOODS[g].license_required
                    and T.RECIPES[g].unlock_week <= week),
-                  key=lambda g: (-int(board[g]["going"]), g))
+                  key=lambda g: (-anchor[g], g))
     if not made:
         return None
     good = made[min(len(made) - 1, int(pick * min(2, len(made))))]   # one of the two dearest
     info = board[good]
-    going = int(info["going"])
+    going = anchor[good]
     lo, hi = info.get("band") or (1, 10 ** 9)
     unit = max(going + 1, min(int(hi), round(going * premium)))
     rank = int(renown_svc.rank_view(int(player.renown or 0))["index"])

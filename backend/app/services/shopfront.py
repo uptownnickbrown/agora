@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,7 +39,9 @@ async def history(db: AsyncSession, world: World, player: Player) -> dict[str, l
         good = p.get("good")
         if not good:
             continue
-        a = acc.setdefault((good, day), {"units": 0, "coins": 0, "walked": 0})
+        a = acc.setdefault((good, day), {"units": 0, "coins": 0, "walked": 0, "rush": False})
+        if p.get("via") == "rush":
+            a["rush"] = True
         if kind == "shop_sale":
             q = int(p.get("qty") or 0)
             a["units"] += q
@@ -52,8 +54,10 @@ async def history(db: AsyncSession, world: World, player: Player) -> dict[str, l
     out: dict[str, list[dict]] = {}
     for (good, day), a in sorted(acc.items(), key=lambda kv: (kv[0][0], kv[0][1])):
         price = round(a["coins"] / a["units"]) if a["units"] else a.get("last_price", 0)
+        # `rush`: a rush crowd came that day (trust round: two days are only
+        # a like-for-like test of a tag when both had one, or neither did)
         out.setdefault(good, []).append({"day": day, "price": price, "sold": a["units"],
-                                         "walked": a["walked"]})
+                                         "walked": a["walked"], "rush": a["rush"]})
     return out
 
 
@@ -94,6 +98,9 @@ async def front_view(db: AsyncSession, world: World, player: Player) -> dict:
             "good_id": l.good_id, "name": T.GOODS[l.good_id].name, "price": l.price,
             "qty": l.qty, "sold_total": l.sold_total,
             "going": (goings.get(l.good_id) or {}).get("going"),
+            # the two live Market numbers (trust round): print these, not `going`
+            "market_pays": (goings.get(l.good_id) or {}).get("market_pays"),
+            "market_asks": (goings.get(l.good_id) or {}).get("market_asks"),
             "rivals": [{k: r[k] for k in ("name", "portrait", "price")}
                        for r in rivals.get(l.good_id, [])],
             "yesterday": ({"sold": y["sold"], "walked": y["walked"], "price": y["price"]}
@@ -103,6 +110,8 @@ async def front_view(db: AsyncSession, world: World, player: Player) -> dict:
     on_shelf = {l.good_id for l in listings}
     stockable = [{"good_id": g, "name": T.GOODS[g].name, "held": int(q),
                   "going": (goings.get(g) or {}).get("going"),
+                  "market_pays": (goings.get(g) or {}).get("market_pays"),
+                  "market_asks": (goings.get(g) or {}).get("market_asks"),
                   "suggest": ({**tips[g], "qty": min(int(q), tips[g]["qty"])}
                               if g in tips else None)}
                  for g, q in sorted(held) if g in T.GOODS and g in goings]
@@ -490,8 +499,13 @@ async def rent_view(db: AsyncSession, world: World, player: Player, front: str) 
                "line": (rent_sentence(bill).replace("Rent:", "Rent tonight:", 1)
                         .replace(" of ", " of today's ", 1)
                         + (" so far" if bill["share_pct"] else ""))}
+    traded = bool(last) or bool(await db.scalar(
+        select(func.count()).select_from(ShopListing).where(
+            ShopListing.world_id == world.id, ShopListing.player_id == player.id)))
     return {"per_day": terms["fixed"], "front": front, "tonight": tonight,
-            "starts": "when the shop first has goods on a shelf",
+            # only until the shop has first stocked a shelf (trust round: a
+            # trading shop's bill is `tonight.due`, fixed part plus the share)
+            "starts": None if traded else "when the shop first has goods on a shelf",
             "fixed": terms["fixed"], "share_pct": terms["share_pct"], "text": terms["text"],
             "last": ({"day": world.world_day - 1, **{k: last[k] for k in
                       ("coins", "fixed", "share", "takings", "due", "front")}} if last else None),

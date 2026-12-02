@@ -307,7 +307,9 @@ async def test_no_hidden_number_reaches_the_client_before_the_reveal(game):
         if res:
             # stage 5 adds `levy`: what the Crown took of a sale of a taxed good
             assert set(res) == {"sold", "qty", "price", "coins", "mood", "line", "tip", "star",
-                                "push", "asked", "extra", "upsell", "streak_broken", "levy"}
+                                "push", "asked", "extra", "upsell", "streak_broken", "levy",
+                                # trust round: the callback's outcome and the tag it was under
+                                "callback", "offered", "tag"}
     # Pip is not told an open rush's numbers either
     async with game["session_factory"]() as db:
         world = await db.get(__import__("app.models", fromlist=["World"]).World,

@@ -1391,6 +1391,13 @@ def deal_prize(rng: random.Random, worth: int) -> dict:
             "n_steps": n_steps, "rivals": rivals}
 
 
+def prize_reach(worth: int) -> int:
+    """The least a purse must hold to have any chance at a prize cart: the
+    lowest price the keenest rival is ever dealt (PRIZE_FIRST_RIVAL), so a
+    purse under it could never finish the cart."""
+    return int(math.floor(int(worth) * PRIZE_FIRST_RIVAL[0]))
+
+
 def _prize_price(row: RingPrize, k: int) -> int:
     k = max(0, min(int(k), row.n_steps))
     return max(row.floor_price, row.open_price - row.step * k)
@@ -1505,10 +1512,20 @@ async def prize_view(db: AsyncSession, world: World, player: Player, *,
     if prize is None:
         return None
     open_ = int(math.ceil(prize["worth"] * PRIZE_OPEN_OVER / 10.0)) * 10
+    need = prize_reach(prize["worth"])
+    short = max(0, need - int(player.coins or 0))
     return {"week": week, "status": "open", "kind": prize["kind"],
             "piece": _prize_piece(prize["piece_id"], prize["grade"]),
             "worth": prize["worth"], "open_price": open_, "line": _prize_line(prize),
-            "mine": None}
+            "mine": None,
+            # Trust round: a purse that could never finish the cart cannot
+            # spend the week's go on it. `need` is the least any rival has
+            # ever been known to stop at, a public figure, not this cart's.
+            "can_call": short == 0, "need": need, "short": short,
+            "save_line": (None if short == 0 else
+                          f"You hold {int(player.coins or 0):,}. The town's bidders never "
+                          f"let it go under about {need:,}: save {short:,} more first, "
+                          "and your go waits for you.")}
 
 
 async def prize_bell(db: AsyncSession, world: World, player: Player) -> dict:
@@ -1528,6 +1545,12 @@ async def prize_bell(db: AsyncSession, world: World, player: Player) -> dict:
     if prize is None:
         raise GameError("There is no prize cart this week. The Crier will say when one "
                         "rolls in.")
+    need = prize_reach(prize["worth"])
+    if int(player.coins or 0) < need:
+        raise GameError(f"The town's bidders never let this one go under about {need:,}, "
+                        f"and you hold {int(player.coins or 0):,}. Save "
+                        f"{need - int(player.coins or 0):,} more first: your go for the "
+                        "week is still yours.")
     seed = prize_seed(world, player, week)
     spec = deal_prize(random.Random(seed), prize["worth"])
     row = RingPrize(

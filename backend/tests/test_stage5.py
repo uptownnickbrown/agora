@@ -304,7 +304,9 @@ async def test_grading_a_piece_costs_coppers_raises_its_perk_and_survives_a_swap
     assert piece["perk"] == piece["base_perk"] == {"kind": "walk_ins", "value": 2}
     assert piece["next_grade"] == {"grade": 1, "name": "Fine", "price": 560, "affordable": True,
                                    "short": 0, "perk": {"kind": "walk_ins", "value": 3},
-                                   "perk_text": "+3 walk-ins every rush"}
+                                   "perk_text": "+3 walk-ins every rush",
+                                   # trust round: what it really adds, after the caps
+                                   "adds": {"walk_ins": 1}, "capped": False, "cap_note": None}
     assert [(g["grade"], g["name"], g["price"]) for g in piece["grades"]] == [
         (0, "Plain", 280), (1, "Fine", 560), (2, "Gilded", 1400)]
     assert kit["grades"] == {} and kit["perks"]["walk_ins"] == 2
@@ -932,9 +934,18 @@ async def test_the_prize_raises_a_piece_already_owned_and_the_last_week_sells_th
     assert out["status"] == "won" and out["reveal"]["verdict"] == "over_worth"
     assert out["stars"] == 0                                        # paid over the Boutique
     assert (await _get(game, ann, "shop/kit"))["grades"] == {"lantern": 1}
-    # short purse: refused, and the clock keeps running
+    # trust round: a purse that could never finish the cart cannot spend the go
     await _set(game, ben, coins=5)
+    p = (await _ring(game, ben, get=True))["prize"]
+    assert p["can_call"] is False and p["short"] == p["need"] - 5 > 0 and p["save_line"]
+    r = await _ring(game, ben, "/prize", expect=400)
+    assert "still yours" in r["detail"]
+    assert (await _ring(game, ben, get=True))["prize"]["mine"] is None      # the go is kept
+    # a purse that could reach it calls; short at the grab: refused, the clock keeps running
+    await _set(game, ben, coins=p["need"])
+    assert (await _ring(game, ben, get=True))["prize"]["can_call"] is True
     cart = await _ring(game, ben, "/prize")
+    await _set(game, ben, coins=5)
     r = await _ring(game, ben, f"/prize/{cart['id']}/grab", expect=400)
     assert "still falling" in r["detail"] and (await _row(game, ben)).coins == 5
     # week 7: the Ringmaster's Bell, a keepsake only the Ring sells
@@ -1344,9 +1355,23 @@ async def _bare(game, who, good="bread", price=150):
 
 # -- B5: a reason to hold a bell token --------------------------------------------------------
 
-async def test_a_token_rung_with_bare_shelves_brings_a_consignment_crate(game):
+async def test_a_crate_rides_on_a_free_rush_before_any_token(game):
+    """Trust round: a crate never costs a bell token while a free rush waits."""
+    alice = game["students"][0]
+    await _day_one_done(game, alice, qty=4)          # day two: its free rush is waiting
+    await _bare(game, alice)
+    await _tokens(game, alice, 1)
+    st = (await _get(game, alice, "shop/front"))["rush"]
+    assert st["free_left"] == 1 and st["consignment"] is not None
+    assert st["needs_token"] is False
+    s = await _post(game, alice, "shop/rush", {"use_token": True, "consign": True})
+    assert not s.get("token_spent") and s["tokens"]["held"] == 1
+
+
+async def test_a_token_rung_with_bare_shelves_brings_a_consignment_crate(game, monkeypatch):
     alice = game["students"][0]
     await _day_one_done(game, alice, qty=4)
+    monkeypatch.setattr(rush_svc, "rush_limit", lambda p: 0)    # today's free rush is used
     await _bare(game, alice)                                   # shelves bare, pack empty
     front = await _get(game, alice, "shop/front")
     in_pack = {g["good_id"]: g["held"] for g in front["stockable"]}
@@ -1617,44 +1642,67 @@ async def test_the_grand_opening_clock_waits_for_a_coached_customer(game, monkey
         str(reveal["question"]["context"]["tag"]), ""))
 
 
-async def test_a_too_dear_tag_can_be_rescued_once_for_this_customer(game):
+async def test_a_too_dear_tag_can_be_called_back_once_and_it_is_a_gamble(game):
+    """Trust round, directive 3: a callback is settled on the spot. Within the
+    customer's limit it rings up at exactly the agreed price with no ask round
+    after it; over the limit they walk. The tag never moves either way, the
+    suggestion is a read (never `sure`) with a tell, and nobody who could not
+    pay what the Market pays is called back."""
     alice = game["students"][0]
     await _day_one_done(game, alice, qty=4)
     await _stock(game, alice, price=400, qty=20)
     sid = (await _post(game, alice, "shop/rush"))["session_id"]
-    going = (await _session(game, sid)).context["going"]["bread"]
-    cur = await _pin(game, sid, 0, budget=going + 20)
+    floor = rush_svc._callback_floor(await _session(game, sid), "bread")
+    cur = await _pin(game, sid, 0, budget=floor + 20)
     assert cur["kind"] == "walk"
     v = await _get(game, alice, f"shop/rush/{sid}")
     cust = v["customer"]
     assert cust["actions"] == ["next", "lower"]                   # the old first button is still first
     low = cust["opening"]["lower"]
-    # the price named is one THIS customer will pay, and the shelf's tag stays put
-    assert low == {"suggest": going + 20, "min": 1, "sure": True, "shelf_tag_moves": False}
+    assert low["sure"] is False and low["shelf_tag_moves"] is False and low["min"] == 1
+    assert low["odds"] in ("good", "even", "long") and low["tell"]
+    assert floor <= low["suggest"] < 400
     for bad in (None, 400, 500, 0):
         await _act(game, alice, sid, 0, "lower", expect=400, **({"price": bad} if bad is not None else {}))
-    r = await _act(game, alice, sid, 0, "lower", price=low["suggest"])
-    assert r["result"] is None and r["relowered"] is True and r["done"] is False
-    assert r["customer"]["i"] == 0 and r["customer"]["tag"] == low["suggest"]
-    assert r["customer"]["opening"]["kind"] == "buy" and "lower" not in r["customer"]["actions"]
+    # within their limit: sold on the spot at the agreed price, next customer up
+    r = await _act(game, alice, sid, 0, "lower", price=floor + 20)
+    res = r["result"]
+    assert res["sold"] and res["price"] == floor + 20 and res["callback"] == "took"
+    assert res["coins"] == (floor + 20) * res["qty"] and str(floor + 20) in res["line"]
+    assert r["customer"]["i"] == 1                                # no second ask round
     assert r["shelves"][0]["price"] == 400                        # the tag on the shelf did not move
-    out = await _act(game, alice, sid, 0, "ring")
-    assert out["result"]["sold"] and out["result"]["price"] == low["suggest"]
-    assert out["shelves"][0]["price"] == 400
-    assert out["customer"]["tag"] == 400                          # the next customer meets the tag
-    # a price of the shopkeeper's own that is still too dear: no second go, and
-    # it cost nobody after this customer anything
-    await _pin(game, sid, 1, budget=going + 5)
-    r = await _act(game, alice, sid, 1, "lower", price=300)
-    assert r["customer"]["opening"]["kind"] == "walk" and r["customer"]["actions"] == ["next"]
-    assert r["customer"]["relowered"] is True and r["shelves"][0]["price"] == 400
-    await _act(game, alice, sid, 1, "lower", expect=400, price=90)
-    await _act(game, alice, sid, 1, "next")
-    # somebody who could only pay under the going price is let go: no rescue
-    cur = await _pin(game, sid, 2, budget=going - 1)
+    assert r["customer"]["tag"] == 400                            # the next customer meets the tag
+    # over their limit: refused, and the customer is lost
+    await _pin(game, sid, 1, budget=floor + 5)
+    r = await _act(game, alice, sid, 1, "lower", price=floor + 6)
+    assert r["result"]["sold"] is False and r["result"]["callback"] == "refused"
+    assert r["result"]["coins"] == 0 and r["customer"]["i"] == 2
+    assert r["shelves"][0]["price"] == 400
+    # somebody who could only pay under what the Market pays is let go: no callback
+    cur = await _pin(game, sid, 2, budget=floor - 1)
     assert cur["kind"] == "walk" and "lower" not in cur
     row = await _session(game, sid)
     assert [e["price"] for e in row.tag_log if e["i"] >= 0] == []
+    assert [x["callback"] for x in row.results] == ["took", "refused"]
+
+
+def test_a_callback_is_refused_about_a_third_of_the_time():
+    """The suggestion is a read through a noisy tell, not the customer's limit."""
+    import random as _r
+    rng = _r.Random(5)
+    took = n = 0
+    for k in range(3000):
+        tag = 200
+        cap = int(tag * rng.uniform(0.45, 0.99))
+        c = {"i": k, "type": rng.choice(["regular", "thrifty", "flush", "shopper"]),
+             "budget": cap, "rival": None, "good_id": "bread"}
+        s = RushSession(seed=f"cb{k}", context={"going": {"bread": 80}})
+        low = rush_svc._lower_to(s, c, tag)
+        if low is None:
+            continue
+        n += 1
+        took += int(low["suggest"] <= cap)
+    assert n > 2000 and 0.55 <= took / n <= 0.8
 
 
 async def test_one_customer_a_rush_notices_something_the_shopkeeper_did(game):
@@ -1706,13 +1754,22 @@ async def test_one_tag_recommendation_per_shelf_knows_the_stock(game):
     flour = next(x for x in front["stockable"] if x["good_id"] == "flour")
     assert flour["suggest"]["qty"] <= flour["held"] and flour["suggest"]["qty"] < 30
     assert pays["flour"]["suggest"] == flour["suggest"]["tag"]
-    # only three loaves out for ten who want bread: the same function asks more
+    # trust round: three loaves is too few to tell; it names the live Market number
     await _post(game, alice, "shop", {"good_id": "bread", "price": 150, "qty": 3})
+    front = await _get(game, alice, "shop/front")
+    thin = next(x for x in front["shelves"] if x["good_id"] == "bread")
+    assert thin["suggest"]["confidence"] == "too_few" and thin["suggest"]["why"] == "too_few"
+    assert thin["suggest"]["basis"].startswith("Too few customers to tell")
+    assert thin["suggest"]["tag"] == (thin["market_asks"] or thin["market_pays"]
+                                      or thin["suggest"]["tag"])
+    # four loaves out for ten who want bread: the same function asks more
+    await _post(game, alice, "shop", {"good_id": "bread", "price": 150, "qty": 4})
     front = await _get(game, alice, "shop/front")
     scarce = next(x for x in front["shelves"] if x["good_id"] == "bread")["suggest"]
     pays = {g["good_id"]: g for g in (await _get(game, alice, "shop/pays"))["goods"]}
     assert scarce["why"] == "scarce" and scarce["tag"] > full["tag"]
-    assert scarce["line"].startswith("Only 3 out for about ")
+    assert scarce["confidence"] == "steady" and scarce["basis"] == scarce["line"]
+    assert scarce["line"].startswith("Only 4 out for about ")
     assert pays["bread"]["suggest"] == scarce["tag"] and pays["bread"]["suggest_why"] == "scarce"
     # the reveal's "next time" comes from the same function, for what is left on the shelf
     s = await _post(game, alice, "shop/rush")

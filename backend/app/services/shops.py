@@ -182,6 +182,14 @@ def clamp_retail(world: World, good_id: str, price: int, sides: dict | None) -> 
 
 
 RETAIL_DRIFT_UP = 0.10   # how far over the last settled day a shopper's reference may run
+# ... and never under the town's own keenest bid (trust round)
+RETAIL_TOWN_BID_FLOOR = True
+# The one tag recommendation (suggest_for) stays between what the Market pays
+# and this many times what its stalls sell at, and names no number of its own
+# for fewer expected customers or a smaller shelf than these.
+SUGGEST_BAND_TOP = 1.6
+SUGGEST_MIN_CROWD = 5
+SUGGEST_MIN_UNITS = 4
 
 
 async def settles(db: AsyncSession, world: World, closes: dict[str, int]) -> dict[str, int]:
@@ -221,6 +229,16 @@ async def going_map(db: AsyncSession, world: World) -> dict[str, dict]:
         .group_by(DbOrder.good_id, DbOrder.side))).all()
     bids = {g: hi for g, side, hi, lo in touch if side == "buy"}
     asks = {g: lo for g, side, hi, lo in touch if side == "sell"}
+    # The town's own keenest bid (townsfolk, never a student): on a news day
+    # it climbs at once, and a walk-in will not budget under what the town
+    # itself is paying (trust round: "the Market pays 246" while the shop's
+    # customers still reasoned from 161). No student order can move it.
+    town_bids = {g: int(p) for g, p in (await db.execute(
+        select(DbOrder.good_id, func.max(DbOrder.price))
+        .join(Player, Player.id == DbOrder.player_id)
+        .where(DbOrder.world_id == world.id, DbOrder.status == "open",
+               DbOrder.side == "buy", DbOrder.remaining > 0, Player.is_npc.is_(True))
+        .group_by(DbOrder.good_id))).all()}
     closes: dict[str, int] = {}
     for g, close in (await db.execute(
             select(PriceSnapshot.good_id, PriceSnapshot.close)
@@ -240,10 +258,18 @@ async def going_map(db: AsyncSession, world: World) -> dict[str, dict]:
         settle = settled.get(g.id)
         if settle:
             going = max(lo, min(going, int(round(settle * (1 + RETAIL_DRIFT_UP)))))
+        if RETAIL_TOWN_BID_FLOOR and town_bids.get(g.id):
+            going = max(going, min(hi, town_bids[g.id], market))
         close = closes.get(g.id)
         change = round((going - close) * 100.0 / close, 1) if close else 0.0
+        # The two live Market numbers every screen and every character names
+        # (the same as prices.quotes): what the Market pays a seller now (the
+        # best standing bid) and what its stalls sell at now (the cheapest
+        # ask). `going` above is only the shoppers' budget reference.
         out[g.id] = {"going": int(going), "market": market, "settle": settle,
-                     "band": [lo, hi], "last_close": close, "change_pct": change}
+                     "band": [lo, hi], "last_close": close, "change_pct": change,
+                     "market_pays": int(bids[g.id]) if bids.get(g.id) else None,
+                     "market_asks": int(asks[g.id]) if asks.get(g.id) else None}
     return out
 
 
@@ -468,21 +494,61 @@ async def suggest_for(db: AsyncSession, world: World, player: Player,
         n = int(units.get(g) or 0)
         rec = rushfolk.recommend_tag(ref, g, mood, units=n or None, crowd=mine)
         name = T.GOODS[g].name.lower()
-        pct = rec["can_pay_pct"]
+        live = ctx["going"].get(g) or {}
+        pays, asks = live.get("market_pays"), live.get("market_asks")
+        tag = int(rec["tag"])
+        # Trust round, directive 2: the one recommendation is held inside the
+        # band from what the Market pays to 1.6 times what its stalls sell at,
+        # and is never a sweet spot claimed from too few customers or a shelf
+        # of under four: then it falls back to the live Market numbers.
+        top = int(math.ceil(asks * SUGGEST_BAND_TOP)) if asks else None
+        if top is not None:
+            tag = min(tag, top)
+        if pays:
+            tag = max(tag, int(pays))
+        thin = mine < SUGGEST_MIN_CROWD or (0 < n < SUGGEST_MIN_UNITS)
+        if thin:
+            fallback = asks or pays
+            if fallback:
+                tag = int(fallback)
+            confidence = "too_few"
+            why = "too_few"
+        else:
+            confidence = "steady"
+            why = rec["why"] if tag == int(rec["tag"]) else "market"
+        pct = int(round(100 * rushfolk.share_who_can_pay(tag, max(1.0, float(ref)), g, mood)))
         if first:
             # The grand opening's first three customers are coached, friendly
             # ones who can pay any sensible tag: the first-day crowd is kinder.
             easy = min(3.0, mine)
             pct = int(round((easy * 100 + max(0.0, mine - easy) * pct) / max(1.0, mine)))
-        if rec["why"] == "scarce":
+        market_bits = []
+        if asks:
+            market_bits.append(f"stalls sell at {asks}")
+        if pays:
+            market_bits.append(f"the Market pays {pays}")
+        market_says = " and ".join(market_bits)
+        market_says = market_says[:1].upper() + market_says[1:]
+        if thin:
+            who = (f"only {n} out" if 0 < n < SUGGEST_MIN_UNITS
+                   else f"about {max(0, round(mine))} who will want {name}")
+            line = (f"Too few customers to tell with {who}. "
+                    + (f"{market_says}: try {tag}." if market_says else f"Try {tag}."))
+        elif why == "scarce":
             line = (f"Only {n} out for about {round(mine)} who will want {name}: you can ask "
-                    f"{rec['tag']}.")
+                    f"{tag}.")
+        elif why == "market" and top is not None and tag == top:
+            line = (f"Stalls sell {name} at {asks}, so walk-ins will not go far past {tag}.")
+        elif why == "market":
+            line = f"The Market pays {pays} for {name}, so never tag it under that: try {tag}."
         elif first:
             line = (f"On your grand opening about {max(1, round(pct / 10))} in 10 walk-ins "
-                    f"can pay {rec['tag']}: the first three are easy ones.")
+                    f"can pay {tag}: the first three are easy ones.")
         else:
-            line = f"About {max(1, round(pct / 10))} in 10 walk-ins can pay {rec['tag']}."
-        out[g] = {"tag": int(rec["tag"]), "can_pay_pct": pct, "why": rec["why"],
+            line = f"About {max(1, round(pct / 10))} in 10 walk-ins can pay {tag}."
+        out[g] = {"tag": tag, "can_pay_pct": pct, "why": why,
+                  "basis": line, "confidence": confidence,
+                  "market_pays": pays, "market_asks": asks,
                   "qty": max(2, int(math.ceil(mine * 1.3)) + 1),
                   "crowd": int(round(mine)), "line": line}
     return out
@@ -523,10 +589,10 @@ async def pays_view(db: AsyncSession, world: World, player: Player) -> dict:
         edge = edge_pct(suggest, market_one)
         if edge is None:
             line = (f"Nobody at the Market is buying {name.lower()} right now. "
-                    f"Your walk-ins will: about 6 in 10 can pay {suggest}.")
+                    f"Your walk-ins will. {tips[g]['basis']}")
         elif edge > 0:
-            line = (f"The Market pays {market_one} for {name.lower()} right now. About 6 in 10 "
-                    f"of your walk-ins can pay {suggest}: {edge}% more on every one you sell here.")
+            line = (f"The Market pays {market_one} for {name.lower()} right now. "
+                    f"{tips[g]['basis']} That is {edge}% more on every one you sell here.")
         else:
             line = (f"The Market pays {market_one} for {name.lower()} right now, as much as "
                     f"your walk-ins will. Sell this one at the Market today.")
@@ -534,8 +600,10 @@ async def pays_view(db: AsyncSession, world: World, player: Player) -> dict:
             "good_id": g, "name": name, "going": ref, "tag": tag,
             "on_shelf": int(shelves[g].qty) if g in shelves else 0, "held": held.get(g, 0),
             "suggest": suggest, "suggest_why": tips[g]["why"], "suggest_line": tips[g]["line"],
+            "suggest_basis": tips[g]["basis"], "suggest_confidence": tips[g]["confidence"],
+            "market_pays": tips[g]["market_pays"], "market_asks": tips[g]["market_asks"],
             "suggest_qty": tips[g]["qty"],
-            "can_pay_pct": int(round(100 * rushfolk.share_who_can_pay(suggest, ref, g, mood))),
+            "can_pay_pct": tips[g]["can_pay_pct"],
             "tag_can_pay_pct": (int(round(100 * rushfolk.share_who_can_pay(tag, ref, g, mood)))
                                 if tag else None),
             "market": {"one": market_one, "qty": q["qty"], "filled": q["filled"],
