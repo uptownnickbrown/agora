@@ -3,7 +3,20 @@
 import type { GameState } from "../../types";
 import type { Catalog, CatFacility, CatRecipe, LaneLite } from "./types";
 
-export type Going = (good: string) => number;
+/** The Market's two live numbers for a good, from GET /market/board (the
+    server's one quotes helper): `pays` is what the Market pays a seller now
+    (the keenest standing buyer), `asks` is what stalls sell at now (the
+    cheapest stall). Null when nobody stands on that side. Nothing in the
+    Workshop values a good at any third price: what you make or hold is worth
+    what the Market pays; what you must buy costs what stalls sell at. */
+export interface Px {
+  pays(good: string): number | null;
+  asks(good: string): number | null;
+}
+/** What a unit you would have to buy costs: stalls sell at, else (nobody selling) null. */
+export const buyAt = (px: Px, g: string) => px.asks(g);
+/** What a unit you hold or make fetches: what the Market pays, else 0 (nobody buying now). */
+export const sellAt = (px: Px, g: string) => px.pays(g) ?? 0;
 
 export const bal = (c: Catalog | null, key: string, fallback: number) => (c?.balance?.[key] ?? fallback);
 
@@ -102,10 +115,28 @@ export function gatherables(state: GameState) {
 
 /* ───────── crafting ───────── */
 
+/** One ingredient of a recipe, costed honestly: the units already in your
+    pack at what the Market would pay you for them (you give that up to use
+    them), the rest at what stalls sell at (you would have to buy them). */
+export interface InCost {
+  good: string; need: number;
+  /** of `need`, units from your pack */
+  held: number;
+  /** of `need`, units you would buy */
+  buy: number;
+  pays: number | null; asks: number | null;
+  cost: number;
+}
+
 export interface Margin {
-  /** what the ingredients are worth at going prices */
+  ins: InCost[];
+  /** what the ingredients cost you (pack at Market pays, the rest at stalls sell at) */
   inWorth: number;
-  /** what the finished goods are worth */
+  /** what the Market pays for one of the output now (null: no buyer stands there) */
+  outEach: number | null;
+  /** what stalls sell the output at now (for the "over your counter" line) */
+  outAsks: number | null;
+  /** outQty x outEach */
   outWorth: number;
   /** outWorth - inWorth */
   gain: number;
@@ -113,15 +144,28 @@ export interface Margin {
   perEffort: number;
   effort: number;
   outQty: number;
+  /** every price the sum needs stands in the Market now (else no gain is claimed) */
+  known: boolean;
 }
 
-export function recipeMargin(r: CatRecipe, runs: number, going: Going): Margin {
-  const inWorth = Object.entries(r.inputs).reduce((s, [g, n]) => s + n * runs * going(g), 0);
+export function recipeMargin(r: CatRecipe, runs: number, px: Px, inventory: Record<string, number> = {}): Margin {
+  let known = true;
+  const ins: InCost[] = Object.entries(r.inputs).map(([g, n]) => {
+    const need = n * runs;
+    const held = Math.min(need, Math.max(0, inventory[g] || 0));
+    const buy = need - held;
+    const pays = px.pays(g), asks = px.asks(g);
+    if (buy > 0 && asks == null) known = false;
+    return { good: g, need, held, buy, pays, asks, cost: held * (pays ?? 0) + buy * (asks ?? 0) };
+  });
+  const inWorth = ins.reduce((s, x) => s + x.cost, 0);
   const outQty = r.out_qty * runs;
-  const outWorth = outQty * going(r.output);
+  const outEach = px.pays(r.output);
+  if (outEach == null) known = false;
+  const outWorth = outQty * (outEach ?? 0);
   const effort = r.effort * runs;
   const gain = outWorth - inWorth;
-  return { inWorth, outWorth, gain, perEffort: effort > 0 ? gain / effort : 0, effort, outQty };
+  return { ins, inWorth, outEach, outAsks: px.asks(r.output), outWorth, gain, perEffort: effort > 0 ? gain / effort : 0, effort, outQty, known };
 }
 
 /** How many runs the pack and the effort allow right now (0 if none). */
@@ -185,13 +229,13 @@ export interface Night {
   idle: IdleWhy | null;
   /** ran below its best for want of this */
   shortOf: string | null;
-  /** coppers a night the works adds at going prices (output minus inputs, upkeep and wages) */
+  /** coppers a night the works adds (output at what the Market pays, inputs at what stalls sell at, less upkeep and wages) */
   net: number;
   outWorth: number;
 }
 
 /** What this works would do at tonight's close, from the pack and purse as they stand. */
-export function nightFor(fac: CatFacility, tier: number, workers: number, state: GameState, c: Catalog | null, going: Going): Night {
+export function nightFor(fac: CatFacility, tier: number, workers: number, state: GameState, c: Catalog | null, px: Px): Night {
   const mult = smogEfficiency(c, state.world.smog) * weatherMult(state, fac);
   const planned = outputAt(fac, tier, workers, mult);
   let makes = planned;
@@ -206,9 +250,9 @@ export function nightFor(fac: CatFacility, tier: number, workers: number, state:
   let idle: IdleWhy | null = null;
   if (makes <= 0) idle = { kind: "no_inputs", good: shortOf || Object.keys(fac.inputs)[0] || fac.output };
   else if (state.player.coins < upkeep + wages) idle = { kind: "no_coins", need: upkeep + wages, have: state.player.coins };
-  // value at going prices if it ran at full plan (the honest "what is this works worth")
-  const inCost = Object.entries(fac.inputs).reduce((s, [g, n]) => s + n * planned * going(g), 0);
-  const outWorth = planned * going(fac.output);
+  // at full plan: the output at what the Market pays, the inputs at what stalls sell at
+  const inCost = Object.entries(fac.inputs).reduce((s, [g, n]) => s + n * planned * (buyAt(px, g) ?? 0), 0);
+  const outWorth = planned * sellAt(px, fac.output);
   return { planned, makes: idle ? 0 : makes, upkeep, wages, idle, shortOf: makes < planned ? shortOf : null,
            net: outWorth - inCost - upkeep - wages, outWorth };
 }
@@ -299,7 +343,7 @@ export interface Honest {
   /** coppers a night it really adds; negative when it loses */
   net: number;
   feeds: Feed[];
-  /** every lane it needed was at hand (else `net` leans on going prices) */
+  /** every lane it needed was at hand (else `net` leans on the two live Market numbers) */
   sure: boolean;
 }
 
@@ -314,11 +358,11 @@ export function ownSupply(state: GameState, c: Catalog | null, good: string, ski
   return n;
 }
 
-/** A night of this works at today's buyers and stalls, not at the going
+/** A night of this works at today's buyers and stalls, not at one
     price: selling eight sacks walks down eight buyers, and grain you feed it
     is grain you did not sell. This is the number a build is judged on. */
 export function honestNight(fac: CatFacility, tier: number, workers: number, state: GameState, c: Catalog | null,
-                            going: Going, lane: (good: string) => LaneLite | null, skipId?: string,
+                            px: Px, lane: (good: string) => LaneLite | null, skipId?: string,
                             spare?: Record<string, number>): Honest {
   const mult = smogEfficiency(c, state.world.smog) * weatherMult(state, fac);
   const planned = outputAt(fac, tier, workers, mult);
@@ -331,7 +375,7 @@ export function honestNight(fac: CatFacility, tier: number, workers: number, sta
   // so a second farm sells further down the lane than the first did
   const base = ownSupply(state, c, fac.output, skipId);
   if (out) sells = walkSell(out, base + planned).total - walkSell(out, base).total;
-  else { sells = planned * going(fac.output); sure = false; }
+  else { sells = planned * sellAt(px, fac.output); sure = false; }
   const feeds: Feed[] = [];
   let feedCost = 0;
   for (const [g, per] of Object.entries(fac.inputs)) {
@@ -350,8 +394,11 @@ export function honestNight(fac: CatFacility, tier: number, workers: number, sta
       // would have sold for; anything else comes from the stalls at their price
       const mine = gatherable && y > 0 ? need : own;
       if (mine > 0) feedCost += walkSell(l, mine).total;
-      if (need > mine) { const b = walkBuy(l, need - mine); feedCost += b.total + (need - mine - b.filled) * (b.last || going(g)); }
-    } else { feedCost += need * going(g); sure = false; }
+      if (need > mine) { const b = walkBuy(l, need - mine); feedCost += b.total + (need - mine - b.filled) * (b.last || (buyAt(px, g) ?? 0)); }
+    } else {
+      const mine = gatherable && y > 0 ? need : own;
+      feedCost += mine * sellAt(px, g) + (need - mine) * (buyAt(px, g) ?? 0); sure = false;
+    }
   }
   return { planned, sells, feedCost, upkeep, wages, net: sells - feedCost - upkeep - wages, feeds, sure };
 }
@@ -372,32 +419,38 @@ export interface Option {
 const nameOf = (state: GameState, c: Catalog | null, id: string) =>
   state.goods.find((g) => g.id === id)?.name || c?.goods.find((g) => g.id === id)?.name || id;
 
-/** Coppers per effort for everything open to you, best first. */
-export function bestUse(state: GameState, c: Catalog | null, going: Going, licences: string[] = state.licenses || []): Option[] {
+/** Coppers per effort for everything open to you, best first, valued the
+    one way: what you bring in or make at what the Market pays now, what a
+    craft eats at what your pack gives up (Market pays) or what stalls sell
+    at for the rest. A good nobody is buying right now is left out. */
+export function bestUse(state: GameState, c: Catalog | null, px: Px, licences: string[] = state.licenses || []): Option[] {
   const out: Option[] = [];
   for (const g of gatherables(state)) {
+    const pays = px.pays(g.id);
+    if (pays == null) continue;
     const y = yieldPerEffort(state, c, g.id);
-    out.push({ kind: "gather", good: g.id, name: g.name, perEffort: y * going(g.id), how: `${dec1(y)} ${g.name.toLowerCase()} an effort` });
+    out.push({ kind: "gather", good: g.id, name: g.name, perEffort: y * pays, how: `${dec1(y)} ${g.name.toLowerCase()} an effort` });
   }
   for (const r of c?.recipes || []) {
     if (!r.unlocked || (r.license_required && !licences.includes(r.output))) continue;
-    const m = recipeMargin(r, 1, going);
+    const m = recipeMargin(r, 1, px, state.inventory);
+    if (!m.known) continue;
     out.push({
       kind: "craft", good: r.output, name: nameOf(state, c, r.output), perEffort: m.perEffort,
       how: `${r.inputs ? Object.entries(r.inputs).map(([g, n]) => `${n} ${g}`).join(" and ") : ""} into ${r.out_qty} ${nameOf(state, c, r.output).toLowerCase()}`,
       ready: Object.entries(r.inputs).every(([g, n]) => (state.inventory[g] || 0) >= n),
     });
   }
-  return out.filter((o) => o.perEffort > 0 && going(o.good) > 0).sort((a, b) => b.perEffort - a.perEffort);
+  return out.filter((o) => o.perEffort > 0).sort((a, b) => b.perEffort - a.perEffort);
 }
 
 export const plural = (n: number, one: string, many?: string) => (n === 1 ? one : many ?? `${one}s`);
 export const cap1 = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 /** What one more unit of a works' output fetches, after the buyers its
-    night's run already uses up (the going price if the lane is not at hand). */
-export function marginalPrice(l: LaneLite | null, already: number, going: number): number {
-  if (!l) return going;
+    night's run already uses up (what the Market pays now if the lane is not at hand). */
+export function marginalPrice(l: LaneLite | null, already: number, pays: number): number {
+  if (!l) return pays;
   return walkSell(l, already + 1).total - walkSell(l, already).total;
 }
 
@@ -448,7 +501,7 @@ export interface Chain {
     mine's ore reaches the smelter the same night and a pasture's wool feeds
     the loom, whose cloth feeds the tailor. Inputs come from the pack plus
     whatever ran before; coppers come off the purse works by works. */
-export function chainTonight(state: GameState, c: Catalog | null, going: Going): Chain {
+export function chainTonight(state: GameState, c: Catalog | null, px: Px): Chain {
   const inv: Record<string, number> = { ...(state.inventory || {}) };
   const made: Record<string, number> = {};
   const gross: Record<string, { qty: number; from: string[] }> = {};
@@ -493,8 +546,8 @@ export function chainTonight(state: GameState, c: Catalog | null, going: Going):
       gross[def.output] = { qty: (gross[def.output]?.qty ?? 0) + makes, from: makers[def.output] };
       running += 1; upkeepSum += upkeep; wageSum += wages;
     }
-    const inCost = Object.entries(def.inputs).reduce((s, [g, n]) => s + n * planned * going(g), 0);
-    const outWorth = planned * going(def.output);
+    const inCost = Object.entries(def.inputs).reduce((s, [g, n]) => s + n * planned * (buyAt(px, g) ?? 0), 0);
+    const outWorth = planned * sellAt(px, def.output);
     nights[f.id] = {
       planned, makes: idle ? 0 : makes, upkeep, wages, idle, shortOf: makes < planned ? shortOf : null,
       net: outWorth - inCost - upkeep - wages, outWorth, fed, lack: makes < planned ? lack : 0,

@@ -8,7 +8,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { fx, haptic, sfx } from "../../../juice";
 import { Art, Btn, cx, GoodIcon, Icon, Paper, Price, Sheet, Tag } from "../../../ui";
-import { bal, bellView, chainTonight, dec1, gatherables, handAdds, honestNight, isSpecialty, marginalPrice, nightFor, nightsLeft, outputAt, plural, smogEfficiency, wage, weatherMult, yieldMult } from "./calc";
+import { bal, bellView, buyAt, chainTonight, dec1, gatherables, handAdds, honestNight, isSpecialty, marginalPrice, nightFor, nightsLeft, outputAt, ownSupply, plural, sellAt, smogEfficiency, wage, weatherMult, yieldMult } from "./calc";
 import type { BellView, ChainNight, Honest } from "./calc";
 import { useW } from "./data";
 import { PipAsks } from "./PipAsks";
@@ -92,7 +92,7 @@ function Confirm({ open, onClose, good, title, sub, rows, verdict, verdictTone =
 type Pending = { kind: "upgrade" | "scrubber"; id: string } | { kind: "build"; def: CatFacility } | null;
 
 export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
-  const { state, catalog, going, lane, wantLanes, ops, goMarket, rent } = useW();
+  const { state, catalog, px, lane, wantLanes, ops, goMarket, rent } = useW();
   const [drafts, setDrafts] = useState<Record<string, number>>({});
   const [ask, setAsk] = useState<Pending>(null);
   const [busyHire, setBusyHire] = useState<string | null>(null);
@@ -119,7 +119,7 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
   const later = defs.filter((d) => !d.unlocked || (d.license_required && !licences.includes(d.output)));
 
   // the books for everything a works here makes or eats, so a night is priced
-  // by walking today's buyers and stalls and not at the going price
+  // by walking today's buyers and stalls, never at a third "usual" price
   const laneKey = useMemo(() => {
     const need = new Set<string>();
     for (const d of open) { need.add(d.output); Object.keys(d.inputs).forEach((g) => need.add(g)); }
@@ -127,14 +127,22 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
   }, [open]);
   useEffect(() => { if (laneKey) wantLanes(laneKey.split(",")); }, [laneKey, wantLanes, state.world.day]);
 
-  const H = (d: CatFacility, tier: number, workers: number, skipId?: string): Honest => honestNight(d, tier, workers, state, catalog, going, lane, skipId);
+  const H = (d: CatFacility, tier: number, workers: number, skipId?: string): Honest => honestNight(d, tier, workers, state, catalog, px, lane, skipId);
   // tonight's close for every works at once, in the order the close runs them
-  const chain = useMemo(() => chainTonight(state, catalog, going), [state, catalog, going]);
+  const chain = useMemo(() => chainTonight(state, catalog, px), [state, catalog, px]);
   const nightOf = (f: (typeof state.facilities)[number], def: CatFacility): ChainNight =>
-    chain.nights[f.id] ?? { ...nightFor(def, f.tier, f.workers, state, catalog, going), fed: [], lack: 0 };
+    chain.nights[f.id] ?? { ...nightFor(def, f.tier, f.workers, state, catalog, px), fed: [], lack: 0 };
   /** a works you do not own yet, fed from what your chain has spare tonight */
-  const HB = (d: CatFacility): Honest => honestNight(d, 1, 0, state, catalog, going, lane, undefined, chain.spare);
+  const HB = (d: CatFacility): Honest => honestNight(d, 1, 0, state, catalog, px, lane, undefined, chain.spare);
   const nights = nightsLeft(state, catalog);
+  // tonight's rent: the server's one figure (rent.tonight.due: the fixed part plus
+  // the landlord's share of today's takings so far), the same the Shop's landlord
+  // card and the dawn bill read. Before the shop has ever stocked a shelf it is
+  // not charged at all. An older server without `tonight` falls back to the fixed part.
+  const rentT = rent?.tonight ?? null;
+  const rentNow = rent ? (rent.starts ? 0 : rentT ? rentT.due : rent.per_day) : 0;
+  const rentFixed = rent ? (rent.starts ? 0 : rentT ? rentT.fixed : rent.per_day) : 0;
+  const rentSoFar = !!rentT && !rent?.starts && rentT.share_pct > 0;
   const nameOf = (id: string) => state.goods.find((g) => g.id === id)?.name || catalog?.goods.find((g) => g.id === id)?.name || id;
   const low = (id: string) => nameOf(id).toLowerCase();
 
@@ -209,35 +217,43 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
         </Paper>
       )}
 
-      {(owned.length > 0 || (rent?.per_day ?? 0) > 0) && (() => {
+      {(owned.length > 0 || rentNow > 0 || !!rent?.starts) && (() => {
         // what a night costs when everything runs: works pay upkeep and wages only on nights they run; the shop pays rent every open night
         const rows = owned.map((f) => ({ f, def: defOf(f.kind) })).filter((x) => x.def).map(({ f, def }) => ({ f, n: nightOf(f, def!) }));
         const running = rows.filter((r) => !r.n.idle);
         const upkeep = chain.upkeep;
         const wages = chain.wages;
-        const rentDue = rent?.per_day ?? 0;
-        const total = upkeep + wages + rentDue;
+        const total = upkeep + wages + rentNow;
         if (total <= 0) return null;
-        const days = total > 0 ? Math.floor(coins / total) : 0;
+        // the runway is counted on a night with no sales, when rent is only its fixed part
+        const bare = upkeep + wages + rentFixed;
+        const days = bare > 0 ? Math.floor(coins / bare) : 0;
         return (
           <Paper tone="solid" pad="tight" className="a2-wk-bills" aria-label="What a night costs you">
             <div className="a2-wk-bills__head">
               <Art src="/assets/ui/icon_scale.png" />
               <div className="a2-grow">
-                <h3 className="a2-h">What a night costs you</h3>
-                <p className="a2-small">Taken at the close, sales or no sales.</p>
+                <h3 className="a2-h">{rentSoFar ? "Tonight's bills so far" : "What a night costs you"}</h3>
+                <p className="a2-small">{rentSoFar ? "Taken at the close. The rent grows a little with every sale today." : "Taken at the close, sales or no sales."}</p>
               </div>
               <b className="a2-wk-bills__sum"><Price value={total} /></b>
             </div>
             <ul className="a2-wk-bills__list">
               {upkeep > 0 && <li><span>Works upkeep<small>{running.length} {plural(running.length, "works", "works")} running tonight</small></span><Price value={upkeep} /></li>}
               {wages > 0 && <li><span>Hired hands<small>{running.reduce((n, r) => n + r.f.workers, 0)} at {w} each</small></span><Price value={wages} /></li>}
-              {rentDue > 0 && <li><span>Shop rent<small>{rent?.starts ? `Starts ${rent.starts}` : "For keeping the shop open"}</small></span><Price value={rentDue} /></li>}
+              {rentNow > 0 && (
+                <li><span>Shop rent{rentSoFar ? " so far" : ""}<small>{rentSoFar && rentT
+                  ? <>{rentT.fixed} + {rentT.share_pct}% of today's {rentT.takings.toLocaleString()} takings</>
+                  : "For keeping the shop open"}</small></span><Price value={rentNow} /></li>
+              )}
+              {rent?.starts && <li><span>Shop rent<small>None yet. It starts {rent.starts}.</small></span><Price value={0} /></li>}
             </ul>
             {rows.length > running.length && (
               <p className="a2-small a2-wk-bills__idle">{rows.length - running.length} {plural(rows.length - running.length, "works")} would sit idle tonight, and an idle works costs nothing.</p>
             )}
-            <p className="a2-small a2-wk-bills__runway">{days >= 1 ? <>Your purse covers about <b>{days}</b> {plural(days, "night")} of this even if nothing sells.</> : <>That is more than your purse holds. Sell something before the close.</>}</p>
+            <p className="a2-small a2-wk-bills__runway">{bare <= 0 ? null : days >= 1
+              ? <>{rentSoFar ? <>On a night with no sales the bills come to <Price value={bare} />, and y</> : <>Y</>}our purse covers about <b>{days}</b> {plural(days, "night")} of {rentSoFar ? "those" : "this even if nothing sells"}.</>
+              : <>That is more than your purse holds. Sell something before the close.</>}</p>
           </Paper>
         );
       })()}
@@ -259,11 +275,15 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
             const draft = drafts[f.id] ?? f.workers;
             const mult = smogEff * weatherMult(state, def);
             const nextTier = f.tier < def.max_tier ? def.tiers[f.tier] : null;
-            const nextNight = nextTier ? nightFor(def, f.tier + 1, f.workers, state, catalog, going) : null;
+            const nextNight = nextTier ? nightFor(def, f.tier + 1, f.workers, state, catalog, px) : null;
             const hiring = week >= hireWeek;
             const h = H(def, f.tier, f.workers, f.id);
             // what one more unit is worth once tonight's run has used up the keenest buyers
-            const unit = marginalPrice(lane(def.output), night.planned, going(def.output)) - Object.entries(def.inputs).reduce((s, [g, n]) => s + n * going(g), 0);
+            // less what it eats: an input you make or gather yourself at what the Market pays, one you buy at what stalls sell at
+            const unit = marginalPrice(lane(def.output), night.planned, sellAt(px, def.output)) - Object.entries(def.inputs).reduce((s, [g, n]) => {
+              const own = ownSupply(state, catalog, g, f.id) > 0 || gatherables(state).some((x) => x.id === g);
+              return s + n * (own ? sellAt(px, g) : (buyAt(px, g) ?? sellAt(px, g)));
+            }, 0);
             const idle = idleLine(night, def);
             const outAt = (k: number) => outputAt(def, f.tier, k, mult);
             const addOf = (k: number) => handAdds(def, f.tier, k, mult, catalog);
@@ -465,7 +485,7 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
       {/* ───── confirms ───── */}
       {ask?.kind === "build" && (() => {
         const d = ask.def; const cost = d.tiers[0].build_cost; const h = HB(d); const bell = bellView(cost, h.net, nights); const pb = bell.pb;
-        const billsNow = chain.upkeep + chain.wages + (rent?.per_day ?? 0);
+        const billsNow = chain.upkeep + chain.wages + rentNow;
         const feed = feedOf(d, h);
         const eats = h.feeds.map((x) => `${x.need} ${low(x.good)}`).join(" and ");
         return (
@@ -476,7 +496,7 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
                      { k: `${h.planned} ${low(d.output)}, sold to today's buyers`, v: <Price value={Math.round(h.sells)} /> },
                      ...(h.feeds.length ? [{ k: `${eats} to feed it`, v: <Price value={Math.round(h.feedCost)} />, tone: "down" as const }] : []),
                      { k: "Upkeep each night", v: <Price value={h.upkeep} />, tone: "down" as const },
-                     ...(billsNow > 0 ? [{ k: "Your nightly bills", v: <><Price value={billsNow} /> to <b><Price value={billsNow + h.upkeep} /></b></> }] : []),
+                     ...(billsNow > 0 ? [{ k: rentSoFar ? "Your bills tonight, so far" : "Your nightly bills", v: <><Price value={billsNow} /> to <b><Price value={billsNow + h.upkeep} /></b></> }] : []),
                      { k: h.net >= 0 ? "Left each night" : "Lost each night", v: <Price value={Math.abs(Math.round(h.net))} />, tone: h.net >= 0 ? "up" as const : "down" as const },
                      ...(pb == null ? [] : bell.inTime
                        ? [{ k: `Clear by the final bell, ${nights} ${plural(nights, "night")} away`, v: <Price value={bell.over} />, tone: "up" as const }]
@@ -520,7 +540,7 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
         const f = owned.find((x) => x.id === ask.id); const d = f && defOf(f.kind);
         if (!f || !d) return null;
         const cost = bal(catalog, "scrubber_cost", 600);
-        const out = nightFor(d, f.tier, f.workers, state, catalog, going).planned * d.smog_per_unit;
+        const out = nightFor(d, f.tier, f.workers, state, catalog, px).planned * d.smog_per_unit;
         return (
           <Confirm open onClose={() => setAsk(null)} good={d.output} title={`Fit a scrubber to the ${d.name}?`} sub="Keeps the town's air clearer"
                    rows={[

@@ -644,3 +644,6 @@
 .a2 .a2-wk-bills__runway b { color: var(--forest); }
 .a2 .a2-wk-sittings.is-unknown i { opacity: .45; animation: a2-wk-wait 1.1s ease-in-out infinite alternate; }
 @keyframes a2-wk-wait { from { opacity: .25; } to { opacity: .6; } }
+
+/* numbers round: a price never breaks from its bracket */
+.a2-wk-nw { white-space: nowrap; }

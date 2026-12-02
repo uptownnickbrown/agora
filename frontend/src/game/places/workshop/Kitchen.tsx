@@ -11,7 +11,7 @@ import type { Tab } from "./types";
 const FOODS = ["bread", "fish"] as const;
 
 export function Kitchen({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
-  const { state, meal, ops, going, goMarket } = useW();
+  const { state, meal, ops, px, goMarket } = useW();
   const cap = state.effort_cap || 40;
   const effort = state.player.effort;
   // the ledger is the server's: until it has answered, say so instead of guessing "2 left"
@@ -93,7 +93,8 @@ export function Kitchen({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
                 </span>
                 {have === 0 && (
                   <span className="a2-wk-plate__acts">
-                    <Btn size="sm" variant="gold" onClick={() => goMarket(g, "buy")}>Buy for <Price value={going(g)} /></Btn>
+                    {/* the cheapest stall, the price one would really cost; nothing shown when no stall is selling */}
+                    <Btn size="sm" variant="gold" onClick={() => goMarket(g, "buy")}>{px.asks(g) != null ? <>Buy at <Price value={px.asks(g)!} /></> : "Find some"}</Btn>
                     {g === "fish" && <Btn size="sm" variant="paper" onClick={() => game().go("docks")}>Go fishing</Btn>}
                   </span>
                 )}

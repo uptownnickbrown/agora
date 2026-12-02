@@ -25,14 +25,21 @@ const PRICES: Record<string, [number, number]> = {
   bread: [209, 158], garments: [164, 160], tapestries: [273, 255], tools: [290, 281], glowdye: [430, 410],
 };
 
-export function fixtureBoard(week: number, held: Record<string, number> = {}): Board {
+/** Lab-only knobs riding on a fixture world: a leased front (rent with a share)
+    and a thin Market (nobody buying some goods, no stall selling others). */
+export interface LabKnobs { lab_front?: "front_fine" | "front_grand"; lab_thin?: { no_buyer?: string[]; no_stall?: string[] } }
+export const labKnobs = (s: GameState | null | undefined): LabKnobs => ((s?.world ?? {}) as unknown as LabKnobs);
+
+export function fixtureBoard(week: number, held: Record<string, number> = {}, thin: LabKnobs["lab_thin"] = undefined): Board {
   const goods: BoardGood[] = fixtureCatalog(week).goods.filter((g) => g.unlocked).map((g) => {
     const [going, close] = PRICES[g.id] || [g.anchor, g.anchor];
     return {
       id: g.id, name: g.name, tier: g.tier, going, last_close: close,
       change_pct: Math.round(((going - close) / close) * 1000) / 10,
       spark: [close * 0.95, close * 1.02, close, close * 1.04, close].map(Math.round),
-      best_buy: Math.max(1, going - 1), best_sell: going + 1, held: held[g.id] || 0, tags: [], volume_today: 6,
+      // the same two live numbers as the fixture lane's top rungs: the keenest buyer and the cheapest stall
+      best_buy: thin?.no_buyer?.includes(g.id) ? null : going,
+      best_sell: thin?.no_stall?.includes(g.id) ? null : Math.max(going + 1, Math.round(going * 1.06)), held: held[g.id] || 0, tags: [], volume_today: 6,
     };
   });
   return { day: week * 7 - 3, week, goods };
@@ -41,7 +48,7 @@ export function fixtureBoard(week: number, held: Record<string, number> = {}): B
 /** A pretend book for the Lab, shaped like the town's: buyers step down 6% a
     rung from just under the going price and get deeper as they get cheaper,
     stalls step up from just over it. */
-export function fixtureLane(good: string, week: number): LaneLite {
+export function fixtureLane(good: string, week: number, thin: LabKnobs["lab_thin"] = undefined): LaneLite {
   const [going] = PRICES[good] || [fixtureCatalog(week).goods.find((g) => g.id === good)?.anchor ?? 10, 0];
   const cheap = going < 40;
   const folk = ["Mother Brioche", "Big Osk", "Father Quill", "Marta", "Bess Brine", "Little Pim"];
@@ -53,6 +60,8 @@ export function fixtureLane(good: string, week: number): LaneLite {
   }
   p = Math.max(going + 1, Math.round(going * 1.06)); k = 0;
   while (asks.length < 12) { asks.push([p, cheap ? 3 + k : 1 + Math.floor(k / 3)]); p = Math.max(p + 1, Math.round(p * 1.06)); k += 1; }
+  if (thin?.no_buyer?.includes(good)) bids.length = 0;
+  if (thin?.no_stall?.includes(good)) asks.length = 0;
   return {
     good_id: good, going,
     buyers: bids.map(([price, qty], i) => ({ owner: { name: folk[i % folk.length] }, price, qty })),
@@ -82,7 +91,7 @@ function mk(over: Parameters<typeof fixtureState>[0], inventory: Record<string, 
   return s;
 }
 
-export type WorkshopScenario = "fresh" | "mid" | "tycoon" | "spent" | "drought" | "rains" | "bumper";
+export type WorkshopScenario = "fresh" | "mid" | "tycoon" | "spent" | "drought" | "rains" | "bumper" | "leased" | "thin";
 
 export const SCENARIOS: Record<WorkshopScenario, { label: string; week: number; state: () => GameState }> = {
   fresh: {
@@ -163,6 +172,23 @@ export const SCENARIOS: Record<WorkshopScenario, { label: string; week: number; 
       return s;
     },
   },
+  leased: {
+    label: "A Fine Front, trading today (week 4)", week: 4,
+    state: () => {
+      const s = SCENARIOS.mid.state();
+      (s.world as unknown as LabKnobs).lab_front = "front_fine";
+      return s;
+    },
+  },
+  thin: {
+    label: "A thin Market: nobody buying garments, no stall selling cloth (week 4)", week: 4,
+    state: () => {
+      const s = SCENARIOS.mid.state();
+      s.inventory = { ...s.inventory, cloth: 0 };
+      (s.world as unknown as LabKnobs).lab_thin = { no_buyer: ["garments", "ore"], no_stall: ["cloth"] };
+      return s;
+    },
+  },
   spent: {
     label: "Spent and skint (week 4)", week: 4,
     state: () => mk({
@@ -205,6 +231,16 @@ export function scenarioState(k: WorkshopScenario): GameState {
 
 /** GET /shop/front's rent block, for the Lab. */
 export function fixtureRent(state: GameState) {
-  const tier = state.cosmetics?.includes("front_grand") ? "front_grand" : state.cosmetics?.includes("front_fine") ? "front_fine" : "front_base";
-  return { per_day: { front_base: 10, front_fine: 35, front_grand: 80 }[tier], front: tier, starts: "when the shop first has goods on a shelf" };
+  const tier = labKnobs(state).lab_front ?? (state.cosmetics?.includes("front_grand") ? "front_grand" : state.cosmetics?.includes("front_fine") ? "front_fine" : "front_base");
+  const fixed = { front_base: 10, front_fine: 35, front_grand: 80 }[tier];
+  const share_pct = { front_base: 0, front_fine: 4, front_grand: 8 }[tier];
+  // a shop that has traded today: the landlord's share of what it has taken so far
+  const takings = (state.player.coins || 0) > 400 ? 2412 : 0;
+  const share = Math.floor((takings * share_pct) / 100);
+  const due = fixed + share;
+  return {
+    per_day: fixed, fixed, share_pct, front: tier, starts: takings > 0 ? null : "when the shop first has goods on a shelf",
+    tonight: { fixed, share_pct, takings, share, due, so_far: share_pct > 0,
+               line: share_pct ? `Rent tonight: ${fixed} + ${share_pct}% of today's ${takings.toLocaleString()} = ${due} so far` : `Rent tonight: ${fixed}` },
+  };
 }

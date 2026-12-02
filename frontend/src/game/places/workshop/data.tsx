@@ -1,5 +1,5 @@
 /* Workshop & Fields: the data and the verbs. One provider fetches the
-   catalog (rules), the board (going prices) and the meal ledger once, keeps
+   catalog (rules), the board (the Market's two live prices) and the meal ledger once, keeps
    prices fresh while the place is open, and exposes `ops`, one function per
    thing a student can do. Each op talks to the real routes, or, in the Lab,
    to the mock, then re-reads /state so the HUD and the pack agree. */
@@ -8,10 +8,10 @@ import { api } from "../../../api";
 import { game, useGame } from "../../store";
 import { openLane } from "../market/data";
 import type { GameState } from "../../types";
-import { fixtureBoard, fixtureCatalog, fixtureLane, fixtureRent } from "./fixtures";
+import { fixtureBoard, fixtureCatalog, fixtureLane, fixtureRent, labKnobs } from "./fixtures";
 import { mock } from "./mock";
 import type { Board, Catalog, GatherResult, LaneLite, MealResult, MealStatus, ShopRent } from "./types";
-import type { Going } from "./calc";
+import type { Px } from "./calc";
 
 export interface Ops {
   gather(good: string, effort: number): Promise<GatherResult | null>;
@@ -31,7 +31,8 @@ export interface W {
   meal: MealStatus | null;
   /** what the shop front costs to keep open each night (GET /shop/front); null on a server without rent */
   rent: ShopRent | null;
-  going: Going;
+  /** the Market's two live numbers (board best_buy / best_sell): the only prices this place shows */
+  px: Px;
   /** a good's lane (the visible book) if it has been read; ask with `wantLanes` */
   lane(good: string): LaneLite | null;
   /** read these lanes (again, if they are older than half a minute) */
@@ -64,9 +65,9 @@ export function WorkshopProvider({ children }: { children: React.ReactNode }) {
     api.maybe<Catalog>("GET", `/worlds/${wid}/catalog`).then((c) => { if (live.current && c) setCatalog(c); }).catch(() => {});
   }, [wid, week, offline]);
 
-  // going prices: now, after anything that moves coins, and every 45s while visible
+  // the live Market numbers: now, after anything that moves coins, and every 45s while visible
   const reloadBoard = useCallback(() => {
-    if (offline) { setBoard(fixtureBoard(week, useGame.getState().state?.inventory)); return; }
+    if (offline) { const s = useGame.getState().state; setBoard(fixtureBoard(week, s?.inventory, labKnobs(s).lab_thin)); return; }
     api.maybe<Board>("GET", `/worlds/${wid}/market/board`).then((b) => { if (live.current && b) setBoard(b); }).catch(() => {});
   }, [wid, offline, week]);
   useEffect(() => {
@@ -91,7 +92,7 @@ export function WorkshopProvider({ children }: { children: React.ReactNode }) {
       const r = f?.rent;
       if (live.current && r && typeof r.per_day === "number") setRent(r);
     }).catch(() => {});
-  }, [wid, offline]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [wid, offline, day]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // the books: read on demand, so a pile is valued by walking the buyers
   const [lanes, setLanes] = useState<Record<string, LaneLite>>({});
@@ -101,7 +102,7 @@ export function WorkshopProvider({ children }: { children: React.ReactNode }) {
     for (const g of new Set(goods)) {
       if (!g || (!force && now - (laneAt.current[g] || 0) < 30000)) continue;
       laneAt.current[g] = now;
-      if (offline) { const l = fixtureLane(g, week); setLanes((m) => ({ ...m, [g]: l })); continue; }
+      if (offline) { const l = fixtureLane(g, week, labKnobs(useGame.getState().state).lab_thin); setLanes((m) => ({ ...m, [g]: l })); continue; }
       api.maybe<LaneLite>("GET", `/worlds/${wid}/markets/${g}/lane`)
         .then((l) => { if (live.current && l && l.curve) setLanes((m) => ({ ...m, [g]: l })); })
         .catch(() => { laneAt.current[g] = 0; });
@@ -109,11 +110,13 @@ export function WorkshopProvider({ children }: { children: React.ReactNode }) {
   }, [wid, offline, week]);
   const lane = useCallback((good: string) => lanes[good] ?? null, [lanes]);
 
-  const going = useCallback<Going>((good) => {
-    const b = board?.goods.find((g) => g.id === good);
-    if (b && b.going > 0) return b.going;
-    return catalog?.goods.find((g) => g.id === good)?.anchor ?? 0;
-  }, [board, catalog]);
+  // "the Market pays N" and "stalls sell at N", read from the board and nowhere
+  // else; null when nobody stands on that side (never a remembered or "usual" price)
+  const px = useMemo<Px>(() => {
+    const row = (good: string) => board?.goods.find((g) => g.id === good);
+    const live = (n: number | null | undefined) => (typeof n === "number" && n > 0 ? n : null);
+    return { pays: (g) => live(row(g)?.best_buy), asks: (g) => live(row(g)?.best_sell) };
+  }, [board]);
 
   const ops = useMemo<Ops>(() => {
     const cat = () => catalog || fixtureCatalog(week);
@@ -150,7 +153,7 @@ export function WorkshopProvider({ children }: { children: React.ReactNode }) {
     openLane(good, side);
   }, []);
 
-  const value = useMemo<W>(() => ({ state, wid, catalog, board, meal, rent, going, lane, wantLanes, ops, reloadBoard, goMarket }),
-    [state, wid, catalog, board, meal, rent, going, lane, wantLanes, ops, reloadBoard, goMarket]);
+  const value = useMemo<W>(() => ({ state, wid, catalog, board, meal, rent, px, lane, wantLanes, ops, reloadBoard, goMarket }),
+    [state, wid, catalog, board, meal, rent, px, lane, wantLanes, ops, reloadBoard, goMarket]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

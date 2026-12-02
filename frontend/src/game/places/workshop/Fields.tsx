@@ -62,7 +62,7 @@ function Stair({ walk }: { walk: Walk }) {
 }
 
 export function Fields({ pick, onTab }: { pick?: string | null; onTab: (t: Tab, good?: string) => void }) {
-  const { state, catalog, lane, wantLanes, ops, going, goMarket } = useW();
+  const { state, catalog, lane, wantLanes, ops, px: market, goMarket } = useW();
   const goods = useMemo(() => gatherables(state), [state]);
   const [good, setGood] = useState<string>(() => pick && goods.some((g) => g.id === pick) ? pick : (goods.find((g) => g.aptitude)?.id || goods[0]?.id || "grain"));
   useEffect(() => { if (pick && goods.some((g) => g.id === pick)) setGood(pick); }, [pick, goods]);
@@ -315,8 +315,11 @@ export function Fields({ pick, onTab }: { pick?: string | null; onTab: (t: Tab, 
   // what the haul fetches: every buyer pays their own price, keenest first
   const book = lane(burstGood.current);
   const haulWalk = useMemo(() => (book && total > 0 ? walkSell(book, total) : null), [book, total]);
-  const sellNow = haulWalk ? haulWalk.total : total * going(burstGood.current);
-  const patient = haulWalk ? total * haulWalk.top : sellNow;
+  // without the book, the one live number: what the Market pays now (null: nobody is buying, so no figure)
+  const paysNow = market.pays(burstGood.current);
+  // nobody standing on the buying side (an empty book, or no Market buyer): no figure at all
+  const sellNow = haulWalk ? (haulWalk.filled > 0 ? haulWalk.total : null) : paysNow != null ? total * paysNow : null;
+  const patient = haulWalk ? total * haulWalk.top : sellNow ?? 0;
   const stepsDown = haulWalk && haulWalk.steps.length > 1;
   const notAll = haulWalk != null && haulWalk.filled < total;
 
@@ -328,6 +331,7 @@ export function Fields({ pick, onTab }: { pick?: string | null; onTab: (t: Tab, 
       <div className="a2-wk-picks" role="radiogroup" aria-label="What to gather">
         {goods.map((g) => {
           const gy = yieldOf(state, catalog, g.id);
+          const gp = market.pays(g.id);
           return (
             <button key={g.id} type="button" role="radio" aria-checked={g.id === good}
                     className={cx("a2-wk-pick", g.id === good && "is-on", gy.specialty && "is-spec", gy.weather < 1 && "is-dry")} onClick={() => choose(g.id)}>
@@ -335,7 +339,9 @@ export function Fields({ pick, onTab }: { pick?: string | null; onTab: (t: Tab, 
               {gy.weather !== 1 && <i className={cx("a2-wk-pick__wx", gy.weather < 1 ? "is-dry" : "is-lush")}>{Math.round(gy.weather * 100)}%</i>}
               <GoodIcon good={g.id} size={40} />
               <b>{g.name}</b>
-              <span className="a2-wk-pick__per"><Price value={Math.round(gy.per * going(g.id))} /> an effort</span>
+              <span className="a2-wk-pick__per" title="At what the Market pays now">
+                {gp != null ? <><Price value={Math.round(gy.per * gp)} /> an effort</> : "No buyer now"}
+              </span>
             </button>
           );
         })}
@@ -383,13 +389,16 @@ export function Fields({ pick, onTab }: { pick?: string | null; onTab: (t: Tab, 
                       ))}
                     </div>
                   )}
-                  {phase !== "done" && total > 0 && (
+                  {phase !== "done" && total > 0 && sellNow != null && (
                     <div className="a2-wk-haul__worth">about <Price value={Math.round(sellNow)} /> if you sold it all now</div>
                   )}
                   {phase !== "done" && total === 0 && (
                     <div className="a2-wk-haul__worth">Dry ground. Each swing might turn up one, or nothing.</div>
                   )}
-                  {phase === "done" && total > 0 && (
+                  {phase === "done" && total > 0 && sellNow == null && (
+                    <div className="a2-wk-haul__worth">No buyer for it stands in the Market right now. It keeps in your pack.</div>
+                  )}
+                  {phase === "done" && total > 0 && sellNow != null && (
                     <div className="a2-wk-value">
                       {haulWalk && stepsDown && (
                         <p className="a2-wk-value__who">

@@ -5,6 +5,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { fx, haptic, sfx } from "../../../juice";
 import { Btn, Chip, cx, GoodIcon, Icon, Paper, Price, Tag } from "../../../ui";
 import { cap1, maxRuns, plural, recipeMargin, shortfall } from "./calc";
+import type { InCost, Margin } from "./calc";
 import { useW } from "./data";
 import type { CatRecipe, Tab } from "./types";
 
@@ -33,8 +34,47 @@ function Slots({ good, need, have, dim }: { good: string; need: number; have: nu
   );
 }
 
+/** "1 flour from your pack (the Market pays 86)" / "3 to buy (stalls sell at 123)". */
+function InWords({ x }: { x: InCost }) {
+  // "(the Market pays 86)" never breaks between the price and its bracket
+  const at = (n: number | null, side: "pays" | "asks") => (
+    <span className="a2-wk-nw">({n == null ? (side === "pays" ? "no buyer for it now" : "no stall selling")
+      : side === "pays" ? <>the Market pays <Price value={n} /></> : <>stalls sell at <Price value={n} /></>})</span>
+  );
+  if (x.buy === 0) return <><b>{x.need} {x.good}</b> from your pack {at(x.pays, "pays")}</>;
+  if (x.held === 0) return <><b>{x.need} {x.good}</b> to buy {at(x.asks, "asks")}</>;
+  return <><b>{x.need} {x.good}</b>: {x.held} from your pack {at(x.pays, "pays")}, {x.buy} to buy {at(x.asks, "asks")}</>;
+}
+
+/** The card's sum, at the Market's two live prices and nothing else: what you
+    hold is given up at what the Market pays, what you lack is bought where
+    stalls sell, and the output is sold to the Market. */
+export function MarginLine({ m, out, outName }: { m: Margin; out: string; outName: string }) {
+  const loses = m.gain < 0;
+  return (
+    <div className="a2-wk-sum">
+      <p className={cx("a2-wk-margin", m.known && loses && "is-loss")}>
+        {m.ins.map((x, i) => <React.Fragment key={x.good}>{i > 0 && " and "}<InWords x={x} /></React.Fragment>)}
+        {" "}plus <b>{m.effort} effort</b> make <b>{m.outQty} {out}</b>
+        {m.outEach != null ? <>, and the Market pays <Price value={m.outEach} />{m.outQty > 1 ? " each" : ""} for {m.outQty > 1 ? "them" : "it"}.</> : <>. No buyer for {outName} stands in the Market right now.</>}
+        {m.known && (
+          <>{" "}<span className={cx("a2-wk-margin__gain", loses ? "a2-down" : "a2-up")}>
+            {loses
+              ? `Sold to the Market, that is ${Math.abs(Math.round(m.gain)).toLocaleString()} less than you put in.`
+              : `Sold to the Market, you gain ${Math.round(m.gain).toLocaleString()}, about ${Math.round(m.perEffort)} an effort.`}
+          </span></>
+        )}
+        {!m.known && m.outEach != null && <> Nobody is selling {m.ins.filter((x) => x.buy > 0 && x.asks == null).map((x) => x.good).join(" or ")} right now, so there is no sum to show.</>}
+      </p>
+      {m.outAsks != null && (m.outEach == null || m.outAsks > m.outEach) && (
+        <p className="a2-small a2-wk-margin__shelf">Stalls sell {outName} at <Price value={m.outAsks} />. {m.outEach == null ? "Your own shelf can still sell it to walk-ins." : "On your own shelf, walk-ins often pay more than the Market does."}</p>
+      )}
+    </div>
+  );
+}
+
 export function Bench({ focus, onTab }: { focus?: string | null; onTab: (t: Tab, good?: string) => void }) {
-  const { state, catalog, going, ops, goMarket } = useW();
+  const { state, catalog, px, ops, goMarket } = useW();
   const [runs, setRuns] = useState<Record<string, number>>({});
   const [making, setMaking] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
@@ -42,9 +82,11 @@ export function Bench({ focus, onTab }: { focus?: string | null; onTab: (t: Tab,
 
   const open = useMemo(() => {
     const rs = (catalog?.recipes || []).filter((r) => r.unlocked && (!r.license_required || (state.licenses || []).includes(r.output)));
-    return rs.map((r) => ({ r, m: recipeMargin(r, 1, going) })).sort((a, b) => b.m.perEffort - a.m.perEffort);
-  }, [catalog, going, state.licenses]);
-  const bestId = open[0]?.m.perEffort > 0 ? open[0].r.output : null;
+    // ranked on the same sums the cards print; a recipe whose sum the Market cannot price right now goes last
+    return rs.map((r) => ({ r, m: recipeMargin(r, 1, px, state.inventory) }))
+      .sort((a, b) => Number(b.m.known) - Number(a.m.known) || b.m.perEffort - a.m.perEffort);
+  }, [catalog, px, state.licenses, state.inventory]);
+  const bestId = open[0]?.m.known && open[0].m.perEffort > 0 ? open[0].r.output : null;
   const later = (catalog?.recipes || []).filter((r) => !r.unlocked || (r.license_required && !(state.licenses || []).includes(r.output)));
 
   useEffect(() => {
@@ -76,12 +118,11 @@ export function Bench({ focus, onTab }: { focus?: string | null; onTab: (t: Tab,
           const k = runs[r.output] ?? 1;
           const cardRuns = Math.max(1, k);
           const mx = maxRuns(r, state.inventory, state.player.effort);
-          const m = recipeMargin(r, cardRuns, going);
+          const m = recipeMargin(r, cardRuns, px, state.inventory);
           const lacks = shortfall(r, cardRuns, state.inventory);
           const needEffort = Math.max(0, m.effort - state.player.effort);
           const ready = lacks.length === 0 && needEffort === 0;
           const held = state.inventory[r.output] || 0;
-          const loses = m.gain < 0;
           return (
             <Paper key={r.output} data-recipe={r.output}
                    className={cx("a2-wk-recipe", making === r.output && "is-making", flash === r.output && "is-flash", ready && "is-ready", bestId === r.output && "is-best")}>
@@ -111,13 +152,7 @@ export function Bench({ focus, onTab }: { focus?: string | null; onTab: (t: Tab,
                 </div>
               </div>
 
-              <p className={cx("a2-wk-margin", loses && "is-loss")}>
-                {Object.entries(r.inputs).map(([g, n], i) => <React.Fragment key={g}>{i > 0 && " and "}<b>{n * cardRuns} {g}</b></React.Fragment>)}
-                {" "}worth <Price value={Math.round(m.inWorth)} /> plus <b>{m.effort} effort</b> make <b>{m.outQty} {r.output}</b> worth <Price value={Math.round(m.outWorth)} />.
-                {" "}<span className={cx("a2-wk-margin__gain", loses ? "a2-down" : "a2-up")}>
-                  {loses ? `That is ${Math.abs(Math.round(m.gain)).toLocaleString()} less than you put in.` : `You gain ${Math.round(m.gain).toLocaleString()}, about ${Math.round(m.perEffort)} an effort.`}
-                </span>
-              </p>
+              <MarginLine m={m} out={r.output} outName={nameOf(r.output).toLowerCase()} />
 
               <div className="a2-wk-recipe__foot">
                 <div className="a2-wk-runs" role="group" aria-label="How many to make">
