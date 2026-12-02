@@ -309,15 +309,15 @@ beats:
         size: desktop
         cue: By nightfall
         cue_offset: -0.2
-        camera: {from: {zoom: 1.68, x: 0.37, y: 0.48}, to: {zoom: 1.45, x: 0.39, y: 0.53}, ease: soft}
-        sees: Close on the empty stalls in the bread lane under the cap, pulling back to the six buyers waiting at the capped price.
+        camera: {from: {zoom: 1.7, x: 0.3, y: 0.62}, to: {zoom: 1.35, x: 0.32, y: 0.6}, ease: soft}
+        sees: 'The bread lane on the lesson day under the Crown cap: "Shortage: 8 wanted at 159", buyers at the cap stamped Unserved, "8 loaves wanted at the cap, none for sale". Pulling back from the queue to the strip.'
         why: Empty shelves and a queue, as the line describes.
       - id: argue
         capture: staircase_cap
         size: desktop
         cue: and your students have
-        camera: {from: {zoom: 1.55, x: 0.48, y: 0.6}, to: {zoom: 1.55, x: 0.3, y: 0.62}, ease: soft}
-        sees: The same market as a diagram, panning right to left along the cap drawn across supply and demand.
+        camera: {from: {zoom: 1.55, x: 0.44, y: 0.5}, to: {zoom: 1.55, x: 0.32, y: 0.52}, ease: soft}
+        sees: The same market as curves, panning right to left along the cap, the gap between wanted and offered shaded.
         why: The picture the class would argue over.
       - id: moment
         capture: inst_brief_questions

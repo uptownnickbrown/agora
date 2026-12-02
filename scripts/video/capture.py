@@ -562,8 +562,8 @@ LAB_STILLS = [
     # market square
     ("market_board", "desktop", PLACE.format("market", "scenario=late&alive=0"), 3000, "Market board: every good with its going price, change and sparkline."),
     ("market_lane", "desktop", PLACE.format("market", "scenario=mid&good=bread&side=sell&alive=0"), 3200, "Bread lane: stalls cheapest first, buyers keenest first, each with a face."),
-    ("lane_shortage", "desktop", PLACE.format("market", "scenario=late&good=bread&side=sell&alive=0"), 3200,
-     "Bread under the Crown's price cap: no stalls open and a queue of buyers at the capped price."),
+("lane_shortage", "desktop", PLACE.format("market", "scenario=shortage&good=bread&alive=0&side=buy"), 3400,
+     "The lesson day under the Crown's bread cap: the Shortage strip, buyers at the cap stamped Unserved, none for sale."),
     ("market_lane_phone", "phone", PLACE.format("market", "scenario=mid&good=bread&side=sell&alive=0"), 3200, "The bread lane on a phone."),
     ("market_tap", "phone", PLACE.format("market", "scenario=mid&good=bread&alive=0&click=.a2-who--buyer:nth-child(3) .a2-who__in"), 3600,
      "Pointing at a buyer: sell to them and everyone keener."),
@@ -571,7 +571,7 @@ LAB_STILLS = [
      "A deal: buyers step up, goods cross, coins arc to the purse."),
     ("market_staircase", "phone", PLACE.format("market", "scenario=mid&good=bread&alive=0&view=curves"), 3600, "The same lane as the supply and demand staircase."),
     ("market_staircase_wide", "desktop", PLACE.format("market", "scenario=mid&good=bread&alive=0&view=curves"), 3600, "The staircase at desktop size."),
-    ("staircase_cap", "desktop", PLACE.format("market", "scenario=late&good=bread&alive=0&view=curves"), 3600, "The staircase with the price cap drawn across it."),
+    ("staircase_cap", "desktop", PLACE.format("market", "scenario=shortage&good=bread&alive=0&side=buy&view=curves"), 3800, "The capped market as curves, with the gap at the cap shaded."),
     # the town changes
     ("crier_front", "desktop", PLACE.format("crier", "day=24"), 3600, "The Crier's front page: lead story, painting, prices."),
     ("crier_phone", "phone", PLACE.format("crier", "day=24"), 3600, "The Crier on a phone."),
