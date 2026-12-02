@@ -10,6 +10,7 @@ import { capCount, cx } from "../../ui";
 import { BadgeView, portraitUrl } from "../model";
 import { MAP_PLACES, PlaceId, TOWN_ASPECT, townArt, TownVariant } from "../places";
 import "./town.css";
+import "./project.css";
 
 /* Ambient anchors, as fractions of the painting (x of width, y of height). */
 const CHIMNEYS: [number, number][] = [[0.312, 0.176], [0.229, 0.352]];
@@ -90,16 +91,17 @@ function Ambient({ variant }: { variant: TownVariant }) {
 }
 
 /** The painting with a crossfade: the new repaint fades in over the old. */
-function Paint({ variant }: { variant: TownVariant }) {
-  const [layers, setLayers] = useState<{ v: TownVariant; id: number }[]>([{ v: variant, id: 0 }]);
+function Paint({ variant, lit }: { variant: TownVariant; lit?: boolean }) {
+  const src = townArt(variant, false, lit);
+  const [layers, setLayers] = useState<{ v: string; id: number }[]>([{ v: src, id: 0 }]);
   const seq = useRef(1);
   useEffect(() => {
-    setLayers((ls) => (ls[ls.length - 1].v === variant ? ls : [...ls.slice(-1), { v: variant, id: seq.current++ }]));
-  }, [variant]);
+    setLayers((ls) => (ls[ls.length - 1].v === src ? ls : [...ls.slice(-1), { v: src, id: seq.current++ }]));
+  }, [src]);
   return (
     <div className="a2-map__paint">
       {layers.map((l, i) => (
-        <img key={l.id} src={townArt(l.v)} alt="" draggable={false}
+        <img key={l.id} src={l.v} alt="" draggable={false}
              className={i > 0 ? "is-in" : undefined}
              onAnimationEnd={() => setLayers((ls) => (ls.length > 1 && ls[ls.length - 1].id === l.id ? ls.slice(-1) : ls))} />
       ))}
@@ -149,10 +151,12 @@ export type TownMapProps = {
   style?: React.CSSProperties;
   /** classmates to show strolling in the square (decorative) */
   folk?: Folk[];
+  /** the class's lighthouse is built and lit: it is painted on the point, and its lamp turns */
+  lit?: boolean;
   children?: React.ReactNode;
 };
 
-export function TownMap({ variant, badges = {}, pulse = {}, onPick, quiet = [], still, folk = [], className, style, children }: TownMapProps) {
+export function TownMap({ variant, badges = {}, pulse = {}, onPick, quiet = [], still, folk = [], lit, className, style, children }: TownMapProps) {
   const ref = useRef<HTMLDivElement>(null);
 
   // A whisper of parallax for mice; phones get the breathing only.
@@ -176,9 +180,10 @@ export function TownMap({ variant, badges = {}, pulse = {}, onPick, quiet = [], 
 
   return (
     <div ref={ref} className={cx("a2-map", className)} data-variant={variant}
-         style={{ backgroundImage: `url(${townArt(variant, true)})`, ...style }}>
-      <Paint variant={variant} />
+         style={{ backgroundImage: `url(${townArt(variant, true, lit)})`, ...style }}>
+      <Paint variant={variant} lit={lit} />
       {!still && <Ambient variant={variant} />}
+      {lit && <div className={cx("a2-map__lamp", still && "is-still")} data-dark={variant === "night" || variant === "dusk" || variant === "smog" || variant === "rain" ? "" : undefined} aria-hidden="true"><i /><b /></div>}
       {!still && folk.length > 0 && variant !== "rain" && <Milling folk={folk} />}
       <div className="a2-map__spots">
         {MAP_PLACES.map((p, i) => {

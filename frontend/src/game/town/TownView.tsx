@@ -7,7 +7,9 @@ import { api } from "../../api";
 import { fx, reducedMotion, sfx } from "../../juice";
 import { useIsDesktop } from "../../ui";
 import { pipSay } from "../pip/perch";
-import { badgesOf, crierUnread, errandsOf, feedOf, headlineOf, rankOf, standingsOf, stillOpen, streakOf, tonightOf } from "../model";
+import { badgesOf, crierUnread, errandsOf, feedOf, headlineOf, nearYou, rankOf, standingsOf, stillOpen, streakOf, tonightOf } from "../model";
+import { inForce } from "../moments/events";
+import { WarsRibbon } from "./Today";
 import { placeDef, PlaceId } from "../places";
 import { useGame, useVariant } from "../store";
 import { usePulse } from "../hud/pulse";
@@ -66,9 +68,12 @@ export function TownView() {
       return;
     }
     if (seen === variant) return;
-    // Remembered at once: leaving the square inside the beat used to forget it, and the line came back on every load.
-    try { localStorage.setItem(key, variant); } catch { /* ignore */ }
-    window.setTimeout(() => { pipSay("repaint", { line }); }, 1400);
+    // Said in the square only (it is about the painting), and remembered once it has actually been said: it used to
+    // follow the player into the Caravan and sit on the haggle buttons.
+    const t = window.setTimeout(() => {
+      pipSay("repaint", { line }, { place: "town", onShown: () => { try { localStorage.setItem(key, variant); } catch { /* ignore */ } } });
+    }, 1400);
+    return () => window.clearTimeout(t);
   }, [variant, playerId, devVariant]);
 
   // Travel: leaving, the camera pushes in on the building you tapped;
@@ -128,21 +133,24 @@ export function TownView() {
            secsToClose={state.world.secs_to_close} headline={headline}
            effort={state.player.effort} effortCap={state.effort_cap || 40} effortPerDay={state.effort_per_day || 20}
            pipLine={state.nudge} crierUnread={unread} onGo={onGo} onPip={() => openPip()} roomy={roomy}
-           onChest={() => pushMoment({ kind: "crates", key: `crates:${state.world.day}` })}
+           onChest={() => useGame.getState().openChest()}
            onCollect={collect}
            onName={state.player.profile_set?.shop_name === false && !offline ? () => setProfileOpen(true) : undefined}
            claimed={errands.claimed} live={live} open={stillOpen(state, signals)}
            tonight={tonightOf(state, signals, streakOf(state, streakCache))} rank={rankOf(state)}
            onGoTo={(p, params) => go(p, params ? { params } : undefined)}
            onDawn={state.dawn?.day != null && !offline ? () => { void useGame.getState().checkDawn(true); } : undefined}
-           wars={signals.wars} project={signals.project} onProject={toFund} />
+           wars={signals.wars} project={signals.project} onProject={toFund}
+           force={inForce(state)} near={nearYou(state, signals)} />
   );
 
   return (
     <div className="a2-town" data-variant={variant} data-leaving={isPresent ? undefined : ""}>
       {desktop && <aside className="a2-town__side a2-parchment">{today(true)}</aside>}
+      {!desktop && signals.wars && signals.wars.status !== "idle" && <WarsRibbon w={signals.wars} onOpen={() => go("guild", { params: { room: "wars" } })} />}
       <div className="a2-town__stage" ref={zoom}>
-        <TownMap variant={variant} badges={badges} pulse={pulse} folk={folk} quiet={state.badges?.ring != null ? [] : ["ring"]} onPick={(p) => go(p)}>
+        <TownMap variant={variant} badges={badges} pulse={pulse} folk={folk} quiet={state.badges?.ring != null ? [] : ["ring"]} onPick={(p) => go(p)}
+                 lit={signals.project?.state === "lit" || (state.world.conditions ?? []).some((c) => c.kind === "lighthouse")}>
           {signals.project && <MapLighthouse p={signals.project} onOpen={toFund} />}
         </TownMap>
       </div>

@@ -56,8 +56,14 @@ export interface Headline {
   /** an event painting slug such as "festival" (the server sends "events/festival"; model.artSlug trims it) */
   art?: string | null;
   day?: number;
-  /** "what this means for you", when the news is an event with a painting */
+  /** "what this means for you", when the news is an event */
   means?: string;
+  /** the kind of event the news is (a tax, a boom, a drought), when it is one: picks the painting and the explainer */
+  event?: import("./moments/events").EventKind | null;
+  /** rules and spells that carry on from earlier days, as short labels ("Still in force") */
+  still?: string[];
+  /** spells that ended on the day that closed ("Over since yesterday") */
+  over?: string[];
 }
 
 export interface Standing { merchant: string; net_worth: number; you?: boolean; pos?: number; portrait?: string | null; shop_name?: string | null }
@@ -157,7 +163,11 @@ export interface Signals {
   shop?: {
     listings: number; stocked: number; soldYesterday: number;
     /** what is on the shelves right now (v2 shop front): the Tonight card reads these */
-    shelves?: { good: string; name: string; qty: number; price: number; going?: number | null }[];
+    shelves?: { good: string; name: string; qty: number; price: number; going?: number | null;
+                /** classmates' shops with the same good on the shelf, and their tags */
+                rivals?: { name: string; price: number; portrait?: string | null }[];
+                /** how many of this good the shop has ever sold (a good that sells is worth restocking) */
+                soldTotal?: number }[];
     /** today's rushes (v2) */
     rush?: { used: number; limit: number; available: boolean; open: boolean; freeLeft?: number; tokens?: number };
   };
@@ -165,7 +175,7 @@ export interface Signals {
   call?: { open: boolean; called: boolean; good?: string | null };
   boards?: { wealth: Standing[] };
   /** GET /errands (v2): the day's three, with progress */
-  errands?: { items: Errand[]; allDone: boolean; chest: { claimable: boolean; claimed: boolean } };
+  errands?: { items: Errand[]; allDone: boolean; chest: { claimable: boolean; claimed: boolean; offer?: CrateOffer[] } };
   /** the finale (stage 4): the Market Wars race and the lighthouse fund, when the town has them */
   wars?: WarsView | null;
   project?: ProjectView | null;
@@ -195,7 +205,11 @@ export interface DawnReport {
     rent?: { coins: number; due: number; front?: string | null; short?: number };
   };
   /** what your works made, and what they cost */
-  works?: { items: { name: string; kind?: string; good?: string | null; made?: number; upkeep?: number; idle?: string | null }[]; upkeep?: number };
+  works?: { items: { name: string; kind?: string; good?: string | null; made?: number; upkeep?: number; idle?: string | null }[]; upkeep?: number;
+            /** the soot levy the works paid at the close, when the server says */
+            smogTax?: number };
+  /** the purse just before the close ran and just after it, when the server says (the night's net, to the copper) */
+  night?: { before: number; after: number };
   /** your market stalls: what sold, to whom, what came back */
   stalls?: { earned: number; spent?: number; sold: DawnSale[]; bought?: DawnSale[]; returned?: { good: string; qty: number }[] };
   /** yesterday's biggest price moves and what they did to what you hold */
@@ -259,7 +273,7 @@ export interface DawnReport {
   tokens?: { granted: { reason: string; n: number }[]; held?: number; cap?: number };
 }
 
-export interface DawnHouse { name: string; short?: string; color?: string; pos?: number; score?: number; dayScore?: number; you?: boolean; behind?: number; of?: number }
+export interface DawnHouse { name: string; short?: string; color?: string; /** the shield's art slot: rank/house_{key}.webp */ key?: string; pos?: number; score?: number; dayScore?: number; you?: boolean; behind?: number; of?: number }
 
 export interface DawnWars {
   opening: boolean; final: boolean;
@@ -323,7 +337,13 @@ export type Moment = { key?: string } & (
       /** the store is already holding these coppers back from the purse (the real streak purse) */
       held?: boolean }
   | { kind: "achievement"; id?: string; name: string; trophy?: boolean; blurb?: string; art?: string }
-  | { kind: "event"; title: string; body?: string; means?: string; art?: string | null; variant?: TownVariant | null; eyebrow?: string }
+  | { kind: "event"; title: string; body?: string; means?: string; art?: string | null; variant?: TownVariant | null; eyebrow?: string;
+      /** what kind of news it is (moments/events.ts): the painting and the explainer both follow from it */
+      event?: import("./moments/events").EventKind | null }
+  /** the final bell of the Market Wars: the toll, the shields racing to the finals, what your house did, the honours */
+  | { kind: "finalbell"; wars: DawnWars; view?: WarsView | null; day?: number }
+  /** the night the lighthouse is lit: the town goes dark, the beam sweeps, the givers' names pass through the light */
+  | { kind: "lighthouse"; project: DawnProject; givers: { name: string; portrait?: string | null; coins: number; you?: boolean }[]; silent?: number; merchants?: number }
   | { kind: "rankup"; from: string; to: string; index: number; perks?: string[];
       /** a rank-up rings a bell token (rush.grant_bell_token key rank:<id>) */
       token?: boolean;
@@ -332,10 +352,17 @@ export type Moment = { key?: string } & (
   | { kind: "card"; eyebrow?: string; title: string; body?: string; art?: string; cta?: string }
   /** the errands chest: pick one of three crates. `result` (fixtures, the
       Lab) plays the reveal without calling POST /errands/claim. */
-  | { kind: "crates"; result?: CrateResult; teaser?: { title: string; detail?: string }; at?: "shake" | "open" | "reveal" | "stamp" }
+  | { kind: "crates"; result?: CrateResult; teaser?: { title: string; detail?: string }; at?: "shake" | "open" | "reveal" | "stamp";
+      /** what KIND of thing each crate holds, in crate order (GET /errands chest.offer): the crates wear labels and the
+          pick is a choice. Left out, the crates are unmarked and the copy says only what is true. */
+      offer?: CrateOffer[] }
 );
 
-export interface Crate { kind: "coins" | "effort" | "renown" | string; amount: number; label?: string; picked?: boolean; gained?: number }
+export interface Crate { kind: "coins" | "effort" | "renown" | string; amount: number; label?: string; picked?: boolean; gained?: number;
+  /** a good id (a stock crate, a fish) or an art slot, for the picture */
+  good?: string | null; icon?: string | null }
+/** One crate's label before it is opened: the kind is known, the amount is not. */
+export interface CrateOffer { kind: string; hint?: string | null; good?: string | null }
 /** POST /errands/claim */
 export interface CrateResult {
   crate: number;

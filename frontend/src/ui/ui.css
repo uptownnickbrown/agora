@@ -483,3 +483,13 @@
   animation: a2-wiggle .32s ease-in-out 1;
 }
 @media (prefers-reduced-motion: reduce) { .a2 .a2-formerr { animation: none; } }
+
+/* Short phones (640 tall and the like): the painted band gives some of its height back to the screen below it. */
+@media (max-height: 700px) and (max-width: 899px) {
+  .a2 .a2-scene__band { height: 124px; }
+  .a2 .a2-scene__bar { padding: 6px 10px; }
+  .a2 .a2-scene__title { bottom: 28px; }
+  .a2 .a2-scene__title h1 { font-size: 26px; }
+  .a2 .a2-scene__title p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .a2 .a2-scene__deck { padding-top: 12px; }
+}

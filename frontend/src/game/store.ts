@@ -15,7 +15,8 @@ import { api, ApiError, worldSocketUrl } from "../api";
 import { haptic, sfx, SfxName } from "../juice";
 import { plainMessage } from "../ui/plain";
 import { dropSheetHistory } from "../ui/Sheet";
-import { artSlug, errandFrom, headlineOf, normalizeDawn, PRESTIGE_STEP, rankOf, ringCartsFrom, variantForEvent, variantOf, RANKS } from "./model";
+import { errandFrom, headlineOf, nameCartHosts, normalizeDawn, PRESTIGE_STEP, rankOf, ringCartsFrom, variantForEvent, variantOf, RANKS } from "./model";
+import { artForKind, Cond, condFor, endedSince, EventKind, inForce, isEventKind, meansFor, tidyTitle } from "./moments/events";
 import { useMomentHold } from "./moments/hold";
 import { PlaceId, resolvePlace, TownVariant } from "./places";
 import type { GameState, Moment, Signals, Toast, ToastTone, WorldEvent } from "./types";
@@ -112,6 +113,8 @@ export interface GameStore {
   holdPurse: (n: number) => void;
   /** Let `n` held coppers land in the purse (all of them when omitted). */
   landPurse: (n?: number) => void;
+  /** Stage the errands chest (three crates, pick one), from wherever the player is. */
+  openChest: () => void;
 }
 
 /** One line of the town's live ticker. */
@@ -137,6 +140,8 @@ let pendingHop: { place: PlaceId; params: PlaceParams } | null = null;
 let leaveOk = false;
 /** coppers that arrived since this device last looked (first read of a new day); null when it cannot know */
 let awayGain: number | null = null;
+/** event kinds this morning's dawn page has already told (so no Crier Extra repeats them) */
+const toldToday: { wid: string | null; day: number; kinds: string[] } = { wid: null, day: -1, kinds: [] };
 const worldListeners = new Set<(e: WorldEvent) => void>();
 
 const ls = {
@@ -165,19 +170,26 @@ function rushTaken(pid: string, wid: string, day: number): number {
   } catch { return 0; }
 }
 
-/** "What this means for you", per event painting. Canned on purpose: it is
-    shown the moment the news breaks, with no model in the loop. */
-const EVENT_MEANS: Record<string, string> = {
-  festival: "Visitors pour in hungry and free with their coppers. Food and finery sell fast while it lasts, then glut when they leave.",
-  drought: "Grain is scarce, so everything made from it costs more to make. Sell dear, or stock up before the price climbs again.",
-  decree: "The Crown has capped a price. Expect queues and bare shelves at that price, and think about what you could sell instead.",
-  auction: "Licences are going under the hammer. Work out what one would earn you before you name a number.",
-  gray_skies: "The workshops are smoking up the district. Dirty works cost everyone a little, and cleaning yours up costs you.",
-  fishery_collapse: "The water is nearly empty. Every cast now takes from what is left for the whole class.",
-  market_wars: "The Houses are competing in the open market. Every trade you make this week counts for yours.",
-  merchant: "A trade route is leaving town. Buy low at one stop, sell high at the next, and mind your cargo space.",
-  charter: "The Guild is granting charters. Read the terms before you sign anything.",
-};
+/** Moments that wait for the morning: nothing (a Crier Extra, a card from a place) may play before the Day card.
+    Resolves once the dawn for this look has been staged, or there is none. */
+let dawnGate: Promise<unknown> = Promise.resolve();
+
+/** Keyed cards that have played on this device (a place's "the drought is over" card must not play twice). */
+function cardsPlayed(pid: string): string[] {
+  try { const raw = JSON.parse(ls.get(`a2_cards_${pid}`) || "[]"); return Array.isArray(raw) ? raw : []; } catch { return []; }
+}
+function markCards(pid: string, keys: string[]) {
+  if (!keys.length) return;
+  ls.set(`a2_cards_${pid}`, JSON.stringify(Array.from(new Set([...cardsPlayed(pid), ...keys])).slice(-80)));
+}
+
+/** A rank-up that jumps two ranks merges their lists: of the "N spots to dress your shop" lines only the last is true. */
+function mergePerks(lists: string[][]): string[] {
+  const flat = lists.flat();
+  const lastSpot = flat.map((p) => /spots? to dress/i.test(p)).lastIndexOf(true);
+  const lastCart = flat.map((p) => /at the Auction Ring/i.test(p)).lastIndexOf(true);
+  return flat.filter((p, i) => (!/spots? to dress/i.test(p) || i === lastSpot) && (!/at the Auction Ring/i.test(p) || i === lastCart));
+}
 
 /** Subscribe to live world events (trades, day closes). Returns unsubscribe. */
 export function onWorldEvent(fn: (e: WorldEvent) => void): () => void {
@@ -312,10 +324,13 @@ export const useGame = create<GameStore>((set, get) => {
       if (msg.type === "trade" && msg.good_id && Number(msg.qty) > 0) {
         const me = get().state?.player;
         const sold = !!me && msg.seller === me.id, bought = !!me && msg.buyer === me.id;
+        // The server names nobody on a trade yet: classmates are named from the standings roster (id -> merchant).
+        const roster = get().signals.boards?.wealth ?? [];
+        const nameOf = (id: unknown) => (typeof id === "string" ? roster.find((r) => (r as any).player_id === id)?.merchant ?? null : null);
         const line: LiveLine = {
           id: liveSeq++, at: Date.now(), good: String(msg.good_id), qty: Number(msg.qty), price: Number(msg.price) || 0,
-          who: typeof msg.seller_name === "string" ? msg.seller_name : null,
-          to: typeof msg.buyer_name === "string" ? msg.buyer_name : null,
+          who: typeof msg.seller_name === "string" ? msg.seller_name : nameOf(msg.seller),
+          to: typeof msg.buyer_name === "string" ? msg.buyer_name : nameOf(msg.buyer),
           mine: sold || bought, sold, town: !!msg.town,
         };
         set({ live: [line, ...get().live].slice(0, 12) });
@@ -364,7 +379,9 @@ export const useGame = create<GameStore>((set, get) => {
       if (ls.get(key) !== stamp) {
         ls.set(key, stamp);
         const tok = next.daily_bonus.bell_token;
-        queue.push({ kind: "chest", key: `chest:${stamp}`, streak: next.daily_bonus.streak, coins: next.daily_bonus.coins, held: next.daily_bonus.coins > 0,
+        const gift = tok && typeof tok === "object" && Number(tok.granted) > 0;
+        // A purse with nothing in it is not a moment (day one of a streak pays nothing): the Tonight card says a streak has begun.
+        if (next.daily_bonus.coins > 0 || gift || (!tok && next.badges?.ring != null && streakRingsBell(next.daily_bonus.streak))) queue.push({ kind: "chest", key: `chest:${stamp}`, streak: next.daily_bonus.streak, coins: next.daily_bonus.coins, held: next.daily_bonus.coins > 0,
                      week: next.world.week, token: tok && typeof tok === "object" && Number(tok.granted) > 0 ? tok : null,
                      askRope: !tok && next.badges?.ring != null && streakRingsBell(next.daily_bonus.streak) });
         // The purse arrives when the chest is opened, not before.
@@ -409,7 +426,7 @@ export const useGame = create<GameStore>((set, get) => {
       else if (rank.index > was) {
         ls.set(rkKey, String(rank.index));
         // Every rank climbed in one go is listed (a big errand chest can jump two), and each rings a bell token.
-        const opens = RANKS.slice(was + 1, rank.index + 1).flatMap((r) => r.opens);
+        const opens = mergePerks(RANKS.slice(was + 1, rank.index + 1).map((r) => r.opens));
         queue.push({ kind: "rankup", key: `rank:${rank.index}`, from: RANKS[was]?.name ?? "Peddler", to: rank.name, index: rank.index,
                      perks: opens.length ? opens : undefined, token: next.badges?.ring != null });
       } else if (rank.index < was) ls.set(rkKey, String(rank.index));
@@ -430,53 +447,73 @@ export const useGame = create<GameStore>((set, get) => {
     // rewards queue behind it (the report is fetched, so they wait for it).
     const newDay = !prev || prev.world.day !== next.world.day;
     const after = () => { if (queue.length) get().pushMoment(queue); };
-    if (newDay && next.dawn?.pending) get().checkDawn().then(after, after);
-    else { after(); if (newDay) get().checkDawn(); }
+    if (newDay && next.dawn?.pending) dawnGate = get().checkDawn().then(after, after);
+    else { after(); if (newDay) dawnGate = get().checkDawn().catch(() => false); }
   }
 
-  /** Event cards. A scripted condition with a painting (festival, drought,
-      smog, the Market Wars: v2's world.conditions) or a fresh Crier headline
-      with one (v1) arrives as a full-screen card, once per device. Old news
-      is remembered silently: it is the Crier's job. Runs when the Crier loads. */
+  /** Crier Extras. News that is an EVENT (a festival, a levy, a drought: moments/events.ts) arrives as a full-screen
+      card once, on the morning it starts, and after the Day card, never before it. Everything already in force is
+      the town card's "Still in force" line, not a card: a rule with no start date is old news to a device that is
+      seeing this world for the first time. Runs when the Crier loads. */
   function detectEvent() {
     const { state, signals, wid } = get();
     if (!state || !wid) return;
     const today = state.world.day;
-    const seenKey = `a2_events_${state.player.id}`;
+    const pid = state.player.id;
+    const seenKey = `a2_events_${pid}`;
     let seen: string[] = [];
     try { const raw = JSON.parse(ls.get(seenKey) || "[]"); if (Array.isArray(raw)) seen = raw; } catch { /* corrupt: start over */ }
     const before = seen.length;
+    // Has this device looked at this world before? If not, what is in force today started before it arrived.
+    const primeStamp = `${wid}:primed`;
+    const primed = seen.includes(primeStamp);
+    if (!primed) seen.push(primeStamp);
     const lead = headlineOf(state, signals);
     const fresh: Moment[] = [];
-    const card = (stamp: string, art: string, title: string, body?: string): Moment => ({
-      kind: "event", key: `event:${stamp}`, title, body, means: EVENT_MEANS[art], art, variant: variantForEvent(art),
-    });
+    const card = (stamp: string, kind: EventKind, cond: Cond | null, title: string, body?: string): Moment => {
+      const art = artForKind(kind, title);
+      return { kind: "event", key: `event:${stamp}`, title: tidyTitle(title), body, means: meansFor(kind, cond, state), art, event: kind, variant: variantForEvent(art) };
+    };
 
-    for (const c of state.world.conditions ?? []) {
-      const art = artSlug(c.art);
-      if (!art) continue;
-      const stamp = `${wid}:${c.kind}:${c.since_day ?? ""}`;
+    for (const c of (state.world.conditions ?? []) as Cond[]) {
+      // The lighthouse and the Wars have their own moments; smog is the painting itself (Pip says why, once).
+      if (!isEventKind(c.kind) || c.kind === "lighthouse" || c.kind === "tournament" || c.kind === "smog") continue;
+      const stamp = `${wid}:${c.kind}:${(c.goods ?? []).join("+")}:${c.since_day ?? ""}`;
       if (seen.includes(stamp)) continue;
       seen.push(stamp);
-      if (c.since_day != null && c.since_day < today - 1) continue;
-      const told = lead && lead.art === art ? lead : null;
-      fresh.push(card(stamp, art, told?.title || c.title || "News from the Crier", told?.body));
+      // New this morning. (A device that was here yesterday may also hear of yesterday's, if it somehow missed it; a
+      // device on its first look does not get a card for what the morning page lists as already in force.)
+      const startedNow = c.since_day != null ? (c.since_day >= today || (primed && c.since_day >= today - 1)) : primed;
+      if (!startedNow) continue;
+      const told = lead && lead.event === c.kind ? lead : null;
+      fresh.push(card(stamp, c.kind, c, told?.title || c.title || "News from the Crier", told?.body));
     }
 
-    if (lead?.art && lead.kind !== "market_report" && lead.kind !== "report") {
+    if (lead?.event && lead.kind !== "market_report" && lead.kind !== "report") {
       const stamp = `${wid}:${lead.day ?? ""}:${lead.title}`;
       if (!seen.includes(stamp)) {
         seen.push(stamp);
         const old = lead.day != null && lead.day < today - 1;
-        if (!old && !fresh.some((m) => m.kind === "event" && m.art === lead.art)) fresh.push(card(stamp, lead.art, lead.title, lead.body));
+        const finale = lead.event === "tournament" || lead.event === "lighthouse";   // told by the dawn and their own moments
+        if (!old && !finale && !fresh.some((m) => m.kind === "event" && m.event === lead.event)) {
+          fresh.push(card(stamp, lead.event, condFor(lead.event, state, lead.title), lead.title, lead.body));
+        }
       }
     }
 
-    if (seen.length !== before) ls.set(seenKey, JSON.stringify(seen.slice(-60)));
-    // A dawn on stage (or waiting) already tells this story on its own page.
-    const told = new Set(get().moments.map((m) => (m.kind === "dawn" ? m.report.headline?.art : null)).filter(Boolean));
-    const play = fresh.filter((m) => !(m.kind === "event" && m.art && told.has(m.art)));
-    if (play.length) get().pushMoment(play);
+    if (seen.length !== before) ls.set(seenKey, JSON.stringify(seen.slice(-80)));
+    if (!fresh.length) return;
+    // After the morning, never before it; and not at all when the morning page has already told the same story.
+    const gate = dawnGate;
+    const play = () => {
+      if (get().wid !== wid) return;
+      const dawnTold = new Set<string>();
+      for (const m of get().moments) if (m.kind === "dawn" && m.report.headline?.event) dawnTold.add(m.report.headline.event);
+      if (toldToday.wid === wid && toldToday.day === today) toldToday.kinds.forEach((k) => dawnTold.add(k));
+      const rest = fresh.filter((m) => !(m.kind === "event" && m.event && dawnTold.has(m.event)));
+      if (rest.length) get().pushMoment(rest.slice(0, 2));
+    };
+    gate.then(play, play);
   }
 
   return {
@@ -650,6 +687,8 @@ export const useGame = create<GameStore>((set, get) => {
         const shelves = front.shelves.map((x: any) => ({
           good: String(x.good_id), name: String(x.name ?? x.good_id), qty: Number(x.qty) || 0, price: Number(x.price) || 0,
           going: typeof x.going === "number" ? x.going : null,
+          rivals: Array.isArray(x.rivals) ? x.rivals.filter((r: any) => r && typeof r.price === "number").map((r: any) => ({ name: String(r.name ?? "A neighbour"), price: Number(r.price), portrait: typeof r.portrait === "string" ? r.portrait : null })) : undefined,
+          soldTotal: typeof x.sold_total === "number" ? x.sold_total : undefined,
         }));
         const r = front.rush;
         next.shop = {
@@ -673,7 +712,9 @@ export const useGame = create<GameStore>((set, get) => {
         next.errands = {
           items: errands.items.map(errandFrom),
           allDone: !!errands.all_done,
-          chest: { claimable: !!errands.chest?.claimable, claimed: !!errands.chest?.claimed },
+          chest: { claimable: !!errands.chest?.claimable, claimed: !!errands.chest?.claimed,
+                   offer: Array.isArray(errands.chest?.offer) && errands.chest.offer.length === 3
+                     ? errands.chest.offer.map((o: any) => ({ kind: String(o?.kind ?? o ?? "coins"), hint: typeof o?.hint === "string" ? o.hint : null, good: typeof o?.good === "string" ? o.good : null })) : undefined },
         };
       }
       if (wars && typeof wars === "object" && typeof wars.status === "string") next.wars = { ...wars, race: Array.isArray(wars.race) ? wars.race : [] };
@@ -778,8 +819,13 @@ export const useGame = create<GameStore>((set, get) => {
     dismissToast(id) { set({ toasts: get().toasts.filter((t) => t.id !== id) }); },
 
     pushMoment(m, opts) {
-      const incoming = (Array.isArray(m) ? m : [m]).filter((x) => !x.key || !get().moments.some((q) => q.key === x.key));
+      const pid = get().state?.player.id;
+      const played = pid ? cardsPlayed(pid) : [];
+      const incoming = (Array.isArray(m) ? m : [m]).filter((x) => !x.key || !get().moments.some((q) => q.key === x.key))
+        // a keyed card from a place ("the drought is over") plays once per device, however often the place mounts
+        .filter((x) => !(x.kind === "card" && x.key && played.includes(x.key)));
       if (!incoming.length) return;
+      if (pid) markCards(pid, incoming.filter((x) => x.kind === "card" && x.key).map((x) => x.key!));
       const cur = get().moments;
       if (opts?.front && cur.length) set({ moments: [cur[0], ...incoming, ...cur.slice(1)] });
       else if (opts?.front) set({ moments: [...incoming, ...cur] });
@@ -832,7 +878,7 @@ export const useGame = create<GameStore>((set, get) => {
       const report = normalizeDawn(raw, day);
       if (report && !report.ring && ring) {
         const carts = ringCartsFrom(ring, report.closedDay);
-        if (carts.length) report.ring = { carts };
+        if (carts.length) { report.ring = { carts }; nameCartHosts(report); }
       }
       // Nothing to show: remember that, so we do not ask again all day. A real report is only
       // marked as seen when it has been watched to the end (see dawnPlayed), so closing the
@@ -843,21 +889,46 @@ export const useGame = create<GameStore>((set, get) => {
         const rush = rushTaken(pid, wid, report.closedDay);
         if (rush > 0) { report.till.rush = Math.min(report.till.total, rush); report.till.overnight = Math.max(0, report.till.total - rush); }
       }
-      // The Crier's lead with a painting is told on the morning page, with what it means: it does not also
-      // arrive as an event card a moment later.
-      if (report.headline?.art) {
-        const art = report.headline.art;
-        report.headline.means = EVENT_MEANS[art];
-        const st = get().state!;
-        const seenKey = `a2_events_${pid}`;
-        let seen: string[] = [];
-        try { const rawSeen = JSON.parse(ls.get(seenKey) || "[]"); if (Array.isArray(rawSeen)) seen = rawSeen; } catch { /* start over */ }
-        for (const c of st.world.conditions ?? []) if (artSlug(c.art) === art) seen.push(`${wid}:${c.kind}:${c.since_day ?? ""}`);
-        const lead = headlineOf(st, get().signals);
-        if (lead?.art === art) seen.push(`${wid}:${lead.day ?? ""}:${lead.title}`);
-        if (st.world.headline?.title) seen.push(`${wid}:${st.world.headline.day ?? ""}:${st.world.headline.title}`);
-        ls.set(seenKey, JSON.stringify(Array.from(new Set(seen)).slice(-60)));
-        set({ moments: get().moments.filter((m) => !(m.kind === "event" && m.art === art)) });
+      // The Crier's lead, when it is an event, is told on the morning page with what it means for this reader: it does
+      // not also arrive as a Crier Extra a moment later. Rules from earlier days ride along as "Still in force".
+      const st = get().state!;
+      if (report.headline) {
+        const h = report.headline;
+        const live = headlineOf(st, get().signals);
+        if (h.event) {
+          h.means = meansFor(h.event, condFor(h.event, st, h.title), st);
+          const seenKey = `a2_events_${pid}`;
+          let seen: string[] = [];
+          try { const rawSeen = JSON.parse(ls.get(seenKey) || "[]"); if (Array.isArray(rawSeen)) seen = rawSeen; } catch { /* start over */ }
+          for (const c of (st.world.conditions ?? []) as Cond[]) if (c.kind === h.event) seen.push(`${wid}:${c.kind}:${(c.goods ?? []).join("+")}:${c.since_day ?? ""}`);
+          if (live?.event === h.event) seen.push(`${wid}:${live.day ?? ""}:${live.title}`);
+          ls.set(seenKey, JSON.stringify(Array.from(new Set(seen)).slice(-80)));
+          toldToday.wid = wid; toldToday.day = day; toldToday.kinds = [h.event];
+          set({ moments: get().moments.filter((m) => !(m.kind === "event" && m.event === h.event)) });
+        }
+        const still = inForce(st).filter((f) => f.kind !== h.event).map((f) => f.label);
+        if (still.length) h.still = still;
+        const over = endedSince(st, wid, report.closedDay);
+        if (over.words.length) { h.over = over.words; markCards(pid, over.keys); }
+      }
+      // The two nights of the term that are not ordinary mornings play as their own scenes, before the Day card:
+      // the final bell of the Market Wars, and the night the lighthouse is lit. The morning then leaves them out.
+      const special: Moment[] = [];
+      if (report.wars?.final) {
+        let view: any = null;
+        try { view = await api.maybe("GET", `/worlds/${wid}/tournament`); } catch { /* the dawn block is enough */ }
+        if (get().wid !== wid) return false;
+        special.push({ kind: "finalbell", key: `finalbell:${stamp}${force ? `:${Date.now()}` : ""}`, wars: report.wars, view: view && typeof view === "object" ? view : null, day: report.closedDay });
+        report.wars = undefined;
+      }
+      if (report.project?.news === "lit") {
+        let view: any = null;
+        try { view = await api.maybe("GET", `/worlds/${wid}/project`); } catch { /* the dawn block is enough */ }
+        if (get().wid !== wid) return false;
+        special.push({ kind: "lighthouse", key: `lit:${stamp}${force ? `:${Date.now()}` : ""}`, project: report.project,
+                       givers: Array.isArray(view?.givers) ? view.givers.map((g: any) => ({ name: String(g?.merchant ?? "A merchant"), portrait: typeof g?.portrait === "string" ? g.portrait : null, coins: Number(g?.coins) || 0, you: !!g?.you })) : [],
+                       silent: typeof view?.silent === "number" ? view.silent : undefined, merchants: typeof view?.merchants === "number" ? view.merchants : undefined });
+        report.project = undefined;
       }
       // Money that arrived while the player was away is counted in on the page, not before it. A replay
       // (or a second look on the same day) moves nothing.
@@ -876,7 +947,7 @@ export const useGame = create<GameStore>((set, get) => {
         report.purse = { till: 0, stalls: Math.min(report.stalls.earned, room) };
         if (report.purse.stalls > 0) get().holdPurse(report.purse.stalls);
       }
-      get().pushMoment({ kind: "dawn", key: `dawn:${stamp}${force ? `:${Date.now()}` : ""}`, report, replay: !fresh, mode }, { front: true });
+      get().pushMoment([...special, { kind: "dawn", key: `dawn:${stamp}${force ? `:${Date.now()}` : ""}`, report, replay: !fresh, mode }], { front: true });
       return true;
     },
 
@@ -898,6 +969,11 @@ export const useGame = create<GameStore>((set, get) => {
     setDevOpen(on) { set({ devOpen: on }); },
     setProfileOpen(on) { set({ profileOpen: on }); },
     setHonoursOpen(on) { set({ honoursOpen: on }); },
+    openChest() {
+      const s = get();
+      if (!s.state) return;
+      s.pushMoment({ kind: "crates", key: `crates:${s.state.world.day}`, offer: s.signals.errands?.chest.offer });
+    },
     holdPurse(n) { if (n > 0) set({ purseHeld: get().purseHeld + Math.round(n) }); },
     landPurse(n) { set({ purseHeld: n == null ? 0 : Math.max(0, get().purseHeld - Math.round(n)) }); },
     answerLeave(leave) {

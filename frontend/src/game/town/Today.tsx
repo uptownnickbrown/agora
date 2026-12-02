@@ -2,9 +2,10 @@
    phones, the left-hand panel on desktop. Pure component (data in), so the
    Lab can render it from fixtures. */
 import React from "react";
-import { Art, Btn, cx, Eyebrow, GoodIcon, Icon, Meter, Paper, Tag } from "../../ui";
-import type { OpenThing, RankView, TonightLine } from "../model";
-import { RANKS, warsPlace } from "../model";
+import { Art, Btn, cx, Eyebrow, GoodIcon, Icon, Meter, Paper, Portrait, Tag } from "../../ui";
+import type { NearLine, OpenThing, RankView, TonightLine } from "../model";
+import { portraitUrl, RANKS, warsPlace } from "../model";
+import type { InForce } from "../moments/events";
 import { resolvePlace, PlaceId } from "../places";
 import type { LiveLine } from "../store";
 import type { Errand, Headline, ProjectView, WarsView } from "../types";
@@ -51,6 +52,10 @@ export type TodayProps = {
   project?: ProjectView | null;
   /** open the project's sheet */
   onProject?: () => void;
+  /** rules and spells carried over from earlier days: one quiet line, never a card each morning */
+  force?: InForce[];
+  /** rows about the reader's own shop for the live card (a neighbour's lower tag, a shelf running low) */
+  near?: NearLine[];
 };
 
 /** The Market Wars on the hub: the race in one strip, and today's house objective with its progress. */
@@ -108,6 +113,34 @@ export function WarsHub({ w, onGo, onWars }: { w: WarsView; onGo: (p: PlaceId) =
         </div>
       )}
     </Paper>
+  );
+}
+
+/** The Wars in one line, above the map on a phone: your house's place and the gap to the house ahead (or behind,
+    when you lead). The full race is one tap away, and further down the Today tray. */
+export function WarsRibbon({ w, onOpen }: { w: WarsView; onOpen: () => void }) {
+  const mine = w.race.find((r) => r.you);
+  const sorted = [...w.race].sort((a, b) => a.pos - b.pos);
+  const champ = w.final?.champion;
+  let text: React.ReactNode;
+  if (w.status === "over") {
+    text = champ ? (w.final?.won ? <>Your house won the Market Wars</> : <>{champ.short ?? champ.name} took the banner{mine ? <>. {mine.house.short ?? mine.house.name} finished {ordinalOf(mine.pos)}</> : null}</>) : <>The Market Wars are over</>;
+  } else if (!mine) {
+    text = <>Day {w.day ?? 1}{w.of ? ` of ${w.of}` : ""} of the Market Wars</>;
+  } else if (mine.pos === 1) {
+    const next = sorted[1];
+    text = <><b>{mine.house.short ?? mine.house.name}</b> leads{next ? <> by {(mine.score - next.score).toLocaleString()}</> : null}</>;
+  } else {
+    const ahead = sorted.find((r) => r.pos === mine.pos - 1) ?? sorted[0];
+    text = <><b>{mine.house.short ?? mine.house.name}</b> is {ordinalOf(mine.pos)}, {(ahead.score - mine.score).toLocaleString()} behind {ahead.house.short ?? ahead.house.name}</>;
+  }
+  return (
+    <button type="button" className="a2-warsrib" onClick={onOpen} aria-label="The Market Wars at the Guild Hall">
+      <img src="/assets/ui/icon_wars.png" alt="" />
+      <span className="a2-warsrib__txt">{text}</span>
+      {w.status === "active" && w.day != null && w.of != null && <span className="a2-warsrib__day">Day {w.day} of {w.of}</span>}
+      <Icon.chevron />
+    </button>
   );
 }
 
@@ -179,9 +212,9 @@ function ago(at: number): string {
 }
 
 /** What the town is doing this minute: trades as they land on the socket. Your own sales lead. */
-function LiveNow({ lines, onGoTo }: { lines: LiveLine[]; onGoTo: (p: PlaceId, params?: Record<string, string>) => void }) {
-  const shown = [...lines].sort((a, b) => Number(!!b.mine && !!b.sold) - Number(!!a.mine && !!a.sold) || b.at - a.at).slice(0, 3);
-  if (!shown.length) return null;
+function LiveNow({ lines, near = [], onGoTo }: { lines: LiveLine[]; near?: NearLine[]; onGoTo: (p: PlaceId, params?: Record<string, string>) => void }) {
+  const shown = [...lines].sort((a, b) => Number(!!b.mine && !!b.sold) - Number(!!a.mine && !!a.sold) || b.at - a.at).slice(0, near.length ? 2 : 3);
+  if (!shown.length && !near.length) return null;
   return (
     <Paper pad="tight">
       <div className="a2-row" style={{ justifyContent: "space-between", marginBottom: 2 }}>
@@ -189,6 +222,13 @@ function LiveNow({ lines, onGoTo }: { lines: LiveLine[]; onGoTo: (p: PlaceId, pa
         <span className="a2-live__dot" aria-hidden />
       </div>
       <div className="a2-live">
+        {near.map((n) => (
+          <button key={n.id} type="button" className="a2-live__row is-near" onClick={() => onGoTo(n.place, n.params)}>
+            {n.who ? <Portrait name={n.who} src={portraitUrl(n.portrait)} size={30} /> : n.good ? <GoodIcon good={n.good} size={30} /> : <img src="/assets/ui/icon_mallet.png" alt="" width={30} height={30} />}
+            <span className="a2-live__text">{n.text}</span>
+            <Icon.chevron className="a2-errand__go" />
+          </button>
+        ))}
         {shown.map((l) => (
           <button key={l.id} type="button" className={cx("a2-live__row", l.mine && l.sold && "is-mine")} onClick={() => onGoTo("market", { good: l.good })}>
             <GoodIcon good={l.good} size={30} />
@@ -197,7 +237,11 @@ function LiveNow({ lines, onGoTo }: { lines: LiveLine[]; onGoTo: (p: PlaceId, pa
                 ? <>Your {l.good} sold{l.to ? <> to <b>{l.to}</b></> : ""} at {l.price.toLocaleString()}</>
                 : l.mine
                   ? <>You bought {l.qty} {l.good} at {l.price.toLocaleString()}</>
-                  : <><b>{l.who ?? "Somebody"}</b> sold {l.qty} {l.good}{l.to ? ` to ${l.to}` : ""} at {l.price.toLocaleString()}</>}
+                  : l.who
+                    ? <><b>{l.who}</b> sold {l.qty} {l.good}{l.to ? <> to <b>{l.to}</b></> : ""} at {l.price.toLocaleString()}</>
+                    : l.to
+                      ? <><b>{l.to}</b> bought {l.qty} {l.good} at {l.price.toLocaleString()}</>
+                      : <>{l.qty} {l.good} just went for {l.price.toLocaleString()}{l.qty > 1 ? " each" : ""} at the Market</>}
               <small>{ago(l.at)}</small>
             </span>
             <Icon.chevron className="a2-errand__go" />
@@ -234,7 +278,7 @@ export function DayArc({ secs }: { secs: number }) {
 }
 
 export function Today({ week, day, errands, chestReady, secsToClose, headline, effort, effortCap, effortPerDay, pipLine, crierUnread = 0, onGo, onPip, onChest, onCollect, onName, roomy,
-                        claimed, live = [], open = [], tonight = [], rank, onGoTo, onDawn, wars, project, onProject }: TodayProps) {
+                        claimed, live = [], open = [], tonight = [], rank, onGoTo, onDawn, wars, project, onProject, force = [], near = [] }: TodayProps) {
   const left = errands.filter((e) => !e.done).length;
   const goRaw = onGoTo ?? ((p: PlaceId) => onGo(p));
   // The lighthouse fund lives in a sheet, not a place: its rows open it.
@@ -344,6 +388,23 @@ export function Today({ week, day, errands, chestReady, secsToClose, headline, e
       </div>
       {secsToClose != null && secsToClose > 0 && <DayArc secs={secsToClose} />}
 
+      {chestReady && (
+        <button type="button" className="a2-chestcard" onClick={onChest} data-perch-avoid>
+          <span className="a2-chestcard__crates" aria-hidden><img src="/assets/ui/crate_1.png" alt="" /><img src="/assets/ui/crate_2.png" alt="" /><img src="/assets/ui/crate_3.png" alt="" /></span>
+          <span className="a2-chestcard__txt"><b>All three errands done</b><span>The Guild has set out three crates. One is yours.</span></span>
+          <span className="a2-chestcard__cta">Open the Guild's chest</span>
+        </button>
+      )}
+
+      {force.length > 0 && (
+        <button type="button" className="a2-force" onClick={() => onGo("crier")} aria-label={`Still in force: ${force.map((f) => f.label).join(", ")}. Read the Crier.`}>
+          <span className="a2-force__eyebrow">Still in force</span>
+          <span className="a2-force__chips">
+            {force.slice(0, 4).map((f) => <span key={f.id} className="a2-force__chip" title={f.title}><img src={f.icon} alt="" />{f.label}</span>)}
+          </span>
+        </button>
+      )}
+
       {wars && wars.status !== "idle" && <WarsHub w={wars} onGo={onGo} onWars={() => goRaw("guild", { room: "wars" })} />}
 
       {onName && (
@@ -370,13 +431,10 @@ export function Today({ week, day, errands, chestReady, secsToClose, headline, e
           <div className="a2-errands">
             {errands.map((e) => <ErrandRow key={e.id} e={e} onGo={onGo} onCollect={onCollect} />)}
           </div>
-          {chestReady && (
-            <Btn variant="gold" block shine onClick={onChest}>Open the Guild's chest</Btn>
-          )}
         </Paper>
       )}
 
-      <LiveNow lines={live} onGoTo={goTo} />
+      <LiveNow lines={live} near={near} onGoTo={goTo} />
       {project && onProject && <ProjectHub p={project} onOpen={onProject} />}
       {wars && wars.status === "idle" && <WarsHub w={wars} onGo={onGo} onWars={() => goRaw("guild", { room: "wars" })} />}
       {roomy ? <>{effortCard}{pipLine && <PipLine line={pipLine} onPip={onPip} />}</> : <>{lead}{effortCard}{pipLine && <PipLine line={pipLine} onPip={onPip} />}</>}

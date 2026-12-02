@@ -431,3 +431,34 @@ div.a2-tonight__row { color: rgba(255, 246, 224, .86); font-weight: 500; }
 .a2-wars__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; margin-bottom: 6px; padding: 0; background: none; border: 0; cursor: pointer; text-align: left; min-height: 32px; }
 .a2-wars__racebtn { display: block; width: 100%; padding: 0; background: none; border: 0; cursor: pointer; text-align: left; }
 .a2-wars__soon > svg { width: 18px; height: 18px; flex: none; color: var(--ink2); }
+
+/* ───────── round 2: the chest card, rules in force, the Wars ribbon ───────── */
+/* All three errands done: the chest leads the Today tray (it used to sit under the list, below the fold on a phone). */
+.a2 .a2-chestcard { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 12px; width: 100%; padding: 10px 12px 12px; border-radius: 18px; text-align: left;
+  background: linear-gradient(#FFF3C4, #F3D683); border: 2px solid var(--gold-d); box-shadow: 0 4px 0 var(--gold-d), 0 10px 18px rgba(94, 70, 48, .22); color: var(--ink-strong); position: relative; overflow: hidden; }
+.a2-chestcard__crates { display: flex; align-items: flex-end; }
+.a2-chestcard__crates img { width: 34px; height: 34px; object-fit: contain; margin-left: -8px; animation: a2-chest-hop 1.8s ease-in-out infinite; }
+.a2-chestcard__crates img:first-child { margin-left: 0; }
+.a2-chestcard__crates img:nth-child(2) { animation-delay: .18s; width: 40px; height: 40px; }
+.a2-chestcard__crates img:nth-child(3) { animation-delay: .36s; }
+@keyframes a2-chest-hop { 0%, 70%, 100% { transform: translateY(0) rotate(0); } 78% { transform: translateY(-5px) rotate(-5deg); } 88% { transform: translateY(0) rotate(4deg); } }
+.a2-chestcard__txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.a2-chestcard__txt b { font: 800 16px/1.15 var(--f-display); }
+.a2-chestcard__txt span { font: 500 13px/1.3 var(--f-ui); color: var(--ink); }
+.a2-chestcard__cta { grid-column: 1 / -1; display: grid; place-items: center; min-height: 44px; margin-top: 4px; border-radius: 14px; background: linear-gradient(#F7D774, #E3A52F); border: 2px solid #5D430A; box-shadow: 0 3px 0 #5D430A; font: 800 16px/1 var(--f-display); color: #3A2A06; }
+.a2-chestcard:active .a2-chestcard__cta { transform: translateY(2px); box-shadow: 0 1px 0 #5D430A; }
+.a2 .a2-force { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 6px 10px; border-radius: 14px; background: rgba(94, 70, 48, .09); border: 1.5px dashed rgba(94, 70, 48, .3); text-align: left; }
+.a2-force__eyebrow { flex: none; font: 800 13px/1.1 var(--f-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--ink2); max-width: 64px; }
+.a2-force__chips { display: flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
+.a2-force__chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px 2px 3px; border-radius: 99px; background: var(--paper); border: 1px solid rgba(94, 70, 48, .3); font: 600 13px/1.2 var(--f-ui); color: var(--ink-strong); max-width: 100%; text-align: left; }
+.a2-force__chip img { width: 22px; height: 22px; object-fit: contain; flex: none; }
+.a2 .a2-warsrib { flex: none; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 4px 12px; background: linear-gradient(#2D4A3A, #1F3529); color: #FFF6E0; border-bottom: 2px solid var(--gold-d); text-align: left; position: relative; z-index: 4; }
+.a2-warsrib img { width: 30px; height: 30px; object-fit: contain; flex: none; }
+.a2-warsrib__txt { flex: 1; min-width: 0; font: 600 14px/1.2 var(--f-ui); }
+.a2-warsrib__txt b { color: var(--gold-l); font-weight: 800; }
+.a2-warsrib__day { flex: none; font: 700 13px/1 var(--f-ui); color: rgba(255, 246, 224, .75); }
+.a2-warsrib svg { width: 16px; height: 16px; flex: none; opacity: .8; }
+.a2-live__row.is-near { background: rgba(217, 169, 63, .16); border-radius: 12px; border-top: 0; padding: 6px 8px; margin: 2px -6px; width: calc(100% + 12px); }
+.a2-live__row.is-near img { object-fit: contain; flex: none; }
+@media (max-width: 380px) { .a2-warsrib__day { display: none; } }
+@media (prefers-reduced-motion: reduce) { .a2-chestcard__crates img { animation: none; } }

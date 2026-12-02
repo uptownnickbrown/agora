@@ -164,6 +164,8 @@ export type TownVariant = (typeof TOWN_VARIANTS)[number];
 
 export const TOWN_ASPECT = 1738 / 1400; // height / width of every painting
 
-export function townArt(variant: TownVariant, small = false): string {
-  return `/assets/town/${variant}${small ? "_sm" : ""}.webp`;
+/** The painting for a repaint. `lit`: the class has built and lit the lighthouse, and it stands on the point by the
+    Tavern in every repaint from then on (same layout, one corner changed). */
+export function townArt(variant: TownVariant, small = false, lit = false): string {
+  return `/assets/town/${variant}${lit ? "_lit" : ""}${small ? "_sm" : ""}.webp`;
 }

@@ -118,7 +118,7 @@ export function ChestMoment({ m, ctx }: { m: Extract<Moment, { kind: "chest" }>;
                  foot={<Btn variant="gold" size="lg" shine={!open} onClick={openIt}>{open ? "Into the purse" : "Open it"}</Btn>}>
       <div className={`a2-rays ${open ? "" : "a2-rays--soft"}`} />
       <div className="a2-m-eyebrow">{m.title ?? "The Guild's purse"}</div>
-      <h1 className="a2-m-title">{m.streak} days running</h1>
+      <h1 className="a2-m-title">{m.streak === 1 ? "A streak begins" : `${m.streak} days running`}</h1>
       <div ref={chest}><ChestArt open={open} onClick={(e?: any) => { e?.stopPropagation?.(); openIt(); }} /></div>
       {open ? (
         <motion.div className="a2-m-hero" initial={reducedMotion() ? false : { scale: 0.4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}

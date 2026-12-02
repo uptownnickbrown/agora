@@ -511,3 +511,26 @@
   .a2-d-race2__row, .a2-d-race2__bar i, .a2-token img, .a2-rankart__stars img { animation: none; }
   .a2-d-proj__meter i { transition: none; }
 }
+
+/* the night's ledger on the till card: what came in, what went out, and the one figure that is the purse's change */
+.a2-d-ledger { display: grid; gap: 0; margin-top: 8px; padding: 8px 12px 4px; border-radius: 14px; border: 1.5px dashed rgba(94, 70, 48, .32); background: rgba(255, 250, 236, .6); }
+.a2-d-ledger__eyebrow { font: 800 13px/1 var(--f-ui); letter-spacing: .1em; text-transform: uppercase; color: var(--ink2); padding: 2px 0 4px; }
+.a2-d-ledger__row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid rgba(94, 70, 48, .14); font: 600 13.5px/1.3 var(--f-ui); color: var(--ink2); }
+.a2-d-ledger__row:first-of-type { border-top: 0; }
+.a2-d-ledger__row small { display: block; font: 500 13px/1.3 var(--f-ui); color: var(--ink2); opacity: .85; }
+.a2-d-ledger__row b { flex: none; font: 800 16px/1 var(--f-display); font-variant-numeric: tabular-nums; }
+.a2-d-ledger__row b.is-up { color: var(--forest); }
+.a2-d-ledger__row b.is-down { color: var(--terra-d); }
+.a2-d-ledger__row.is-net { border-top: 2px solid rgba(94, 70, 48, .4); color: var(--ink-strong); font-weight: 800; }
+.a2-d-ledger__row.is-net b { font-size: 22px; }
+.a2-d-force { margin: 0; padding: 8px 10px; border-radius: 12px; background: rgba(94, 70, 48, .08); font: 500 13.5px/1.4 var(--f-ui); color: var(--ink2); }
+.a2-d-force b { color: var(--ink-strong); font-weight: 800; }
+
+/* marked crates: a painted tag on the front and a word under it, so the pick is a choice */
+.a2-crate__tag { position: absolute; left: 50%; top: 46%; width: 46%; aspect-ratio: 1; transform: translateX(-50%) rotate(-4deg); display: grid; place-items: center; border-radius: 50%;
+  background: radial-gradient(circle at 40% 30%, #FFFDF2, #F4E6C8); border: 2.5px solid #3F2E1F; box-shadow: 0 3px 0 rgba(63, 46, 31, .55); pointer-events: none; z-index: 3; }
+.a2-crate__tag img { width: 68%; height: 68%; object-fit: contain; }
+.a2-crate-col:nth-child(2) .a2-crate__tag { transform: translateX(-50%) rotate(3deg); }
+.a2-crate__label { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; }
+.a2-crate__label b { font: 800 16px/1.1 var(--f-display); color: #FFF6E0; }
+.a2-crate__cap .a2-crate__label small { font: 600 13px/1.2 var(--f-ui); letter-spacing: 0; text-transform: none; color: rgba(255, 246, 224, .78); max-width: 12ch; }

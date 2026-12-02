@@ -21,3 +21,16 @@
 .a2-nav__slot--pip.is-talking .a2-nav__icon { animation: a2-perch-hop .5s var(--spring) 2; }
 @keyframes a2-perch-hop { 0%, 100% { transform: translateY(0) rotate(0); } 40% { transform: translateY(-6px) rotate(-6deg); } 70% { transform: translateY(0) rotate(4deg); } }
 @media (prefers-reduced-motion: reduce) { .a2-nav__slot--pip.is-talking .a2-nav__icon { animation: none; } }
+
+/* The phone dock: a row of the shell (GameShell), not a float. The stage above it is that much shorter while he talks. */
+.a2-perchdock { flex: none; position: relative; z-index: 2; background: var(--wood-d, #5E4630); }
+.a2-perchdock__wrap { overflow: hidden; }
+.a2 .a2-perchdock__row { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 52px; padding: 6px 12px 6px 8px; text-align: left; cursor: pointer;
+  background: linear-gradient(#FFF9EA, #F4E6C8); border-top: 2px solid var(--wood-dd, #3F2E1F); color: var(--ink); font: 600 13.5px/1.3 var(--f-ui); }
+.a2-perchdock__row img { width: 38px; height: 38px; flex: none; object-fit: cover; object-position: 50% 12%; border-radius: 50%; background: rgba(94, 70, 48, .14); }
+.a2-perchdock__row span { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.a2-perchdock__row[data-open] span { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.a2-perchdock__row em { flex: none; font: 800 13px/1 var(--f-ui); font-style: normal; color: var(--terra-d); text-decoration: underline; text-underline-offset: 3px; padding: 15px 2px; }
+.a2-perchdock__cta { flex: none; display: inline-grid; place-items: center; min-height: 40px; padding: 0 14px; border-radius: 12px; background: linear-gradient(#F7D774, #E3A52F); border: 2px solid #5D430A; box-shadow: 0 2px 0 #5D430A;
+  font: 800 14px/1 var(--f-display); color: #3A2A06; white-space: nowrap; }
+.a2-perch__bubble .a2-perchdock__cta { min-height: 34px; }

@@ -21,6 +21,7 @@ import type { Moment } from "../types";
 import { ChestMoment } from "./Chest";
 import { CratesMoment } from "./Crates";
 import { DawnMoment } from "./Dawn";
+import { FinalBellMoment, LighthouseMoment } from "./Finale";
 import "./moments.css";
 
 export type MomentCtx = {
@@ -270,6 +271,8 @@ export function MomentView({ moment, onDone, queued = 0, purse, who }: {
       {moment.kind === "rankup" && <RankMoment m={moment} ctx={ctx} />}
       {moment.kind === "card" && <CardMoment m={moment} ctx={ctx} />}
       {moment.kind === "crates" && <CratesMoment m={moment} ctx={ctx} />}
+      {moment.kind === "finalbell" && <FinalBellMoment m={moment} ctx={ctx} />}
+      {moment.kind === "lighthouse" && <LighthouseMoment m={moment} ctx={ctx} />}
     </motion.div>,
     document.body,
   );

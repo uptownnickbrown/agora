@@ -3,6 +3,7 @@
    the v2 field when present (design/GAME_API.md) and otherwise derives a
    truthful fallback from what v1 already gives us. Screens never poke at
    optional fields directly. */
+import { artForKind, kindOfTitle, tidyTitle } from "./moments/events";
 import { PlaceId, resolvePlace, TOWN_VARIANTS, TownVariant } from "./places";
 import type { DawnCart, DawnHouse, DawnProject, DawnReport, DawnSale, DawnWars, Errand, FeedItem, GameState, Headline, RankName, Signals, Standing } from "./types";
 
@@ -31,21 +32,22 @@ export function portraitUrl(slot: string | null | undefined): string | undefined
 
 /** The rank ladder, mirrored from services/renown.RANKS (balance v3: floors for a seven-week term). `perk` is the one
     line the Guild prints; `opens` is what a rank-up hands over, shown on the rank-up moment. Every rank-up also rings
-    a bell token for an extra rush (rush.grant_bell_token, key rank:<id>). Bells at the Ring: 3, one more at Trader and
-    one more at Magnate (ring.BELL_RANKS). */
+    a bell token for an extra rush (rush.grant_bell_token, key rank:<id>). Carts to call at the Ring each day: 3, one
+    more at Trader and one more at Magnate (ring.BELL_RANKS). The game says "bell" only for the shop: the rush bell and
+    bell tokens. The Ring's allowance is "carts to call", so the two are never confused. */
 export const RANKS: { name: RankName; id: string; at: number; perk: string; opens: string[] }[] = [
   { name: "Peddler", id: "peddler", at: 0, perk: "A pack, a patch of cobbles and two spots to dress your shop.",
-    opens: ["A shopfront on Shop Row", "Two spots to dress your shop", "Three bells a day at the Auction Ring"] },
+    opens: ["A shopfront on Shop Row", "Two spots to dress your shop", "Three carts a day at the Auction Ring"] },
   { name: "Hawker", id: "hawker", at: 80, perk: "A third dressing spot, and the Fine Front and the showpieces go on sale.",
     opens: ["A third spot to dress your shop", "The Fine Front and the showpieces go on sale"] },
   { name: "Shopkeeper", id: "shopkeeper", at: 250, perk: "A fourth dressing spot, and the Grand Front goes on sale.",
     opens: ["A fourth spot to dress your shop", "The Grand Front goes on sale"] },
   { name: "Trader", id: "trader", at: 600, perk: "A fifth dressing spot and a second rush each day.",
-    opens: ["A second rush every day", "A fourth bell at the Auction Ring", "A second caravan visitor each day", "A fifth spot to dress your shop"] },
+    opens: ["A second rush every day", "A fourth cart a day at the Auction Ring", "A second caravan visitor each day", "A fifth spot to dress your shop"] },
   { name: "Merchant", id: "merchant", at: 1200, perk: "A sixth dressing spot. The Row measures itself against your window.",
     opens: ["A sixth spot to dress your shop", "The Row measures itself against your window"] },
   { name: "Magnate", id: "magnate", at: 2400, perk: "Eight dressing spots. The town sets its clocks by your shutters.",
-    opens: ["Eight spots to dress your shop", "A fifth bell at the Auction Ring", "Prestige stars from here: one every 600 renown"] },
+    opens: ["Eight spots to dress your shop", "A fifth cart a day at the Auction Ring", "Prestige stars from here: one every 600 renown"] },
 ];
 
 /** Prestige past the top rank (renown.PRESTIGE_STEP and PRESTIGE_TITLES). */
@@ -155,19 +157,9 @@ export function variantOf(state: GameState | null, now: Date = new Date()): Town
 
 /* ───────── the Crier ───────── */
 
-/** Pick the event painting for a headline (same rules the v1 Crier used). */
+/** Pick the event painting for a headline: by the KIND of news it is (moments/events.ts), never by a stray word. */
 export function eventArt(title: string): string | null {
-  const t = title.toLowerCase();
-  if (/festival|lantern/.test(t)) return "festival";
-  if (/drought|withers|blight/.test(t)) return "drought";
-  if (/decree|ceiling|crown.*(price|bread)|repeal/.test(t)) return "decree";
-  if (/traveling merchant|caravan/.test(t)) return "merchant";
-  if (/charter/.test(t)) return "charter";
-  if (/license|licence|auction/.test(t)) return "auction";
-  if (/smog|gray skies|soot|levy/.test(t)) return "gray_skies";
-  if (/fishery|quota|fish/.test(t)) return "fishery_collapse";
-  if (/tournament|market wars|war/.test(t)) return "market_wars";
-  return null;
+  return artForKind(kindOfTitle(title), title);
 }
 
 /** The repaint that goes with an event painting, if any. */
@@ -191,11 +183,14 @@ export function headlineOf(state: GameState | null, signals: Signals): Headline 
     // (A market report's body is the price table: the title says enough.)
     const body = isReport(h.kind) ? undefined
       : h.body ?? posts.find((p) => p.title === h.title || p.title.endsWith(h.title))?.body;
-    return { ...h, body, art: artSlug(h.art) ?? eventArt(h.title) };
+    const event = isReport(h.kind) ? null : kindOfTitle(h.title);
+    // The painting follows the kind of news. (The server paints by keyword, and a goods levy came out as smog.)
+    return { ...h, title: tidyTitle(h.title), body, event, art: event ? artForKind(event, h.title) : null };
   }
   const news = posts.find((p) => !isReport(p.kind)) ?? posts[0];
   if (!news) return null;
-  return { title: news.title, body: isReport(news.kind) ? undefined : news.body, kind: news.kind, day: news.day, art: eventArt(news.title) };
+  const event = isReport(news.kind) ? null : kindOfTitle(news.title);
+  return { title: tidyTitle(news.title), body: isReport(news.kind) ? undefined : news.body, kind: news.kind, day: news.day, event, art: artForKind(event, news.title) };
 }
 
 export function crierUnread(state: GameState | null, signals: Signals, seenDay: number | null): number {
@@ -294,9 +289,9 @@ export function badgesOf(state: GameState | null, signals: Signals, crierSeenDay
   const caravan = b ? !!b.haggle_open : state.world.week === 1 || state.world.state === "onboarding";
   if (caravan) out.caravan = { tone: "gold", hint: b ? "A traveller wants a word" : "A trade route is leaving" };
 
-  // The Auction Ring: a cart of yours on the clock outranks everything; otherwise the bells you still have today.
+  // The Auction Ring: a cart of yours on the clock outranks everything; otherwise the carts you may still call today.
   if (b?.ring_cart_open) out.ring = { tone: "terra", hint: "Your cart is on the clock" };
-  else if (typeof b?.ring === "number" && b.ring > 0) out.ring = { count: b.ring, tone: "gold", hint: `${b.ring} bell${b.ring === 1 ? "" : "s"} left to ring today` };
+  else if (typeof b?.ring === "number" && b.ring > 0) out.ring = { count: b.ring, tone: "gold", hint: `${b.ring} cart${b.ring === 1 ? "" : "s"} left to call today` };
 
   const errands = errandsOf(state, signals, crierSeenDay);
   if (errands.chestReady) out.guild = { tone: "gold", hint: "The Guild's chest is waiting" };
@@ -342,8 +337,8 @@ export function stillOpen(state: GameState | null, signals: Signals): OpenThing[
   if (proj?.exists && proj.state === "open" && proj.me?.can_give && !proj.me.given) {
     out.push({ id: "project", text: `The ${proj.name.replace(/^The\s+/i, "").toLowerCase()} fund still needs ${proj.remaining.toLocaleString()} coppers`, place: "guild", params: { room: "lighthouse" }, icon: "/assets/ui/icon_subsidy.png" });
   }
-  if (b?.ring_cart_open) out.push({ id: "ring", text: "Your cart is still on the clock at the Ring", place: "ring", icon: "/assets/ui/bell.png" });
-  else if (typeof b?.ring === "number" && b.ring > 0) out.push({ id: "ring", text: b.ring === 1 ? "One bell left to ring at the Auction Ring" : `${b.ring} bells left to ring at the Auction Ring`, place: "ring", icon: "/assets/ui/icon_mallet.png" });
+  if (b?.ring_cart_open) out.push({ id: "ring", text: "Your cart is still on the clock at the Ring", place: "ring", icon: "/assets/ui/icon_mallet.png" });
+  else if (typeof b?.ring === "number" && b.ring > 0) out.push({ id: "ring", text: b.ring === 1 ? "One cart left to call at the Auction Ring" : `${b.ring} carts left to call at the Auction Ring`, place: "ring", icon: "/assets/ui/icon_mallet.png" });
   if (b?.haggle_open) out.push({ id: "caravan", text: "The caravan visitor is still in camp", place: "caravan", icon: "/assets/ui/icon_camel.png" });
   if (b?.puzzle_open) out.push({ id: "threads", text: "Today's Common Threads board", place: "tavern", icon: "/assets/ui/icon_book.png" });
   if (b?.check_ready) out.push({ id: "letter", text: "A letter from Pip is on the desk", place: "roost", params: { view: "letter" }, icon: "/assets/ui/letter_sealed.png" });
@@ -385,6 +380,35 @@ export function tonightOf(state: GameState | null, signals: Signals, streak: num
   return out;
 }
 
+/* ───────── what touches your shop right now ───────── */
+
+export interface NearLine { id: string; text: string; place: PlaceId; params?: Record<string, string>; good?: string; portrait?: string | null; who?: string }
+
+/** Rows about the reader for the town's live card: a neighbour undercutting a tag of theirs, a shelf that sells
+    running low, a cart of theirs on the clock. Every row is read off the shop front; nobody is invented. */
+export function nearYou(state: GameState | null, signals: Signals): NearLine[] {
+  if (!state) return [];
+  const out: NearLine[] = [];
+  const shelves = signals.shop?.shelves ?? [];
+  // The neighbour furthest under one of your tags (only where you have stock to lose the sale on).
+  let worst: { s: (typeof shelves)[number]; r: { name: string; price: number; portrait?: string | null } } | null = null;
+  for (const s of shelves) {
+    if (s.qty <= 0) continue;
+    for (const r of s.rivals ?? []) if (r.price < s.price && (!worst || s.price - r.price > worst.s.price - worst.r.price)) worst = { s, r };
+  }
+  if (worst) {
+    out.push({ id: `under:${worst.s.good}`, good: worst.s.good, who: worst.r.name, portrait: worst.r.portrait,
+               text: `${worst.r.name} has ${worst.s.name.toLowerCase()} at ${worst.r.price}, ${worst.s.price - worst.r.price} under yours`, place: "shop", params: { room: "row" } });
+  }
+  const low = shelves.filter((s) => (s.soldTotal ?? 0) > 0 && s.qty <= 1).sort((a, b) => (b.soldTotal ?? 0) - (a.soldTotal ?? 0))[0];
+  if (low) {
+    out.push({ id: `low:${low.good}`, good: low.good, place: "shop", params: { room: "stock" },
+               text: low.qty === 0 ? `Your ${low.name.toLowerCase()} shelf is bare, and it has sold ${low.soldTotal} so far` : `Your shop is down to its last ${low.name.toLowerCase()}` });
+  }
+  if (state.badges?.ring_cart_open) out.push({ id: "cart", text: "Your cart at the Auction Ring is still on the clock", place: "ring" });
+  return out.slice(0, 2);
+}
+
 /* ───────── town feed and standings ───────── */
 
 export function feedOf(state: GameState | null, signals: Signals): FeedItem[] {
@@ -392,7 +416,7 @@ export function feedOf(state: GameState | null, signals: Signals): FeedItem[] {
   const out: FeedItem[] = [];
   for (const p of signals.crier?.posts ?? []) {
     if (out.length >= 6) break;
-    out.push({ id: `c${p.day}-${p.title}`, kind: p.kind, text: p.title.replace(/^Day \d+ Market Close:\s*/i, ""), day: p.day, place: "crier" });
+    out.push({ id: `c${p.day}-${p.title}`, kind: p.kind, text: tidyTitle(p.title.replace(/^Day \d+ Market Close:\s*/i, "")), day: p.day, place: "crier" });
   }
   return out;
 }
@@ -478,7 +502,7 @@ export function normalizeDawn(raw: any, today = 0): DawnReport | null {
       good: null, made: 0, upkeep: undefined, idle: str(w?.detail ?? w?.reason) ?? "Nothing to work with.",
     }));
     const items = [...made, ...idle];
-    if (items.length) out.works = { items, upkeep: optNum(works.upkeep) || undefined };
+    if (items.length) out.works = { items, upkeep: optNum(works.upkeep) || undefined, smogTax: optNum(works.smog_tax ?? works.soot_levy) || undefined };
   }
 
   const stalls = src.stalls ?? src.market;
@@ -523,14 +547,17 @@ export function normalizeDawn(raw: any, today = 0): DawnReport | null {
     // already told that story, so the headline stands alone.
     const kind = str(hl.kind);
     const body = kind === "market_report" || kind === "report" ? undefined : str(hl.body);
-    out.headline = { title: String(hl.title), body, kind, day: optNum(hl.day), art: artSlug(str(hl.art)) ?? eventArt(String(hl.title)) };
+    const event = body === undefined && (kind === "market_report" || kind === "report") ? null : kindOfTitle(String(hl.title));
+    out.headline = { title: tidyTitle(String(hl.title)), body, kind, day: optNum(hl.day), event, art: artForKind(event, String(hl.title)) };
   }
 
   // The Crier's edition for the day that closed: its lead is the morning's headline.
   const ed = src.edition;
   if (ed && typeof ed === "object" && ed.headline) {
-    out.headline = { title: String(ed.headline), body: str(ed.lede), kind: "edition", day: optNum(ed.day),
-                     art: artSlug(str(ed.art)) ?? out.headline?.art ?? null };
+    const event = kindOfTitle(String(ed.headline));
+    // The edition's painting is the Crier's own choice (a front-page illustration), kept unless the lead is an event.
+    out.headline = { title: tidyTitle(String(ed.headline)), body: str(ed.lede), kind: "edition", day: optNum(ed.day), event,
+                     art: event ? artForKind(event, String(ed.headline)) : null };
   }
   const call = src.call, hb = src.harbour;
   if ((call && call.prompt) || (hb && hb.band)) {
@@ -596,15 +623,29 @@ export function normalizeDawn(raw: any, today = 0): DawnReport | null {
     if (granted.length) out.tokens = { granted, held: optNum(bt.held ?? bt.tokens), cap: optNum(bt.cap) };
   }
 
+  nameCartHosts(out);
+  const ps = src.purse;
+  if (ps && typeof ps === "object" && typeof ps.before === "number" && typeof ps.after === "number") out.night = { before: ps.before, after: ps.after };
+
   const hasNews = out.till || out.works || out.stalls || out.movers || out.standing || out.headline || out.forecast || out.wars || out.project || out.ring;
   return hasNews || out.errands ? out : null;
+}
+
+/** A cart I rang at the Ring fills against a resting order, and the server names that order's owner ("1 iron from
+    Sable"). The person I dealt with was the cart's host, and the cart knows who that was. */
+export function nameCartHosts(out: DawnReport) {
+  if (!out.stalls?.bought || !out.ring) return;
+  for (const b of out.stalls.bought) {
+    const cart = out.ring.carts.find((c) => c.rang && c.kind !== "sell" && c.good === b.good && c.took > 0 && c.host?.name && (c.price == null || c.price === b.price));
+    if (cart && cart.host!.name !== b.who) { b.who = cart.host!.name; b.portrait = cart.host!.portrait ?? null; b.via = "ring"; }
+  }
 }
 
 const houseFrom = (h: any, extra: Partial<DawnHouse> = {}): DawnHouse | null => {
   const face = h?.house && typeof h.house === "object" ? h.house : h;
   if (!face || typeof face !== "object" || !face.name) return null;
   return {
-    name: String(face.name), short: str(face.short), color: str(face.color),
+    name: String(face.name), short: str(face.short), color: str(face.color), key: str(face.key),
     pos: optNum(h.pos), score: optNum(h.score), dayScore: optNum(h.day_score), you: !!h.you, behind: optNum(h.behind), of: optNum(h.of), ...extra,
   };
 };
@@ -708,7 +749,7 @@ function cardWeight(r: DawnReport, card: string): number {
     closing "start here" always stay, the rest compete on how much there is to
     say. `short` (demo visitors) is the money, the standing, yesterday's call
     and where to begin. */
-export function dawnCards(r: DawnReport, opts: { short?: boolean } = {}): string[] {
+export function dawnCards(r: DawnReport, opts: { short?: boolean; room?: number } = {}): string[] {
   if (opts.short) {
     const money = r.till && r.till.sales.length ? "till" : r.stalls && r.stalls.sold.length ? "stalls" : r.till ? "till" : r.stalls ? "stalls" : r.movers ? "movers" : null;
     return ["open", r.wars ? "wars" : null, money, r.standing ? "standing" : null, r.forecast ? "forecast" : null, "first"].filter(Boolean) as string[];
@@ -724,13 +765,19 @@ export function dawnCards(r: DawnReport, opts: { short?: boolean } = {}): string
   if (r.project) middle.push("project");
   if (r.headline) middle.push("headline");
   if (r.forecast) middle.push("forecast");
-  const room = 5; // seven, less the open and the closing card
+  const room = opts.room ?? 3; // five cards in all: the open, three that earn their tap, and where to start
   // Crowded morning: thin cards ride along on the till card instead of taking a tap of their own.
   const merged = middle.length > room ? thinCards(r) : [];
   const rest = middle.filter((c) => !merged.includes(c));
   const keep = rest.length <= room ? rest
     : [...rest].sort((x, y) => cardWeight(r, y) - cardWeight(r, x)).slice(0, room);
   return ["open", ...rest.filter((c) => keep.includes(c)), "first"];
+}
+
+/** How many cards a morning would need if every section had its own: past four, the morning is one page instead
+    (the card-by-card ceremony is for quiet mornings, never ten taps before play). */
+export function dawnSections(r: DawnReport): number {
+  return [r.wars, r.till, r.works, r.stalls, r.ring, r.movers, r.standing, r.project, r.headline, r.forecast].filter(Boolean).length - thinCards(r).length;
 }
 
 /** Cards with so little in them that a line on the till card says it all. */

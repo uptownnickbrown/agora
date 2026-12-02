@@ -28,7 +28,7 @@ import { useBadgePulse } from "./hud/pulse";
 import { Toasts } from "./hud/Toasts";
 import { MomentStage } from "./moments/MomentStage";
 import { PipSheet } from "./pip/PipSheet";
-import { PipPerch } from "./pip/perch";
+import { PerchDock, PipPerch } from "./pip/perch";
 import { PLACE_VIEWS, retryPlaces } from "./places/index";
 import { useGame, useVariant } from "./store";
 import { GameTour } from "./tour/GameTour";
@@ -277,6 +277,7 @@ export function GameShell({ me, onLeave, tour, views = PLACE_VIEWS, pip }: {
         <Toasts />
         {tour}
       </main>
+      <PerchDock />
       <Nav />
       <MenuSheet open={menu} onClose={() => setMenu(false)} me={me} onLeave={onLeave} />
       <GuideSheet open={guide} onClose={() => setGuide(false)} />

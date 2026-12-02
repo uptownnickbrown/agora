@@ -9,7 +9,7 @@ import { api } from "../../api";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../juice";
 import { Art, Btn, cx, Eyebrow, GoodIcon, Icon, Portrait, Tag } from "../../ui";
 
-import { dawnCards, firstMove, mergedLines, FirstMove, portraitUrl, standingsOf } from "../model";
+import { dawnCards, dawnSections, firstMove, mergedLines, FirstMove, portraitUrl, standingsOf } from "../model";
 import { placeDef } from "../places";
 import { useGame } from "../store";
 import { Lighthouse } from "../town/Lighthouse";
@@ -99,7 +99,46 @@ type Pay = (kind: "till" | "stalls", from: Element | null) => void;
 
 /** Yesterday at the shop. The rush was watched landing in the purse, so it is named and left alone; what the
     shelves sold after dark is the new money, and that is what rolls in. */
-function TillCard({ r, also = [], pay, fresh, onShop, max = 5 }: { r: NonNullable<DawnReport["till"]>; also?: string[]; pay: Pay; fresh: number; onShop?: () => void; max?: number }) {
+/** What the night did to the purse, line by line: the shelves in, the rent, the works' upkeep and the soot levy out,
+    and one figure for the lot. A morning that only shows the gains reads as a purse that leaks. */
+function NightLedger({ rep }: { rep: DawnReport }) {
+  const sootRule = useGame((s) => (s.state?.world.conditions ?? []).find((c) => c.kind === "soot_levy") as { per_unit?: number } | undefined);
+  const till = rep.till, works = rep.works;
+  const overnight = till ? till.overnight ?? till.total : 0;
+  const rent = till?.rent?.coins ?? 0;
+  const upkeep = works?.upkeep ?? 0;
+  const soot = works?.smogTax ?? 0;
+  const ran = !!works?.items.some((w) => (w.made ?? 0) > 0);
+  // The levy was taken but this server does not say how much: name it, and do not pretend the sum is exact.
+  const sootUnknown = !soot && ran && !!sootRule;
+  if (!rent && !upkeep && !soot && !sootUnknown) return null;
+  const made = (works?.items ?? []).filter((w) => w.made && w.good).map((w) => `${w.made} ${w.good}`);
+  const net = rep.night ? rep.night.after - rep.night.before : overnight - rent - upkeep - soot;
+  const exact = !!rep.night || !sootUnknown;
+  return (
+    <div className="a2-d-ledger" aria-label="What the night did to your purse">
+      <span className="a2-d-ledger__eyebrow">The night, all told</span>
+      <div className="a2-d-ledger__row"><span>The shelves sold while you slept</span><b className="is-up">+{overnight.toLocaleString()}</b></div>
+      {rent > 0 && <div className="a2-d-ledger__row"><span>Rent{till?.rent?.front ? ` for the ${till.rent.front}` : ""}</span><b className="is-down">−{rent.toLocaleString()}</b></div>}
+      {upkeep > 0 && (
+        <div className="a2-d-ledger__row">
+          <span>Upkeep and wages at your works{made.length ? <small>They made {made.slice(0, 4).join(", ")}{made.length > 4 ? " and more" : ""}.</small> : null}</span>
+          <b className="is-down">−{upkeep.toLocaleString()}</b>
+        </div>
+      )}
+      {soot > 0 && <div className="a2-d-ledger__row"><span>Soot levy on your smoke</span><b className="is-down">−{soot.toLocaleString()}</b></div>}
+      {sootUnknown && <div className="a2-d-ledger__row"><span>Soot levy on your smoke<small>{sootRule?.per_unit ? `${sootRule.per_unit} coppers a measure, taken with the upkeep.` : "Taken with the upkeep."}</small></span><b className="is-down">paid</b></div>}
+      <div className="a2-d-ledger__row is-net">
+        <span>{exact ? "Your purse since the bell" : "Your purse since the bell, before the soot levy"}</span>
+        <b className={net >= 0 ? "is-up" : "is-down"}>{signed(net)}</b>
+      </div>
+    </div>
+  );
+}
+
+function TillCard({ r, rep, also = [], pay, fresh, onShop, max = 5 }: { r: NonNullable<DawnReport["till"]>; rep?: DawnReport; also?: string[]; pay: Pay; fresh: number; onShop?: () => void; max?: number }) {
+  // Bare shelves this morning: whoever came by after the last sale found nothing to buy. A dear tag is not why.
+  const bare = useGame((s) => (s.signals.shop?.shelves ? s.signals.shop.shelves.every((x) => x.qty <= 0) : !!s.state?.badges?.shop_empty));
   const walked = r.walked ?? [];
   const lost = walked.reduce((n, w) => n + (w.n ?? 1), 0);
   const named = walked.filter((w) => w.who).slice(0, 2);
@@ -124,14 +163,14 @@ function TillCard({ r, also = [], pay, fresh, onShop, max = 5 }: { r: NonNullabl
       )}
       <Total label={split ? "While you slept" : "Your shop took, since yesterday morning"} value={split ? overnight : r.total}
              rows={Math.min(max, r.sales.length)} quiet={fresh <= 0} onLand={(el) => pay("till", el)} />
-      {r.rent && (
+      {rep ? <NightLedger rep={rep} /> : r.rent && (
         <div className="a2-d-rent">
           <img src="/assets/places/shop.png" alt="" />
           <span>Rent{r.rent.front ? ` for the ${r.rent.front}` : ""}, taken at the close</span>
           <b>−{r.rent.coins.toLocaleString()}</b>
-          {r.rent.short ? <small>Your purse came up {r.rent.short} short of the {r.rent.due}, and the landlord let the rest go.</small> : null}
         </div>
       )}
+      {r.rent?.short ? <p className="a2-d-note">Your purse came up {r.rent.short} short of the {r.rent.due} rent, and the landlord let the rest go.</p> : null}
       {named.map((w, i) => (
         <div key={i} className="a2-d-walker">
           <Portrait name={w.who!} src={portraitUrl(w.portrait)} size={34} />
@@ -140,9 +179,11 @@ function TillCard({ r, also = [], pay, fresh, onShop, max = 5 }: { r: NonNullabl
       ))}
       {(lost > 0 || r.turnedAway) && (
         <p className="a2-d-note">
-          {lost > 0 && <><b>{lost} looked and walked on.</b>{quote ? ` "${quote}" ` : " "}{!r.turnedAway && "A tag that is too dear is usually why. "}</>}
+          {lost > 0 && (bare && !r.turnedAway && !quote
+            ? <><b>{lost} came by and found {r.sales.length ? "the shelf bare after that" : "the shelf bare"}.</b> Nothing was left to sell them. Stock up before the bell. </>
+            : <><b>{lost} looked and walked on.</b>{quote ? ` "${quote}" ` : " "}{!r.turnedAway && "There was still stock on the shelf, so a tag that is too dear is the likely reason. "}</>)}
           {r.turnedAway ? <><b>{r.turnedAway} found bare shelves.</b> Stock up before you sleep. </> : null}
-          {onShop && <button type="button" className="a2-d-link" onClick={onShop}>Look over your shelves</button>}
+          {onShop && <button type="button" className="a2-d-link" onClick={onShop}>{bare ? "Stock your shelves" : "Look over your shelves"}</button>}
         </p>
       )}
       {also.length > 0 && <p className="a2-d-note">{also.join(" ")}</p>}
@@ -172,7 +213,7 @@ function WorksCard({ r, max = 6 }: { r: NonNullable<DawnReport["works"]>; max?: 
           );
         })}
       </div>
-      {r.upkeep ? <p className="a2-d-note">Upkeep and wages came to <b>{r.upkeep.toLocaleString()} coppers</b>.</p> : null}
+      {r.upkeep ? <p className="a2-d-note">Upkeep and wages came to <b>{r.upkeep.toLocaleString()} coppers</b>{r.smogTax ? <>, and the soot levy to <b>{r.smogTax.toLocaleString()}</b></> : null}, taken from your purse at the close.</p> : null}
     </>
   );
 }
@@ -185,7 +226,7 @@ function StallsCard({ r, pay, fresh, max = 4 }: { r: NonNullable<DawnReport["sta
   const spent = r.spent ?? bought.reduce((n, x) => n + x.qty * x.price, 0);
   return (
     <>
-      <Eyebrow>Yesterday at the Market</Eyebrow>
+      <Eyebrow>Yesterday at the Market, during the day</Eyebrow>
       <h2>{r.sold.length ? "Your goods found buyers" : bought.length ? "What you brought home" : "The stalls came home"}</h2>
       <div className="a2-d-rows">
         {sold.map((s, i) => <SaleRow key={`s${i}`} s={s} i={i} verb="to" />)}
@@ -198,7 +239,8 @@ function StallsCard({ r, pay, fresh, max = 4 }: { r: NonNullable<DawnReport["sta
         ))}
       </div>
       {r.sold.length > sold.length && <More n={r.sold.length - sold.length} onClick={() => setAll(true)} what="sales" />}
-      {r.earned > 0 && <Total label="Sold at the Market" value={r.earned} rows={Math.min(max, r.sold.length)} quiet={fresh <= 0} onLand={(el) => pay("stalls", el)} />}
+      {r.earned > 0 && <Total label={fresh > 0 ? "Sold at the Market since you last looked" : "Sold at the Market during the day"} value={r.earned} rows={Math.min(max, r.sold.length)} quiet={fresh <= 0} onLand={(el) => pay("stalls", el)} />}
+      {r.earned > 0 && fresh <= 0 && <p className="a2-d-note">These were yesterday's trades, during the day. The coppers were in your purse before the bell.</p>}
       {spent > 0 && r.earned > 0 && <p className="a2-d-note">You also spent <b>{spent.toLocaleString()}</b> buying, so the day's trading came to {signed(r.earned - spent)}.</p>}
     </>
   );
@@ -363,6 +405,8 @@ function HeadlineCard({ r, compact }: { r: NonNullable<DawnReport["headline"]>; 
         {r.means && (
           <div className="a2-m-means"><img src="/assets/pip/pip_talking.png" alt="" /><div><b>What this means for you</b><span>{r.means}</span></div></div>
         )}
+        {r.over && r.over.length > 0 && <p className="a2-d-force"><b>Over since yesterday:</b> {r.over.join(", ")}. Prices will drift back.</p>}
+        {r.still && r.still.length > 0 && <p className="a2-d-force"><b>Still in force:</b> {r.still.join(" · ")}</p>}
       </div>
     </>
   );
@@ -719,11 +763,12 @@ export function DawnMoment({ m, ctx }: { m: Extract<Moment, { kind: "dawn" }>; c
   // The first couple of mornings get the card-by-card ceremony. After that the morning is one page: everything
   // that happened, laid out together, so day twenty is two taps instead of eight.
   const mode = useMemo<"cards" | "page">(
-    () => m.mode ?? (!short && useGame.getState().dawnsSeen() < 2 ? "cards" : "page"),
+    () => m.mode ?? (!short && useGame.getState().dawnsSeen() < 2 && dawnSections(r) <= 4 ? "cards" : "page"),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
-  const cards = useMemo(() => (mode === "cards" ? dawnCards(r, { short }) : ["open", "page"]), [mode, r, short]);
+  // Asked for by hand (the dev drawer), the ceremony may run long; by itself it never passes five cards.
+  const cards = useMemo(() => (mode === "cards" ? dawnCards(r, { short, room: m.mode === "cards" ? 5 : 3 }) : ["open", "page"]), [mode, r, short, m.mode]);
   const move = firstMove(r, state);
   const [at, setAt] = useState(0);
   const [sealOpen, setSealOpen] = useState(false);
@@ -819,7 +864,7 @@ export function DawnMoment({ m, ctx }: { m: Extract<Moment, { kind: "dawn" }>; c
                 let i = 0;
                 const tiles: React.ReactNode[] = [];
                 if (r.wars) tiles.push(<Tile key="wars" i={i++} kind="wars"><WarsCard r={r.wars} compact /></Tile>);
-                if (r.till) tiles.push(<Tile key="till" i={i++} kind="till"><TillCard r={r.till} pay={pay} fresh={fresh.till} onShop={toShop} max={3} /></Tile>);
+                if (r.till) tiles.push(<Tile key="till" i={i++} kind="till"><TillCard r={r.till} rep={r} pay={pay} fresh={fresh.till} onShop={toShop} max={3} /></Tile>);
                 if (r.standing) tiles.push(<Tile key="standing" i={i++} kind="standing"><StandingCard r={r.standing} who={ctx.who} /></Tile>);
                 if (r.forecast) tiles.push(<Tile key="call" i={i++} kind="call"><ForecastCard r={r.forecast} opened={sealOpen} onOpen={() => setSealOpen(true)} onCallToday={callToday} /></Tile>);
                 if (r.stalls) tiles.push(<Tile key="stalls" i={i++} kind="stalls"><StallsCard r={r.stalls} pay={pay} fresh={fresh.stalls} max={3} /></Tile>);
@@ -841,7 +886,7 @@ export function DawnMoment({ m, ctx }: { m: Extract<Moment, { kind: "dawn" }>; c
                       transition={{ type: "spring", stiffness: 320, damping: 28 }}>
             {card === "headline" && r.headline ? <HeadlineCard r={r.headline} /> : (
               <div className="a2-m-card__pad">
-                {card === "till" && r.till && <TillCard r={r.till} also={mergedLines(r, cards)} pay={pay} fresh={fresh.till} />}
+                {card === "till" && r.till && <TillCard r={r.till} rep={r} also={mergedLines(r, cards)} pay={pay} fresh={fresh.till} />}
                 {card === "works" && r.works && <WorksCard r={r.works} />}
                 {card === "stalls" && r.stalls && <StallsCard r={r.stalls} pay={pay} fresh={fresh.stalls} />}
                 {card === "movers" && r.movers && <MoversCard r={r.movers} />}

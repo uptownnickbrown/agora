@@ -3,7 +3,8 @@
    finale reads. Shapes are the server's own (services/dawn.report, tournament.view, project.view, ring.front),
    pushed through the same adapters the live game uses. */
 import { fixtureCrates, fixtureDawnRaw, fixtureState } from "../fixtures";
-import { normalizeDawn, RANKS } from "../model";
+import { normalizeDawn, RANKS, warsFrom, projectFrom } from "../model";
+import { artForKind, meansFor } from "../moments/events";
 import type { DawnReport, GameState, Moment, ProjectView, WarsView } from "../types";
 
 const HOUSES = {
@@ -141,7 +142,62 @@ export function state4(over?: Parameters<typeof fixtureState>[0]): GameState {
   return fixtureState({ world: { week: 7, day: 45, state: "tournament", variant: "tournament" }, badges: { ring: 2, ring_cart_open: false }, ...(over as any) });
 }
 
+/* ── round 2: the final bell and the lit lamp as their own scenes; marked crates; Crier Extras by kind ── */
+const SIX = {
+  lantern: { id: "s1", key: "lantern", name: "House Lantern", short: "Lantern", color: "#D9A93F" },
+  ledger: { id: "s2", key: "ledger", name: "House Ledger", short: "Ledger", color: "#8A6A48" },
+  bellows: { id: "s3", key: "bellows", name: "House Bellows", short: "Bellows", color: "#C4633E" },
+  quill: { id: "s4", key: "quill", name: "House Quill", short: "Quill", color: "#B5485D" },
+  compass: { id: "s5", key: "compass", name: "House Compass", short: "Compass", color: "#7A9460" },
+  anchor: { id: "s6", key: "anchor", name: "House Anchor", short: "Anchor", color: "#4F7F9B" },
+};
+/** A last day with a comeback: Lantern wakes second, 31 behind Ledger, and takes it. */
+const SIX_RACE = [
+  { house: SIX.lantern, pos: 1, score: 773, day_score: 258, days: [127, 205, 183, 258] },
+  { house: SIX.ledger, pos: 2, score: 675, day_score: 129, days: [146, 250, 150, 129] },
+  { house: SIX.bellows, pos: 3, score: 498, day_score: 231, days: [73, 157, 37, 231] },
+  { house: SIX.quill, pos: 4, score: 420, day_score: 129, days: [13, 113, 165, 129] },
+  { house: SIX.compass, pos: 5, score: 340, day_score: 4, days: [4, 171, 161, 4] },
+  { house: SIX.anchor, pos: 6, score: 249, day_score: 199, days: [30, 0, 20, 199] },
+];
+const SIX_HONOURS = [
+  { key: "best_rush", label: "Best rush", title: "Bell of the Wars", unit: "stars", value: 7, merchant: "Diego R.", portrait: "avatars/a13" },
+  { key: "best_forecaster", label: "Best forecaster", title: "Oracle of the Wars", unit: "calls right", value: 2, merchant: "Priya N.", portrait: "avatars/a05" },
+  { key: "best_steward", label: "Best steward", title: "Keeper of the Harbour", unit: "fish put back", value: 3, merchant: "Maya O.", portrait: "avatars/a07", you: true },
+];
+function finalBell(mine: keyof typeof SIX, points: number, mates: { merchant: string; points: number; you?: boolean; portrait?: string }[]): Moment {
+  const won = mine === "lantern";
+  const race = SIX_RACE.map((r) => ({ ...r, you: r.house.key === mine }));
+  const block = { day: 47, index: 4, of: 4, opening: false, final: true, objective: null, house: { ...SIX[mine], ...race.find((r) => r.you) }, leader: { ...SIX.lantern, score: 773 },
+                  race, me: { points, sources: [] }, next: null, champion: { ...SIX.lantern, score: 773 }, champions: [{ ...SIX.lantern, score: 773 }], won, title: "Champion of the Market Wars", honours: SIX_HONOURS };
+  const view = { status: "over", title: "The Market Wars", day: 4, of: 4, race: race.map((r) => ({ ...r, behind: 773 - r.score })), me: { points }, house: mates,
+                 final: { champion: { ...SIX.lantern, score: 773 }, won, title: "Champion of the Market Wars" } } as unknown as WarsView;
+  return { kind: "finalbell", wars: warsFrom(block), view, day: 47 };
+}
+const LIT_PROJECT = projectFrom({ key: "lighthouse", name: "The Lighthouse", news: "lit", target: 4800, raised: 4800, pct: 100, days_left: 0, day: { coins: 0, givers: 0, mine: 0 }, given: 0, refund: 0, lit: true, effort_bonus: 3,
+  effects: [{ text: "The harbour holds 25% more fish." }, { text: "Every merchant wakes with 3 more effort each dawn." }, { text: "2 more walk-ins in every shop's rush." }] });
+const LIT_GIVERS = [
+  { name: "Grace C.", portrait: "avatars/a08", coins: 1770 }, { name: "Priya N.", portrait: "avatars/a05", coins: 1460 }, { name: "Amara O.", portrait: "avatars/a11", coins: 400 },
+  { name: "Ethan L.", portrait: "avatars/a03", coins: 400 }, { name: "Maya O.", portrait: "avatars/a07", coins: 400 }, { name: "Jordan P.", portrait: "avatars/a09", coins: 370 },
+];
+const TAX_COND = { kind: "tax", goods: ["garments"], per_unit: 23, title: "A levy of 23 coppers on every garments sold" };
+const BOOM_COND = { kind: "boom", goods: ["tools", "garments"], since_day: 26, until_day: 27, title: "A trade caravan arrives, hungry for wares!" };
+
 export const stage4Moments: Record<string, Moment> = {
+  finalBellWon: finalBell("lantern", 334, [{ merchant: "Maya O.", points: 334, you: true, portrait: "avatars/a07" }, { merchant: "Grace C.", points: 279, portrait: "avatars/a08" }]),
+  finalBellLost: finalBell("quill", 123, [{ merchant: "Maya O.", points: 123, you: true, portrait: "avatars/a07" }, { merchant: "Sam K.", points: 57, portrait: "avatars/a01" }]),
+  lampLit: { kind: "lighthouse", project: LIT_PROJECT, givers: LIT_GIVERS.map((g) => ({ ...g, you: g.name === "Maya O." })), silent: 6, merchants: 12 },
+  lampLitFree: { kind: "lighthouse", project: LIT_PROJECT, givers: LIT_GIVERS.filter((g) => g.name !== "Maya O."), silent: 7, merchants: 12 },
+  cratesMarked: { kind: "crates", offer: [{ kind: "coins" }, { kind: "effort" }, { kind: "renown" }],
+                  result: { crate: 0, reward: { kind: "coins", amount: 420, label: "420 coppers", picked: true, gained: 420 }, bonus_renown: 5, renown_gained: 5,
+                            crates: [{ kind: "coins", amount: 420, label: "420 coppers" }, { kind: "effort", amount: 8, label: "8 effort" }, { kind: "renown", amount: 25, label: "25 renown" }] } },
+  cratesStock: { kind: "crates", offer: [{ kind: "stock", good: "bread" }, { kind: "coins" }, { kind: "bell_token" }],
+                 result: { crate: 0, reward: { kind: "stock", good: "bread", amount: 3, label: "3 loaves of bread", picked: true, gained: 3 }, bonus_renown: 5, renown_gained: 5,
+                           crates: [{ kind: "stock", good: "bread", amount: 3, label: "3 loaves of bread" }, { kind: "coins", amount: 380, label: "380 coppers" }, { kind: "bell_token", amount: 1, label: "a bell token" }] } },
+  eventTax: { kind: "event", event: "tax", title: "A levy of 23 coppers on every sale of garments", body: "The Crown thanks you.", art: artForKind("tax"),
+              means: meansFor("tax", TAX_COND, fixtureState({ inventory: { garments: 4 } } as any)) },
+  eventBoom: { kind: "event", event: "boom", title: "A trade caravan arrives, hungry for wares!", art: artForKind("boom", "A trade caravan arrives"),
+               means: meansFor("boom", BOOM_COND, fixtureState({ world: { day: 26 }, inventory: { tools: 3 } } as any)) },
   dawn4: { kind: "dawn", report: dawn4, mode: "cards" },
   dawn4Page: { kind: "dawn", report: dawn4, mode: "page" },
   dawnFinal: { kind: "dawn", report: dawnFinal, mode: "cards" },

@@ -1,10 +1,16 @@
 /* Pip's perch: reactive one-liners on real events, from a canned bank in his
-   voice. On a phone it is a one-line strip docked just above the nav (or just
-   under the HUD when a place keeps its main button down there): tap it to read
-   the whole line, tap again to send him off. On desktop it is a small bubble
-   in a bottom corner. It goes quiet the moment anything else has the stage (a
-   sheet, a moment, a results card, the cold open), when you walk somewhere
-   else, and when you scroll or tap the screen under it.
+   voice.
+
+   On a phone he has a DOCK: a row of the shell itself, between the stage and
+   the nav (<PerchDock/>, mounted by GameShell). While he talks the stage is
+   that much shorter, so he never sits on top of a button, a price or a result:
+   there is nothing under him. On desktop he is a small bubble that only lands
+   where it covers no card, button or plaque, and says nothing if there is no
+   such spot. He goes quiet the moment anything else has the stage (a sheet, a
+   moment, a results card, the cold open) and when you walk somewhere else.
+
+   A line may carry an action ("Open it"): then it stays until it is tapped or
+   you leave the screen, and tapping it does the thing.
 
    Events are read from the store, never invented: a sale is coins up and goods
    out between two reads of /state; a sold-out stall is an open stall that
@@ -44,7 +50,7 @@ export const PERCH_LINES: Record<PerchKind, string[]> = {
     "Ticked! Keep going, there is a chest in this.",
     "That is one down. I am not saying I am impressed, but I am a little impressed.",
   ],
-  chest: ["That is all three. Pop over to the Guild and open the chest."],
+  chest: ["That is all three errands. The Guild has set out your crates."],
   idle: [
     "You are sitting on {n} effort and the sun is getting low. It spills over at dawn.",
     "Idle hands, evening coming. A little gathering before bed?",
@@ -64,11 +70,12 @@ const GIVE_UP_MS = 8_000;
 /** Which line wins when several are waiting (higher first). */
 const WEIGHT: Record<PerchKind, number> = { repaint: 5, rankup: 6, chest: 5, renown: 5, errand: 4, soldout: 3, streak: 2, sale: 2, idle: 1 };
 
+export interface PerchAction { label: string; run: () => void }
 interface PerchStore {
-  line: { id: number; text: string; at: number } | null;
+  line: { id: number; text: string; at: number; action?: PerchAction; sticky?: boolean } | null;
   /** the strip has been tapped open to show the whole line */
   expanded: boolean;
-  say: (text: string, ms?: number) => void;
+  say: (text: string, ms?: number, extra?: { action?: PerchAction; sticky?: boolean }) => void;
   clear: () => void;
   expand: () => void;
 }
@@ -77,17 +84,18 @@ let hideTimer = 0;
 export const usePerch = create<PerchStore>((set) => ({
   line: null,
   expanded: false,
-  say(text, ms = SHOW_MS) {
+  say(text, ms = SHOW_MS, extra) {
     window.clearTimeout(hideTimer);
-    set({ line: { id: seq++, text, at: Date.now() }, expanded: false });
-    hideTimer = window.setTimeout(() => set({ line: null, expanded: false }), ms + text.length * 18);
+    set({ line: { id: seq++, text, at: Date.now(), action: extra?.action, sticky: extra?.sticky }, expanded: false });
+    // A line with something to tap stays until it is tapped or the screen changes.
+    if (!extra?.sticky) hideTimer = window.setTimeout(() => set({ line: null, expanded: false }), ms + text.length * 18);
   },
   clear() { window.clearTimeout(hideTimer); set({ line: null, expanded: false }); },
   // Opened to read: he waits a good while longer before leaving by himself.
   expand() {
     window.clearTimeout(hideTimer);
     set({ expanded: true });
-    hideTimer = window.setTimeout(() => set({ line: null, expanded: false }), 9000);
+    if (!usePerch.getState().line?.sticky) hideTimer = window.setTimeout(() => set({ line: null, expanded: false }), 9000);
   },
 }));
 
@@ -103,7 +111,7 @@ export function pipHush(key: string): () => void {
   return () => { hushes.delete(key); };
 }
 /** A place can also just render an element with `data-perch-hush` for as long as it wants quiet. */
-const HUSH_SELECTOR = "[data-perch-hush], .a2-rush, [class*='a2-reveal'], .a2-coach-layer";
+const HUSH_SELECTOR = "[data-perch-hush], .a2-rush, [class*='a2-reveal'], .a2-cvp-reveal, .a2-rc, .a2-coach-layer";
 /** Any sheet at all (menu, purse guide, a place's own), a moment, a results card: Pip waits. */
 const STAGE_SELECTOR = ".a2-sheet, [data-a2-sheet], .a2-moment";
 const hushed = () => hushes.size > 0 || !!document.querySelector(HUSH_SELECTOR);
@@ -115,7 +123,7 @@ function busy(): boolean {
     || staged() || hushed();
 }
 
-interface Waiting { kind: PerchKind; text: string; at: number }
+interface Waiting { kind: PerchKind; text: string; at: number; place?: string; action?: PerchAction; sticky?: boolean; onShown?: () => void; stale?: number }
 let waiting: Waiting[] = [];
 let pumpTimer = 0;
 
@@ -127,31 +135,40 @@ function compose(kind: PerchKind, vars: Record<string, string | number | undefin
   return bank[i].replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? (k === "good" ? "goods" : "")));
 }
 
-function speak(text: string) {
+function speak(w: { text: string; action?: PerchAction; sticky?: boolean; onShown?: () => void }) {
   lastAt = Date.now();
   sfx.play("coo");
-  usePerch.getState().say(text);
+  usePerch.getState().say(w.text, undefined, { action: w.action, sticky: w.sticky });
+  try { w.onShown?.(); } catch { /* a callback must not silence him */ }
 }
+
+const isPhone = () => window.innerWidth < 900;
 
 /** Show the next waiting line when the coast is clear. A line that has waited too long is dropped, not blurted. */
 function pump() {
   window.clearTimeout(pumpTimer);
   const now = Date.now();
-  waiting = waiting.filter((w) => now - w.at < STALE_MS).sort((x, y) => WEIGHT[y.kind] - WEIGHT[x.kind] || x.at - y.at);
+  const here = useGame.getState().place;
+  // A line about a place (why the town looks smoky) is only said there: it does not follow you into the Caravan.
+  waiting = waiting.filter((w) => now - w.at < (w.stale ?? STALE_MS) && (!w.place || w.place === here || now - w.at < 1500))
+    .sort((x, y) => WEIGHT[y.kind] - WEIGHT[x.kind] || x.at - y.at);
   if (!waiting.length) return;
-  const quiet = !usePerch.getState().line && now - lastAt >= MIN_GAP_MS && !busy() && freeSlot(waiting[0].text) != null;
-  if (quiet) { speak(waiting.shift()!.text); }
-  else if (waiting[0] && now - waiting[0].at > GIVE_UP_MS && !usePerch.getState().line && !busy() && now - lastAt >= MIN_GAP_MS) waiting.shift();
+  const next = waiting.find((w) => !w.place || w.place === here);
+  // The phone dock covers nothing, so it always has room; the desktop bubble needs a free spot.
+  const quiet = !!next && !usePerch.getState().line && now - lastAt >= MIN_GAP_MS && !busy() && (isPhone() || freeSlot(next.text) != null);
+  if (quiet) { waiting = waiting.filter((w) => w !== next); speak(next!); }
+  else if (next && !next.sticky && now - next.at > GIVE_UP_MS && !usePerch.getState().line && !busy() && now - lastAt >= MIN_GAP_MS) waiting = waiting.filter((w) => w !== next);
   if (waiting.length) pumpTimer = window.setTimeout(pump, 900);
 }
 
 /** Pip says something about `kind`. If he has just spoken, or something else has the stage, the line waits its turn
     (at most three wait; a newer line of the same kind replaces an older one). `force` is for the Lab. */
-export function pipSay(kind: PerchKind, vars: Record<string, string | number | undefined> = {}, opts: { force?: boolean } = {}): boolean {
+export function pipSay(kind: PerchKind, vars: Record<string, string | number | undefined> = {},
+                       opts: { force?: boolean; /** only say it while the player is here */ place?: string; action?: PerchAction; sticky?: boolean; onShown?: () => void; stale?: number } = {}): boolean {
   const text = compose(kind, vars);
-  if (opts.force) { speak(text); return true; }
+  if (opts.force) { speak({ text, action: opts.action, sticky: opts.sticky, onShown: opts.onShown }); return true; }
   waiting = waiting.filter((w) => w.kind !== kind);
-  waiting.push({ kind, text, at: Date.now() });
+  waiting.push({ kind, text, at: Date.now(), place: opts.place, action: opts.action, sticky: opts.sticky, onShown: opts.onShown, stale: opts.stale });
   if (waiting.length > MAX_QUEUE) waiting = waiting.sort((x, y) => WEIGHT[y.kind] - WEIGHT[x.kind]).slice(0, MAX_QUEUE);
   pump();
   return true;
@@ -162,8 +179,9 @@ if (import.meta.env.DEV && typeof window !== "undefined") (window as any).__pip 
 /* ───────── where the bubble sits ───────── */
 
 /** Anything the bubble must never cover: titles, prices, primary buttons, a place's own marked spots. */
-const PROTECT = ".a2-cta, .a2-errand, .a2-lead, .a2-pipline, .a2-btn--gold, .a2-scene__title, .a2-price, .a2-pricetag, .a2-stat, [data-perch-avoid]";
-export type Slot = "br" | "bl" | "bottom" | "top";
+const PROTECT = ".a2-cta, .a2-errand, .a2-lead, .a2-pipline, .a2-btn, .a2-ibtn, .a2-scene__title, .a2-price, .a2-pricetag, .a2-stat, [data-perch-avoid], "
+  + ".a2-paper, .a2-spot__plaque, .a2-maplh, .a2-wars, .a2-chestcard, .a2-force, .a2-seg, .a2-chip, .a2-stepper, .a2-today__head, .a2-scene__bar > *, input, textarea";
+export type Slot = "br" | "bl" | "bc" | "tc" | "tr" | "bottom" | "top";
 export interface Placed { slot: Slot; left: number; top: number; width?: number }
 
 const cssPx = (name: string, fallback: number) => {
@@ -203,9 +221,13 @@ export function freeSlot(text: string, measured?: { w: number; h: number }): Pla
     return null;
   }
   const { w, h } = measured ?? guessBox(text);
+  // A bottom corner, the foot of the stage, or just under the HUD on the right: wherever nothing is underneath.
   const spots: Placed[] = [
     { slot: "br", left: vw - w - 24, top: vh - 24 - h },
     { slot: "bl", left: 14, top: vh - 24 - h },
+    { slot: "bc", left: Math.round((vw - w) / 2), top: vh - 24 - h },
+    { slot: "tc", left: Math.round((vw - w) / 2), top: hud + safeT + 14 },
+    { slot: "tr", left: vw - w - 24, top: hud + safeT + 10 },
   ];
   for (const p of spots) if (!hits(p.left, p.top, w, h)) return p;
   return null;
@@ -251,7 +273,11 @@ export function watchPerch(): () => void {
     }
     const ea = a.errands, eb = b.errands;
     if (ea && eb) {
-      if (eb.claimable && !ea.claimable) { pipSay("chest"); return; }
+      // The chest: he stays until he is tapped (which opens it, wherever you are) or you walk on.
+      if (eb.claimable && !ea.claimable) {
+        pipSay("chest", {}, { sticky: true, stale: 10 * 60_000, action: { label: "Open it", run: () => useGame.getState().openChest() } });
+        return;
+      }
       if ((eb.done ?? 0) > (ea.done ?? 0)) { pipSay("errand"); return; }
     }
     // Late in the day with effort going spare.
@@ -263,16 +289,11 @@ export function watchPerch(): () => void {
   });
 }
 
-export function PipPerch() {
+/** What both perches share: fall silent when something else has the stage or you walk on. */
+function usePerchLine() {
   const line = usePerch((s) => s.line);
   const expanded = usePerch((s) => s.expanded);
   const clear = usePerch((s) => s.clear);
-  const expand = usePerch((s) => s.expand);
-  const box = useRef<HTMLButtonElement>(null);
-  const [placed, setPlaced] = useState<Placed | null>(null);
-  const [clipped, setClipped] = useState(false);
-  useEffect(() => watchPerch(), []);
-  // Anything else taking the stage sends him quiet.
   const stageBusy = useGame((s) => s.moments.length > 0 || s.pip.open || s.profileOpen || s.devOpen || s.honoursOpen || !!s.leaveAsk);
   const arriving = useArrival((s) => s.step != null);
   const place = useGame((s) => s.place);
@@ -280,30 +301,92 @@ export function PipPerch() {
   useEffect(() => { if (busyNow) clear(); }, [busyNow, clear]);
   // Walking somewhere else: the line was about where you were.
   useEffect(() => { clear(); }, [place, clear]);
+  return { line, expanded, clear };
+}
 
-  // Find a spot that covers nothing, and keep checking while he talks: a screen can change under him.
+const isDesktopNow = () => typeof window !== "undefined" && window.innerWidth >= 900;
+function useDesktop(): boolean {
+  const [d, setD] = useState(isDesktopNow);
+  useEffect(() => { const on = () => setD(isDesktopNow()); window.addEventListener("resize", on); return () => window.removeEventListener("resize", on); }, []);
+  return d;
+}
+
+/** Phones: Pip's dock, a row of the shell between the stage and the nav. It takes its own room (the stage is that
+    much shorter while he talks), so it can never cover a control, a price or a result. Two lines of text; a longer
+    line opens on a tap. A line with an action shows it as a button and waits for the tap. */
+export function PerchDock() {
+  const { line, expanded, clear } = usePerchLine();
+  const expand = usePerch((s) => s.expand);
+  const desktop = useDesktop();
+  const text = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
   useLayoutEffect(() => {
-    if (!line) { setPlaced(null); setClipped(false); return; }
+    const el = text.current;
+    setClipped(!!el && !expanded && el.scrollHeight > el.clientHeight + 2);
+  }, [line, expanded]);
+  // A sheet or a reveal arriving over him: he stops (the stage must not stay short for a line nobody can read).
+  useEffect(() => {
+    if (!line || desktop) return;
+    const t = window.setInterval(() => { if (staged() || hushed()) clear(); }, 300);
+    return () => window.clearInterval(t);
+  }, [line, clear, desktop]);
+  if (desktop) return null;
+  const still = reducedMotion();
+  const tap = () => {
+    if (!line) return;
+    if (line.action) { const run = line.action.run; clear(); run(); return; }
+    if (clipped && !expanded) expand(); else clear();
+  };
+  return (
+    <div className="a2-perchdock" aria-live="polite">
+      <AnimatePresence initial={false}>
+        {line && (
+          <motion.div key={line.id} className="a2-perchdock__wrap"
+                      initial={still ? false : { height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }}
+                      exit={still ? { opacity: 0 } : { height: 0, opacity: 0, transition: { duration: 0.18 } }}
+                      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}>
+            <button type="button" className="a2-perchdock__row" data-open={expanded ? "" : undefined} data-action={line.action ? "" : undefined} onClick={tap}
+                    aria-label={`Pip says: ${line.text}. ${line.action ? line.action.label : clipped && !expanded ? "Tap to read it all." : "Tap to dismiss."}`}>
+              <img src="/assets/pip/pip_talking.png" alt="" />
+              <span ref={text}>{line.text}</span>
+              {line.action ? <b className="a2-perchdock__cta">{line.action.label}</b> : clipped && !expanded ? <em aria-hidden>more</em> : null}
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/** Mounted once by the shell: watches the game for things to remark on, and on desktop draws the floating bubble,
+    which only lands where nothing is underneath and keeps checking while he talks. */
+export function PipPerch() {
+  const { line, clear } = usePerchLine();
+  const desktop = useDesktop();
+  const box = useRef<HTMLButtonElement>(null);
+  const [placed, setPlaced] = useState<Placed | null>(null);
+  useEffect(() => watchPerch(), []);
+  useEffect(() => { if (!line) pump(); }, [line]);
+
+  useLayoutEffect(() => {
+    if (!line || !desktop) { setPlaced(null); return; }
     const put = () => {
       const el = box.current;
       if (staged() || hushed()) { clear(); return; }
       const m = el ? { w: el.offsetWidth, h: el.offsetHeight } : undefined;
       const p = freeSlot(line.text, m);
       if (!p) { clear(); return; }
-      setPlaced((cur) => (cur && cur.slot === p.slot && Math.abs(cur.left - p.left) < 1 && Math.abs(cur.top - p.top) < 1 && cur.width === p.width ? cur : p));
-      const text = el?.querySelector("span");
-      if (text && !usePerch.getState().expanded) setClipped(text.scrollWidth > text.clientWidth + 1);
+      setPlaced((cur) => (cur && cur.slot === p.slot && Math.abs(cur.left - p.left) < 1 && Math.abs(cur.top - p.top) < 1 ? cur : p));
     };
     put();
     const t = window.setInterval(put, 250);
     window.addEventListener("resize", put);
     return () => { window.clearInterval(t); window.removeEventListener("resize", put); };
-  }, [line, expanded, clear]);
-  useEffect(() => { if (!line) pump(); }, [line]);
+  }, [line, clear, desktop]);
 
-  // A scroll, or a tap on the screen under him, sends him off (after a beat, so the tap that made him speak does not).
+  // A scroll, or a click on the screen under him, sends him off (after a beat, so the click that made him speak does not).
   useEffect(() => {
-    if (!line) return;
+    if (!line || !desktop || line.sticky) return;
     const gone = (e: Event) => {
       if (Date.now() - line.at < 900) return;
       if (e.type === "pointerdown" && box.current?.contains(e.target as Node)) return;
@@ -312,29 +395,24 @@ export function PipPerch() {
     document.addEventListener("scroll", gone, { capture: true, passive: true });
     document.addEventListener("pointerdown", gone, { capture: true, passive: true });
     return () => { document.removeEventListener("scroll", gone, true); document.removeEventListener("pointerdown", gone, true); };
-  }, [line, clear]);
+  }, [line, clear, desktop]);
 
   const still = reducedMotion();
-  const strip = placed?.slot === "bottom" || placed?.slot === "top";
+  if (!desktop) return null;
   return createPortal(
     <div className="a2 a2-perch" aria-live="polite">
       <AnimatePresence>
         {line && (
           <motion.button key={line.id} ref={box} type="button" className="a2-perch__bubble" data-slot={placed?.slot ?? "br"}
-                         data-open={expanded ? "" : undefined}
-                         aria-label={`Pip says: ${line.text}. ${strip && clipped && !expanded ? "Tap to read it all." : "Tap to dismiss."}`}
-                         onClick={() => { if (strip && clipped && !expanded) expand(); else clear(); }}
-                         style={placed
-                           ? (strip
-                             ? { left: placed.left, width: placed.width, ...(placed.slot === "bottom" ? { bottom: window.innerHeight - placed.top - (box.current?.offsetHeight ?? STRIP_H) } : { top: placed.top }) }
-                             : { left: placed.left, top: placed.top })
-                           : { visibility: "hidden", left: 0, top: 0 }}
+                         aria-label={`Pip says: ${line.text}. ${line.action ? line.action.label : "Tap to dismiss."}`}
+                         onClick={() => { const run = line.action?.run; clear(); run?.(); }}
+                         style={placed ? { left: placed.left, top: placed.top } : { visibility: "hidden", left: 0, top: 0 }}
                          initial={still ? false : { opacity: 0, y: 14, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }}
                          exit={{ opacity: 0, y: 6, transition: { duration: 0.18 } }}
                          transition={{ type: "spring", stiffness: 380, damping: 26 }}>
             <img src="/assets/pip/pip_talking.png" alt="" />
             <span>{line.text}</span>
-            {strip && clipped && !expanded && <em aria-hidden>more</em>}
+            {line.action && <b className="a2-perchdock__cta">{line.action.label}</b>}
           </motion.button>
         )}
       </AnimatePresence>
