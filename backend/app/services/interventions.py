@@ -640,17 +640,25 @@ LESSONS: dict[str, dict] = {
         "title": "A per-unit tax and who bears it",
         "concept": "Tax incidence and elasticity (OpenStax Ch. 5)",
         "from_week": 2,
-        "summary": ("A per-unit levy of roughly 15% is placed on garment sellers for four "
-                    "days and then lifted. The class sees the price buyers pay rise by less "
-                    "than the tax and can work out how the burden was shared."),
+        # Four trading days: the levy starts now and is lifted by the close that
+        # ends the fourth day (offset 3). It read "four days" with offset 4,
+        # which was five days of trading under the tax.
+        "summary": ("A per-unit levy of roughly 15% is placed on {good} sellers for four "
+                    "trading days (today and the next three) and lifted at the fourth "
+                    "day's close. The class sees the price buyers pay rise by less than "
+                    "the tax and can work out how the burden was shared."),
+        # The good the lesson is written for, and others it works as well on
+        # when something already in force would muddy the first.
+        "swap": {"default": "garments",
+                 "alternatives": ["cloth", "bread", "tools", "flour", "lumber", "tapestries"]},
         "steps": [
             {"offset": 0, "kind": "tax", "params": {"good": "garments"},
              "per_unit_from": {"good": "garments", "share": 0.15, "min": 2},
-             "what": "Per-unit tax on garment sellers, about 15% of the last close."},
-            {"offset": 4, "kind": "tax", "params": {"good": "garments", "per_unit": 0},
+             "what": "Per-unit tax on {good} sellers, about 15% of the last close."},
+            {"offset": 3, "kind": "tax", "params": {"good": "garments", "per_unit": 0},
              "what": "The tax is lifted."},
         ],
-        "watch": ["The garments close before, during and after the levy.",
+        "watch": ["The {good} close before, during and after the levy.",
                   "Volume: the trades that stop happening are the deadweight loss."],
         "debrief": ["The tax was collected from sellers. By how much did the buyers' price rise?",
                     "What would the split have been on a good with no close substitutes, such as medicine?"],
@@ -702,8 +710,53 @@ async def _resolve_step(db: AsyncSession, world: World, step: dict) -> dict:
             "headline": step.get("headline"), "what": note}
 
 
-def _lesson_conflicts(world: World, lesson: dict) -> list[str]:
-    """Rules already in force that this lesson would overwrite or collide with."""
+def lesson_for(lesson_id: str, good: str | None = None) -> dict:
+    """The lesson as it would run: its usual good, or `good` when the lesson
+    allows the swap. Text placeholders are filled either way."""
+    import copy
+
+    base = LESSONS[lesson_id]
+    swap = base.get("swap")
+    if swap is None:
+        if good:
+            raise GameError("This lesson runs on its own good only.")
+        return base
+    use = good or swap["default"]
+    if use != swap["default"] and use not in swap["alternatives"]:
+        raise GameError(f"This lesson cannot be run on {_good_name(use)}.")
+    lesson = copy.deepcopy(base)
+    name = _good_name(use)
+
+    def fill(text: str) -> str:
+        return text.replace("{good}", name)
+
+    lesson["good"] = use
+    lesson["summary"] = fill(lesson["summary"])
+    lesson["watch"] = [fill(x) for x in lesson["watch"]]
+    lesson["debrief"] = [fill(x) for x in lesson["debrief"]]
+    for step in lesson["steps"]:
+        step["what"] = fill(step["what"])
+        if step["params"].get("good") == swap["default"]:
+            step["params"]["good"] = use
+        for key in ("per_unit_from", "price_from"):
+            if key in step and step[key].get("good") == swap["default"]:
+                step[key]["good"] = use
+    return lesson
+
+
+def _in_flight(world: World, lesson_id: str, lesson: dict) -> bool:
+    start = ((world.config or {}).get("lessons_run") or {}).get(lesson_id)
+    if start is None:
+        return False
+    ends = int(start) + max(int(s["offset"]) for s in lesson["steps"])
+    return int(start) <= world.world_day <= ends
+
+
+def _lesson_conflicts(world: World, lesson: dict, lesson_id: str | None = None) -> list[str]:
+    """Rules already in force that this lesson would overwrite or collide with.
+    A lesson that is running owns its own rules: its tax is not a conflict."""
+    if lesson_id is not None and _in_flight(world, lesson_id, lesson):
+        return []
     rules = world.market_rules or {}
     out = []
     for step in lesson["steps"]:
@@ -720,6 +773,56 @@ def _lesson_conflicts(world: World, lesson: dict) -> list[str]:
     if lesson is LESSONS.get("commons_rescue") and (world.fishing_rules or {}).get("quota"):
         out.append(f"A fishing quota of {world.fishing_rules['quota']} is already in force; "
                    "the lesson replaces it.")
+    return out
+
+
+_CONFOUND_WORDS = {"drought": "A supply shock", "glut": "A supply shock",
+                   "boom": "A demand shock", "slump": "A demand shock",
+                   "festival": "A demand shock (the festival)",
+                   "ceiling": "A price ceiling", "floor": "A price floor",
+                   "tax": "A tax", "subsidy": "A subsidy"}
+_OWN_RULE = {"price_ceiling": "ceiling", "price_floor": "floor", "tax": "tax",
+             "subsidy": "subsidy"}
+
+
+def _lesson_goods(lesson: dict) -> list[str]:
+    seen: list[str] = []
+    for step in lesson["steps"]:
+        g = step["params"].get("good")
+        if g and g not in seen and step["kind"] not in ("supply_shock",):
+            seen.append(g)
+    return seen
+
+
+def lesson_confounds(conds: list[dict], lesson: dict) -> list[str]:
+    """Things already moving the lesson's good for another reason: the class
+    would see two causes at once and the lesson's effect could not be read."""
+    own = {_OWN_RULE[s["kind"]] for s in lesson["steps"] if s["kind"] in _OWN_RULE}
+    out: list[str] = []
+    for good in _lesson_goods(lesson):
+        for c in conds:
+            kind = c.get("kind")
+            if kind not in _CONFOUND_WORDS or kind in own or good not in (c.get("goods") or []):
+                continue
+            until = c.get("until_day")
+            out.append(
+                f"{_CONFOUND_WORDS[kind]} on {_good_name(good)} is still in force"
+                + (f" through day {until}" if until is not None else "")
+                + f". The {_good_name(good)} price would be moving for two reasons at once, "
+                "so the lesson's effect could not be read cleanly.")
+    return out
+
+
+def lesson_alternatives(world: World, conds: list[dict], lesson_id: str) -> list[dict]:
+    """Goods the lesson could run on instead, clear of anything in force."""
+    swap = LESSONS[lesson_id].get("swap")
+    if not swap:
+        return []
+    busy = {g for c in conds if c.get("kind") in _CONFOUND_WORDS for g in (c.get("goods") or [])}
+    out = []
+    for g in [swap["default"], *swap["alternatives"]]:
+        if g in T.GOODS and g not in busy and T.GOODS[g].unlock_week <= world.current_week:
+            out.append({"good": g, "name": T.GOODS[g].name})
     return out
 
 
@@ -740,12 +843,22 @@ def _lesson_block(world: World, lesson_id: str, lesson: dict) -> str | None:
     return None
 
 
-async def lessons_view(db: AsyncSession, world: World, start_day: int | None = None) -> list[dict]:
+async def lessons_view(db: AsyncSession, world: World, start_day: int | None = None,
+                       goods: dict[str, str] | None = None) -> list[dict]:
     """Every lesson with the exact preview of what one click would do now
-    (or from `start_day`). Read-only."""
+    (or from `start_day`). `goods` is {lesson_id: good} to preview a lesson on
+    another good. Read-only."""
+    from .dawn import conditions as world_conditions
+
     start = world.world_day if start_day is None else int(start_day)
+    conds = await world_conditions(db, world)
     out = []
-    for lesson_id, lesson in LESSONS.items():
+    for lesson_id in LESSONS:
+        want = (goods or {}).get(lesson_id)
+        try:
+            lesson = lesson_for(lesson_id, want)
+        except GameError:
+            lesson = lesson_for(lesson_id)
         steps = []
         for step in lesson["steps"]:
             r = await _resolve_step(db, world, step)
@@ -757,22 +870,30 @@ async def lessons_view(db: AsyncSession, world: World, start_day: int | None = N
                           "kind": r["kind"], "params": r["params"], "what": r["what"],
                           "crier": r["headline"]})
         block = _lesson_block(world, lesson_id, lesson)
+        running = _in_flight(world, lesson_id, lesson)
+        confounds = [] if running else lesson_confounds(conds, lesson)
+        alts = [a for a in lesson_alternatives(world, conds, lesson_id)
+                if a["good"] != lesson.get("good")] if confounds else []
         out.append({"id": lesson_id, "title": lesson["title"], "concept": lesson["concept"],
                     "from_week": lesson["from_week"], "summary": lesson["summary"],
                     "steps": steps, "ends_day": max(s["day"] for s in steps),
                     "watch": lesson["watch"], "debrief": lesson["debrief"],
-                    "conflicts": _lesson_conflicts(world, lesson),
+                    "conflicts": _lesson_conflicts(world, lesson, lesson_id),
+                    # Something else already moving this lesson's good, and
+                    # the goods it could run on instead (one click each).
+                    "good": lesson.get("good"), "confounds": confounds,
+                    "alternatives": alts, "running": running,
                     "available": block is None, "unavailable_reason": block})
     return out
 
 
 async def run_lesson(db: AsyncSession, world: World, lesson_id: str,
-                     start_day: int | None = None) -> dict:
+                     start_day: int | None = None, good: str | None = None) -> dict:
     """Launch a lesson: steps due today run now, the rest are scheduled. All
     or nothing (one transaction); refused if a step is not valid in this world."""
-    lesson = LESSONS.get(lesson_id)
-    if lesson is None:
+    if lesson_id not in LESSONS:
         raise GameError(f"unknown lesson {lesson_id}")
+    lesson = lesson_for(lesson_id, good)
     await locking.enter_world(db, world, exclusive=True)
     block = _lesson_block(world, lesson_id, lesson)
     if block:
@@ -794,10 +915,14 @@ async def run_lesson(db: AsyncSession, world: World, lesson_id: str,
                 params["headline"] = r["headline"]
             await schedule(db, world, r["kind"], params, day)
             scheduled.append({"day": day, "kind": r["kind"], "params": r["params"]})
-    world.config = {**(world.config or {}),
-                    "lessons_run": {**((world.config or {}).get("lessons_run") or {}),
-                                    lesson_id: start}}
+    config = dict(world.config or {})
+    config["lessons_run"] = {**(config.get("lessons_run") or {}), lesson_id: start}
+    if lesson.get("good"):
+        config["lesson_goods"] = {**(config.get("lesson_goods") or {}),
+                                  lesson_id: lesson["good"]}
+    world.config = config
     await emit(db, world, "lesson_started", {"lesson": lesson_id, "start_day": start,
-                                             "steps": len(lesson["steps"])})
+                                             "steps": len(lesson["steps"]),
+                                             "good": lesson.get("good")})
     return {"lesson": lesson_id, "title": lesson["title"], "start_day": start,
-            "executed": executed, "scheduled": scheduled}
+            "good": lesson.get("good"), "executed": executed, "scheduled": scheduled}

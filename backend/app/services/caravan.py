@@ -28,16 +28,21 @@ dice, so a player who pays attention can read it):
            A visitor with thin patience also gives less ground
            (patience_factor = 0.55 + 0.45 * left / full).
 
-A deal closes at the player's ASK the moment the visitor's new offer reaches
-it, or at the visitor's standing offer when the player accepts. The offer
+A deal closes at the player's ASK once the visitor's offer reaches it AND
+the player has said that number twice (or it is the last exchange, or the gap
+was a single copper): nobody takes a number the first time it is said, so the
+first time they stop one copper short and wait. Or it closes at the visitor's
+standing offer when the player accepts. The stepper's starting ask (and so the
+"bold start" stance) sits PAST the limit by a hidden draw (SUGGEST_PAST), so
+the buttons never end a haggle in one tap. The offer
 never passes the reservation and no deal is ever struck past it (`_settle`
 refuses), so nothing the player does buys a price beyond the visitor's limit.
 
 Money and goods move only in `_settle`, through services/common.py, with a
 `haggle_closed` event. Every route that changes anything is a POST under the
-player's lock; `state` (GET /haggle) is a pure read once today's visitor
-exists and, for the old screens, deals the day's FIRST visitor lazily under
-the world's shared gate and the player's row lock (locking.relock_actor).
+player's lock; `state` (GET /haggle) is a pure read: before today's visitor
+is seated it previews them (`waiting: true`) without storing anything, and the
+first POST seats exactly that visitor.
 
 The optional model-written line (`flavoured`) is requested by the API layer
 AFTER the outcome is decided and committed, with nothing held, and is given
@@ -86,9 +91,16 @@ MIN_HELD = 2                  # a merchant with one of something is not asked fo
 # a buyer never opens under 85% of the Market, a seller never over 120%.
 OPEN_FLOOR_BUY = 0.85
 OPEN_CAP_SELL = 1.20
-# The stepper's starting ask when the player has not named one yet.
-SUGGEST_BUY = 1.35
-SUGGEST_SELL = 0.78
+# The stepper's starting ask when the player has not named one yet: a bold
+# start, PAST the visitor's limit by a share drawn per visitor from this range,
+# so the first number on the table is never one they would take at once and
+# the haggle is about how far to come down. The draw is wide enough that the
+# starting ask does not give the limit away.
+SUGGEST_PAST = (0.08, 0.24)
+# A holding worth less than this share of the visitor's purse is not worth a
+# haggle (four grain for 48 coppers); with nothing bigger to buy, the visitor
+# comes selling instead.
+MIN_LOT_SHARE = 0.12
 CONCEDING_WITHIN = 0.15
 MOOD_MULT = {"tempted": 1.25, "conceding": 1.0, "firm": 0.6, "insulted": 0.0}
 MAX_STEP_SHARE = 0.6
@@ -355,21 +367,17 @@ def _reveal(session: HaggleSession, terms: Terms) -> dict:
 
 
 def _suggested(session: HaggleSession, terms: Terms) -> int:
-    """The stepper's starting ask. SUGGEST_* sits inside the reservation range,
-    so on a cheap good the plain formula can land exactly on the hidden limit.
-    A per-session nudge of 0-2 (from the session id, stable across reads) masks
-    the formula, and the ask then steps past the limit if it would equal it, so
-    the starting number never is the reservation."""
-    nudge = int(session.id.hex[-2:], 16) % 3 if session.id else 0
+    """The stepper's starting ask: past the visitor's limit by a share drawn
+    per visitor (from the session id, so it is the same on every read) from
+    SUGGEST_PAST, and always at least one copper past it. It is a bold start
+    the visitor will answer, never a number they take at once; where inside
+    the range the draw fell is not sent, so the limit cannot be worked back."""
+    draw = (int(session.id.hex[-4:], 16) % 1000) / 999.0 if session.id else 0.5
+    past = SUGGEST_PAST[0] + draw * (SUGGEST_PAST[1] - SUGGEST_PAST[0])
+    limit = int(session.reservation)
     if _buys(session):
-        ask = max(round(terms.going * SUGGEST_BUY), round(terms.opening * 1.25),
-                  terms.opening + 1) + nudge
-        return ask + 1 if ask == session.reservation else ask
-    ask = max(1, min(round(terms.going * SUGGEST_SELL), round(terms.opening * 0.8),
-                     terms.opening - 1) - nudge)
-    if ask == session.reservation:
-        ask = ask - 1 if ask > 1 else ask + 1
-    return max(1, ask)
+        return max(limit + 1, round(limit * (1 + past)), terms.opening + 2)
+    return max(1, min(limit - 1, round(limit * (1 - past)), terms.opening - 2))
 
 
 def _last_ask(session: HaggleSession) -> int | None:
@@ -388,7 +396,8 @@ def _stance_ask(session: HaggleSession, terms: Terms, stance: str) -> int:
         return terms.current
     if stance == "hold":
         return base
-    move = max(1, round(gap * (SWEETEN_SHARE if stance == "sweeten" else MIDDLE_SHARE)))
+    sweeten = max(1, round(gap * SWEETEN_SHARE))
+    move = sweeten if stance == "sweeten" else max(sweeten + 1, round(gap * MIDDLE_SHARE))
     return base - sign * min(move, gap)
 
 
@@ -435,6 +444,10 @@ def _view(world: World, player: Player, session: HaggleSession, *, held: int,
     if not done and not final:
         stances = [{"id": s, "label": STANCE_LABELS[s], "ask": _stance_ask(session, terms, s)}
                    for s in STANCES]
+        # On a one-copper gap two stances name the same price: show it once.
+        asks = {s["id"]: s["ask"] for s in stances}
+        if asks["sweeten"] in (asks["hold"], asks["middle"]):
+            stances = [s for s in stances if s["id"] != "sweeten"]
     return {
         "id": str(session.id), "slot": int(session.slot or 0), "day": session.world_day,
         "visitor": session.visitor, "portrait": session.portrait,
@@ -461,8 +474,8 @@ def _view(world: World, player: Player, session: HaggleSession, *, held: int,
         "most_you_can_pay": None if buys else player.coins // max(1, session.qty),
         "talk": talk,
         "reveal": _reveal(session, terms) if done else None,
-        "visitors": {"seen": seen, "limit": limit,
-                     "more": done and seen < limit},
+        "visitors": {"seen": max(seen, int(session.slot or 0) + 1), "limit": limit,
+                     "more": done and max(seen, int(session.slot or 0) + 1) < limit},
         # v1 keys, for the old Caravan screen.
         "offers": offers, "offers_left": max(0, MAX_EXCHANGES - exchanges),
         "accepted_price": session.accepted_price,
@@ -525,20 +538,30 @@ async def _deal(db: AsyncSession, world: World, player: Player, slot: int,
     inputs a player controls are what they hold and what is in their purse."""
     from . import rushfolk
     from .dawn import conditions as world_conditions
-    from .market import last_close, town_states   # late: market imports fun's helpers
-    from .shops import clamp_retail
+    from .shops import going_map   # late: shops -> market -> fun's helpers
 
     rng = deal_rng(world, player, slot)
-    town = await town_states(db, world)
     conds = await world_conditions(db, world)
+    board = await going_map(db, world)
 
-    async def going(good_id: str) -> int:
-        # The traveller knows what the square is paying. Yesterday's close is
-        # only the day's last print, though, and a student can make that print
-        # (a late wash trade at any price), so it is held inside the town's own
-        # ladder band like every other price the game pays out against.
-        px = int(await last_close(db, world, good_id) or T.GOODS[good_id].anchor)
-        return max(1, clamp_retail(world, good_id, px, town.get(good_id)))
+    def ref_for(good_id: str, selling: bool) -> int:
+        # The traveller knows what the square is paying TODAY, not only where
+        # it closed last night: after a crash a buyer who still paid over
+        # yesterday's price would be free money for anyone who restocked at
+        # dawn. Two figures, both held inside the town's ladder band: the last
+        # settled day and the board's live price. A buying visitor reasons from
+        # the LOWER of the two and a selling one from the HIGHER, so a print a
+        # student makes can only ever move the visitor against that student.
+        info = board.get(good_id) or {}
+        lo, hi = info.get("band") or (1, 10 ** 9)
+        anchor = T.GOODS[good_id].anchor
+        live = max(lo, min(hi, int(info.get("market") or anchor)))
+        settle = int(info.get("settle") or info.get("last_close") or live)
+        settle = max(lo, min(hi, settle))
+        return max(1, max(settle, live) if selling else min(settle, live))
+
+    async def going(good_id: str, selling: bool = False) -> int:
+        return ref_for(good_id, selling)
 
     held = {g: int(q) for g, q in (await db.execute(
         select(Inventory.good_id, Inventory.qty).where(
@@ -580,11 +603,16 @@ async def _deal(db: AsyncSession, world: World, player: Player, slot: int,
     def lot_of(ref: int) -> int:
         return max(1, min(LOT_MAX, round(purse * lot_share / ref)))
 
+    # Only a lot that matters: what the visitor could take of a holding must be
+    # worth a real share of their purse, or they have come to sell instead.
+    refs = {g: await going(g) for g in sellable}
+    worth_of = {g: refs[g] * min(held[g], lot_of(refs[g])) for g in sellable}
+    sellable = [g for g in sellable if worth_of[g] >= purse * MIN_LOT_SHARE]
+
     if sellable:
         side = "npc_buys"
         # Drawn to the merchant's best lot: the more a holding is worth (up to
         # a purse), the likelier it is the thing they came for.
-        refs = {g: await going(g) for g in sellable}
         worth = [min(purse, refs[g] * min(held[g], LOT_MAX)) for g in sellable]
         good = rng.choices(sellable, weights=worth)[0]
         ref = refs[good]
@@ -596,7 +624,7 @@ async def _deal(db: AsyncSession, world: World, player: Player, slot: int,
         side = "npc_sells"
         pool = [g for g in unlocked if g not in seen_goods] or unlocked
         good = pool[rng.randrange(len(pool))]
-        ref = await going(good)
+        ref = await going(good, selling=True)
         mult, cond = limit_mult(*SELL_RANGE, good)
         reservation = max(3, round(ref * mult))
         persona = face_for(good, selling=True)
@@ -615,7 +643,7 @@ async def _deal(db: AsyncSession, world: World, player: Player, slot: int,
             cheapest = min(pool, key=lambda g: T.GOODS[g].anchor)
             if cheapest != good:
                 good = cheapest
-                ref = await going(good)
+                ref = await going(good, selling=True)
                 mult, cond = limit_mult(*SELL_RANGE, good)
                 reservation = max(3, round(ref * mult))
                 persona = face_for(good, selling=True)
@@ -628,7 +656,11 @@ async def _deal(db: AsyncSession, world: World, player: Player, slot: int,
     patience = max(2, persona.patience + MEMORY_PATIENCE.get(kind, 0))
 
     session = HaggleSession(
-        id=uuid.uuid4(),
+        # The id is a fingerprint of the deal (GET /haggle previews a visitor
+        # without storing one; the POST that seats them deals the same row).
+        id=uuid.uuid5(uuid.NAMESPACE_OID,
+                      f"haggle:{seed_root(world)}:{player.id}:{world.world_day}:{slot}:"
+                      f"{good}:{side}:{qty}:{reservation}:{opening}"),
         world_id=world.id, player_id=player.id, world_day=world.world_day, slot=slot,
         good_id=good, side=side, qty=qty, reservation=reservation,
         visitor=persona.full, portrait=persona.id,
@@ -669,26 +701,33 @@ async def _insert(db: AsyncSession, session: HaggleSession) -> bool:
 
 async def state(db: AsyncSession, world: World, player: Player, *,
                 lookup=None, deal: bool = True) -> dict:
-    """GET /haggle. A pure read whenever today's visitor exists. For the old
-    screens (which only ever GET) the day's first visitor is dealt on the
-    first look, and that one write does what a POST does: it takes the
-    world's shared gate and the player's row before it looks again.
-    `deal=False` makes it a strict read (state "none" when nobody is dealt)."""
+    """GET /haggle. A pure read, always. When today's visitor has been seated
+    it shows the table. Before that it shows who is WAITING: the day's first
+    visitor is worked out from the world's secret and what the merchant holds
+    (the same deal every time while nothing changes) and shown without being
+    stored, with `waiting: true`. The first POST (open, counter, accept, walk)
+    seats them under the player's lock. `deal=False` skips the preview (state
+    "none" when nobody is seated)."""
     lookup = lookup or session_today
     session = await lookup(db, world, player)
-    if session is None:
-        if not deal:
-            return {"state": "none", "visitors": {"seen": 0, "limit": visitor_limit(player),
-                                                  "more": True}}
-        from . import locking
+    if session is not None:
+        return await view(db, world, player, session)
+    if not deal:
+        return {"state": "none", "waiting": True,
+                "visitors": {"seen": 0, "limit": visitor_limit(player), "more": True}}
+    preview = await _deal(db, world, player, 0, [])
+    out = _view(world, player, preview,
+                held=await _held(db, world, player, preview.good_id), seen=0)
+    out["waiting"] = True
+    return out
 
-        await locking.relock_actor(db, world, player)
-        session = await lookup(db, world, player)
-        if session is None:
-            session = await _deal(db, world, player, 0, [])
-            if not await _insert(db, session):
-                session = await lookup(db, world, player)
-    return await view(db, world, player, session)
+
+async def _seat_first(db: AsyncSession, world: World, player: Player) -> HaggleSession | None:
+    """Store the day's first visitor (POST only, under the player's lock)."""
+    session = await _deal(db, world, player, 0, [])
+    if not await _insert(db, session):
+        session = await session_today(db, world, player)
+    return session
 
 
 async def open_visitor(db: AsyncSession, world: World, player: Player) -> dict:
@@ -709,10 +748,19 @@ async def open_visitor(db: AsyncSession, world: World, player: Player) -> dict:
 
 # -- the conversation ---------------------------------------------------------------------
 
-async def _open_session(db: AsyncSession, world: World, player: Player) -> HaggleSession:
+async def _open_session(db: AsyncSession, world: World, player: Player,
+                        expect: str | None = None) -> HaggleSession:
     session = await session_today(db, world, player)
+    if session is None:
+        # The visitor GET /haggle showed waiting: seat them now.
+        session = await _seat_first(db, world, player)
     if session is None or session.state != "open":
-        raise GameError("no open deal — the caravan returns tomorrow")
+        raise GameError("Nobody is at your table just now. The caravan is back tomorrow.")
+    if expect and str(session.id) != str(expect):
+        # What they hold or what the square pays changed between the look and
+        # the answer, and a different visitor took the seat.
+        raise GameError("The visitor at your table has changed. Take another look "
+                        "before you name a price.")
     return session
 
 
@@ -792,10 +840,11 @@ def _mood_for(persona: Persona, session: HaggleSession, ask: int, retreat: bool)
 
 
 async def counter(db: AsyncSession, world: World, player: Player, *,
-                  price: int | None = None, stance: str | None = None) -> dict:
+                  price: int | None = None, stance: str | None = None,
+                  expect: str | None = None) -> dict:
     """POST /haggle/counter {price | stance}. One exchange: the player asks,
     the visitor answers (a deal, a new offer, or their back)."""
-    session = await _open_session(db, world, player)
+    session = await _open_session(db, world, player, expect)
     persona = persona_of(session)
     terms = _adopt(world, session)
     exchanges = len(session.offers or [])
@@ -817,6 +866,7 @@ async def counter(db: AsyncSession, world: World, player: Player, *,
 
     buys = _buys(session)
     n = exchanges + 1
+    prev_ask = _last_ask(session)
     session.offers = list(session.offers or []) + [ask]
     player.last_active_day = world.world_day
 
@@ -865,9 +915,19 @@ async def counter(db: AsyncSession, world: World, player: Player, *,
         step = max(1, step)
     step = max(0, min(step, room))
     offer = terms.current + step if buys else terms.current - step
-    session.current = offer
     if reached(offer):
-        return await close(ask)
+        # They could take this number. A haggler never takes a number the
+        # first time it is said: they come most of the way and stop a copper
+        # short, to see whether the merchant blinks. Say it again (or run out
+        # of exchanges) and they shake on it. A one-copper gap is not worth
+        # the theatre.
+        gap = (ask - terms.current) if buys else (terms.current - ask)
+        if prev_ask == ask or n >= MAX_EXCHANGES or gap <= 1:
+            session.current = offer
+            return await close(ask)
+        offer = ask - 1 if buys else ask + 1
+        step = abs(offer - terms.current)
+    session.current = offer
 
     final = n >= MAX_EXCHANGES
     line, said = _say(world, session, mood, n, offer=offer, ask=ask)
@@ -882,9 +942,10 @@ async def counter(db: AsyncSession, world: World, player: Player, *,
     return await view(db, world, player, session, event="countered")
 
 
-async def accept(db: AsyncSession, world: World, player: Player) -> dict:
+async def accept(db: AsyncSession, world: World, player: Player,
+                 expect: str | None = None) -> dict:
     """POST /haggle/accept: shake on the visitor's standing offer."""
-    session = await _open_session(db, world, player)
+    session = await _open_session(db, world, player, expect)
     terms = _adopt(world, session)
     price = terms.current
     _cover(player, session, price, await _held(db, world, player, session.good_id))

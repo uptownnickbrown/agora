@@ -257,37 +257,48 @@ async def test_a_double_clicked_week_advance_moves_one_week(quiet):
     assert r3.status_code == 200 and r3.json()["week"] == week + 2
 
 
-# -- a GET that deals a row on first load must survive a second tab ----------------------
+# -- two tabs seating the day's visitor together must end with one row --------------------
 
 async def test_two_tabs_opening_the_caravan_together_see_one_visitor(quiet, monkeypatch):
-    """GET /haggle deals today's visitor on first load and takes no lock. Two
-    tabs loading together both found nothing and both inserted: the loser got
-    a 500 (two of every three first loads, on Postgres). It now reads the
-    winner's row."""
+    """GET /haggle is a pure read (it previews the waiting visitor and stores
+    nothing), so two tabs loading together write nothing at all. The POST that
+    seats the visitor can still lose a race to another tab: the loser reads
+    the winner's row instead of failing."""
+    from app.models import HaggleSession
+    from app.services import caravan as caravan_svc
+
     ann = quiet.students[0]
     pid = uuid.UUID(ann["player_id"])
-    real = fun_svc._haggle_today
+    auth = {"Authorization": f"Bearer {ann['token']}"}
+    one = await quiet.client.get(quiet.url("haggle"), headers=auth)
+    two = await quiet.client.get(quiet.url("haggle"), headers=auth)
+    assert one.status_code == 200 and one.json() == two.json() and one.json()["waiting"] is True
+    async with quiet.factory() as db:
+        assert not (await db.scalars(select(HaggleSession).where(
+            HaggleSession.player_id == pid))).all()
+
+    real = caravan_svc.sessions_today
     calls = {"n": 0}
 
     async def stale_first_look(db, world, player):
         calls["n"] += 1
         if calls["n"] == 1:
-            # the other tab deals and commits between this tab's look and its insert
+            # the other tab seats the visitor between this tab's look and its insert
             async with quiet.factory() as other, other.begin():
                 w = await other.get(World, quiet.wid)
                 p = await other.get(Player, pid)
-                await real(other, w, p) or await fun_svc.haggle_state(other, w, p)
-            return None
+                await caravan_svc.open_visitor(other, w, p)
+            return []
         return await real(db, world, player)
 
-    monkeypatch.setattr(fun_svc, "_haggle_today", stale_first_look)
-    r = await quiet.client.get(quiet.url("haggle"), headers={"Authorization": f"Bearer {ann['token']}"})
+    monkeypatch.setattr(caravan_svc, "sessions_today", stale_first_look)
+    r = await quiet.client.post(quiet.url("haggle/open"), headers=auth)
     assert r.status_code == 200, r.text
-    monkeypatch.setattr(fun_svc, "_haggle_today", real)
-    again = await quiet.client.get(quiet.url("haggle"), headers={"Authorization": f"Bearer {ann['token']}"})
-    assert again.json() == r.json()                      # the one visitor both tabs see
+    monkeypatch.setattr(caravan_svc, "sessions_today", real)
+    assert r.json()["opened"] is False and r.json()["id"] == one.json()["id"]
+    again = await quiet.client.get(quiet.url("haggle"), headers=auth)
+    assert again.json()["id"] == r.json()["id"]          # the one visitor both tabs see
     async with quiet.factory() as db:
-        from app.models import HaggleSession
         assert len((await db.scalars(select(HaggleSession).where(
             HaggleSession.player_id == pid))).all()) == 1
 

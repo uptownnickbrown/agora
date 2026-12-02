@@ -35,13 +35,13 @@ from app.services.common import GameError
 from app.services import devkit
 from app.services.demo_seed import dress_classmates, open_for_business
 from app.services.npc import refresh_npc_orders
-from tests.bots import PERSONAS, Bot, class_day, form_cartel
+from tests.bots import PERSONAS, Bot, class_day, form_cartel, rally_to_finish
 
 # How often each persona gets MCQ tutor checks right — variance makes the
 # instructor's mastery heatmap worth looking at. Calibrated to read like a
 # real section: a couple of stars, a solid middle, one or two strugglers.
 CHECK_SKILL = {"trader": 0.9, "producer": 0.85, "angler": 0.72,
-               "tycoon": 0.82, "cartelist": 0.6}
+               "tycoon": 0.82, "cartelist": 0.52}
 
 # Seeded classmates read like a roster, not a bot farm — index-aligned with
 # PERSONAS (Maya T. is the trader, Jordan P. the producer, and so on).
@@ -206,6 +206,16 @@ async def main(days: int, suffix: str, demo: bool = False,
                 # The class plays in sittings with the market ticking between
                 # them, the way a real day delivers the town's flow.
                 await class_day(db, world, bots, day, week, each=study)
+                # The lighthouse fund's last day: a class this engaged finishes
+                # what it started, so a world seeded past the deadline shows the
+                # lamp lit (a fund short by more than a third still fails).
+                # (Two days out it is brought within sight of the target, so a
+                # world seeded at day 39 shows a fund somebody can still finish.)
+                rallied = (await rally_to_finish(db, world, bots, within=1.0, upto_pct=80,
+                                                 from_day_before=2)
+                           + await rally_to_finish(db, world, bots, within=1.0))
+                if rallied:
+                    print(f"  the class rallied {rallied} coppers into the lighthouse fund")
                 await run_daily_close(db, world)
         print(f"  closed day {day} (week {week})")
 

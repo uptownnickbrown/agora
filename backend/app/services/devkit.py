@@ -105,7 +105,8 @@ async def grant(db: AsyncSession, world: World, player: Player, *,
                 goods: dict[str, int] | None = None,
                 cosmetics: list[str] | None = None,
                 achievements: list[str] | None = None,
-                catch_species: int = 0, forecast_days: int = 0) -> dict:
+                catch_species: int = 0, forecast_days: int = 0,
+                bell_tokens: int = 0) -> dict:
     """Add to (or, with negatives, take from) the acting player. Balances
     floor at zero rather than erroring: this is a tester's tool.
     `catch_species` adds that many species the player has not caught to the
@@ -170,6 +171,11 @@ async def grant(db: AsyncSession, world: World, player: Player, *,
             owned.add(cosmetic_id)
     await db.flush()
     extra: dict = {}
+    if bell_tokens > 0:
+        from . import rush as rush_svc   # late: rush imports half the game
+
+        extra["bell_tokens"] = await rush_svc.grant_bell_token(
+            db, world, player, "dev_grant", n=int(bell_tokens))
     if catch_species > 0:
         extra["catch_book"] = await add_catch_species(db, world, player, int(catch_species))
     if forecast_days > 0:

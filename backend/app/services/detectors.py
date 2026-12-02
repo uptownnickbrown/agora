@@ -199,19 +199,28 @@ async def _liquidity_and_shortage(db, world) -> list:
 
 async def _engagement(db, world) -> list:
     out = []
+    # Enrolled students only: a demo visitor who never came back is not a
+    # student to chase.
     players = (
-        await db.scalars(select(Player).where(Player.world_id == world.id, ~Player.is_npc))
+        await db.scalars(select(Player).where(Player.world_id == world.id, ~Player.is_npc,
+                                              ~Player.is_visitor))
     ).all()
     missing = [p for p in players if world.world_day - p.last_active_day >= 5]
     if missing:
-        names = ", ".join(p.merchant_name for p in missing[:5])
+        # A name may end in a full stop of its own ("Diego R."): the sentence
+        # must not end "Diego R..".
+        shown = [p.merchant_name.strip().rstrip(".") for p in missing[:5]]
+        names = ", ".join(shown)
         if len(missing) > 5:
             names += f", and {len(missing) - 5} more"
         noun = "student has" if len(missing) == 1 else "students have"
         out.append(_moment(world, "disengagement", "info",
                            f"{len(missing)} {noun} been inactive for five days or "
                            f"more: {names}.",
-                           {"count": len(missing)}))
+                           {"count": len(missing),
+                            "players": [{"player_id": str(p.id), "merchant": p.merchant_name,
+                                         "last_active_day": int(p.last_active_day or 0)}
+                                        for p in missing]}))
     return out
 
 

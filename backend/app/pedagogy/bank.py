@@ -111,6 +111,11 @@ class Question:
     answer: int = -1        # index into choices (mcq)
     rubric: str = ""        # grading rubric (free)
     keywords: tuple[str, ...] = ()  # fallback grading (free)
+    # The misconception a free question is ABOUT, in a sentence for the grader:
+    # an answer whose only reason is this one earns no credit (0 to 15), however
+    # fluent. `trap_keywords` are how the keyword fallback recognises it.
+    trap: str = ""
+    trap_keywords: tuple[str, ...] = ()
     context_tags: tuple[str, ...] = ()  # gameplay hooks: trade, ceiling, festival...
     diagram: dict | None = None  # chart spec the client renders (see ui Diagram)
     bloom: str = ""         # item-level Bloom tag; "" inherits the LO's level
@@ -221,11 +226,11 @@ QUESTIONS: dict[str, Question] = {
                   "A movement along the supply curve"),
                  1, context_tags=("festival",)),
         Question("w2-shift-2", 2, ("ch3-shift-vs-movement",), "mcq",
-                 "After the festival prices rose, more students started producing garments. That response was:",
-                 ("A rightward shift of demand",
-                  "A rightward shift of supply",
-                  "A movement along the demand curve",
-                  "A leftward shift of supply"),
+                 "The festival lifted garment prices, and garment makers brought more to market at the higher price. Nothing about their costs or tools changed. That response is:",
+                 ("A shift of supply to the right, since more is being offered",
+                  "A movement along the supply curve, since only the price changed",
+                  "A shift of demand to the right, since the festival caused it",
+                  "A shift of supply to the left, since higher prices mean scarcity"),
                  1, context_tags=("festival",)),
         Question("w2-eq-1", 2, ("ch3-equilibrium",), "mcq",
                  "In your order-book market, the 'market price' is best described as:",
@@ -302,11 +307,11 @@ QUESTIONS: dict[str, Question] = {
                   "Negative marginal returns"),
                  1, context_tags=("workers_set",)),
         Question("w4-shut-1", 4, ("ch7-breakeven-shutdown",), "mcq",
-                 "Demand slumped and your factory's output sells below its input + upkeep cost. For THIS WEEK you should:",
-                 ("Produce anyway: the build cost has to be earned back",
-                  "Idle it: the build cost is sunk, so cut the losses",
-                  "Sell the factory: one bad week shows it cannot pay",
-                  "Raise your price: buyers must cover what it costs you"),
+                 "Demand slumped: tonight each unit your works makes would sell for less than the inputs it uses up. Upkeep is owed whether it runs or not. For tonight you should:",
+                 ("Run it: the upkeep is owed, so earn something toward it",
+                  "Pause it: each unit made adds a loss on top of the upkeep",
+                  "Run it: the build cost is wasted if the works sits idle",
+                  "Sell it: a night at a loss shows the works cannot pay"),
                  1, context_tags=("demand_shock",)),
         Question("w4-mc-1", 4, ("ch7-average-cost",), "mcq",
                  "A charter factory has huge build cost but cheap per-unit production. Its average cost per unit ___ as output grows.",
@@ -584,11 +589,11 @@ QUESTIONS: dict[str, Question] = {
                   "Perfectly inelastic, this week and next season"),
                  0),
         Question("w3-det-5", 3, ("ch5-determinants",), "mcq",
-                 "A 10% rise in the price of sewing pins versus a 10% rise in your shop's rent: which changes your behavior more?",
-                 ("The rent, since it takes a large share of your budget",
-                  "The pins, since small purchases are easy to drop",
-                  "Both the same, since each price rose by ten percent",
-                  "Neither, since a shop needs both whatever they cost"),
+                 "Thread and cloth both rise 10%. A tailor spends a few coppers a week on thread and most of the budget on cloth. Which purchase will the tailor rethink more?",
+                 ("Cloth, since a rise there takes real coppers from the budget",
+                  "Thread, since a small purchase is the easiest one to drop",
+                  "Both alike, since each price rose by the same ten percent",
+                  "Neither, since a tailor needs both whatever they cost"),
                  0),
         Question("w3-tr-3", 3, ("ch5-total-revenue",), "mcq",
                  "You cut garment prices 15% and your till collects MORE than before. Your demand was:",
@@ -728,9 +733,21 @@ QUESTIONS: dict[str, Question] = {
                  0),
         Question("w4-shut-free", 4, ("ch7-breakeven-shutdown",), "free",
                  "In a sentence: why might a merchant keep a money-losing bakery running tonight rather than pausing it?",
-                 rubric="Credit: if price covers avoidable/variable costs, running contributes something toward fixed upkeep that is owed anyway; pausing loses that contribution.",
+                 rubric=("Credit: tonight's sales more than cover the costs that pausing would "
+                         "avoid (the flour, hands hired for the night). Rent, upkeep and the "
+                         "oven are owed whether it bakes or not, so they drop out of tonight's "
+                         "decision, and running loses less than pausing. Wages or other costs "
+                         "the merchant would pay anyway are FIXED for tonight: they are not "
+                         "something sales need to cover."),
                  keywords=("fixed", "upkeep", "variable", "cover", "contribut",
-                           "avoidable")),
+                           "avoidable", "either way", "owed anyway", "rent"),
+                 trap=("The only reason given is recovering money already spent (the oven or "
+                       "the build cost has been paid for, so it must keep baking to earn that "
+                       "back). That is the sunk-cost fallacy this question is about."),
+                 trap_keywords=("already paid", "paid for the oven", "money back", "earn back",
+                                "earn it back", "make back", "recoup", "get back what",
+                                "recover the cost", "recover what", "invested so much",
+                                "spent so much")),
         # ---- Depth pass, week 5: competition & monopoly ----
         Question("w5-pt-2", 5, ("ch8-price-taker",), "mcq",
                  "Grain has dozens of sellers with identical sacks. You list yours 20% above the going price. Most likely:",
@@ -972,11 +989,11 @@ QUESTIONS: dict[str, Question] = {
                   "Entry is open and new sellers arrive freely"),
                  0),
         Question("w7-cart-5", 7, ("ch10-cartel-cheating",), "mcq",
-                 "The Crier publishes every trade in the square. For a cartel, this makes things:",
-                 ("Easier to police, and easier for the Crown to catch",
-                  "Harder to police, since members can see rivals' prices",
-                  "No different, since members already trust each other",
-                  "Legal, since nothing about the prices is hidden"),
+                 "A compact agrees to hold tools at 300. The Crier prints every trade in the square, with its price. What does that do to a member's temptation to undercut quietly?",
+                 ("It shrinks: rivals would see the cheap sale and cut too",
+                  "It grows: the member can see exactly what price to beat",
+                  "No change: members who signed a compact trust each other",
+                  "No change: an undercut pays the same whoever is watching"),
                  0, context_tags=("compact_created",)),
         Question("w7-diff-2", 7, ("ch10-differentiation",), "mcq",
                  "A maker's mark on your garments lets you charge a little more because:",
@@ -1183,11 +1200,11 @@ QUESTIONS: dict[str, Question] = {
                   "Some people hold far fewer resources than others in the town"),
                  0, bloom="Understand"),
         Question("u1-scarcity-2", 1, ("ch2-scarcity",), "mcq",
-                 "Which of these would actually END scarcity?",
-                 ("Doubling the coins in every purse",
-                  "A law capping the price of every good",
-                  "Enough resources to cover every want",
-                  "Splitting all goods equally among people"),
+                 "A merchant strikes silver and every purse in town doubles overnight. The fields, the looms and the hours in a day are unchanged. What happens to scarcity?",
+                 ("It ends: everyone can now afford what they wanted",
+                  "It eases: more coins in town make every good cheaper",
+                  "It stays: the same goods, with more coins chasing them",
+                  "It moves: only those who found no silver still feel it now"),
                  2, bloom="Understand"),
         Question("u1-scarcity-3", 1, ("ch2-scarcity",), "mcq",
                  "Your day grants 20 effort; gathering costs 1 per unit and a fishing cast costs 3. The reason you can't do everything today is:",

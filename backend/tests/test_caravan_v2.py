@@ -170,9 +170,9 @@ def test_a_placeholder_that_starts_a_sentence_is_capitalised():
                 assert not re.search(r"[.!?]\s+[a-z]", said), said
 
 
-# -- GET /haggle: a read, and one lazy deal under a lock --------------------------------------
+# -- GET /haggle: a read, always. The first POST seats the visitor ----------------------------
 
-async def test_get_deals_the_first_visitor_once_and_then_only_reads(game):
+async def test_get_previews_the_waiting_visitor_and_never_writes(game):
     alice = game["students"][0]
 
     async def strict(db, world, player):
@@ -180,18 +180,43 @@ async def test_get_deals_the_first_visitor_once_and_then_only_reads(game):
     assert (await _edit(game, alice, strict))["state"] == "none"     # nothing dealt, nothing written
     assert await _row(game, alice) is None
 
-    first = await _get(game, alice)
-    assert first["state"] == "open" and first["slot"] == 0
-
     async def counts(db, world, player):
         return (await db.scalar(select(func.count()).select_from(HaggleSession)),
                 await db.scalar(select(func.count()).select_from(EconEvent)),
                 player.coins, player.last_active_day)
     before = await _edit(game, alice, counts)
+    first = await _get(game, alice)
+    assert first["state"] == "open" and first["slot"] == 0 and first["waiting"] is True
+    assert first["reservation"] is None and first["visitors"]["seen"] == 1
     again = await _get(game, alice)
-    assert again == first
-    assert await _edit(game, alice, counts) == before
-    assert before[0] == 1
+    assert again == first                                  # the same visitor on every look
+    assert await _edit(game, alice, counts) == before      # and a GET wrote nothing
+    assert before[0] == 0 and await _row(game, alice) is None
+
+    # the POST seats exactly the visitor the GET showed
+    seated = await _post(game, alice, "haggle/open")
+    assert seated["opened"] is True and seated["id"] == first["id"]
+    for key in ("good", "side", "qty", "opening", "their_offer", "suggested_ask", "line",
+                "stances", "portrait", "going"):
+        assert seated[key] == first[key], key
+    after = await _get(game, alice)
+    assert after["id"] == first["id"] and "waiting" not in after
+    assert (await _edit(game, alice, counts))[0] == 1
+
+
+async def test_a_counter_seats_the_waiting_visitor_and_checks_the_table(game):
+    """A client that only ever GETs and then answers still works: the first
+    POST seats the visitor. Sending the table's id guards against the visitor
+    having changed between the look and the answer."""
+    alice = game["students"][0]
+    seen = await _get(game, alice)
+    err = await _post(game, alice, "haggle/counter",
+                      {"stance": "hold", "id": str(uuid.uuid4())}, expect=400)
+    assert "has changed" in err["detail"]
+    assert (await _row(game, alice)).offers == []          # nothing was said
+    out = await _post(game, alice, "haggle/counter", {"stance": "hold", "id": seen["id"]})
+    assert out["id"] == seen["id"] and out["your_ask"] == seen["suggested_ask"]
+    assert out["exchanges"] == 1
 
 
 async def test_open_is_the_new_door_and_is_safe_to_repeat(game):
@@ -227,15 +252,37 @@ async def test_the_lot_fits_what_the_merchant_holds(game):
             Inventory.player_id == player.id))).all()
         for inv in rows:
             inv.qty = 0
-        rows[0].qty = 2
+        rows[0].qty = 14
         return rows[0].good_id
     good = await _edit(game, alice, thin)
     deal = await _get(game, alice)
     assert deal["side"] == "npc_buys" and deal["good"] == good
-    assert deal["qty"] <= 2 and deal["you_hold"] == 2 and deal["can_cover"] is True
+    assert deal["qty"] <= 14 and deal["you_hold"] == 14 and deal["can_cover"] is True
+    # a lot worth haggling over: a real share of a visitor's purse
+    purse = caravan.PURSE_BASE + caravan.PURSE_PER_WEEK * 2
+    assert deal["qty"] * deal["going"] >= purse * caravan.MIN_LOT_SHARE * 0.5
     # and the visitor is not one of the caravan folk who sell that good in the lane
     carriers = {f.split(":")[1] for f in T.GOOD_SELLERS[good]}
     assert deal["portrait"] not in carriers
+
+
+async def test_a_trifling_holding_is_not_worth_a_haggle(game):
+    """Playtest: day one's deal was 4 grain for 48 coppers and the visitor's
+    whole surplus was 30. A holding worth less than MIN_LOT_SHARE of the
+    visitor's purse is passed over; with nothing bigger, they come selling."""
+    alice = game["students"][0]
+
+    async def thin(db, world, player):
+        rows = (await db.scalars(select(Inventory).where(
+            Inventory.player_id == player.id))).all()
+        for inv in rows:
+            inv.qty = 0
+        rows[0].qty = 4
+        player.coins = 400
+    await _edit(game, alice, thin)
+    deal = await _get(game, alice)
+    assert deal["side"] == "npc_sells"
+    assert deal["opening"] * deal["qty"] <= 400 and deal["can_cover"] is True
 
 
 async def test_a_selling_visitor_sizes_the_lot_to_the_purse(game):
@@ -249,7 +296,7 @@ async def test_a_selling_visitor_sizes_the_lot_to_the_purse(game):
             inv.qty = 0
         player.coins = 70
     await _edit(game, bob, broke)
-    deal = await _get(game, bob)
+    deal = await _post(game, bob, "haggle/open")
     assert deal["side"] == "npc_sells"
     assert deal["opening"] * deal["qty"] <= 70 and deal["can_cover"] is True
     assert deal["most_you_can_pay"] == 70 // deal["qty"]
@@ -336,7 +383,14 @@ async def test_a_deal_closes_at_the_ask_when_their_offer_reaches_it(game):
                stock=5)
     coins0 = (await _player(game, alice)).coins
     out = await _post(game, alice, "haggle/counter", {"price": 118})   # inside the limit
-    # tempted (x1.25): 100 -> 125, which reaches 118: shake at the ASK, not at 125
+    # tempted (x1.25): 100 -> 125 would reach 118, but nobody takes a number the
+    # first time it is said: they come to a copper short of it and wait
+    assert out["event"] == "countered" and out["state"] == "open" and out["mood"] == "tempted"
+    assert out["their_offer"] == 117 and out["talk"][-1]["moved"] == 17
+    assert out["patience"] == out["patience_max"]              # a tempting ask costs nothing
+    assert (await _player(game, alice)).coins == coins0
+    # say it again and they shake, at the ASK
+    out = await _post(game, alice, "haggle/counter", {"stance": "hold"})
     assert out["event"] == "deal" and out["state"] == "accepted" and out["mood"] == "delighted"
     assert out["accepted_price"] == 118 and out["reservation"] == 150
     assert (await _player(game, alice)).coins == coins0 + 118 * 3
@@ -504,7 +558,9 @@ async def test_a_selling_visitor_comes_down_and_never_below_their_floor(game):
     assert "purse holds 100" in err["detail"] and "50 each" in err["detail"]
     assert (await _get(game, bob))["exchanges"] == 1
     await _edit(game, bob, lambda db, w, p: _set_coins(p, 500))
-    # bidding at their floor: they reach it and the deal is at the BID
+    # a bid above their floor: they come down to a copper over it, then shake at the BID
+    out = await _post(game, bob, "haggle/counter", {"price": 80})
+    assert out["state"] == "open" and out["mood"] == "tempted" and out["their_offer"] == 81
     out = await _post(game, bob, "haggle/counter", {"price": 80})
     assert out["state"] == "accepted" and out["accepted_price"] == 80
     assert (await _player(game, bob)).coins == 500 - 160 and await _stock(game, bob, "grain") == 2
@@ -688,7 +744,7 @@ async def test_a_visitor_remembers_the_last_deal(game):
                 accepted_price=price, opening=100, current=price or 100,
                 patience=1, going=100, talk=[], meta={}))
     await _edit(game, alice, history)
-    deal = await _get(game, alice)
+    deal = await _post(game, alice, "haggle/open")
     row = await _row(game, alice)
     persona = caravan.PERSONAS[row.portrait]
     want = {"mirela": "hard", "tam": "soft", "sable": "you_walked", "vex": "they_walked",

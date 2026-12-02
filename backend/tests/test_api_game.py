@@ -226,6 +226,10 @@ async def test_haggle_accept_and_close(game):
     assert deal["state"] == "open" and deal["offers_left"] == 5
     assert deal["reservation"] is None  # hidden while the deal is open
     assert deal["side"] == "npc_buys"  # alice holds her aptitude endowment
+    # GET only previews who is waiting; the first POST seats that same visitor
+    assert deal["waiting"] is True and await _todays_haggle(game, alice["player_id"]) is None
+    seated = (await client.post(f"/worlds/{wid}/haggle/open", headers=hdr(alice["token"]))).json()
+    assert seated["id"] == deal["id"]
     session = await _todays_haggle(game, alice["player_id"])
     state0 = (await client.get(f"/worlds/{wid}/state", headers=hdr(alice["token"]))).json()
     # a greedy quote gets rejected, burning one exchange
@@ -329,7 +333,7 @@ async def test_tutor_checks_update_mastery_and_gradebook(game):
     alice_row = next(row for row in rows if row["merchant"] == "Student 0")
     assert alice_row["los_assessed"] > 0
     r = await client.get(f"/worlds/{wid}/instructor/gradebook.csv", headers=hdr(prof["token"]))
-    assert "merchant" in r.text and "Student 0" in r.text
+    assert "student,email" in r.text and "Student 0" in r.text
     r = await client.get(f"/worlds/{wid}/instructor/heatmap", headers=hdr(prof["token"]))
     assert r.json()["los"]
 

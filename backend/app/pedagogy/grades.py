@@ -11,7 +11,16 @@ import io
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import EconEvent, MasteryEstimate, Player, PlayerDayStat, User, World
+from ..models import (
+    Course,
+    EconEvent,
+    MasteryEstimate,
+    Player,
+    PlayerDayStat,
+    Section,
+    User,
+    World,
+)
 from .bank import LEARNING_OBJECTIVES, QUESTIONS
 from .evidence import SOURCE_LABELS
 
@@ -57,7 +66,54 @@ async def class_evidence(db: AsyncSession, world: World, day_lo: int | None = No
         by_player.setdefault(str(pid), _no_evidence())[label] += 1
     return {"total": total, "by_lo": by_lo, "by_player": by_player}
 
-PARTICIPATION_TARGET_PER_DAY = 6  # points/day that earn full participation credit
+PARTICIPATION_TARGET_PER_DAY = 6  # points in a day that earn that day's full credit
+# Full participation is this many full days of play in every seven the world
+# was open: a student may miss two days a week and lose nothing. (The old rule
+# pooled points across the term, so one busy day paid for a silent week and 11
+# of 12 seeded students sat at 100%.)
+PARTICIPATION_DAYS_PER_WEEK = 5
+DEFAULT_WEIGHTS = {"participation": 0.5, "mastery": 0.5}
+
+
+def grade_settings(world: World) -> dict:
+    """What the grade is made of, for the console: the two weights (they sum
+    to 1) and the participation rule in plain words."""
+    cfg = world.config or {}
+    raw = cfg.get("grade_weights") or DEFAULT_WEIGHTS
+    try:
+        part = max(0.0, float(raw.get("participation", 0.5)))
+        mast = max(0.0, float(raw.get("mastery", 0.5)))
+    except (TypeError, ValueError):
+        part, mast = 0.5, 0.5
+    total = part + mast
+    if total <= 0:
+        part, mast, total = 0.5, 0.5, 1.0
+    try:
+        days = int(cfg.get("participation_days_per_week") or PARTICIPATION_DAYS_PER_WEEK)
+    except (TypeError, ValueError):
+        days = PARTICIPATION_DAYS_PER_WEEK
+    days = max(1, min(7, days))
+    return {
+        "weights": {"participation": round(part / total, 4), "mastery": round(mast / total, 4)},
+        "participation": {
+            "days_per_week": days, "points_per_day": PARTICIPATION_TARGET_PER_DAY,
+            "rule": (f"A day counts in full once a student has done {PARTICIPATION_TARGET_PER_DAY} "
+                     "things that day (trading, gathering, crafting, a rush, a forecast call, a tutor check), and "
+                     f"in part for fewer. {days} full day{'s' if days != 1 else ''} in every "
+                     "seven the world has been open is 100%."),
+        },
+        "mastery_rule": ("The average of the student's mastery estimates across the "
+                         "objectives taught so far; an objective with no evidence counts as 0."),
+    }
+
+
+def participation_share(day_points: list[int], days_per_week: int) -> float:
+    """Participation from one student's points per closed day."""
+    if not day_points:
+        return 0.0
+    credit = sum(min(1.0, max(0, int(p)) / PARTICIPATION_TARGET_PER_DAY) for p in day_points)
+    expected = max(1.0, len(day_points) * days_per_week / 7.0)
+    return min(1.0, credit / expected)
 
 
 def _roster_filter():
@@ -71,16 +127,20 @@ async def gradebook(db: AsyncSession, world: World) -> list[dict]:
         await db.scalars(select(Player).where(Player.world_id == world.id,
                                               *_roster_filter()))
     ).all()
-    weights = (world.config or {}).get("grade_weights", {"participation": 0.5, "mastery": 0.5})
-    days_elapsed = max(1, world.world_day)
+    settings = grade_settings(world)
+    weights = settings["weights"]
+    days_per_week = settings["participation"]["days_per_week"]
     evidence = (await class_evidence(db, world))["by_player"]
+    # One row per student per closed day since they joined (stats.record_day_stats).
+    by_day: dict = {}
+    for pid, pts in (await db.execute(
+            select(PlayerDayStat.player_id, PlayerDayStat.participation)
+            .where(PlayerDayStat.world_id == world.id))).all():
+        by_day.setdefault(pid, []).append(int(pts or 0))
     rows = []
     for p in players:
-        part_points = await db.scalar(
-            select(func.coalesce(func.sum(PlayerDayStat.participation), 0)).where(
-                PlayerDayStat.world_id == world.id, PlayerDayStat.player_id == p.id)
-        )
-        participation = min(1.0, part_points / (PARTICIPATION_TARGET_PER_DAY * days_elapsed))
+        days = by_day.get(p.id, [])
+        participation = participation_share(days, days_per_week)
         mastery_rows = (
             await db.scalars(
                 select(MasteryEstimate).where(MasteryEstimate.world_id == world.id,
@@ -101,6 +161,9 @@ async def gradebook(db: AsyncSession, world: World) -> list[dict]:
             "player_id": str(p.id),
             "email": user.email if user else "",
             "merchant": p.merchant_name,
+            "days_active": sum(1 for d in days if d > 0),
+            "days_open": len(days),
+            "last_active_day": int(p.last_active_day or 0),
             "participation": round(participation, 3),
             "mastery": round(mastery, 3),
             "grade": round(total, 3),
@@ -124,15 +187,58 @@ def _csv_safe(value):
     return value
 
 
-async def gradebook_csv(db: AsyncSession, world: World) -> str:
+def _pct(x: float) -> float:
+    return round(float(x) * 100, 1)
+
+
+CSV_FIELDS = ["student", "email", "login_id", "section", "participation_pct", "mastery_pct",
+              "grade_pct", "days_active", "days_open", "objectives_assessed",
+              "objectives_total"]
+CANVAS_FIELDS = ["Student", "ID", "SIS User ID", "SIS Login ID", "Section",
+                 "Agora grade", "Agora participation", "Agora mastery"]
+
+
+async def _section_name(db: AsyncSession, world: World) -> str:
+    section = await db.get(Section, world.section_id) if world.section_id else None
+    if section is None:
+        return ""
+    course = await db.get(Course, section.course_id) if section.course_id else None
+    return " ".join(x for x in ((course.title if course else ""), section.name) if x)
+
+
+async def gradebook_csv(db: AsyncSession, world: World, fmt: str = "standard") -> str:
+    """The gradebook as CSV, in percent (0 to 100).
+
+    "standard": one row per student keyed on email, with the login id (the
+    part of the address before the @, which is the campus login at most
+    institutions) and the section.
+    "canvas": the layout Canvas's gradebook import reads: Student, ID, SIS User
+    ID, SIS Login ID, Section, then one column per assignment, with the
+    "Points Possible" row. Rows match on SIS Login ID."""
     rows = await gradebook(db, world)
-    fields = ["email", "merchant", "participation", "mastery", "grade",
-              "los_assessed", "los_total"]
+    section = await _section_name(db, world)
     buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=fields)
+    if fmt == "canvas":
+        writer = csv.writer(buf)
+        writer.writerow(CANVAS_FIELDS)
+        writer.writerow(["Points Possible", "", "", "", "", 100, 100, 100])
+        for row in rows:
+            login = row["email"].split("@")[0] if row["email"] else ""
+            writer.writerow([_csv_safe(row["merchant"]), "", "", _csv_safe(login),
+                             _csv_safe(section), _pct(row["grade"]),
+                             _pct(row["participation"]), _pct(row["mastery"])])
+        return buf.getvalue()
+    writer = csv.DictWriter(buf, fieldnames=CSV_FIELDS)
     writer.writeheader()
     for row in rows:
-        writer.writerow({k: _csv_safe(row[k]) for k in fields})
+        writer.writerow({
+            "student": _csv_safe(row["merchant"]), "email": _csv_safe(row["email"]),
+            "login_id": _csv_safe(row["email"].split("@")[0] if row["email"] else ""),
+            "section": _csv_safe(section),
+            "participation_pct": _pct(row["participation"]),
+            "mastery_pct": _pct(row["mastery"]), "grade_pct": _pct(row["grade"]),
+            "days_active": row["days_active"], "days_open": row["days_open"],
+            "objectives_assessed": row["los_assessed"], "objectives_total": row["los_total"]})
     return buf.getvalue()
 
 

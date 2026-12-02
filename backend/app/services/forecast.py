@@ -145,6 +145,7 @@ class Facts:
     quota: int | None
     ceilings: dict
     smog_levy: int | None
+    floors: dict = field(default_factory=dict)
     # Goods this template has already asked about this week (set by
     # choose_spec before each trigger runs): never asked about again.
     skip: set = field(default_factory=set)
@@ -291,6 +292,7 @@ async def gather_facts(db: AsyncSession, world: World) -> Facts:
         fish_cap=int(fish_capacity(world)),
         quota=(int(fishing["quota"]) if fishing.get("quota") is not None else None),
         ceilings=dict(rules.get("ceilings") or {}),
+        floors=dict(rules.get("floors") or {}),
         smog_levy=(int(rules["smog_tax_per_unit"]) if rules.get("smog_tax_per_unit") else None),
         project=await _project_facts(db, world),
     )
@@ -318,6 +320,7 @@ LABELS = {
 }
 UNITS = {"close": "coppers", "volume": "units", "total_volume": "units",
          "stock": "fish", "smog": "haze", "givers": "merchants"}
+QUIET_BAND_MIN = 0.04     # a quiet-day price band is at least this share of the base
 MIN_DELTA = {"close": 2, "volume": 2, "total_volume": 3, "stock": 3, "smog": 5, "givers": 2}
 
 
@@ -342,7 +345,11 @@ def _pick_good(f: Facts, goods: list[str], rng: random.Random) -> str | None:
     # the same" a free answer, and a handful of coppers decides what it does
     # next. Only a live market is ever asked about: when none of the goods in
     # question is live, today's question is a different one.
-    pool = sorted(g for g in goods if f.is_live(g) and g not in f.skip)
+    # Nor a good the Crown is holding at a decreed price: the cap or the floor,
+    # not the news in the question, would decide where it closed, and a
+    # student with the right reasoning would be marked wrong.
+    held = set(f.ceilings) | set(f.floors)
+    pool = sorted(g for g in goods if f.is_live(g) and g not in f.skip and g not in held)
     # Rotate by day so a three-day festival asks about each of its goods in turn.
     return pool[f.day % len(pool)] if pool else None
 
@@ -826,7 +833,10 @@ def thresholds(metric: str, pct: float, base: int,
         swings = sorted(abs(b - a) for a, b in zip(series, series[1:]))
         if quiet:
             median = swings[len(swings) // 2]
-            delta = max(MIN_DELTA[metric], min(median, math.ceil(base * 0.3)))
+            # Never tighter than QUIET_BAND_MIN of the base: a band of one
+            # copper either side of 154 reads as a broken question.
+            floor = math.ceil(base * QUIET_BAND_MIN) if metric == "close" else 0
+            delta = max(MIN_DELTA[metric], floor, min(median, math.ceil(base * 0.3)))
         else:
             swing = sum(swings) / len(swings)
             delta = max(delta, min(math.ceil(0.6 * swing), math.ceil(base * 0.35)))
@@ -1057,11 +1067,19 @@ def reward_table(week: int = 1) -> dict:
 
 async def class_split(db: AsyncSession, forecast: Forecast, spec: dict,
                       mine: ForecastPick | None) -> dict | None:
+    """How the enrolled class called it. A visitor's own call is counted in
+    the split THEY see (and nobody else's), so the bars never say "0% of the
+    class, and you were one of them"."""
     rows = (await db.execute(
         select(ForecastPick.pick, func.count()).join(Player, Player.id == ForecastPick.player_id)
         .where(ForecastPick.forecast_id == forecast.id, Player.is_npc.is_(False),
                Player.is_visitor.is_(False)).group_by(ForecastPick.pick))).all()
     counts = {p: n for p, n in rows}
+    if mine is not None:
+        viewer_visits = await db.scalar(
+            select(Player.is_visitor).where(Player.id == mine.player_id))
+        if viewer_visits:
+            counts[mine.pick] = counts.get(mine.pick, 0) + 1
     n = sum(counts.values())
     if n < SPLIT_MIN_CLASS:
         return None
@@ -1272,34 +1290,45 @@ async def submit(db: AsyncSession, world: World, player: Player, pick: str,
 # =========================================================================================
 
 async def _actual(db: AsyncSession, world: World, spec: dict) -> int | None:
+    return (await _actual_fig(db, world, spec))[0]
+
+
+async def _actual_fig(db: AsyncSession, world: World, spec: dict) -> tuple[int | None, str]:
+    """(the figure the question settles on, how it was reached). `how` is
+    "vwap" for a day price averaged over the day's trades, "close" when too
+    few units traded to average and the day's last price stands."""
+    return await _actual_inner(db, world, spec)
+
+
+async def _actual_inner(db: AsyncSession, world: World, spec: dict):
     metric = spec["metric"]
     if metric in ("close", "volume"):
         snap = await db.scalar(select(PriceSnapshot).where(
             PriceSnapshot.world_id == world.id, PriceSnapshot.good_id == spec["good_id"],
             PriceSnapshot.world_day == world.world_day))
         if snap is None:
-            return None
+            return None, ""
         if metric == "volume":
-            return int(snap.volume or 0)
+            return int(snap.volume or 0), ""
         if snap.close is None:
-            return None
+            return None, ""
         # The day's price, not its last print (see day_figures).
         fig = (await day_figures(db, world, world.world_day,
                                  {spec["good_id"]: snap.close})).get(spec["good_id"])
-        return fig[0] if fig else None
+        return (fig[0], fig[1]) if fig else (None, "")
     if metric == "total_volume":
         total = await db.scalar(select(func.coalesce(func.sum(PriceSnapshot.volume), 0)).where(
             PriceSnapshot.world_id == world.id, PriceSnapshot.world_day == world.world_day))
-        return int(total or 0)
+        return int(total or 0), ""
     if metric == "stock":
-        return int(world.fish_stock or 0)
+        return int(world.fish_stock or 0), ""
     if metric == "smog":
-        return int(world.smog or 0)
+        return int(world.smog or 0), ""
     if metric == "givers":
         from . import project as project_svc
 
-        return int((await project_svc.gifts_on(db, world, world.world_day))["givers"])
-    return None
+        return int((await project_svc.gifts_on(db, world, world.world_day))["givers"]), ""
+    return None, ""
 
 
 def option_for(value: int, up_at: int, down_at: int) -> str:
@@ -1336,6 +1365,89 @@ async def _bump(db: AsyncSession, world: World, player: Player, kind: str, day: 
     return s
 
 
+# Interventions that move a good's price by decree or by a shift of the town's
+# curves. One of these landing on the question's good (or on what it is made
+# from) AFTER the question was asked decides the day more than any reasoning.
+CONFOUND_KINDS = ("price_ceiling", "price_floor", "repeal_ceiling", "repeal_floor", "tax",
+                  "subsidy", "supply_shock", "demand_shock")
+CONFOUND_WORDS = {
+    "price_ceiling": "a price ceiling", "price_floor": "a price floor",
+    "repeal_ceiling": "the repeal of a ceiling", "repeal_floor": "the repeal of a floor",
+    "tax": "a new levy", "subsidy": "a new subsidy", "supply_shock": "a supply shock",
+    "demand_shock": "a shift in demand",
+}
+
+
+def _intervention_goods(kind: str, params: dict) -> set[str]:
+    goods = {g for g in (params.get("goods") or []) if g}
+    if params.get("good"):
+        goods.add(params["good"])
+    goods |= {g for g in (params.get("downstream") or []) if g}
+    return goods
+
+
+async def interventions_at_close(db: AsyncSession, world: World, day: int) -> set[tuple]:
+    """{(kind, good)} for the interventions of `day` that the daily close itself
+    fired (scheduled beats and lesson steps). They land after the day's trading
+    is over, so they bind from the next morning and cannot have moved the
+    day's price."""
+    from ..models import ScheduledEvent
+
+    rows = (await db.scalars(select(ScheduledEvent).where(
+        ScheduledEvent.world_id == world.id, ScheduledEvent.world_day == day,
+        ScheduledEvent.executed.is_(True)))).all()
+    out: set[tuple] = set()
+    for ev in rows:
+        for good in _intervention_goods(ev.kind, ev.params or {}):
+            out.add((ev.kind, good))
+    return out
+
+
+def _utc_naive(dt):
+    """Timestamps read back from SQLite are naive and Postgres's are aware;
+    compare them on one footing."""
+    from datetime import timezone
+
+    return dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo is not None else dt
+
+
+async def confound_for(db: AsyncSession, world: World, row: Forecast) -> dict | None:
+    """The intervention, if any, that landed on this price question's good (or
+    a direct input) between the asking and the resolving, while the market was
+    open. None for questions about anything but a price or a volume."""
+    spec = row.spec or {}
+    good = spec.get("good_id")
+    if spec.get("metric") not in ("close", "volume") or not good:
+        return None
+    recipe = T.RECIPES.get(good)
+    watched = {good} | set(recipe.inputs if recipe else ())
+    at_close = await interventions_at_close(db, world, row.world_day)
+    rows = (await db.scalars(select(Intervention).where(
+        Intervention.world_id == world.id, Intervention.world_day == row.world_day,
+        Intervention.kind.in_(CONFOUND_KINDS)).order_by(Intervention.created_at))).all()
+    for iv in rows:
+        hit = _intervention_goods(iv.kind, iv.params or {}) & watched
+        if not hit:
+            continue
+        if any((iv.kind, g) in at_close for g in hit):
+            continue                     # fired by the close: it did not touch today
+        if row.created_at is not None and iv.created_at is not None \
+                and _utc_naive(iv.created_at) <= _utc_naive(row.created_at):
+            continue                     # already in force when the question was asked
+        on = sorted(hit)[0]
+        name = T.GOODS[on].name.lower() if on in T.GOODS else on
+        what = CONFOUND_WORDS.get(iv.kind, "an intervention")
+        title = " ".join((iv.crier_copy or "").split())[:120]
+        note = (f"The Crown stepped in while this question was open: {what} on {name} "
+                "landed before the bell"
+                + (f" (“{title}”)" if title else "")
+                + ". That, not your reasoning, set the day's price, so nobody is marked "
+                "on the call. The reason you chose still counts.")
+        return {"kind": iv.kind, "good": on, "day": row.world_day, "what": what,
+                "crier": title, "note": note}
+    return None
+
+
 async def resolve_day(db: AsyncSession, world: World) -> dict | None:
     """Close hook: grade today's forecast from the tape and pay out. Idempotent
     (a resolved row is skipped). Called before world_day advances, after the
@@ -1346,16 +1458,26 @@ async def resolve_day(db: AsyncSession, world: World) -> dict | None:
     if row is None or row.state != "open":
         return None
     spec = row.spec
-    actual = await _actual(db, world, spec)
+    actual, how = await _actual_fig(db, world, spec)
     void = actual is None
     options = {o["id"]: o["label"] for o in spec["options"]}
-    if void:
+    confound = None if void else await confound_for(db, world, row)
+    if confound is not None:
+        # Something landed on this good after the question was asked. The
+        # outcome is no test of the student's reasoning, so nobody is marked
+        # on the call; the reason each chose still counts as evidence.
+        outcome = {"option": None, "label": None, "actual": None, "base": spec["base"],
+                   "explanation": confound["note"],
+                   "confound": {**confound, "tape": actual}}
+        row.state = "void"
+        void = True
+    elif void:
         outcome = {"option": None, "label": None, "actual": None, "base": spec["base"],
                    "explanation": "The market was too quiet to call today, so nobody is marked."}
         row.state = "void"
     else:
         opt = option_for(actual, spec["up_at"], spec["down_at"])
-        prefix = _actual_line(spec, actual)
+        prefix = _actual_line(spec, actual, how or "vwap")
         notes = await _honesty_notes(db, world, spec, opt, options)
         outcome = {"option": opt, "label": options[opt], "actual": actual, "base": spec["base"],
                    "explanation": f"{prefix} {spec['explain'][opt]} {notes}".strip()}
@@ -1434,7 +1556,10 @@ async def _honesty_notes(db: AsyncSession, world: World, spec: dict, opt: str,
         units = int(await db.scalar(select(func.coalesce(func.sum(DbTrade.qty), 0)).where(
             DbTrade.world_id == world.id, DbTrade.good_id == spec["good_id"],
             DbTrade.world_day == world.world_day)) or 0)
-        if units < LIVE_VOLUME:
+        if units == 0:
+            out.append("No merchant traded it today, so that price was set by the townsfolk "
+                       "and the caravans dealing among themselves. Treat it as a thin signal.")
+        elif units < LIVE_VOLUME:
             out.append(f"Only {units} {'unit' if units == 1 else 'units'} changed hands, so one "
                        "keen buyer or seller set the day's price. The shift may be real; the "
                        "sample was tiny.")
@@ -1446,10 +1571,17 @@ async def _honesty_notes(db: AsyncSession, world: World, spec: dict, opt: str,
     return " ".join(out)
 
 
-def _actual_line(spec: dict, actual: int) -> str:
+def _actual_line(spec: dict, actual: int, how: str = "vwap") -> str:
     name = spec.get("good_name") or ""
     base = spec["base"]
     metric = spec["metric"]
+    if metric == "close" and how == "close":
+        # Fewer than MIN_PRINT_UNITS changed hands between merchants: there is
+        # nothing to average, and saying "the average of the day's trades"
+        # beside "0 units changed hands" contradicts itself.
+        return (f"{name} ended the day at {actual} (too few units changed hands between "
+                f"merchants to average, so the day's last price in the lane stands; "
+                f"yesterday {base}).")
     if metric == "close":
         return (f"{name} settled at {actual} for the day (the average of the day's trades by "
                 f"units, held inside the town's price band; yesterday {base}).")

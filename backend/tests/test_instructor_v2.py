@@ -89,7 +89,18 @@ async def test_the_gradebook_csv_is_an_authenticated_download(game):
     assert disposition.startswith("attachment;")
     assert re.search(r'filename="agora-gradebook-week\d+-day\d+\.csv"', disposition)
     lines = r.text.strip().split("\n")
-    assert lines[0].strip() == "email,merchant,participation,mastery,grade,los_assessed,los_total"
+    # fun2 finding 11: percentages, a login id and the section; fractions and a
+    # bare email column were not something a gradebook could take in
+    assert lines[0].strip() == ("student,email,login_id,section,participation_pct,mastery_pct,"
+                                "grade_pct,days_active,days_open,objectives_assessed,"
+                                "objectives_total")
+    canvas = await game["client"].get(path + "?format=canvas", headers=_inst(game))
+    rows = canvas.text.strip().split("\n")
+    assert rows[0].strip() == ("Student,ID,SIS User ID,SIS Login ID,Section,Agora grade,"
+                               "Agora participation,Agora mastery")
+    assert rows[1].strip().startswith("Points Possible,,,,,100,100,100")
+    assert len(rows) == 2 + len(game["students"])
+    assert "-canvas-" in canvas.headers["content-disposition"]
     assert len(lines) == 1 + len(game["students"])
 
 
@@ -458,7 +469,7 @@ async def test_the_playbook_reports_call_it_the_shop_floor_and_evidence(game):
     first = pb["suggested_next"][0]
     assert first.startswith("Already on the calendar for week 3: day ")
     assert "day 16 (“Drought! The fields crack.”)" in first
-    assert "day 15 (repeal floor, wool)" in first       # named, not quoted as a headline
+    assert "day 15 (the wool floor is withdrawn)" in first    # said in words, not as a headline
     # v2 vocabulary: no v1 mechanics in the standing prompts.
     assert "charter-holder" not in md and "the tape" not in md
 
@@ -533,7 +544,8 @@ def test_tidy_markdown_joins_wrapped_lines_and_drops_stray_asterisks():
     assert "<b>Scarcity &amp; choice (63%)</b>" in html and "<i>before</i>" in html
     # The old renderer input, for the record: the same text unwrapped by hand
     # is what the preview used to get wrong.
-    assert "*" in markdown_to_html(wrapped)
+    # ... and the renderer itself no longer lets a literal asterisk through.
+    assert "*" not in markdown_to_html(wrapped)
 
 
 def test_detector_kinds_are_shown_in_words():
@@ -750,7 +762,8 @@ async def test_starting_a_lesson_runs_the_first_step_and_schedules_the_rest(game
     assert again.status_code == 400 and "still playing out" in again.json()["detail"]
     view = {l["id"]: l for l in (await _iget(game, "lessons")).json()["lessons"]}
     assert not view["floor_surplus"]["available"]
-    assert any("already has a floor" in c for c in view["floor_surplus"]["conflicts"])
+    # the floor in force is the lesson's own: it is "running", not a conflict
+    assert view["floor_surplus"]["running"] and view["floor_surplus"]["conflicts"] == []
 
     # The scheduled repeal fires at the close that ends its day.
     for _ in range(5):

@@ -571,6 +571,22 @@ def _deal(rng: random.Random, world_ctx: dict, stock: dict[str, int], perks: dic
         c["regular"] = {"visits": int(b["visits"]), "standing": standing,
                         "note": b.get("note")}
         out.insert(rng.randint(1, len(out)), c)
+    # A dressed shop can draw more walk-ins than the counter can serve in a
+    # minute (the kit's perks add up to 25; the queue seats CUSTOMER_CAP). The
+    # ones who cannot be seated are not lost: each comes in on the arm of
+    # somebody who is, and that customer buys for two.
+    wanted = (BASE_CUSTOMERS + int(perks["walk_ins"]) + int(perks["flush"])
+              + int(perks["regulars"]) + int(perks["caravan"]))
+    overflow = max(0, wanted - CUSTOMER_CAP)
+    if overflow and not grand:
+        singles = [k for k, c in enumerate(out)
+                   if c["type"] != "caravan" and int(c["qty"]) == 1
+                   and stock.get(c["good_id"], 0) >= 2]
+        rng.shuffle(singles)
+        for k in singles[:overflow]:
+            out[k]["qty"] = 2
+            out[k]["upsell"] = False      # they already want two
+            out[k]["friend"] = True
     for i, c in enumerate(out):
         c["i"] = i
     return out
@@ -756,6 +772,9 @@ def _public(session: RushSession, c: dict, cur: dict) -> dict:
             "type_label": rushfolk.TYPE_LABEL[c["type"]], "returning": c["returning"],
             "regular": _public_regular(c),
             "good_id": c["good_id"], "qty": c["qty"], "patience_s": c["patience_s"],
+            # True when this customer is buying for a friend who could not be
+            # seated (a dressed shop draws more walk-ins than the queue holds).
+            "friend": bool(c.get("friend")),
             "tag": cur["tag"], "opening": opening, "tells": cur.get("tells") or [],
             "coach": cur.get("coach"), "actions": _actions(cur)}
 

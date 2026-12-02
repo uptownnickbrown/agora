@@ -37,8 +37,11 @@ Honest by construction:
     good in a day (buy it off a cart, sell it to a caller).
   * Everything is dealt from sha256(world secret, player, day, bell number).
 
-Stars are for nerve (how close to the next rival's price the ringer dealt)
-and pay a little renown. Units a cart and bells a day are capped, so carts
+Stars are for a deal that BEAT THE MARKET with nerve: how close to the next
+rival's price (or the host's limit) the ringer dealt, and only when the same
+units would have cost more (or fetched less) in the lane that instant. A grab
+at or over the Market's own price earns no stars and no renown, and the reveal
+says so. They pay a little renown. Units a cart and bells a day are capped, so carts
 are spice, not the town's supply.
 """
 from __future__ import annotations
@@ -94,9 +97,17 @@ LAST_CALL_MS = 2000                  # the cart waits this long at the host's li
 # clock is spent where the decision is.
 OPEN_AWAY = (0.10, 0.16)             # the opening price is this far on the dear side
 OPEN_AWAY_MIN = 4
-DIAL_PAST = 0.15                     # the dial runs this far past G on the other side
+# Waiting has to be a real gamble: the host's hidden limit sits 6% to 18% past
+# G (it was under 1% to 9%, so a perfectly timed grab saved about a twentieth
+# and the lane's own touch often beat the cart). Rivals in the lane still jump
+# first when their price comes up, so a deep limit is a prize, not a promise.
+DIAL_PAST = 0.20                     # the dial runs this far past G on the other side
 DIAL_PAST_MIN = 4
-LIMIT_SHARE = (0.05, 0.60)           # the hidden limit: this share of the way past G
+LIMIT_SHARE = (0.30, 0.90)           # the hidden limit: this share of the way past G
+# A cart is dealt around the retail reference (shops.going_map), which follows
+# a falling board at once. Held to this share under the last settled day so a
+# merchant cannot dump a few units to talk a cart down and buy them back.
+REF_FLOOR_SHARE = 0.90
 RIVALS_SHOWN = 4
 RECENT_MINE = 6
 RECENT_TOWN = 6
@@ -386,7 +397,10 @@ async def ring_bell(db: AsyncSession, world: World, player: Player, kind: str,
         good_id = rng.choices([o["good_id"] for o in pool],
                               weights=[o["weight"] for o in pool])[0]
 
-    info = going[good_id]
+    info = dict(going[good_id])
+    if info.get("settle"):
+        info["going"] = max(int(info["going"]),
+                            min(int(info["band"][1]), round(info["settle"] * REF_FLOOR_SHARE)))
     spec = deal_schedule(rng, kind, info["going"], tuple(info["band"]),
                          rules_for(world, good_id))
     if spec is None:
@@ -710,8 +724,36 @@ async def _finish(db: AsyncSession, world: World, cart: RingCart, ringer: Player
     elif reason == "sold_out" and takers:
         verdict = "snatched"
         could = takers[-1]["price"] + (1 if buy else -1)
+    elif takers:
+        # Somebody dealt, the ringer did not, and units were left: not "nobody".
+        verdict = "rival"
+        could = takers[-1]["price"] + (1 if buy else -1)
     else:
         verdict = "nobody"
+    # Against the Market, this instant, for the same units: the only measure
+    # that makes a cart a bargain. Nerve without a saving is not praised.
+    known = [t["saved"] for t in takers if t["mine"] and t.get("saved") is not None]
+    saved = sum(known) if known else None
+    nerve = stars
+    verdict_line = None
+    goods = T.GOODS[cart.good_id].name.lower()
+    if mine_at is not None and saved is not None and saved <= 0:
+        stars = 0
+        if saved < 0:
+            verdict = "over_market" if buy else "under_market"
+            verdict_line = (
+                f"The Market would have sold you the same {goods} for {-saved} less. "
+                "A cart is only a bargain under the Market's price."
+                if buy else
+                f"The Market would have paid you {-saved} more for the same {goods}. "
+                "A caller is only worth it over the Market's price.")
+        else:
+            verdict = "at_market"
+            verdict_line = (
+                f"You paid just what the Market was asking for {goods}. No saving, no stars."
+                if buy else
+                f"You took just what the Market was paying for {goods}. No gain, no stars.")
+    rivals_dealt = sum(1 for t in takers if not t["mine"])
     grant = await renown_svc.award(db, world, ringer, RENOWN_FOR_STARS.get(stars, 0), "ring")
     cart.stars = stars
     cart.renown = grant["amount"]
@@ -723,8 +765,13 @@ async def _finish(db: AsyncSession, world: World, cart: RingCart, ringer: Player
         "stars": stars, "renown": grant["amount"], "rank_up": grant["rank_up"],
         "last_price": last_price, "ref": ref, "margin": margin, "could_have": could,
         "next_rival": nxt, "unsold": cart.left,
-        "saved": (sum(t["saved"] for t in takers if t["mine"] and t.get("saved") is not None)
-                  if any(t["mine"] and t.get("saved") is not None for t in takers) else None),
+        "saved": saved,
+        # `nerve` is what the timing alone would have earned (1 to 3); `stars`
+        # is what the deal earned once the Market is counted. `rivals` says
+        # whether anybody else was bidding ("no rival bidders" when 0 and
+        # next_rival is null).
+        "nerve": nerve, "verdict_line": verdict_line,
+        "rivals": rivals_dealt + (1 if nxt is not None else 0),
     }
     await emit(db, world, "ring_done",
                {"cart": str(cart.id), "kind": cart.kind, "good": cart.good_id,

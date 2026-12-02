@@ -611,6 +611,7 @@ def _idle_row(kind: str, reason: str) -> dict:
 
 async def _till(db: AsyncSession, world: World, player: Player, day: int) -> dict:
     sales, walked, saw_walkout = [], 0, False
+    bare, to_rival = 0, 0
     rush = {"total": 0, "units": 0, "tips": 0}
     for kind, p in await _events(db, world, player, day,
                                  ("shop_sale", *_WALKOUT_KINDS)):
@@ -628,7 +629,9 @@ async def _till(db: AsyncSession, world: World, player: Player, day: int) -> dic
                               "coins": qty * price})
             if "turned_away" in p:
                 saw_walkout = True
-                walked += int(p.get("turned_away") or 0)
+                walked += int(p.get("turned_away") or 0)       # the tag was over their budget
+                bare += int(p.get("sold_out") or 0)            # could pay; the shelf was empty
+                to_rival += int(p.get("lost_to_rival") or 0)   # could pay; a neighbour looked cheaper
         else:
             saw_walkout = True
             walked += int(p.get("qty") or 1)
@@ -637,7 +640,12 @@ async def _till(db: AsyncSession, world: World, player: Player, day: int) -> dic
 
     return {"sales": rows, "total": sum(r["coins"] for r in rows),
             "units": sum(r["qty"] for r in rows),
+            # Three different mornings: `walked` found the tag too dear (price it
+            # down), `turned_away` found the shelf bare (stock more), `lost_to_rival`
+            # bought next door. All None when the night left no record.
             "walked": walked if saw_walkout else None,
+            "turned_away": bare if saw_walkout else None,
+            "lost_to_rival": to_rival if saw_walkout else None,
             # already in the purse before the close (shown for the record only)
             "rush": rush,
             # the fixed cost of the shop, taken at the close (None: no rent that night)
@@ -716,15 +724,38 @@ async def _stalls(db: AsyncSession, world: World, player: Player,
             return {"name": "someone", "kind": "player", "portrait": None}
         return faces.counterparty(other, good, side, price)
 
+    # A deal at the Auction Ring settles against the town's account, so the
+    # ladder would name whoever stands at that price in the lane. The cart had
+    # a host of its own: say her name.
+    ring_hosts: dict[tuple, list] = {}
+    for payload in (await db.scalars(
+            select(EconEvent.payload).where(
+                EconEvent.world_id == world.id, EconEvent.world_day == day,
+                EconEvent.kind == "ring_deal", EconEvent.actor_player_id == player.id)
+            .order_by(EconEvent.id))).all():
+        key = (payload.get("kind"), payload.get("good"), payload.get("price"))
+        ring_hosts.setdefault(key, []).append([payload.get("host"), int(payload.get("qty") or 0)])
+    folk_by_name = {f.name: f for f in T.FOLK.values()}
+
+    def ring_face(kind: str, good: str, price: int, qty: int) -> dict | None:
+        for slot in ring_hosts.get((kind, good, price), []):
+            if slot[1] >= qty and slot[0] in folk_by_name:
+                slot[1] -= qty
+                f = folk_by_name[slot[0]]
+                return {"name": f.name, "kind": f.kind, "portrait": f.portrait}
+        return None
+
     sold, bought = [], []
     for t in trades:
         if t.seller_player_id == player.id:
-            by = who(t.buyer_player_id, t.good_id, "buy", t.price)
+            by = (ring_face("sell", t.good_id, t.price, t.qty)
+                  or who(t.buyer_player_id, t.good_id, "buy", t.price))
             sold.append({"good": t.good_id, "qty": t.qty, "price": t.price,
                          "to": by["name"], "kind": by["kind"],
                          "portrait": by["portrait"], "coins": t.qty * t.price})
         if t.buyer_player_id == player.id:
-            by = who(t.seller_player_id, t.good_id, "sell", t.price)
+            by = (ring_face("buy", t.good_id, t.price, t.qty)
+                  or who(t.seller_player_id, t.good_id, "sell", t.price))
             bought.append({"good": t.good_id, "qty": t.qty, "price": t.price,
                            "from": by["name"], "kind": by["kind"],
                            "portrait": by["portrait"], "coins": t.qty * t.price})

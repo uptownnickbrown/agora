@@ -99,6 +99,22 @@ def parse_emails(text: str | list[str]) -> tuple[list[str], list[str]]:
     return good, bad
 
 
+_EMAIL_ANYWHERE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+
+
+def extract_emails(text: str) -> list[str]:
+    """Every address in a block of text (a CSV export, a pasted table), lower
+    case, in order, once each."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in _EMAIL_ANYWHERE.findall(str(text or "")[:2_000_000]):
+        addr = raw.strip(".").lower()
+        if addr not in seen and _EMAIL.match(addr) and len(addr) <= 254:
+            seen.add(addr)
+            out.append(addr)
+    return out
+
+
 def _new_seat(taken: set[str]) -> str:
     while True:
         code = "".join(secrets.choice(SEAT_ALPHABET) for _ in range(SEAT_LENGTH))
@@ -163,7 +179,9 @@ async def update(db: AsyncSession, world: World, *, mode: str | None = None,
                  remove_emails: list[str] | None = None,
                  list_current: bool = False,
                  new_seats: int = 0, seat_label: str = "",
-                 revoke_seats: list[str] | None = None) -> dict:
+                 revoke_seats: list[str] | None = None,
+                 import_text: str | None = None,
+                 allow_empty: bool = False) -> dict:
     """One call for every change the panel makes; the caller (an instructor
     route) already holds the world's exclusive gate and a fresh world."""
     roster = roster_of(world)
@@ -183,6 +201,14 @@ async def update(db: AsyncSession, world: World, *, mode: str | None = None,
     if add_emails:
         good, rejected = parse_emails(add_emails)
         emails += [e for e in good if e not in emails]
+    imported = None
+    if import_text:
+        # A roster file from an LMS or the registrar (CSV or anything else):
+        # every address in it is taken, and names, ids and headers are ignored.
+        found = extract_emails(import_text)
+        fresh = [e for e in found if e not in emails]
+        emails += fresh
+        imported = {"found": len(found), "added": len(fresh)}
     if remove_emails:
         drop = {str(e).strip().lower() for e in remove_emails}
         emails = [e for e in emails if e not in drop]
@@ -204,10 +230,22 @@ async def update(db: AsyncSession, world: World, *, mode: str | None = None,
     label = " ".join(str(seat_label or "").split())[:40]
     for _ in range(new_seats):
         seats[_new_seat(set(seats))] = {"label": label, "player_id": None}
+    # One tap must never close the class by accident: a roster with nobody on
+    # it blocks every new student, so turning one on empty needs a plain yes.
+    if mode is not None and not allow_empty:
+        if mode == "emails" and not emails:
+            raise GameError("The allow-list is empty, so turning it on would stop every new "
+                            "student from joining. Add the class's addresses first, or "
+                            "confirm that you want joining closed.")
+        if mode == "codes" and not seats:
+            raise GameError("There are no personal codes yet, so turning them on would stop "
+                            "every new student from joining. Generate the codes first, or "
+                            "confirm that you want joining closed.")
 
     _store(world, {"mode": roster["mode"], "emails": emails, "seats": seats})
     out = await view(db, world)
     out["rejected"] = rejected
+    out["imported"] = imported
     return out
 
 

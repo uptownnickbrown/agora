@@ -145,14 +145,37 @@ def clamp_retail(world: World, good_id: str, price: int, sides: dict | None) -> 
     return max(lo, min(hi, int(price)))
 
 
+RETAIL_DRIFT_UP = 0.10   # how far over the last settled day a shopper's reference may run
+
+
+async def settles(db: AsyncSession, world: World, closes: dict[str, int]) -> dict[str, int]:
+    """{good: yesterday's settled price}: the band-held figure Call It judges a
+    day by (forecast.day_figures: the day's trades averaged by units, or the
+    close when fewer than three units changed hands). One purchase late in a
+    day moves it only in proportion to the units it carried. A pure read."""
+    from .forecast import day_figures   # late: forecast imports this module
+
+    if world.world_day <= 0:
+        return {}
+    figs = await day_figures(db, world, world.world_day - 1, dict(closes))
+    return {g: int(px) for g, (px, _how) in figs.items()}
+
+
 async def going_map(db: AsyncSession, world: World) -> dict[str, dict]:
-    """{good: {"going", "market", "band", "last_close", "change_pct"}} for every
-    unlocked good. `going` is the RETAIL reference: the Market's going price
-    (the board's own rule, template anchor as the fallback) held inside the
-    town's own ladder band (`retail_band`), so it is what shoppers budget from
-    and what the shop screens quote. `market` is the unclamped board price, for
-    callers that want to say so. On an ordinary day the two are equal. A pure
-    read."""
+    """{good: {"going", "market", "settle", "band", "last_close", "change_pct"}}
+    for every unlocked good. `going` is the RETAIL reference, what shoppers
+    budget from and what the shop screens quote. `market` is the board's own
+    going price (last print pulled inside the touch), for callers that want to
+    say so.
+
+    The retail reference follows the board DOWN at once (a crash is felt the
+    same morning) but UP only as far as RETAIL_DRIFT_UP over yesterday's
+    settled price, and never outside the town's ladder band (`retail_band`).
+    The last print is one trade: a merchant who buys four loaves walks it up
+    the caravans' asks by a third, and a rush crowd that budgeted from that
+    print would then pay the same merchant a third more for every loaf on the
+    shelf. A real rise shows in full the next morning, once a day has settled
+    at it. A pure read."""
     town = await town_states(db, world)
     marks = await day_marks(db, world, town)
     touch = (await db.execute(
@@ -169,6 +192,7 @@ async def going_map(db: AsyncSession, world: World) -> dict[str, dict]:
                    PriceSnapshot.world_day >= world.world_day - 21)
             .order_by(PriceSnapshot.world_day))).all():
         closes[g] = close
+    settled = await settles(db, world, closes)
     out: dict[str, dict] = {}
     for g in T.GOODS.values():
         if g.unlock_week > world.current_week:
@@ -177,10 +201,13 @@ async def going_map(db: AsyncSession, world: World) -> dict[str, dict]:
         market = int(going_price(ref, bids.get(g.id), asks.get(g.id)) or g.anchor)
         lo, hi = retail_band(world, g.id, town.get(g.id))
         going = max(lo, min(hi, market))
+        settle = settled.get(g.id)
+        if settle:
+            going = max(lo, min(going, int(round(settle * (1 + RETAIL_DRIFT_UP)))))
         close = closes.get(g.id)
         change = round((going - close) * 100.0 / close, 1) if close else 0.0
-        out[g.id] = {"going": int(going), "market": market, "band": [lo, hi],
-                     "last_close": close, "change_pct": change}
+        out[g.id] = {"going": int(going), "market": market, "settle": settle,
+                     "band": [lo, hi], "last_close": close, "change_pct": change}
     return out
 
 

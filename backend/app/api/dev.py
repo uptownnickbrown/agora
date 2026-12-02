@@ -81,6 +81,7 @@ class GrantIn(BaseModel):
     achievements: list[str] = Field(default_factory=list, max_length=64)
     catch_species: int = Field(default=0, ge=0, le=20)     # new species in the Docks book
     forecast_days: int = Field(default=0, ge=0, le=30)     # past days of Call It history
+    bell_tokens: int = Field(default=0, ge=0, le=3)        # extra rushes on the bell rope
 
 
 @router.post("/worlds/{world_id}/grant")
@@ -89,7 +90,8 @@ async def grant(body: GrantIn, db: DB, world: WorldDep, player: CurrentPlayer):
                               renown=body.renown, goods=body.goods,
                               cosmetics=body.cosmetics, achievements=body.achievements,
                               catch_species=body.catch_species,
-                              forecast_days=body.forecast_days)
+                              forecast_days=body.forecast_days,
+                              bell_tokens=body.bell_tokens)
 
 
 class PresetIn(BaseModel):

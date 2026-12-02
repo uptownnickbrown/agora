@@ -345,7 +345,7 @@ async def test_a_late_poll_sees_every_fill_at_its_own_step_in_order(rich, clock,
         (5, lo, 1, cy["merchant"], False)]
     assert [t["t_ms"] for t in v["takers"]] == [2 * c.step_ms, 5 * c.step_ms]
     assert v["left"] == 2 and v["reveal"]["reason"] == "left"
-    assert v["reveal"]["verdict"] == "nobody" and v["reveal"]["limit"] == c.limit_price
+    assert v["reveal"]["verdict"] == "rival" and v["reveal"]["limit"] == c.limit_price
     # Ordinary trades, settled from the escrow the signs already held.
     assert await holding(game, ben, "bread") == 11 and await holding(game, cy, "bread") == 11
     assert (await player_row(game, ben)).coins == ben_before - hi
@@ -775,7 +775,7 @@ async def test_the_daily_close_settles_carts_before_orders_expire(rich, clock):
     assert [(t["step"], t["price"]) for t in done.takers] == [(2, c.open_price - 2 * c.step)]
     assert await holding(game, ben, "grain") == ben_had + 1    # filled, not expired and refunded
     r = await game["client"].get(url(game, f"/carts/{cart['id']}"), headers=hdr(ann["token"]))
-    assert r.json()["reveal"]["reason"] == "closed" and r.json()["reveal"]["verdict"] == "nobody"
+    assert r.json()["reveal"]["reason"] == "closed" and r.json()["reveal"]["verdict"] == "rival"
     out = await deal(game, ann, cart["id"], "grab", c.open_price)
     assert out["ok"] is False and out["reason"] == "over"
 

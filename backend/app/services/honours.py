@@ -43,6 +43,13 @@ HINTS: dict[str, str] = {
     "survived_drought": "Be holding bread when a price ceiling is on it.",
     "cloth_baron": "Sell forty cloth over the term.",
     "monopolist": "Hold a Crown licence to make a good.",
+    # The finale: the lighthouse fund (weeks 5 and 6) and the Market Wars (week 7).
+    "lighthouse_patron": "Give your fair share or more to the lighthouse fund, and see it lit.",
+    "lighthouse_founder": "Be the largest giver to the lighthouse fund when the lamp is lit.",
+    "market_wars_champion": "Be in the house that tops the Market Wars at the final bell.",
+    "wars_best_rush": "Take the most in a single Shop Rush during the Market Wars.",
+    "wars_best_forecaster": "Call the most Call It questions right during the Market Wars.",
+    "wars_best_steward": "Let the most fish go back into the harbour during the Market Wars.",
 }
 GENERIC_HINT = "Keep playing: Pip will point it out when you are close."
 TROPHY_HINT = "Whispered about at the Docks. Some fish are worth a second cast."

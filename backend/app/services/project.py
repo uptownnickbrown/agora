@@ -64,6 +64,15 @@ DEFAULTS = {
     "harbour_pct": 25,     # the harbour's capacity grows by this much
     "effort": 3,           # extra effort every merchant wakes with, each dawn
     "walk_ins": 2,         # extra walk-ins in every shop's rush
+    # The last call. A fund that dies twenty coppers short is the worst ending
+    # a class project can have, and seeded classes kept landing there (4,780
+    # and 4,240 of 4,800). On the last `match_days` day(s) the Guild adds
+    # `match_pct` coppers to every hundred given, up to `match_cap_pct` of the
+    # target in all: a class that has pulled most of the weight can finish it
+    # with one more push, and a class that has not still cannot.
+    "match_pct": 100,
+    "match_days": 1,
+    "match_cap_pct": 25,
 }
 MIN_GIFT = 10
 GIFT_RENOWN = 5            # once per merchant: your name goes on the list
@@ -77,6 +86,59 @@ BLURB = ("A lamp on the point would bring more ships into harbour and light the 
          "dusk. The Guild will build it if the town puts up the coppers. Anyone may give, "
          "nobody has to, and the light will shine on every shop alike.")
 REFUND_RULE = "If the fund falls short at the deadline, every copper goes home."
+
+
+def match_terms(proj: TownProject, today: int) -> dict:
+    """The Guild's last-call match for this fund, as plain numbers. A fund
+    announced before the match existed takes the defaults. Pure."""
+    params = proj.params or {}
+    pct = int(params.get("match_pct", DEFAULTS["match_pct"]) or 0)
+    days = int(params.get("match_days", DEFAULTS["match_days"]) or 0)
+    cap = params.get("match_cap")
+    if cap is None:
+        cap = int(proj.target) * int(DEFAULTS["match_cap_pct"]) // 100
+    cap = int(cap)
+    by_day = {int(d): int(n) for d, n in (params.get("matched_by_day") or {}).items()}
+    matched = sum(by_day.values())
+    from_day = proj.deadline_day - max(0, days) + 1
+    on = pct > 0 and days > 0 and cap > 0
+    active = (on and proj.state == "open" and from_day <= today <= proj.deadline_day
+              and matched < cap)
+    return {"on": on, "pct": pct, "from_day": from_day, "to_day": proj.deadline_day,
+            "active": active, "matched": matched, "cap": cap,
+            "cap_left": max(0, cap - matched), "by_day": by_day}
+
+
+def matched_through(proj: TownProject, day: int) -> int:
+    by_day = (proj.params or {}).get("matched_by_day") or {}
+    return sum(int(n) for d, n in by_day.items() if int(d) <= day)
+
+
+def gift_needed(remaining: int, terms: dict) -> int:
+    """The smallest gift that fills what the fund still needs today, counting
+    the Guild's match when it is on."""
+    remaining = max(0, int(remaining))
+    if not terms["active"] or remaining <= 0:
+        return remaining
+    pct, left = terms["pct"], terms["cap_left"]
+    gift = -(-remaining * 100 // (100 + pct))          # ceil: the match covers the rest
+    if remaining - gift > left:                        # ... unless the Guild's purse runs out
+        gift = remaining - left
+    while gift < remaining and gift + min(left, gift * pct // 100) < remaining:
+        gift += 1                                      # integer rounding of the match
+    return min(gift, remaining)
+
+
+def match_line(terms: dict, today: int) -> str | None:
+    if not terms["on"]:
+        return None
+    rate = ("copper for copper" if terms["pct"] == 100
+            else f"{terms['pct']} coppers for every hundred")
+    when = ("Today" if terms["from_day"] <= today <= terms["to_day"]
+            else "On the last day" if terms["from_day"] == terms["to_day"]
+            else f"From day {terms['from_day']}")
+    return (f"{when} the Guild matches every gift, {rate}, "
+            f"up to {terms['cap']} coppers in all.")
 
 
 # =============================================================================
@@ -207,14 +269,18 @@ async def view(db: AsyncSession, world: World, player: Player) -> dict:
     enrolled = [p for p in people.values() if not p.is_visitor]
     silent = sum(1 for p in enrolled if p.id not in given)
 
+    terms = match_terms(proj, world.world_day)
     running, history = 0, []
-    for day in sorted(by_day):
-        running += by_day[day]
-        history.append({"day": day, "coins": by_day[day], "raised": running})
+    for day in sorted(set(by_day) | set(terms["by_day"])):
+        added = terms["by_day"].get(day, 0)
+        running += by_day.get(day, 0) + added
+        history.append({"day": day, "coins": by_day.get(day, 0), "matched": added,
+                        "raised": running})
 
     mine = given.get(player.id, 0)
     my_rows = [r for r in rows if r.player_id == player.id]
     remaining = max(0, proj.target - proj.raised)
+    needed = gift_needed(remaining, terms)
     can_give = (proj.state == "open" and world.state in LIVE and remaining > 0
                 and world.world_day <= proj.deadline_day)
     fair = int(params.get("fair_share") or 0)
@@ -233,11 +299,19 @@ async def view(db: AsyncSession, world: World, player: Player) -> dict:
         "merchants": len(enrolled), "fair_share": fair,
         "givers": givers, "givers_count": len(given), "silent": silent, "others": hidden,
         "history": history,
+        # The Guild's last-call match. `gift_to_finish` is the gift that would
+        # fill the fund right now (smaller than `remaining` while the match is on).
+        "match": {"on": terms["on"], "active": terms["active"] and can_give,
+                  "pct": terms["pct"], "from_day": terms["from_day"],
+                  "to_day": terms["to_day"], "matched": terms["matched"],
+                  "cap": terms["cap"], "cap_left": terms["cap_left"],
+                  "line": match_line(terms, world.world_day) if proj.state == "open" else None},
+        "gift_to_finish": needed if can_give else 0,
         "me": {
             "given": mine, "gifts": len(my_rows),
             "refunded": sum(r.coins for r in my_rows if r.refunded),
-            "can_give": can_give, "min": min(MIN_GIFT, remaining) if can_give else 0,
-            "max": min(int(player.coins), remaining) if can_give else 0,
+            "can_give": can_give, "min": min(MIN_GIFT, needed) if can_give else 0,
+            "max": min(int(player.coins), needed) if can_give else 0,
             "fair_share_met": fair > 0 and mine >= fair,
         },
     }
@@ -294,6 +368,7 @@ async def instructor_view(db: AsyncSession, world: World) -> dict:
         "non_givers": len(people) - len(givers),
         "top3_share_pct": round(100 * top3 / proj.raised, 1) if proj.raised else 0.0,
         "visitor_coins": sum(r.coins for r in rows if r.player_id not in enrolled_ids),
+        "matched": match_terms(proj, world.world_day)["matched"],
         "merchants": merchants,
         "houses": sorted(by_house.values(), key=lambda h: (-h["coins"], h["house"])),
     }
@@ -328,10 +403,18 @@ async def contribute(db: AsyncSession, world: World, player: Player, coins) -> d
     remaining = proj.target - proj.raised
     if remaining <= 0:
         raise GameError("The fund is full.")
-    floor = min(MIN_GIFT, remaining)
+    terms = match_terms(proj, world.world_day)
+    needed = gift_needed(remaining, terms)
+    floor = min(MIN_GIFT, needed)
     if coins < floor:
         raise GameError(f"the smallest gift is {floor} coppers")
-    taken = min(coins, remaining)
+    taken = min(coins, needed)
+    # The Guild's share: its own coppers, never a merchant's, so nothing is
+    # minted into a purse and a failed fund refunds only what merchants gave.
+    matched = 0
+    if terms["active"]:
+        matched = max(0, min(taken * terms["pct"] // 100, terms["cap_left"],
+                             remaining - taken))
     adjust_coins(player, -taken)            # refuses if the purse is short
     first_gift = not await db.scalar(
         select(func.count()).select_from(ProjectContribution).where(
@@ -339,11 +422,16 @@ async def contribute(db: AsyncSession, world: World, player: Player, coins) -> d
             ProjectContribution.player_id == player.id))
     db.add(ProjectContribution(world_id=world.id, project_id=proj.id, player_id=player.id,
                                world_day=world.world_day, coins=taken))
-    proj.raised += taken
+    proj.raised += taken + matched
+    if matched:
+        by_day = dict((proj.params or {}).get("matched_by_day") or {})
+        key = str(world.world_day)
+        by_day[key] = int(by_day.get(key) or 0) + matched
+        proj.params = {**(proj.params or {}), "matched_by_day": by_day}
     funded = proj.raised >= proj.target
     await emit(db, world, "project_contribution",
-               {"project": proj.key, "coins": taken, "raised": int(proj.raised),
-                "target": int(proj.target)}, actor=player.id)
+               {"project": proj.key, "coins": taken, "matched": matched,
+                "raised": int(proj.raised), "target": int(proj.target)}, actor=player.id)
     renown = None
     if first_gift:
         renown = await renown_svc.award(db, world, player, GIFT_RENOWN, "project_gift")
@@ -362,13 +450,18 @@ async def contribute(db: AsyncSession, world: World, player: Player, coins) -> d
         db.add(CrierPost(
             world_id=world.id, world_day=world.world_day, kind="news",
             title="The lighthouse fund is full!",
-            body=(f"{givers} merchant{'s' if givers != 1 else ''} put up {proj.raised} coppers "
-                  f"between them, and {player.merchant_name} laid the last one down. {when}\n"
+            body=(f"{givers} merchant{'s' if givers != 1 else ''} put up "
+                  f"{proj.raised - match_terms(proj, world.world_day)['matched']} coppers "
+                  "between them"
+                  + (f", the Guild added {match_terms(proj, world.world_day)['matched']}"
+                     if match_terms(proj, world.world_day)["matched"] else "")
+                  + f", and {player.merchant_name} laid the last one down. {when}\n"
                   "The light will shine on every shop in town, the givers' and everyone "
                   "else's.")))
     player.last_active_day = world.world_day
     await db.flush()
-    return {"taken": taken, "asked": coins, "funded": funded, "coins": int(player.coins),
+    return {"taken": taken, "asked": coins, "matched": matched, "funded": funded,
+            "coins": int(player.coins),
             "renown": ({"gained": renown["amount"], "total": renown["renown"],
                         "rank": renown["rank"], "rank_up": renown["rank_up"]}
                        if renown else None),
@@ -404,17 +497,21 @@ async def announce(db: AsyncSession, world: World, params: dict | None = None,
         params={"name": p.get("name") or NAME, "per_head": int(p["per_head"]),
                 "heads": heads, "fair_share": math.ceil(target / max(1, heads)),
                 "harbour_pct": int(p["harbour_pct"]), "effort": int(p["effort"]),
-                "walk_ins": int(p["walk_ins"]), "light_day": max(light, deadline)})
+                "walk_ins": int(p["walk_ins"]), "light_day": max(light, deadline),
+                "match_pct": int(p["match_pct"]), "match_days": int(p["match_days"]),
+                "match_cap": target * int(p["match_cap_pct"]) // 100})
     db.add(proj)
     await db.flush()
     days = proj.deadline_day - opens + 1
+    last_call = match_line(match_terms(proj, world.world_day), world.world_day)
     db.add(CrierPost(
         world_id=world.id, world_day=world.world_day, kind="event",
         title=headline or "The town means to build a lighthouse",
         body=(f"The Guild will raise a lamp on the point if the town puts up {target} coppers "
               f"within {days} days. Give what you like at the Guild Hall, or nothing at all: "
               "names go in the Crier, and the light will shine on every shop alike.\n"
-              f"{' '.join(e['text'] for e in effects_of(proj.params))} {REFUND_RULE}")))
+              f"{' '.join(e['text'] for e in effects_of(proj.params))} {REFUND_RULE}"
+              + (f" {last_call}" if last_call else ""))))
     await emit(db, world, "project_announced",
                {"project": key, "target": target, "opens_day": opens,
                 "deadline_day": proj.deadline_day, "light_day": proj.params["light_day"]})
@@ -527,6 +624,24 @@ async def close_hook(db: AsyncSession, world: World) -> dict | None:
     params = proj.params or {}
     if proj.state == "open" and world.world_day >= proj.deadline_day:
         await deadline(db, world, proj)
+    terms = match_terms(proj, world.world_day + 1)
+    if (proj.state == "open" and terms["on"] and world.world_day + 1 == terms["from_day"]
+            and not params.get("match_called")):
+        # Tomorrow the match begins: cry it, once.
+        proj.params = {**params, "match_called": world.world_day}
+        params = proj.params
+        short = max(0, int(proj.target) - int(proj.raised))
+        rate = "copper for copper" if terms["pct"] == 100 else f"{terms['pct']} to the hundred"
+        db.add(CrierPost(
+            world_id=world.id, world_day=world.world_day, kind="event",
+            title="Last call for the lighthouse",
+            body=(f"The fund stands at {proj.raised} of {proj.target} coppers, {short} short, "
+                  f"and it closes at tomorrow's bell. Tomorrow the Guild matches every gift, "
+                  f"{rate}, up to {terms['cap_left']} coppers. {REFUND_RULE}")))
+        await emit(db, world, "project_last_call",
+                   {"project": proj.key, "raised": int(proj.raised),
+                    "target": int(proj.target), "match_pct": terms["pct"],
+                    "cap": terms["cap_left"]})
     if proj.state == "funded" and world.world_day >= int(params.get("light_day") or 0):
         await light(db, world, proj)
     if proj.state != "lit":
@@ -589,9 +704,10 @@ async def dawn_block(db: AsyncSession, world: World, player: Player, day: int) -
     if proj is None or day < proj.announced_day - 1:
         return None
     rows = await _rows(db, proj)
-    raised = sum(r.coins for r in rows if r.world_day <= day)
+    raised = sum(r.coins for r in rows if r.world_day <= day) + matched_through(proj, day)
     that_day = [r for r in rows if r.world_day == day]
     news = await _day_news(db, world, day)
+    terms = match_terms(proj, day + 1)
     lit = proj.lit_day is not None and proj.lit_day <= day + 1
     # Was the fund still open on that day? (Then every dawn shows where it stands.)
     open_then = (proj.announced_day <= day <= proj.deadline_day
@@ -615,7 +731,14 @@ async def dawn_block(db: AsyncSession, world: World, player: Player, day: int) -
         "days_left": max(0, proj.deadline_day - day) if not lit and news != "failed" else 0,
         "day": {"coins": sum(r.coins for r in that_day),
                 "givers": len({r.player_id for r in that_day}),
+                "matched": terms["by_day"].get(day, 0),
                 "mine": sum(r.coins for r in that_day if r.player_id == player.id)},
+        # This morning is the last call: the Guild matches today's gifts.
+        "last_call": bool(terms["on"] and proj.state == "open"
+                          and terms["from_day"] <= day + 1 <= terms["to_day"]),
+        "match_line": (match_line(terms, day + 1)
+                       if terms["on"] and proj.state == "open"
+                       and terms["from_day"] <= day + 1 <= terms["to_day"] else None),
         "given": sum(r.coins for r in rows if r.player_id == player.id and r.world_day <= day),
         "refund": refund,
         "lit": lit, "effort_bonus": int(params.get("effort") or 0) if lit else 0,
@@ -635,7 +758,7 @@ async def crier_facts(db: AsyncSession, world: World, day: int) -> dict | None:
     if proj.state == "open" and day > proj.deadline_day:
         return None
     rows = await _rows(db, proj)
-    raised = sum(r.coins for r in rows if r.world_day <= day)
+    raised = sum(r.coins for r in rows if r.world_day <= day) + matched_through(proj, day)
     that_day: dict[uuid.UUID, int] = {}
     for r in rows:
         if r.world_day == day:

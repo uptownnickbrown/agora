@@ -95,9 +95,9 @@ async def test_digest_flags_inactive_students(client, session_factory):
         world = await db.get(World, uuid.UUID(out["world_id"]))
         msg = await build_digest(db, world, 1)
     assert joined["merchant"] in msg.text
-    assert "need a nudge" in msg.text
+    assert "### Check in with" in msg.text and "no activity since day 1 (7 days)" in msg.text
     assert msg.attachments and msg.attachments[0][0].endswith(".csv")
-    assert "email,merchant" in msg.attachments[0][2]
+    assert "student,email" in msg.attachments[0][2]
 
 
 @pytest.mark.anyio

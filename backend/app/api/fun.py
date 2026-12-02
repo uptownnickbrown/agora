@@ -88,19 +88,28 @@ async def haggle_open(db: DB, world: WorldDep, player: CurrentPlayer):
 class CounterIn(BaseModel):
     price: int | None = Field(default=None, gt=0, le=100_000)
     stance: Literal["hold", "sweeten", "middle"] | None = None
+    # Optional: the `id` of the table the client is looking at. A mismatch is
+    # refused (the visitor changed between the look and the answer).
+    id: str | None = Field(default=None, max_length=64)
 
 
 @router.post("/worlds/{world_id}/haggle/counter")
 async def haggle_counter(body: CounterIn, db: DB, world: WorldDep, player: CurrentPlayer):
     if (body.price is None) == (body.stance is None):
         raise GameError("send a price or a stance (hold, sweeten, middle), one of the two")
-    out = await caravan_svc.counter(db, world, player, price=body.price, stance=body.stance)
+    out = await caravan_svc.counter(db, world, player, price=body.price, stance=body.stance,
+                                    expect=body.id)
     return await caravan_svc.flavoured(db, world, player, out)
 
 
+class AcceptIn(BaseModel):
+    id: str | None = Field(default=None, max_length=64)
+
+
 @router.post("/worlds/{world_id}/haggle/accept")
-async def haggle_accept(db: DB, world: WorldDep, player: CurrentPlayer):
-    out = await caravan_svc.accept(db, world, player)
+async def haggle_accept(db: DB, world: WorldDep, player: CurrentPlayer,
+                        body: AcceptIn | None = None):
+    out = await caravan_svc.accept(db, world, player, expect=body.id if body else None)
     return await caravan_svc.flavoured(db, world, player, out)
 
 

@@ -20,7 +20,7 @@ EXPLANATIONS: dict[str, str] = {
     "u1-scarcity":
         "Scarcity means wants exceed available resources, so every choice involves a trade-off. A common trap is confusing scarcity with a shortage, which is a temporary gap between quantity demanded and supplied at a given price, not a permanent condition of limited resources.",
     "u1-scarcity-2":
-        "Scarcity exists because wants exceed resources, so only making resources unlimited relative to wants removes that gap. Doubling money is a classic trap: it raises nominal wealth but does not create more real goods, leaving scarcity intact.",
+        "Scarcity is about real things: land, goods and hours are limited while wants are not. Doubling the coins adds no loaf, loom or hour, so the same goods are simply bid for with more coins and prices rise. \"It ends\" tempts because a fuller purse feels like plenty, but coins are a claim on goods, not goods. Scarcity is also not a matter of who holds the coins: it faces everyone.",
     "u1-scarcity-3":
         "Scarcity means your total resource (20 effort) is fixed while desired activities exceed it, forcing trade-offs. A shortage tempts because it sounds similar, but shortages are temporary price-driven gaps, not the permanent fact of limited resources.",
     "u1-scarcity-4":
@@ -126,7 +126,7 @@ EXPLANATIONS: dict[str, str] = {
     "w2-shift-1":
         "The festival increased consumers' desire to buy garments at every price, shifting demand right and driving prices up. Students often pick \"movement along demand\" thinking rising prices caused the shift, but the festival is the underlying cause, not the price change.",
     "w2-shift-2":
-        "Higher prices motivated new producers to enter, expanding the quantity supplied at every price, which shifts the supply curve rightward. Students often confuse this with movement along supply, but that describes existing sellers reacting to price, not new producers entering the market.",
+        "Sellers offering more because the price rose is a movement along the supply curve: the curve already says how much they bring at each price. Supply shifts only when something other than the good's own price changes, such as costs, tools or the number of makers. \"A shift of supply to the right\" tempts because more is on offer, but the price did that. The festival shifted demand; this question is about how sellers answered.",
     "w2-shift-4":
         "Lower production costs let sellers profitably offer more at every price, shifting supply right. \"Movement along the curve\" tempts students who confuse a price change (which moves along the curve) with a cost change (which shifts it).",
     "w2-shift-5":
@@ -142,7 +142,7 @@ EXPLANATIONS: dict[str, str] = {
     "w3-det-4":
         "Demand becomes more elastic over time because buyers need a while to find and switch to substitutes, such as other fuels or tools that burn less. \"Perfectly inelastic\" tempts because charcoal feels essential this week, but given enough time buyers find a way around a dear good.",
     "w3-det-5":
-        "Rent takes a big share of your budget, so a 10% rise forces a real change in what you do. Pins cost almost nothing next to your income, so a 10% rise barely changes how many you buy. \"Each price rose by ten percent\" tempts, but the share of the budget at stake is what drives the response.",
+        "Cloth takes a big share of the tailor's budget, so a 10% rise costs real coppers and forces a rethink: buy less, find another weaver, change the line. Thread is so small a part of spending that a 10% rise is hardly noticed. \"Both alike\" tempts because the percentages match, but the share of the budget at stake is what drives how strongly a buyer responds.",
     "w3-diag-ceiling":
         "A price ceiling is set below equilibrium, so quantity demanded exceeds quantity supplied, creating a shortage of 40 units. The surplus option tempts because it looks like a price floor situation, but floors sit above equilibrium, not below.",
     "w3-diag-elastic":
@@ -202,7 +202,7 @@ EXPLANATIONS: dict[str, str] = {
     "w4-mc-1":
         "Fixed build cost is spread across every unit produced, so each extra unit carries a smaller share of that overhead, pulling average cost down. \"Stays constant\" tempts students who confuse this with constant marginal cost, but average cost keeps falling here.",
     "w4-shut-1":
-        "Shut down temporarily when price falls below variable cost, because fixed/sunk costs are already gone either way. \"Produce anyway\" tempts students who think sunk costs justify continued losses, but ignoring them is exactly right. Selling the factory confuses short-run with permanent exit.",
+        "Pause when the price is below what each unit costs in inputs, because then every unit made adds to the loss. The upkeep is owed tonight either way and the build cost is long spent, so neither belongs in tonight's decision. \"Earn something toward it\" tempts, but a unit that sells for less than its own inputs earns nothing toward anything. Had the price covered the inputs, running would be right even at an overall loss. Selling up mistakes one bad night for the long run.",
     "w4-shut-3":
         "Pausing is correct because price (25) falls below avoidable cost (30), so each tool made loses you an extra 5. The upkeep is owed tonight either way, so it never tips the decision. \"Each sale helps pay the upkeep\" is the classic trap: a cost you owe regardless cannot justify a sale that loses money. Exiting the trade is premature after one bad night.",
     "w4-shut-4":
@@ -286,7 +286,7 @@ EXPLANATIONS: dict[str, str] = {
     "w7-cart-4":
         "Fewer members make monitoring simpler, so defection is caught quickly and punishment follows fast. Many members with secret sales is the classic trap: it sounds stable, but hidden deals make cheating nearly undetectable, which actually destroys cartels.",
     "w7-cart-5":
-        "Public prices let cartel members instantly spot cheating, so the temptation to secretly undercut collapses. The trap is thinking transparency only helps the Crown; it cuts both ways, stabilizing collusion while also exposing it to regulators.",
+        "A secret price cut pays only while the others keep the high price. When every trade is printed, a cheap sale is seen at once and the others cut too, so the gain from cheating disappears and the compact holds more easily. \"It grows\" tempts because public prices show what to beat, but they show the cheater too. The same record is also the evidence the Crown would need.",
     "w7-cartel-1":
         "Selling below 200 lets a cheater steal customers from rivals who still honor the agreement, boosting that firm's profit in the short run. Raising price to 250 tempts no one individually because customers would simply buy from the other members still charging 200.",
     "w7-diff-1":
@@ -343,9 +343,9 @@ WRONG: dict[str, dict[int, str]] = {
         3: "Unequal shares are real, but that is about who has what. Scarcity applies to rich and poor alike, since nobody has enough for everything they might want.",
     },
     "u1-scarcity-2": {
-        0: "More coins feels like more wealth. Coins are only a claim on goods, and doubling them does not put one more loaf on the shelf.",
-        1: "Lower prices sound as if they would make things easier to get. A cap changes what goods cost in coins, but not how many goods there are.",
-        3: "Sharing equally changes who gets what, and it can feel fairer. It leaves the total the same, so people's wants still add up to more than there is.",
+        0: "A fuller purse does feel like plenty. Coins are only a claim on goods, and doubling them does not put one more loaf on a shelf.",
+        1: "More coins sounds as if it should make buying easier. With the same goods and twice the coins, think about which way sellers will move their tags.",
+        3: "It is true the silver changes who can outbid whom. Even the richest merchant still has limited hours and goods to choose among, so the limit faces everyone.",
     },
     "u1-scarcity-3": {
         1: "Running out of effort does feel like a shortage. A shortage is about a price being too low in a market, and nobody is selling you effort here; you simply have a set amount.",
@@ -608,9 +608,9 @@ WRONG: dict[str, dict[int, str]] = {
         3: "Sellers did end up selling more at a higher price, which is a slide along their curve. That was their response; the festival itself acted on the buyers' side.",
     },
     "w2-shift-2": {
-        0: "The festival story is about buyers, so demand comes to mind first. This part of the story is about students who make garments, so look at the sellers' side.",
-        2: "Higher prices do move buyers along their curve. The question is about new makers joining in, which is a change on the selling side.",
-        3: "You have the right curve but the direction is reversed. More people making garments means more offered for sale, not less.",
+        0: "More garments on offer does look like supply growing. Ask what changed for the makers: only the price they could get, and the supply curve already describes how they answer a price.",
+        2: "The festival did shift demand, and that is what raised the price. This question is about what the makers did next, so look at the selling side.",
+        3: "Higher prices can feel like a sign of things running short. Here makers are bringing more to market, not less, and nothing changed for them except the price.",
     },
     "w2-shift-4": {
         1: "Cheaper cloth making sounds like good news for buyers. The looms changed the weavers' costs, so the change starts with the sellers.",
@@ -648,9 +648,9 @@ WRONG: dict[str, dict[int, str]] = {
         3: "Charcoal can feel like something you simply must have. Given time, people find other fuels or ways to use less, so the reaction is not zero for ever.",
     },
     "w3-det-5": {
-        1: "Small things are easy to give up, which makes this tempting. They are also so cheap that a 10% rise is hardly worth changing your habits for.",
-        2: "The percentages match, so the reactions seem as if they should match too. What matters is how many coins each rise takes out of your budget.",
-        3: "A shop does need both, but needing something does not stop you from adjusting. Think about which rise is big enough to make you rethink your plans.",
+        1: "Small things are easy to give up, which makes this tempting. They are also so cheap that a 10% rise is hardly worth changing a habit for.",
+        2: "The percentages match, so the reactions seem as if they should match too. What matters is how many coppers each rise takes out of the tailor's budget.",
+        3: "A tailor does need both, but needing something does not stop you from adjusting. Think about which rise is big enough to make the tailor rethink the week's plans.",
     },
     "w3-diag-ceiling": {
         1: "You have read the two quantities off the chart, but attached them to the wrong sides. At a low price, it is buyers who want a lot and sellers who bring little.",
@@ -798,9 +798,9 @@ WRONG: dict[str, dict[int, str]] = {
         3: "The two do get closer as output grows. The average still includes the build cost, which the cost of one more unit leaves out.",
     },
     "w4-shut-1": {
-        0: "Wanting to earn back what you paid for the factory is very natural. That money is spent whether you run this week or not, so it cannot justify making more losses on top.",
-        2: "A bad week is alarming, but selling up is a decision about the long run. For this week alone, ask only whether running loses more than standing still.",
-        3: "It seems fair that buyers should cover your costs. Demand has just slumped, so buyers will not pay more; the choice you control is whether to run at all.",
+        0: "Wanting each sale to chip away at the upkeep is the natural instinct. Check what one unit brings in against the inputs it uses up: tonight every unit made deepens the loss.",
+        2: "Wanting the build cost to earn its keep is very natural. That money is spent whether the works runs tonight or not, so it cannot justify making a fresh loss on top.",
+        3: "A night at a loss is alarming, but selling up is a decision about the long run. For tonight, ask only whether running loses more than standing still.",
     },
     "w4-shut-3": {
         1: "Wanting each sale to help with the upkeep is the natural instinct. Check what one tool brings in against what it costs to make: every tool sold tonight adds to the loss.",
@@ -1008,9 +1008,9 @@ WRONG: dict[str, dict[int, str]] = {
         3: "A cartel earning high profits draws in newcomers. New sellers who never joined the agreement can undercut it, so open entry works against the cartel.",
     },
     "w7-cart-5": {
-        1: "Think about what policing a cartel means: catching members who sell below the agreed price. Seeing every trade makes that easier, not harder.",
-        2: "Trust is exactly what a cartel is short of. Being able to check on one another changes a great deal, and so does being watched from outside.",
-        3: "Doing something in the open does not make it lawful. Public trades also give the Crown the evidence it would need.",
+        1: "Knowing the price to beat does make an undercut easy to aim. The same page shows your own cheap sale to every other member the next morning, and they will not sit still.",
+        2: "Trust is exactly what a compact is short of, since each member gains by cheating. Being able to check on one another changes a great deal.",
+        3: "The undercut itself pays the same, but only until the others notice. Think about how long a secret lasts when every trade is in the paper.",
     },
     "w7-cartel-1": {
         0: "More coin per sale sounds good. If you alone charge 250 while the others hold at 200, think about where your buyers will go.",

@@ -189,7 +189,9 @@ def test_perks_stay_bounded_when_every_spot_is_filled():
 def test_the_price_ladder_runs_from_pocket_money_to_a_week_of_saving():
     sold = sorted((p["price"], pid) for pid, p in shopkit.PIECES.items() if p["price"])
     prices = [price for price, _ in sold]
-    assert len(prices) == 26 and prices[0] == 90 and prices[-1] == 4200
+    # fun2: the Keeper's Brass Lantern (6,500) is the rung week 7 saves for; the
+    # peacock (4,200) stays the last piece that hangs on the shopfront.
+    assert len(prices) == 27 and prices[0] == 90 and prices[-2:] == [4200, 6500]
     # cheap early pieces: several inside a single week-1 day ...
     assert sum(1 for x in prices if x <= ENGAGED_INCOME[1]) >= 6
     # ... four-figure prestige pieces late ...

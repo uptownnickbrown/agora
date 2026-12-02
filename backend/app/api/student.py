@@ -338,12 +338,18 @@ async def my_shop(db: DB, world: WorldDep, player: CurrentPlayer):
                 EconEvent.world_day == world.world_day - 1)
         )
     ).all()
+    # `sold_yesterday` is what the overnight shoppers bought after the keeper
+    # left (the badge on the shelf); a rush is already in the purse when its
+    # bell rings and is reported apart, as `rush_yesterday`.
     ysold: dict[str, int] = {}
+    yrush: dict[str, int] = {}
     for pl in sales:
-        ysold[pl["good"]] = ysold.get(pl["good"], 0) + pl["qty"]
+        book = yrush if pl.get("via") == "rush" else ysold
+        book[pl["good"]] = book.get(pl["good"], 0) + int(pl.get("qty") or 0)
     return [{"good_id": l.good_id, "price": l.price, "qty": l.qty,
              "sold_total": l.sold_total,
-             "sold_yesterday": ysold.get(l.good_id, 0)} for l in listings]
+             "sold_yesterday": ysold.get(l.good_id, 0),
+             "rush_yesterday": yrush.get(l.good_id, 0)} for l in listings]
 
 
 # -- guild loan (anti-ruin) -----------------------------------------------------------

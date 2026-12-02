@@ -283,7 +283,18 @@ async def test_caravan_limit_follows_the_going_price(game):
                     db.add(PriceSnapshot(world_id=world.id, good_id=g.id,
                                          world_day=world.world_day - 1,
                                          close=g.anchor * 2, volume=10))
-    r = await client.get(f"/worlds/{wid}/haggle", headers=hdr(alice["token"]))
+            # ... and still does this morning: the visitor reads today's square as
+            # well as last night's close (a buyer takes the lower of the two).
+            from app.models import DbTrade
+            from app.services.market import stamp
+
+            pid = uuid.UUID(alice["player_id"])
+            for i, g in enumerate(T.GOODS.values()):
+                db.add(DbTrade(world_id=world.id, good_id=g.id, buyer_player_id=pid,
+                               seller_player_id=pid, price=g.anchor * 2, qty=1,
+                               world_day=world.world_day, seq=stamp() + i))
+    # GET /haggle only previews the waiting visitor; the POST seats them.
+    r = await client.post(f"/worlds/{wid}/haggle/open", headers=hdr(alice["token"]))
     assert r.status_code == 200, r.text
     async with game["session_factory"]() as db:
         s = await db.scalar(select(HaggleSession).where(

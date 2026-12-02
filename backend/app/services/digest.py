@@ -27,7 +27,7 @@ from ..pedagogy.playbook import build_playbook, tidy_markdown
 from .profile import plain_name
 from .email import EmailError, EmailMessage, brief_shell, markdown_to_html, send_logged
 
-INACTIVE_DAYS = 5  # roster flag threshold, same as the dashboard
+INACTIVE_DAYS = 5  # the Feed's disengagement threshold (the brief's own list is pedagogy/checkin)
 LOW_MASTERY = 0.4
 
 # Same-day builds are identical (playbook + stats change at the close), and
@@ -145,29 +145,13 @@ async def build_digest(db: AsyncSession, world: World, week: int) -> EmailMessag
     mover = await _week_mover(db, world, week)
     weak = await _weakest_objectives(db, world, week=week)
 
-    at_risk: list[str] = []
-    # Keyed by player id, never by display name: two students who share a
-    # name must not be handed each other's email and mastery.
-    by_player = {r["player_id"]: r for r in rows}
-    roster = (
-        await db.scalars(select(Player).where(Player.world_id == world.id,
-                                              ~Player.is_npc,
-                                              ~Player.is_visitor))
-    ).all()
-    for p in roster:
-        reasons = []
-        if world.world_day - p.last_active_day >= INACTIVE_DAYS:
-            reasons.append(f"inactive {world.world_day - p.last_active_day} days")
-        row = by_player.get(str(p.id))
-        if row and world.current_week >= 2 and row["mastery"] < LOW_MASTERY:
-            reasons.append(f"mastery {row['mastery']:.0%}")
-        if reasons:
-            email = row["email"] if row else ""
-            # plain_name: a name stored before registration validated it
-            # cannot start a heading or a second paragraph in the brief.
-            at_risk.append(f"- **{plain_name(p.merchant_name)}**"
-                           + (f" ({email})" if email else "")
-                           + ": " + ", ".join(reasons))
+    # Who is worth a word this week, and why in one line (pedagogy/checkin:
+    # the same list the console shows). Keyed by player id throughout, never
+    # by display name: two students who share a name must not be handed each
+    # other's email and mastery.
+    from ..pedagogy.checkin import BRIEF_NAMES, check_in_list
+
+    check_in = await check_in_list(db, world)
 
     # The sixty-second version rides on top: the professor who reads nothing
     # else still walks into Monday knowing the story, the gap, and the risk.
@@ -182,16 +166,33 @@ async def build_digest(db: AsyncSession, world: World, week: int) -> EmailMessag
     if weak:
         fast.append(f"- Weakest objective{'s' if len(weak) != 1 else ''}: "
                     f"{', '.join(weak)}. The misconceptions section below starts there.")
-    if at_risk:
-        fast.append(f"- {len(at_risk)} student{'s' if len(at_risk) != 1 else ''} "
-                    "may need a nudge (names at the bottom).")
+    fast.append("")
+    # Always present, so its absence is never mistaken for good news.
+    fast.append("### Check in with")
+    if check_in:
+        for row in check_in[:BRIEF_NAMES]:
+            fast.append(f"- **{row['merchant']}**"
+                        + (f" ({row['email']})" if row["email"] else "")
+                        + f": {'; '.join(row['reasons'])}.")
+        if len(check_in) > BRIEF_NAMES:
+            more = len(check_in) - BRIEF_NAMES
+            fast.append(f"- {more} more student{'s' if more != 1 else ''} "
+                        "listed at the bottom.")
+    else:
+        fast.append("- Nobody this week: every student has been active in the last "
+                    "three days and none is far under the class on mastery.")
     fast.append("")
 
     tail: list[str] = []
-    if at_risk:
-        tail += ["## Students who may need a nudge", *at_risk, ""]
-    tail += ["The current gradebook is attached as CSV (imports directly "
-             "into most LMS gradebooks).", ""]
+    if len(check_in) > BRIEF_NAMES:
+        tail += ["## Everyone worth a word this week"]
+        for row in check_in:
+            tail.append(f"- **{row['merchant']}**"
+                        + (f" ({row['email']})" if row["email"] else "")
+                        + f": {'; '.join(row['reasons'])}.")
+        tail.append("")
+    tail += ["The current gradebook is attached as CSV, in percent, one row per student "
+             "keyed on email. A Canvas-format file is on the console's Gradebook tab.", ""]
 
     # One renderer-safe document: the playbook may have been polished by a
     # model, and a wrapped line or an unpaired asterisk shows as a literal

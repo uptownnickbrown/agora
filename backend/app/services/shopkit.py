@@ -161,6 +161,17 @@ PIECES: dict[str, dict] = {
         _p("peacock", _BOUTIQUE["peacock"]["name"], "pet", "tip_pct", 15,
            price=4200, rank="trader", layer="peacock", icon="cosmetics/peacock",
            blurb="Customers adore it and pay for the privilege."),
+        # -- the finale: the last thing on the ladder (Trader) --------------------------------
+        # Week 7 had nothing left to want: by day 46 the median seeded purse was
+        # 4,430 and half the class could afford everything (BALANCE.md section 9).
+        # At 6,500 a quarter of that class can buy it on day 46 and the median
+        # student is two or three good days short, which is the week that is left.
+        # A keepsake (drawn from `icon`, like the earned ones), so it needs no
+        # shopfront layer.
+        _p("lamp_keeper", "Keeper's Brass Lantern", "lamp", "regulars", 1, price=6500,
+           rank="trader", layer=None, where="owner", icon="ui/icon_lighthouse",
+           blurb="A harbour keeper's lantern for the counter. People find their way back "
+                 "to a shop with a light in it: one more regular every rush."),
         # -- Earned, never sold ------------------------------------------------------------
         _p("trophy_shelf", "Trophy Shelf", "wall", "regulars", 2, where="counter",
            earned_by="prestige:1", earn_hint="Earn your first prestige star",

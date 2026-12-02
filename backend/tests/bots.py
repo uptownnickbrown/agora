@@ -566,25 +566,89 @@ async def spend_like_a_student(db: AsyncSession, world: World, bot: Bot, player:
 PUBLIC_SPIRIT = {"casual": 0.05, "engaged": 0.15, "top": 0.3}
 
 
+# A fund in sight of its target on its last days pulls a class together: the
+# keen are this many times likelier to give, and give more of what they can spare.
+RALLY = 3.0
+RALLY_WITHIN = 0.30      # of the target still missing
+RALLY_DAYS = 2
+HOLD_BACK_PCT = 10       # of the target left for the Guild's match day
+
+
 async def give_to_the_town(db: AsyncSession, world: World, bot: Bot, player: Player,
                            reserve: int) -> None:
     """While the lighthouse fund is open some students give: up to a fair
-    share over the fortnight, never more than a third of the spare purse."""
+    share over the fortnight, never more than a third of the spare purse. On
+    the last days, with the target in sight (and the Guild matching gifts),
+    the class rallies: more of them give, and up to half of what they can spare."""
     if world.current_week < 5:
         return
     try:
         from app.services import project as project_svc
     except ImportError:
         return
-    if bot.rng.random() > PUBLIC_SPIRIT.get(bot.engagement, 0.1):
-        return
     proj = await project_svc.current(db, world)
     if proj is None or getattr(proj, "state", None) != "open":
+        # draw anyway, so a bot's later choices do not depend on the fund's state
+        bot.rng.random()
+        return
+    spirit = PUBLIC_SPIRIT.get(bot.engagement, 0.1)
+    remaining = max(0, int(proj.target) - int(proj.raised))
+    days_left = int(proj.deadline_day) - int(world.world_day) + 1
+    rally = (RALLY > 1 and days_left <= RALLY_DAYS
+             and remaining <= int(proj.target) * RALLY_WITHIN)
+    if rally:
+        spirit = min(0.95, spirit * RALLY)
+    if bot.rng.random() > spirit:
         return
     spare = player.coins - reserve
-    gift = min(spare // 3, 400)
+    gift = min(spare // 2, 600) if rally else min(spare // 3, 400)
+    terms = project_svc.match_terms(proj, world.world_day)
+    if terms["on"] and world.world_day < terms["from_day"]:
+        # The last tenth is cheaper on the Guild's match day: a class that can
+        # read the notice leaves it for then.
+        gift = min(gift, int(proj.target) * (100 - HOLD_BACK_PCT) // 100 - int(proj.raised))
     if gift >= 20:
         await _try(project_svc.contribute(db, world, player, gift // 10 * 10))
+
+
+async def rally_to_finish(db: AsyncSession, world: World, bots: list[Bot],
+                          within: float = RALLY_WITHIN, upto_pct: int = 100,
+                          from_day_before: int = 0) -> int:
+    """The class pulls together on the fund's last day: while it is open and
+    within `within` of its target, the keenest merchants put in what it still
+    needs from their spare coppers (through the real gift route), up to
+    `upto_pct` of the target. `from_day_before=2` starts two days before the
+    deadline. Seeds call this so a world seeded just before the deadline shows
+    a fund in sight of its target, and one seeded past it shows the lighthouse
+    lit; returns the coppers given."""
+    from app.services import project as project_svc
+
+    proj = await project_svc.current(db, world)
+    if proj is None or proj.state != "open":
+        return 0
+    if not (proj.deadline_day - from_day_before <= world.world_day <= proj.deadline_day):
+        return 0
+    goal = int(proj.target) * upto_pct // 100
+    if goal - int(proj.raised) <= 0 or int(proj.target) - int(proj.raised) > int(proj.target) * within:
+        return 0
+    given = 0
+    rank = ("top", "engaged", "steady", "casual")
+    order = sorted(bots, key=lambda b: rank.index(b.engagement) if b.engagement in rank else 3)
+    for share in (2, 1):                 # half of what each can spare, then all of it
+        for bot in order:
+            proj = await project_svc.current(db, world)
+            if proj.state != "open" or int(proj.raised) >= goal:
+                return given
+            player = await db.get(Player, bot.player_id)
+            terms = project_svc.match_terms(proj, world.world_day)
+            need = project_svc.gift_needed(goal - int(proj.raised), terms)
+            spare = max(0, player.coins - RESERVE.get(bot.engagement, 150))
+            gift = min(need, spare // share)
+            if gift >= min(project_svc.MIN_GIFT, need) and gift > 0:
+                out = await _try(project_svc.contribute(db, world, player, int(gift)))
+                if out:
+                    given += int(out["taken"])
+    return given
 
 
 async def work_the_day_out(db: AsyncSession, world: World, bot: Bot, player: Player,

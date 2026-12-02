@@ -4,8 +4,10 @@ backstage door.
 """
 from __future__ import annotations
 
+import uuid
+
 from fastapi import APIRouter, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from .. import template as T
@@ -17,7 +19,12 @@ from ..models import (
     PriceSnapshot,
     WorldDayStat,
 )
-from ..pedagogy.grades import gradebook, gradebook_csv, mastery_heatmap
+from ..pedagogy.grades import (
+    grade_settings,
+    gradebook,
+    gradebook_csv,
+    mastery_heatmap,
+)
 from ..pedagogy.playbook import build_playbook
 from ..services import interventions as int_svc
 from ..services import roster as roster_svc
@@ -93,8 +100,50 @@ async def dashboard(db: DB, world: WorldDep, instructor: Instructor):
     }
 
 
+@router.get("/worlds/{world_id}/instructor/this-week")
+async def this_week(db: DB, world: WorldDep, instructor: Instructor):
+    """The dashboard's "This week" card: what is worth the instructor's time,
+    with rough minutes and where to go for each (pedagogy/thisweek)."""
+    from ..pedagogy.thisweek import this_week as build
+
+    return await build(db, world)
+
+
+DISENGAGED_AFTER_DAYS = 5      # services/detectors._engagement
+
+
+async def _moment_view(db, world, m: DetectedMoment, roster: dict, course_title: str) -> dict:
+    out = {"id": str(m.id), "day": m.world_day, "kind": m.kind, "severity": m.severity,
+           "summary": m.summary, "payload": m.payload,
+           "handled": bool((m.payload or {}).get("handled")), "resolved": False}
+    if m.kind != "disengagement":
+        return out
+    # An alert about people goes stale: show where each named student stands
+    # TODAY, and call the alert resolved once all of them are back.
+    from ..pedagogy.checkin import nudge_email
+
+    named = (m.payload or {}).get("players")
+    if named:
+        ids = {str(x.get("player_id")) for x in named}
+        students = [roster[i] for i in ids if i in roster]
+    else:       # an alert stored before names were kept: whoever is inactive now
+        students = [r for r in roster.values()
+                    if world.world_day - r["last_active_day"] >= DISENGAGED_AFTER_DAYS]
+    rows = []
+    for r in sorted(students, key=lambda r: (r["last_active_day"], r["merchant"])):
+        idle = world.world_day - r["last_active_day"]
+        row = {**r, "inactive_days": idle, "back": idle < DISENGAGED_AFTER_DAYS}
+        row["nudge"] = nudge_email(course_title, row)
+        rows.append(row)
+    out["students"] = rows
+    out["resolved"] = not any(not r["back"] for r in rows)
+    return out
+
+
 @router.get("/worlds/{world_id}/instructor/feed")
 async def feed(db: DB, world: WorldDep, instructor: Instructor, limit: int = 50):
+    from ..models import Course, Section, User
+
     moments = (
         await db.scalars(
             select(DetectedMoment).where(DetectedMoment.world_id == world.id)
@@ -107,17 +156,58 @@ async def feed(db: DB, world: WorldDep, instructor: Instructor, limit: int = 50)
             .order_by(Intervention.created_at.desc()).limit(20)
         )
     ).all()
+    roster = {
+        str(p.id): {"player_id": str(p.id), "merchant": p.merchant_name,
+                    "email": email or "", "last_active_day": int(p.last_active_day or 0)}
+        for p, email in (await db.execute(
+            select(Player, User.email).outerjoin(User, User.id == Player.user_id)
+            .where(Player.world_id == world.id, ~Player.is_npc, ~Player.is_visitor))).all()}
+    section = await db.get(Section, world.section_id) if world.section_id else None
+    course = await db.get(Course, section.course_id) if section is not None else None
+    title = course.title if course is not None else "Your course"
+    # Students worth a word this week (pedagogy/checkin: the list the brief
+    # and the "This week" card use), each with a note ready to send.
+    from ..pedagogy.checkin import check_in_list, nudge_email
+
+    check_in = await check_in_list(db, world)
+    for row in check_in:
+        row["nudge"] = nudge_email(title, row)
     return {
-        "moments": [{"id": str(m.id), "day": m.world_day, "kind": m.kind,
-                     "severity": m.severity, "summary": m.summary,
-                     "payload": m.payload} for m in moments],
+        "check_in": check_in,
+        "moments": [await _moment_view(db, world, m, roster, title) for m in moments],
         "interventions": [{"day": i.world_day, "kind": i.kind, "params": i.params,
                            "crier": i.crier_copy} for i in history],
         # Accounts whose trading looks like a second account feeding a first
         # (computed from the trade record on every read; nothing is stored).
         "suspected_alts": await roster_svc.suspected_alts(db, world),
         "roster_mode": roster_svc.roster_of(world)["mode"],
+        "day": world.world_day,
     }
+
+
+class HandledIn(BaseModel):
+    handled: bool = True
+
+
+@router.post("/worlds/{world_id}/instructor/moments/{moment_id}/handled")
+async def moment_handled(moment_id: uuid.UUID, db: DB, world: WorldDep,
+                         instructor: Instructor, body: HandledIn | None = None):
+    """Mark a detected moment as dealt with (or undo it). For a disengagement
+    alert every earlier alert of the same kind is marked too: they are the
+    same students, flagged again each day."""
+    m = await db.get(DetectedMoment, moment_id)
+    if m is None or m.world_id != world.id:
+        raise GameError("That alert is not in this world.")
+    flag = True if body is None else bool(body.handled)
+    rows = [m]
+    if m.kind == "disengagement":
+        rows = list((await db.scalars(select(DetectedMoment).where(
+            DetectedMoment.world_id == world.id, DetectedMoment.kind == m.kind,
+            DetectedMoment.world_day <= m.world_day))).all())
+    for row in rows:
+        row.payload = {**(row.payload or {}), "handled": flag,
+                       "handled_day": world.world_day if flag else None}
+    return {"handled": flag, "count": len(rows)}
 
 
 @router.get("/worlds/{world_id}/instructor/interventions")
@@ -173,21 +263,29 @@ async def execute(body: InterventionIn, db: DB, world: WorldDep, instructor: Ins
 
 @router.get("/worlds/{world_id}/instructor/lessons")
 async def lessons(db: DB, world: WorldDep, instructor: Instructor,
-                  start_day: int | None = None):
+                  start_day: int | None = None, swap: str | None = None):
     """Every lesson with its preview: the exact steps, days and prices one
-    click would produce in this world today (or from `start_day`)."""
+    click would produce in this world today (or from `start_day`). `swap` is
+    "lesson_id:good" to preview a lesson on another good (offered when
+    something already in force would confound it on its usual one)."""
+    goods = {}
+    if swap and ":" in swap:
+        lesson_id, good = swap.split(":", 1)
+        goods[lesson_id.strip()] = good.strip()
     return {"day": world.world_day, "week": world.current_week,
-            "lessons": await int_svc.lessons_view(db, world, start_day)}
+            "lessons": await int_svc.lessons_view(db, world, start_day, goods=goods)}
 
 
 class LessonIn(BaseModel):
     lesson_id: str
     start_day: int | None = None      # default: today (first step runs now)
+    good: str | None = None           # run it on this good instead (see `alternatives`)
 
 
 @router.post("/worlds/{world_id}/instructor/lessons")
 async def run_lesson(body: LessonIn, db: DB, world: WorldDep, instructor: Instructor):
-    return await int_svc.run_lesson(db, world, body.lesson_id, body.start_day)
+    return await int_svc.run_lesson(db, world, body.lesson_id, body.start_day,
+                                    good=body.good)
 
 
 # -- the class roster ---------------------------------------------------------------
@@ -200,6 +298,8 @@ async def roster_get(db: DB, world: WorldDep, instructor: Instructor):
 class RosterIn(BaseModel):
     mode: str | None = None                  # open | emails | codes
     add_emails: str | list[str] | None = None   # pasted text or a list
+    import_text: str | None = Field(default=None, max_length=2_000_000)  # a roster file's text
+    allow_empty: bool = False                # turn a roster on with nobody on it
     remove_emails: list[str] | None = None
     list_current: bool = False               # add everyone already in the class
     new_seats: int = 0                       # mint this many personal codes
@@ -214,7 +314,8 @@ async def roster_set(body: RosterIn, db: DB, world: WorldDep, instructor: Instru
         db, world, mode=body.mode, add_emails=body.add_emails,
         remove_emails=body.remove_emails, list_current=body.list_current,
         new_seats=body.new_seats, seat_label=body.seat_label,
-        revoke_seats=body.revoke_seats)
+        revoke_seats=body.revoke_seats, import_text=body.import_text,
+        allow_empty=body.allow_empty)
 
 
 def _not_in_demo(world) -> None:
@@ -291,12 +392,16 @@ async def grades(db: DB, world: WorldDep, instructor: Instructor):
 
 
 @router.get("/worlds/{world_id}/instructor/gradebook.csv")
-async def grades_csv(db: DB, world: WorldDep, instructor: Instructor):
-    """The gradebook as a file. The console fetches this with its bearer token
-    and saves the response (a plain link cannot carry the token, which is why
-    the old "Export CSV" link landed on a raw auth error)."""
-    csv_text = await gradebook_csv(db, world)
-    name = f"agora-gradebook-week{world.current_week}-day{world.world_day}.csv"
+async def grades_csv(db: DB, world: WorldDep, instructor: Instructor,
+                     format: str = "standard"):
+    """The gradebook as a file, in percent. The console fetches this with its
+    bearer token and saves the response (a plain link cannot carry the token,
+    which is why the old "Export CSV" link landed on a raw auth error).
+    `format=canvas` is the layout Canvas's gradebook import reads."""
+    fmt = "canvas" if format == "canvas" else "standard"
+    csv_text = await gradebook_csv(db, world, fmt)
+    name = (f"agora-gradebook{'-canvas' if fmt == 'canvas' else ''}"
+            f"-week{world.current_week}-day{world.world_day}.csv")
     return Response(
         content=csv_text, media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{name}"',
@@ -320,22 +425,58 @@ async def playbook(db: DB, world: WorldDep, instructor: Instructor,
         canned = await demo_playbook(db, world, week or world.current_week)
         if canned:
             return canned
-    return await build_playbook(db, world, week)
+    # A page view never waits on a model: the stored prose if the week's
+    # figures have not changed since it was written, else the plain notes at
+    # once (`can_polish` tells the console it may ask for the rewrite).
+    return await build_playbook(db, world, week, polish="stored")
+
+
+class PolishIn(BaseModel):
+    week: int | None = None
+    fresh: bool = False               # write it again even if one is stored
+
+
+@router.post("/worlds/{world_id}/instructor/playbook/polish")
+async def playbook_polish(db: DB, world: WorldDep, instructor: Instructor,
+                          body: PolishIn | None = None):
+    """Have the model rewrite the week's notes as prose and keep the result,
+    so every later view is instant. Ungated (deps.UNGATED_ROUTES): it writes
+    nothing to the game and may take half a minute."""
+    body = body or PolishIn()
+    if (world.config or {}).get("is_demo"):
+        from ..pedagogy.demo_artifacts import demo_playbook
+
+        canned = await demo_playbook(db, world, body.week or world.current_week)
+        if canned:
+            return canned
+    return await build_playbook(db, world, body.week, polish=True, fresh=body.fresh)
 
 
 class GradeWeightsIn(BaseModel):
-    participation: float = 0.5
-    mastery: float = 0.5
+    participation: float = Field(default=0.5, ge=0, le=1)
+    mastery: float = Field(default=0.5, ge=0, le=1)
+    participation_days_per_week: int | None = Field(default=None, ge=1, le=7)
+
+
+@router.get("/worlds/{world_id}/instructor/grade-settings")
+async def grade_settings_get(world: WorldDep, instructor: Instructor):
+    """How the grade is built: the two weights and the participation rule."""
+    return grade_settings(world)
 
 
 @router.post("/worlds/{world_id}/instructor/grade-weights")
 async def grade_weights(body: GradeWeightsIn, db: DB, world: WorldDep,
                         instructor: Instructor):
+    total = body.participation + body.mastery
+    if total <= 0:
+        raise GameError("At least one of participation and mastery must carry weight.")
     config = dict(world.config or {})
-    config["grade_weights"] = {"participation": body.participation,
-                               "mastery": body.mastery}
+    config["grade_weights"] = {"participation": round(body.participation / total, 4),
+                               "mastery": round(body.mastery / total, 4)}
+    if body.participation_days_per_week is not None:
+        config["participation_days_per_week"] = int(body.participation_days_per_week)
     world.config = config
-    return config["grade_weights"]
+    return {**config["grade_weights"], "settings": grade_settings(world)}
 
 
 @router.get("/worlds/{world_id}/instructor/scores")

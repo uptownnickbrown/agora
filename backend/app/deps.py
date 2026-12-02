@@ -103,6 +103,9 @@ UNGATED_ROUTES = frozenset({
     ("POST", "/worlds/{world_id}/market/pulse"),
     ("POST", "/worlds/{world_id}/instructor/interventions/preview"),
     ("POST", "/worlds/{world_id}/instructor/digest/send"),
+    # Rewrites the playbook's prose with a model and stores it in memory: no
+    # game write, and it may take half a minute.
+    ("POST", "/worlds/{world_id}/instructor/playbook/polish"),
 })
 
 

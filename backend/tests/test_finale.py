@@ -619,7 +619,7 @@ async def test_a_gift_moves_exactly_its_coppers_and_is_public_by_name(town):
     (row,) = p["givers"]
     assert row["merchant"] == alice["merchant"] and row["coins"] == 100 and not row["you"]
     assert "email" not in str(p) and p["givers_count"] == 1 and p["silent"] == 6
-    assert p["history"] == [{"day": ANNOUNCE + 1, "coins": 100, "raised": 100}]
+    assert p["history"] == [{"day": ANNOUNCE + 1, "coins": 100, "matched": 0, "raised": 100}]
     assert p["me"]["given"] == 0
     mine = await _get(town, alice, "project")
     assert mine["me"]["given"] == 100 and mine["me"]["gifts"] == 2 and mine["givers"][0]["you"]
