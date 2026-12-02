@@ -218,7 +218,7 @@ function Fund({ p, setProject, reload }: { p: Project; setProject: (p: Project) 
                   </p>
                   <Btn variant="gold" size="lg" block shine={!p.me.given || p.match.active} busy={busy} onClick={give}>Put in {gift.toLocaleString()} coppers</Btn>
                   <p className="a2-small" style={{ margin: "8px 0 0", color: "var(--ink3)" }}>
-                    {p.me.given ? `You have given ${p.me.given.toLocaleString()} so far.` : "Your first gift puts your name on the list and earns 5 renown."} {p.refundRule}
+                    {p.me.given ? `You have given ${p.me.given.toLocaleString()} so far.` : "Your first gift puts your name on the list and earns 5 renown."} A gift comes off your worth on the standings, copper for copper; a shop that gives nothing keeps its worth and gets the same light. {p.refundRule}
                   </p>
                 </>
               )}
@@ -227,7 +227,7 @@ function Fund({ p, setProject, reload }: { p: Project; setProject: (p: Project) 
             <Paper tone={full ? "gold" : "solid"} className={cx("a2-lh-state", full && "has-art")}>
               {full && <Art className="a2-lh-state__art" src={lit ? "/assets/ui/lighthouse_lit.png" : "/assets/ui/lighthouse_building.png"} />}
               {flash === "funded" || p.state === "funded" ? <><h3>{flash === "funded" || p.filledBy?.you ? "Your gift filled it" : "The fund is full"}</h3><p>{p.filledBy && !p.filledBy.you && flash !== "funded" ? `${p.filledBy.merchant} put in the gift that filled it. ` : ""}{p.lightDay ? `The Guild lights the lamp at the close of day ${p.lightDay - 1}.` : "The Guild is building it now."} {p.me.given ? `You gave ${p.me.given.toLocaleString()}.` : ""}{p.match.matched > 0 ? ` The Guild's last-day match added ${p.match.matched.toLocaleString()}.` : ""}</p></>
-                : lit ? <><h3>The lighthouse is lit</h3><p>{p.litDay ? `Since day ${p.litDay}. ` : ""}{p.me.given ? `You helped build it with ${p.me.given.toLocaleString()} coppers.` : "You did not give, and it lights your shop all the same."}</p></>
+                : lit ? <><h3>The lighthouse is lit</h3><p>{p.litDay ? `Since day ${p.litDay}. ` : ""}{p.me.given ? `You helped build it with ${p.me.given.toLocaleString()} coppers, and those ${p.me.given.toLocaleString()} came off your worth on the standings.${p.silent > 0 ? ` The ${plural(p.silent, "merchant", "merchants")} who gave nothing kept theirs and get the same light. That is the free-rider problem.` : ""}` : `You did not give, and it lights your shop all the same: your worth on the standings is untouched, and the givers' went down by what they gave. That is the free-rider problem.`}</p></>
                   : p.state === "failed" ? <><h3>The fund closed short</h3><p>{p.raised.toLocaleString()} of {p.target.toLocaleString()} by the deadline. Every copper went home{p.me.refunded ? `, including your ${p.me.refunded.toLocaleString()}` : ""}.</p></>
                     : <><h3>The fund is closed</h3><p>{p.refundRule}</p></>}
             </Paper>
@@ -243,7 +243,7 @@ function Fund({ p, setProject, reload }: { p: Project; setProject: (p: Project) 
             <li key={g.id} className={cx("a2-gh-person", g.you && "is-you")}>
               <Portrait name={g.merchant} src={portraitUrl(g.portrait)} size={40} />
               <div className="a2-gh-person__who">
-                <b><span>{g.merchant}</span>{g.you && <i className="a2-gh-youtag">you</i>}</b>
+                <b><span>{g.merchant}</span>{g.you && <i className="a2-gh-youtag">you</i>}{full && p.filledBy && (p.filledBy.you ? g.you : g.merchant === p.filledBy.merchant) && <i className="a2-gh-youtag is-near">Last copper</i>}</b>
                 <span className="a2-lh-share"><i style={{ width: `${Math.max(3, (g.coins / Math.max(1, p.raised)) * 100)}%` }} /></span>
               </div>
               <div className="a2-gh-person__val">{g.coins.toLocaleString()}<small>coppers</small></div>

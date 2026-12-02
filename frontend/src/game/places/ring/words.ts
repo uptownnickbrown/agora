@@ -128,6 +128,22 @@ export function hostLine(c: Cart): { text: string; warn: boolean } {
   return { text: cartPitch(c), warn: false };
 }
 
+/** A lot's size against the ringer's own average rush, from the real ratio (numbers round):
+    "about a third of one of your rushes", "about one of your rushes", "more than one of your rushes". */
+export function rushShare(value: number, avgRush: number | null | undefined): string | null {
+  if (!avgRush || avgRush <= 0 || value <= 0) return null;
+  const pct = (value / avgRush) * 100;
+  if (pct < 15) return "a small slice of one of your rushes";
+  if (pct < 22) return "about a fifth of one of your rushes";
+  if (pct < 29) return "about a quarter of one of your rushes";
+  if (pct < 40) return "about a third of one of your rushes";
+  if (pct < 62) return "about half of one of your rushes";
+  if (pct < 85) return "most of one of your rushes";
+  if (pct <= 120) return "about one of your rushes";
+  if (pct < 175) return "more than one of your rushes";
+  return `about ${Math.round(pct / 100)} of your rushes`;
+}
+
 export const WHY: Record<string, string> = { need: "you use it", food: "good eating", pack: "in your pack" };
 
 /* ───────── one reference price, named ───────── */
@@ -137,10 +153,14 @@ export interface RefPrice { price: number; kind: "stall" | "buyer" | "usual"; sh
 /** The one price a cart is measured against, and what it is called. While the cart runs that is the Market
     right now (the cheapest stall's ask for a buy cart, the best Market buyer for a sell call); after it, what the
     Market would have done at the moment you dealt. With no Market to compare, the usual price the bell rang at. */
+/* The live Market number each cart was measured against while it ran (by cart id), so the verdict keeps naming the
+   same "stalls sell at 79" the dial showed, and never swaps in a third, "usual" price (numbers round). */
+const SEEN = new Map<string, number>();
 export function refOf(c: Cart, done: boolean): RefPrice | null {
   const buy = c.kind === "buy";
   const mine = [...c.takers].reverse().find((t) => t.mine && t.market != null);
-  const live = c.market?.best ?? null;
+  if (c.market?.best != null) SEEN.set(c.id, c.market.best);
+  const live = c.market?.best ?? (done ? SEEN.get(c.id) ?? null : null);
   // A taker row's `market` is the Market's figure for the SAME units: for a lot of several it is a total, so the
   // price to draw is that total a unit, and the comparison is named for the stalls (or buyers) together.
   if (done && mine && mine.qty > 1 && mine.market != null) {
@@ -148,11 +168,12 @@ export function refOf(c: Cart, done: boolean): RefPrice | null {
     return buy ? { price: each, kind: "stall", short: `stalls sell at ${each}`, long: "what stalls sell at", total: mine.market, qty: mine.qty }
       : { price: each, kind: "buyer", short: `Market pays ${each}`, long: "what the Market pays", total: mine.market, qty: mine.qty };
   }
-  const p = done ? (mine?.market ?? null) : live;
+  const p = done ? (mine?.market ?? live) : live;
   if (p != null) return buy
     ? { price: p, kind: "stall", short: `stalls sell at ${p}`, long: "what stalls sell at" }
     : { price: p, kind: "buyer", short: `Market pays ${p}`, long: "what the Market pays" };
-  return c.going ? { price: c.going, kind: "usual", short: `usual ${c.going}`, long: "the usual price" } : null;
+  // No live Market number to name: say nothing rather than a third price.
+  return null;
 }
 /** "4 under what stalls sell at", "Same as what the Market pays". `d` is in the ringer's favour. */
 export function versusLine(buy: boolean, d: number, ref: RefPrice): string {

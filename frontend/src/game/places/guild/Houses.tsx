@@ -56,11 +56,14 @@ function HouseBoard({ boards, error, reload, wars, warsLoaded }: { boards: Board
 
   // Where your house sits on the board you are looking at.
   const mine = houses.find((h) => h.you) ?? null;
-  const minePos = mine ? houses.indexOf(mine) : -1;
-  const leader = houses[0], second = houses[1];
+  // Real ties only: a place is 1 + houses strictly ahead on this board; the gap is to the leader.
+  const ranked = [...houses].sort((a, b) => val(b) - val(a));
+  const minePos = mine ? houses.filter((h) => val(h) > val(mine)).length : -1;
+  const leader = ranked[0], second = ranked.find((h) => h !== mine && (!mine || val(h) < val(mine)));
+  const levelWith = mine ? houses.filter((h) => h !== mine && val(h) === val(mine)) : [];
   const race = !mine ? null
-    : minePos === 0 ? (second ? `${mine.short} leads in ${metric}, ${(val(mine) - val(second)).toLocaleString()} clear of ${second.short}.` : `${mine.short} leads in ${metric}.`)
-    : `${mine.short} is ${ordinal(minePos + 1)} in ${metric}, ${(val(leader) - val(mine)).toLocaleString()} behind ${leader.short}.`;
+    : minePos === 0 ? (levelWith.length ? `${mine.short} is level 1st in ${metric} with ${levelWith.map((h) => h.short).join(" and ")}.` : second ? `${mine.short} leads in ${metric}, ${(val(mine) - val(second)).toLocaleString()} clear of ${second.short}.` : `${mine.short} leads in ${metric}.`)
+    : `${mine.short} is ${levelWith.length ? "level " : ""}${ordinal(minePos + 1)} in ${metric}, ${(val(leader) - val(mine)).toLocaleString()} behind ${leader.short}.`;
 
   return (
     <>

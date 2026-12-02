@@ -51,6 +51,31 @@ function standingAfter(p: Patrons, gift: number): { place: number; of: number; p
   return { place: front.length + 1, of: rows.length + 1, passed: top ? top.shop || top.name : null, ahead: near ? { shop: near.shop || near.name, by: near.total - after + 1 } : null };
 }
 
+/** The real gifts it takes to get strictly past `target` coppers on the wall (numbers round): the fixtures in the
+    order the town sells them, then steps on the stone. A tie stays with the earlier giver, so it must be past, not level. */
+export function giftsPast(p: Patrons, target: number): { names: string[]; cost: number } | null {
+  let total = p.me.total, cost = 0;
+  const names: string[] = [];
+  if (total > target) return { names, cost };
+  for (const t of p.tiers.filter((x) => x.state !== "owned")) {
+    if (total > target) break;
+    total += t.price; cost += t.price; names.push(`the ${t.name.toLowerCase()}`);
+  }
+  if (total <= target) {
+    const step = Math.max(1, p.stone.step), n = Math.ceil((target - total + 1) / step);
+    total += n * step; cost += n * step; names.push(`${(n * step).toLocaleString()} on your stone`);
+  }
+  return names.length ? { names, cost } : null;
+}
+const listOf = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+/** "The lamp and the bench, 3,700, take it." in words a student can act on. */
+export function pathWords(g: { names: string[]; cost: number }, verb: string): string {
+  if (g.names.length > 3) return `${g.names.length} more gifts, ${g.cost.toLocaleString()} in all, ${verb}.`;
+  if (g.names.length === 1) verb = verb.replace(/^(\w+)/, "$1s");   // "the bench, 2,500, takes you ..."
+  const s = listOf(g.names);
+  return `${s.charAt(0).toUpperCase()}${s.slice(1)}, ${g.cost.toLocaleString()}${g.names.length > 1 ? " in all" : ""}, ${verb}.`;
+}
+
 /** The title, as a plaque the holder can share. */
 export function patronTitle(p: Patrons | null, me: { merchant: string; shop: string }): HeldTitle | null {
   if (!p || !p.me.firstPatron) return null;
@@ -125,6 +150,9 @@ export function PatronsRoom({ data, setData, reload }: { data: Patrons; setData:
   // The rung above you (not the top of the wall): a rival a mid-table purse can actually catch.
   const above = data.me.rank && data.me.rank > 2 ? data.ranking.find((r) => r.rank === data.me.rank! - 1) ?? null : null;
   const farFirst = data.me.toFirst != null && data.me.toFirst > Math.max(coins, price);
+  // The real way to the title and to the next rung: gifts that exist, never "1 more from you".
+  const toTitle = fp && !data.me.firstPatron ? giftsPast(data, fp.total) : null;
+  const toAbove = above ? giftsPast(data, above.total) : null;
   // Losing the title is an event: the room says who took it, by how much, and what takes it back.
   const [lost, setLost] = useState<{ who: string; by: number; back: number } | null>(null);
   useEffect(() => {
@@ -175,9 +203,9 @@ export function PatronsRoom({ data, setData, reload }: { data: Patrons; setData:
               <>
                 <div className="a2-pt-first__who"><Portrait name={fp.name} src={portraitUrl(fp.portrait)} size={36} /><b>{fp.shop || fp.name}</b></div>
                 <p>{fp.name} has endowed <b>{fp.total.toLocaleString()}</b> coppers{fp.sinceDay ? ` and has held the title since day ${fp.sinceDay}` : ""}.{data.me.toFirst == null || data.me.toFirst <= 0 ? null
-                  : !farFirst ? <> <b>{data.me.toFirst.toLocaleString()}</b> more from you would take it.</>
-                    : above ? <> Nearer to hand: <b>{(above.total - data.me.total + 1).toLocaleString()}</b> more from you would pass {above.shop || above.name} for {ordinal(above.rank)} on the wall.</>
-                      : data.me.total > 0 ? <> The title is {data.me.toFirst.toLocaleString()} away from you. A plaque at a time.</>
+                  : !farFirst && toTitle ? <> {pathWords(toTitle, "take it")}</>
+                    : above && toAbove ? <> Nearer to hand: {pathWords(toAbove, ((af) => `take you to ${ordinal(af?.place ?? above.rank)} on the wall, past ${af?.passed ?? above.shop ?? above.name}`)(standingAfter(data, toAbove.cost)))}</>
+                      : data.me.total > 0 ? <> The title is {data.me.toFirst.toLocaleString()} coppers away from you.{toTitle ? ` ${pathWords(toTitle, "take it")}` : " A plaque at a time."}</>
                         : <> You do not need the title to be on the wall: the first plaque is {(data.tiers[0]?.price ?? price).toLocaleString()}.</>}</p>
                 {data.me.total > 0 && fp.total > 0 && <Meter value={Math.min(data.me.total, fp.total)} max={fp.total} tone="gold" label={`You have endowed ${data.me.total} against ${fp.total}`} />}
               </>
@@ -191,7 +219,7 @@ export function PatronsRoom({ data, setData, reload }: { data: Patrons; setData:
           <img src="/assets/pip/pip_astonished.png" alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} />
           <span className="a2-grow">
             <b>{lost.who} has taken First Patron from you.</b>
-            <span>They out-gave you by {lost.by.toLocaleString()}. {lost.back.toLocaleString()} more on the wall takes the title back{next && next.price >= lost.back ? `, and your next ${next.tier === "stone" ? "step on the stone" : next.name.toLowerCase()} would do it` : ""}.</span>
+            <span>They out-gave you by {lost.by.toLocaleString()}. {toTitle ? pathWords(toTitle, "win it back") : `${lost.back.toLocaleString()} more on the wall takes the title back.`}</span>
           </span>
         </div>
       )}
@@ -216,8 +244,9 @@ export function PatronsRoom({ data, setData, reload }: { data: Patrons; setData:
                 <li><img src={PATRON_ICON} alt="" /><span>Permanent and public: here, on Shop Row and in the Crier.</span></li>
                 {after && (
                   <li><img src="/assets/ui/icon_trophy.png" alt="" /><span>{after.place === 1
-                    ? <><b>It would take First Patron</b>{fp && !data.me.firstPatron ? ` from ${fp.shop || fp.name}` : " further out of reach"}.</>
-                    : <><b>{ordinal(after.place)} of {after.of} on the wall</b>{after.passed ? `, past ${after.passed}` : ""}.{after.ahead ? ` ${after.ahead.shop} would still be ${after.ahead.by.toLocaleString()} ahead.` : ""}</>}</span></li>
+                    ? (data.me.firstPatron ? <><b>You keep First Patron</b>, and it puts the title further out of everyone else's reach.</>
+                      : <><b>It would take First Patron</b>{fp ? ` from ${fp.shop || fp.name}` : ""}.</>)
+                    : <><b>{ordinal(after.place)} of {after.of} on the wall</b>{after.passed ? `, past ${after.passed}` : ""}.{after.ahead ? (after.ahead.by <= 1 ? ` You would be level with ${after.ahead.shop}, who stays one place ahead: ties go to the earlier gift.` : ` ${after.ahead.shop} would still be ${(after.ahead.by - 1).toLocaleString()} coppers ahead.`) : ""}</>}</span></li>
                 )}
               </ul>
               {short > 0 ? (
@@ -262,7 +291,7 @@ export function PatronsRoom({ data, setData, reload }: { data: Patrons; setData:
           {/* the patrons, by what they have given */}
           {data.ranking.length > 0 && (
             <Paper tone="solid">
-              <div className="a2-gh__head"><div><h3>The patrons</h3><p className="a2-gh__lede">{data.me.rank ? `You are ${ordinal(data.me.rank)} of ${data.me.of || data.ranking.length}.` : "By coppers endowed. Your name is not on it yet."}</p></div></div>
+              <div className="a2-gh__head"><div><h3>The patrons</h3><p className="a2-gh__lede">{data.me.rank ? `You are ${ordinal(data.me.rank)} of ${data.ranking.length}. Ties go to the earlier gift.` : "By coppers endowed, and ties go to the earlier gift. Your name is not on it yet."}</p></div></div>
               <ul className="a2-gh-people">
                 {data.ranking.map((r) => (
                   <li key={r.playerId || r.rank} className={cx("a2-gh-person", r.me && "is-you")}>
@@ -292,7 +321,7 @@ export function PatronsRoom({ data, setData, reload }: { data: Patrons; setData:
               {leavesThin(coins, ask.next.tier === "stone" ? ask.coins : ask.next.price) && (
                 <li className="is-warn"><img src="/assets/pip/pip_concerned.png" alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} /><span><b>That is nearly your whole purse.</b> Empty shelves tomorrow would cost you more than a plaque earns. It will still be here next week.</span></li>
               )}
-              <li><img src="/assets/fx/star.webp" alt="" /><span><b>+{ask.next.tier === "stone" ? Math.round((ask.coins / step) * data.stone.renownPerStep) : ask.next.renown} renown</b> comes back.</span></li>
+              <li><img src="/assets/fx/star.webp" alt="" /><span><b>+{ask.next.tier === "stone" ? Math.round((ask.coins / step) * data.stone.renownPerStep) : ask.next.renown} renown</b> comes back. Coppers buy no Market Wars points: neither this renown nor any honour a plaque brings counts for your house.</span></li>
               <li><img src="/assets/pip/pip_pointing.png" alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} /><span>{data.pip}</span></li>
             </ul>
           </div>

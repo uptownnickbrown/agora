@@ -179,3 +179,18 @@
 @media (max-width: 899px) { .a2 .a2-cv-place .a2-scene__band { height: clamp(104px, 14vh, 132px); } .a2 .a2-cv-place .a2-scene__title p { display: none; } .a2 .a2-cv-place .a2-scene__title { bottom: 30px; } }
 /* a short phone: the price beside each good must not slide under the stepper */
 @media (max-width: 379px) { .a2-cv-goods li { gap: 6px; } .a2-cv-goods li > .a2-goodicon { --size: 26px !important; width: 26px; height: 26px; } .a2-cv-gain { margin-left: 32px; } }
+
+/* numbers round (fun5 guild #7): the ride itself, one beat per leg */
+.a2-cv-trek { display: flex; flex-direction: column; gap: 10px; padding: 4px 6px 2px; }
+.a2-cv-trek > b { font: 700 15px/1.3 var(--f-ui); color: #FFF6E0; }
+.a2-cv-trek__road { position: relative; height: 58px; margin: 0 22px; border-bottom: 3px dashed rgba(255, 246, 224, .45); }
+.a2-cv-trek__town { position: absolute; bottom: -8px; transform: translateX(-50%); display: flex; flex-direction: column-reverse; align-items: center; gap: 2px; }
+.a2-cv-trek__town i { width: 13px; height: 13px; border-radius: 50%; background: rgba(255, 246, 224, .35); border: 2px solid rgba(255, 246, 224, .6); }
+.a2-cv-trek__town.is-reached i { background: var(--gold); border-color: #FFF6E0; }
+.a2-cv-trek__town small { position: absolute; top: 18px; font: 600 13px/1 var(--f-ui); color: rgba(255, 246, 224, .85); white-space: nowrap; }
+.a2-cv-trek__camel { position: absolute; bottom: 4px; width: 44px; height: 44px; transform: translateX(-50%); transition: left .85s cubic-bezier(.45, .05, .35, 1); }
+@media (prefers-reduced-motion: reduce) { .a2-cv-trek__camel { transition: none; } }
+.a2-cv-trek__road { margin-bottom: 26px; }
+.a2-cv-trek__town small { left: 50%; transform: translateX(-50%); }
+.a2-cv-trek__town:first-child small { left: -8px; transform: none; }
+.a2-cv-trek__town:nth-last-child(2) small { left: auto; right: -8px; transform: none; }

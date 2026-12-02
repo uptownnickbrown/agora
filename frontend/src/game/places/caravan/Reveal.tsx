@@ -8,6 +8,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Art, Btn, Coin, Sheet, cx } from "../../../ui";
 import { reducedMotion, RollNumber, sfx } from "../../../juice";
 import { useGame } from "../../store";
+import { ErrandCollect } from "../guild/Collect";
 import { Book, record } from "./book";
 import { MOOD_WORD, PERSONA_NAME, PERSONA_ORDER, sheetOf, starsFor, verdictLine } from "./personas";
 import type { Mood, Parley, PersonaId, RevealData, TalkRow } from "./types";
@@ -16,7 +17,9 @@ const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 const n = (x: number) => x.toLocaleString();
 
-export function Reveal({ v, live, busy, onNext }: { v: Parley; live: boolean; busy: boolean; onNext: () => void }) {
+export function Reveal({ v, live, busy, onNext, liveGoing }: { v: Parley; live: boolean; busy: boolean; onNext: () => void;
+  /** the Market's number on the board right now; when it has moved since the traveller pitched up, the reveal says which is which */
+  liveGoing?: number | null }) {
   const r = v.reveal!;
   const wid = useGame((s) => s.wid);
   const who = useGame((s) => s.state?.player.merchant ?? "you");
@@ -40,6 +43,12 @@ export function Reveal({ v, live, busy, onNext }: { v: Parley; live: boolean; bu
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const best = rec.before;
+  // The deal is measured against the Market as it stood when the traveller pitched up; if the board has moved since, say so.
+  const stale = liveGoing != null && liveGoing !== r.going;
+  const thenSays = buying ? `the Market paid ${n(r.going)} when ${name} pitched up` : `stalls sold at ${n(r.going)} when ${name} pitched up`;
+  // A walk-away (or the last visitor) is not the end of the camp: the trade route is still on the page in week one.
+  const route = useGame((s) => s.state?.world.week === 1 || s.state?.world.state === "onboarding");   // the same rule that shows the route (index.tsx)
+  const toRoute = () => { sfx.play("tap"); document.querySelector(".a2-cv-route")?.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "start" }); };
   const bestLine = !deal || share == null || share < 0 ? null
     : rec.fresh && (best == null) ? `You kept ${share}% of the room. That is the mark to beat the next time ${name} comes by.`
     : rec.fresh && share > (best ?? -999) ? `You kept ${share}% of the room. Your best yet with ${name}, up from ${best}%.`
@@ -54,7 +63,7 @@ export function Reveal({ v, live, busy, onNext }: { v: Parley; live: boolean; bu
               {[1, 2, 3].map((i) => <img key={i} src="/assets/fx/star.webp" alt="" className={i <= lit ? "is-lit" : ""} />)}
             </div>
             <b>{buying ? "Sold" : "Bought"} {v.qty} {v.goodName.toLowerCase()} for <span className="a2-cvp-reveal__sum"><Coin size={22} /><RollNumber value={Math.abs(r.total ?? r.price! * v.qty)} from={live ? 0 : undefined} duration={900} /></span></b>
-            <small>{r.price} each, and {marketSays(buying, r.going)}.</small>
+            <small>{r.price} each, and {stale ? `${thenSays} (${n(liveGoing!)} now)` : marketSays(buying, r.going)}.</small>
           </>
         ) : (
           <>
@@ -64,11 +73,13 @@ export function Reveal({ v, live, busy, onNext }: { v: Parley; live: boolean; bu
         )}
       </div>
 
-      <SurplusBar r={r} v={v} unsealed={unsealed} />
+      <SurplusBar r={r} v={v} unsealed={unsealed} then={stale} />
 
-      {deal ? <p className="a2-cvp-verdict">{verdictLine(r.verdict, v.side, name)}</p> : <p className="a2-cvp-verdict">{walkLine(r, v)}</p>}
+      {deal ? <p className="a2-cvp-verdict">{share != null && share >= 100 && r.verdict === "silver_tongue" ? `Silver tongue. ${name} gave up every copper of the room there was.` : verdictLine(r.verdict, v.side, name)}</p> : <p className="a2-cvp-verdict">{walkLine(r, v)}</p>}
       {deal && r.roomLeft != null && r.roomLeft > 0 && <p className="a2-cvp-roomleft">{name} had more to give: <b>{r.roomLeft} more a unit</b>, {(r.roomLeft * v.qty).toLocaleString()} on the lot. The first number a traveller takes is rarely the last.</p>}
       {bestLine && <p className="a2-cvp-best"><img src="/assets/fx/star.webp" alt="" />{bestLine}</p>}
+
+      <ErrandCollect />
 
       <ReadBack v={v} r={r} />
 
@@ -76,7 +87,10 @@ export function Reveal({ v, live, busy, onNext }: { v: Parley; live: boolean; bu
       {v.visitors.more ? (
         <Btn variant="gold" size="lg" block shine busy={busy} onClick={onNext}>Meet the next traveller</Btn>
       ) : (
-        <p className="a2-cvp-tomorrow">A new traveller pitches up at dawn.</p>
+        <>
+          <p className="a2-cvp-tomorrow">A new traveller pitches up at dawn.</p>
+          {route && <Btn variant="gold" size="lg" block onClick={toRoute}>Still here: ride the trade route</Btn>}
+        </>
       )}
 
       <BookRow book={rec.book} now={v.portrait as PersonaId} />
@@ -97,7 +111,7 @@ function walkLine(r: RevealData, v: Parley): string {
 }
 
 /* ───────── the bar ───────── */
-function SurplusBar({ r, v, unsealed }: { r: RevealData; v: Parley; unsealed: boolean }) {
+function SurplusBar({ r, v, unsealed, then }: { r: RevealData; v: Parley; unsealed: boolean; then?: boolean }) {
   const buying = v.side === "npc_buys";
   const deal = r.outcome === "deal" && r.price != null;
   const room = Math.abs(r.reservation - r.going);
@@ -145,7 +159,7 @@ function SurplusBar({ r, v, unsealed }: { r: RevealData; v: Parley; unsealed: bo
         ))}
       </div>
       <div className="a2-cvp-bar__ends">
-        <span className={cx("a2-cvp-bar__mark is-market", end(marketAt))} style={pos(marketAt)}><em>{buying ? "Market pays" : "Stalls sell at"}</em><b>{r.going}</b></span>
+        <span className={cx("a2-cvp-bar__mark is-market", end(marketAt))} style={pos(marketAt)}><em>{then ? (buying ? "Market paid then" : "Stalls sold at, then") : buying ? "Market pays" : "Stalls sell at"}</em><b>{r.going}</b></span>
         <span className={cx("a2-cvp-bar__mark is-limit", end(limitAt), unsealed && "is-open")} style={pos(limitAt)}>
           <em>{v.persona.name.split(" ").slice(-1)[0]}'s limit</em>
           <b className="a2-cvp-seal"><span className="a2-cvp-seal__wax" aria-hidden="true">?</span><span className="a2-cvp-seal__num">{r.reservation}</span></b>

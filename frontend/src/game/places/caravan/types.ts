@@ -88,7 +88,7 @@ export interface Parley {
   visitors: { seen: number; limit: number; more: boolean };
   event: ParleyEvent | null;
   /** what this lot is worth to the merchant (Stage 5: a share of their own rush) */
-  stake: { value: number; sharePct: number | null } | null;
+  stake: { value: number; sharePct: number | null; avgRush: number | null } | null;
   /** not seated yet: the GET only previewed who is waiting */
   waiting: boolean;
 }
@@ -174,7 +174,7 @@ export function normParley(d: any): Parley | null {
     reveal: state === "open" ? null : normReveal(d.reveal, qty, side),
     visitors: { seen: num(d.visitors?.seen, 1), limit: num(d.visitors?.limit, 1), more: !!d.visitors?.more },
     event: d.event == null ? null : oneOf(d.event, EVENTS, "countered"),
-    stake: d.stake && typeof d.stake === "object" && num(d.stake.value) > 0 ? { value: num(d.stake.value), sharePct: numOr(d.stake.share_pct) } : null,
+    stake: d.stake && typeof d.stake === "object" && num(d.stake.value) > 0 ? { value: num(d.stake.value), sharePct: numOr(d.stake.share_pct), avgRush: numOr(d.stake.avg_rush) } : null,
     waiting: !!d.waiting,
   };
 }

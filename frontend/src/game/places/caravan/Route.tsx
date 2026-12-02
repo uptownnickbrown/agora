@@ -3,7 +3,7 @@
    Buy at a stop and it sells at the NEXT one; the gaps between towns are the lesson. */
 import React, { useEffect, useMemo, useState } from "react";
 import { Btn, Coin, GoodIcon, Meter, Paper, Sheet, Stepper, Tag, cx } from "../../../ui";
-import { fx, haptic, RollNumber, sfx } from "../../../juice";
+import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../../juice";
 import { game } from "../../store";
 import { getRoute } from "../guild/data";
 import { useLoad } from "../guild/hooks";
@@ -18,6 +18,8 @@ export function Route() {
   const [plan, setPlan] = useState<Plan>({});
   const [ask, setAsk] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The ride itself (fun5 guild #7): -1 is the camels leaving, then one beat per leg as its cargo sells at the next town.
+  const [leg, setLeg] = useState<number | null>(null);
   const r = route.data;
   if (!r) return route.error ? null : <div className="a2-gh-skel" style={{ height: 240 }} />;
   if (r.completed) return <Done r={r} />;
@@ -42,8 +44,20 @@ export function Route() {
     try {
       const body = { legs: legs.map((port) => ({ port, buy: Object.fromEntries(Object.entries(plan[port] ?? {}).filter(([, q]) => q > 0)) })) };
       const out = await source().post("/merchant/submit", body);
-      sfx.play("fanfare");
       setAsk(false);
+      if (!reducedMotion()) {
+        const pause = (ms: number) => new Promise<void>((res) => window.setTimeout(res, ms));
+        setLeg(-1); sfx.play("whoosh");
+        await pause(700);
+        for (let k = 0; k < rows.length; k++) {
+          setLeg(k);
+          const gain = rows[k].revenue - rows[k].cost;
+          sfx.play(gain > 0 ? "coins" : gain < 0 ? "deny" : "tick"); haptic(gain > 0 ? "coin" : "tick");
+          await pause(950);
+        }
+      }
+      setLeg(null);
+      sfx.play("fanfare");
       route.setData({ ...(r as RouteT), completed: true, profit: Number(out.profit), best: Number(out.best_profit), pct: Number(out.pct_of_best) });
       window.setTimeout(() => fx.coins({ from: { x: window.innerWidth / 2, y: window.innerHeight * 0.6 }, amount: Number(out.reward) || 0 }), 350);
       if ((out.pct_of_best ?? 0) >= 80) window.setTimeout(() => fx.confetti(), 500);
@@ -59,7 +73,7 @@ export function Route() {
           <img src="/assets/ui/icon_camel.png" alt="" width={54} height={54} />
           <div className="a2-grow">
             <h3 className="a2-cv-h">The trade route</h3>
-            <p className="a2-small" style={{ margin: "2px 0 0" }}>You have {r.bankroll} coppers and room for {r.capacity} crates on each leg. Buy at a stop, and it sells at the next one.</p>
+            <p className="a2-small" style={{ margin: "2px 0 0" }}>The caravan master stakes you {r.bankroll} coppers (not your purse) and room for {r.capacity} crates on each leg. Buy at a stop, and it sells at the next one. The profit is yours to keep.</p>
           </div>
         </div>
       </Paper>
@@ -117,12 +131,21 @@ export function Route() {
       </ol>
 
       <Paper tone="forest" className="a2-cv-ride">
+        {leg != null && (
+          <div className="a2-cv-trek" role="status" aria-live="polite">
+            <div className="a2-cv-trek__road">
+              {r.ports.map((port, i) => <span key={port} className={cx("a2-cv-trek__town", i <= leg + 1 && "is-reached")} style={{ left: `${(i / Math.max(1, r.ports.length - 1)) * 100}%` }}><i /><small>{port}</small></span>)}
+              <img className="a2-cv-trek__camel" src="/assets/ui/icon_camel.png" alt="" style={{ left: `${((leg + 1) / Math.max(1, r.ports.length - 1)) * 100}%` }} />
+            </div>
+            <b>{leg < 0 ? `The camels leave ${r.ports[0]}` : `${rows[leg].next}: sold for ${rows[leg].revenue}, ${rows[leg].revenue - rows[leg].cost >= 0 ? "+" : ""}${rows[leg].revenue - rows[leg].cost} on the leg`}</b>
+          </div>
+        )}
         <div className="a2-cv-ride__nums">
-          <small>Your purse at the end</small>
-          <b><Coin size={26} /><RollNumber value={purse} /></b>
+          <small>{leg != null ? "The caravan's purse" : "Your purse at the end"}</small>
+          <b><Coin size={26} /><RollNumber value={leg == null ? purse : leg < 0 ? r.bankroll : timeline[leg].after} /></b>
           <span className={profit > 0 ? "is-up" : profit < 0 ? "is-down" : ""}>{profit === 0 ? "Plan your cargo" : `${profit > 0 ? "+" : ""}${profit} coppers of profit`}</span>
         </div>
-        <Btn variant="gold" size="lg" disabled={overloaded || short || empty} onClick={() => setAsk(true)}>Ride the route</Btn>
+        <Btn variant="gold" size="lg" disabled={overloaded || short || empty || leg != null} onClick={() => setAsk(true)}>{leg != null ? "On the road" : "Ride the route"}</Btn>
         {(overloaded || short) && <p className="a2-cv-warn">{overloaded ? "A camel can only carry so much. Lighten the load." : "You cannot afford that load at every stop."}</p>}
       </Paper>
 

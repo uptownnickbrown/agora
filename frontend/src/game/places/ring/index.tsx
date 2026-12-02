@@ -127,10 +127,13 @@ export function Ring() {
             )}
           </div>
           <div className="a2-rg-floor__side">
-            {open && <Licences />}
+            {/* While a cart runs, the cart's own help comes first; the licence bids wait below it. */}
+            {open && !live_ && <Licences />}
+            {live_ && <LeavePrice kind={cart?.kind ?? pick.kind} good={cart?.good ?? pick.good} goodName={cart?.goodName ?? picked?.name ?? pick.good} onGo={leavePrice} />}
             <RecentCarts carts={front.recent} day={front.day} />
             <AroundRing rows={front.around} />
-            <LeavePrice kind={cart?.kind ?? pick.kind} good={cart?.good ?? pick.good} goodName={cart?.goodName ?? picked?.name ?? pick.good} onGo={leavePrice} />
+            {!live_ && <LeavePrice kind={pick.kind} good={pick.good} goodName={picked?.name ?? pick.good} onGo={leavePrice} />}
+            {open && live_ && <Licences />}
             {!open && (
               <>
                 {days != null && (

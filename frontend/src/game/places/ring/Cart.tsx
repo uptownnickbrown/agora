@@ -15,7 +15,8 @@ import { dealCart, readCart, tickCart } from "./data";
 import { Dial, DialDot, DialHandle, DialMark } from "./Dial";
 import { Face, Stars } from "./parts";
 import type { Cart, Rival, Taker, Who } from "./types";
-import { aUnit, cap, cartTitle, count, first, hostLine, lower, nick, poss, refOf, useOf, verdictWords, versusLine } from "./words";
+import { ErrandCollect } from "../guild/Collect";
+import { aUnit, cap, cartTitle, count, first, hostLine, lower, nick, poss, refOf, rushShare, useOf, verdictWords, versusLine } from "./words";
 import "./cart.css";
 
 /** How far toward the next mark the pointer may creep before the server confirms the step. */
@@ -379,8 +380,17 @@ export function CartStage({ initial, bellsLeft, onOver, onNext, onLeavePrice, on
   const pile = cart.units > PILE;
   const mineQty = cart.mine.qty, rivalQty = Math.max(0, cart.units - cart.left - mineQty);
   const rivalsN = cart.rivalsTotal ?? (bench.length || null);
-  // What is at stake, in the cart's own first line: "10 bolts, about 660 coppers: a third of one of your rushes."
-  const stakeLine = cart.stake ? `${cap(count(cart.good, cart.units))}, about ${cart.stake.value.toLocaleString()} coppers${cart.stake.sharePct ? `: ${shareWords(cart.stake.sharePct)} of one of your rushes` : ""}.` : null;
+  // What is at stake, in the cart's own first line, valued at the one live Market number the header names (buy carts at
+  // what stalls sell at, sell calls at what the Market pays) and sized from the real ratio to the ringer's average rush:
+  // "10 bolts, about 790 at the stalls' 79: about a third of one of your rushes."
+  const stakeLine = (() => {
+    if (!cart.stake) return null;
+    const each = !done && refP ? refP.price : null;
+    if (each == null) return null;
+    const value = each * cart.units;
+    const size = rushShare(value, cart.stake.avgRush);
+    return `${cap(count(cart.good, cart.units))}, about ${value.toLocaleString()} at ${buy ? "the stalls'" : "the Market's"} ${each}${size ? `: ${size}` : ""}.`;
+  })();
   const hasLot = !done && room > 1 && !hold;
 
   return (
@@ -391,7 +401,7 @@ export function CartStage({ initial, bellsLeft, onOver, onNext, onLeavePrice, on
           <h2>{cartTitle(cart)}{cart.rare && <span className="a2-rc-rare"><img src="/assets/fx/star.webp" alt="" />Rare</span>}</h2>
           <p className={cx(host.warn && !done && "is-warn", stakeLine && !host.warn && !done && !lost && "is-stake")} aria-live="polite">{done ? (buy ? `${nick(cart.host.name)} has rolled on.` : `${nick(cart.host.name)} has moved on.`) : lost ? "Lost the thread for a moment. Listening again." : host.warn ? host.text : stakeLine ?? host.text}</p>
         </div>
-        {refP && <div className="a2-rc__going"><small>{refP.total != null ? (buy ? "stalls, each" : "buyers, each") : refP.kind === "stall" ? "stalls sell at" : refP.kind === "buyer" ? "Market pays" : "usually"}</small><b><Coin size={18} />{refP.price}</b></div>}
+        {refP && <div className="a2-rc__going"><small>{refP.total != null ? (buy ? "stalls, each" : "buyers, each") : refP.kind === "stall" ? "stalls sell at" : "Market pays"}</small><b><Coin size={18} />{refP.price}</b></div>}
       </div>
 
       <div className="a2-rc__dialwrap">
@@ -493,8 +503,9 @@ export function CartStage({ initial, bellsLeft, onOver, onNext, onLeavePrice, on
               </span>
             )}
           </div>
+          <ErrandCollect />
           {buy && cart.mine.qty > 0 && useOf(cart.good) && (
-            <p className="a2-rc-use"><GoodIcon good={cart.good} size={26} /><span><b>{cap(lower(cart.goodName))}:</b> {useOf(cart.good)}{cart.going ? ` It usually goes for about ${cart.going}.` : ""}</span></p>
+            <p className="a2-rc-use"><GoodIcon good={cart.good} size={26} /><span><b>{cap(lower(cart.goodName))}:</b> {useOf(cart.good)}</span></p>
           )}
           <Btn block onClick={() => onLeavePrice(cart.good, cart.kind)} data-act="leave">
             {buy ? `Leave a price for ${lower(cart.goodName)} in the Market` : `Leave ${lower(cart.goodName)} on a stall in the Market`}
@@ -547,14 +558,6 @@ export function CartStage({ initial, bellsLeft, onOver, onNext, onLeavePrice, on
       </div>
     </div>
   );
-}
-
-/** 30 -> "a third", 25 -> "a quarter", 50 -> "half": the stake in words a shopkeeper would use. */
-function shareWords(pct: number): string {
-  if (pct >= 45) return "half";
-  if (pct >= 29) return "a third";
-  if (pct >= 22) return "a quarter";
-  return "a fifth";
 }
 
 /** A finished cart, drawn still: the same reveal, for the recent-carts sheet. */

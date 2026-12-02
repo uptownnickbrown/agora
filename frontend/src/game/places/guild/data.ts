@@ -116,6 +116,25 @@ export const getVisit = async () => normVisit(await source().get("/haggle"));
 export const getRoute = async () => normRoute(await source().get("/merchant"));
 export const getThreads = async () => normThreads(await source().get("/puzzle"));
 
+/** The two live Market numbers for every good on the board (numbers round): what the Market pays and what stalls sell
+    at. A good the board does not list, or a side nobody stands on, is null: say nothing rather than a third price. */
+export type LiveQuote = { pays?: number | null; asks?: number | null };
+export async function liveBoard(): Promise<Record<string, LiveQuote>> {
+  try {
+    const b = await source().maybe("GET", "/market/board");
+    const out: Record<string, LiveQuote> = {};
+    for (const g of arr(b?.goods ?? b)) {
+      const id = g?.good_id ?? g?.id ?? g?.good;
+      if (!id || typeof g !== "object") continue;
+      // null: the board says nobody stands on that side; undefined: this board does not say (keep the screen's own number)
+      const side = (a: string, b2: string) => (a in g ? g[a] : b2 in g ? g[b2] : undefined);
+      const n = (v: unknown) => (v === undefined ? undefined : v == null ? null : num(v, 0) || null);
+      out[String(id)] = { pays: n(side("market_pays", "best_buy")), asks: n(side("market_asks", "best_sell")) };
+    }
+    return out;
+  } catch { return {}; }
+}
+
 /** The Market's going price for a good (reference for the haggle), or null. */
 /** The live Market number on one side: what the Market pays (youSell) or what stalls sell at. Older boards send `going`. */
 export async function goingPrice(good: string, youSell?: boolean): Promise<number | null> {

@@ -115,13 +115,16 @@ export function warsStanding(w: Pick<Wars, "race"> | null | undefined, houseId?:
   const race = w?.race ?? [];
   const mine = race.find((h) => (houseId ? h.id === houseId : h.you));
   if (!mine || !race.length) return null;
-  const top = race[0];
+  // One sorted list, real ties only (numbers round): place = 1 + houses strictly ahead; the gap is to the leader.
+  const sorted = [...race].sort((a, b) => b.score - a.score);
+  const top = sorted[0];
+  const pos = 1 + race.filter((h) => h.score > mine.score).length;
   const level = race.filter((h) => h.id !== mine.id && h.score === mine.score).map((h) => h.short);
-  const next = race.find((h) => h.id !== mine.id && h.score <= mine.score && !level.includes(h.short));
+  const next = sorted.find((h) => h.id !== mine.id && h.score < mine.score);
   return {
-    short: mine.short, pos: mine.pos, of: race.length,
-    leader: mine.pos > 1 ? top.short : null, behind: mine.pos > 1 ? Math.max(0, top.score - mine.score) : 0,
-    level, lead: mine.pos === 1 && !level.length && next ? mine.score - next.score : 0,
+    short: mine.short, pos, of: race.length,
+    leader: pos > 1 ? top.short : null, behind: pos > 1 ? Math.max(0, top.score - mine.score) : 0,
+    level, lead: pos === 1 && !level.length && next ? mine.score - next.score : 0,
   };
 }
 /** "3rd of 6, 72 behind Anchor" / "1st of 6, 20 clear" / "level 1st of 6 with Anchor". */

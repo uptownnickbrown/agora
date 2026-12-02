@@ -101,6 +101,8 @@ export const CARAVAN_SHOTS: { label: string; q: string }[] = [
   { label: "Grand order: delivered", q: "who=sable&at=deal&order=filled&quiet=1" },
   { label: "Grand order: missed", q: "who=tam&at=open&order=missed" },
   { label: "Week 1: the route beside the visitor", q: "who=tam&at=open&week=1" },
+  { label: "Week 1: waved off, and the route is still there (gold button)", q: "who=vex&side=sells&at=youwalk&week=1" },
+  { label: "Selling to you: the lot at what stalls sell at, sized to your rush", q: "who=vex&side=sells&at=open&stake=1" },
   { label: "An old server: the three-guess haggle", q: "classic=1" },
 ];
 

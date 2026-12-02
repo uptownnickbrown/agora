@@ -3,6 +3,7 @@
    the whole class). Tiles have weight, a wrong guess shakes, a right one lands
    as a coloured banner, mistakes are wax pips, and the finish is a card. */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ErrandCollect } from "../guild/Collect";
 import { AnimatePresence, motion } from "motion/react";
 import { Empty, plainMessage, Btn, Icon, Paper, Portrait, Tag, cx, Eyebrow } from "../../../ui";
 import { fx, haptic, reducedMotion, sfx } from "../../../juice";
@@ -189,6 +190,7 @@ export function Tavern() {
       )}
 
       {data.finished && <Finish data={data} gained={gained} />}
+      {data.finished && <ErrandCollect />}
     </PlaceScene>
   );
 }

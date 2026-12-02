@@ -33,13 +33,16 @@ export function Standings({ boards, error, reload }: { boards: Boards | null; er
   if (error && !boards) return <Unreachable onRetry={reload} />;
   if (!boards) return <div className="a2-gh-skel" style={{ height: 320 }} />;
   const meta = BOARDS.find((b) => b.id === id)!;
-  const rows = boards[id];
+  // One sorted list, real ties only (numbers round): a place is 1 + everyone strictly ahead, so two equal figures share it.
+  const rows = [...boards[id]].sort((a, b) => b.value - a.value).map((r, _i, all) => ({ ...r, pos: 1 + all.filter((x) => x.value > r.value).length }));
   const top3 = rows.slice(0, 3);
   const rest = rows.slice(3);
   const me = rows.find((r) => r.you);
   const meIdx = me ? rows.indexOf(me) : -1;
-  const above = meIdx > 0 ? rows[meIdx - 1] : null;
-  const below = meIdx >= 0 && meIdx < rows.length - 1 ? rows[meIdx + 1] : null;
+  // The nearest figure strictly ahead and strictly behind: a tie is not "ahead of you".
+  const above = me ? [...rows.slice(0, meIdx)].reverse().find((r) => r.value > me.value) ?? null : null;
+  const below = me ? rows.slice(meIdx + 1).find((r) => r.value < me.value) ?? null : null;
+  const level = me ? rows.filter((r) => r !== me && r.value === me.value) : [];
   const podium = top3.length === 3 ? [top3[1], top3[0], top3[2]] : top3;
   const gap = (a: Row, b: Row) => Math.abs(a.value - b.value);
   const gapTxt = (a: Row, b: Row) => (id === "catch" ? lb(gap(a, b)) : gap(a, b).toLocaleString());
@@ -73,7 +76,7 @@ export function Standings({ boards, error, reload }: { boards: Boards | null; er
             <div className="a2-gh-me">
               <Portrait name={me.merchant} src={portraitUrl(me.portrait)} size={42} />
               <div className="a2-grow">
-                <b>You are {ordinal(me.pos)}</b>
+                <b>You are {level.length ? "level " : ""}{ordinal(me.pos)}{level.length ? ` with ${level.length === 1 ? firstName(level[0]) : `${level.length} others`}` : ""}</b>
                 <small>
                   {above ? `${gapTxt(me, above)} behind ${firstName(above)}` : "Nobody is ahead of you"}
                   {below ? `, ${gapTxt(me, below)} clear of ${firstName(below)}` : ""}

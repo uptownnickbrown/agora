@@ -26,6 +26,8 @@ import { Reveal } from "./Reveal";
 import type { Mood, Parley as ParleyT, ParleyEvent, StanceId } from "./types";
 import "./parley.css";
 import { marketFlag, marketSays, noMarket, theOtherWay } from "./words";
+import { liveBoard, type LiveQuote } from "../guild/data";
+import { rushShare, useOf } from "../ring/words";
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 const wait = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
@@ -48,7 +50,15 @@ export function Parley({ first }: { first: ParleyT }) {
 
 type Busy = null | "say" | "shake" | "walk" | "next";
 
-function Table({ v, setV, arrived }: { v: ParleyT; setV: (x: ParleyT) => void; arrived: boolean }) {
+function Table({ v: v0, setV, arrived }: { v: ParleyT; setV: (x: ParleyT) => void; arrived: boolean }) {
+  // The Market's number, read live from the board when the table opens (numbers round): the haggle's own figure is a
+  // snapshot from when the traveller pitched up, and a stall bought out since then must not still be quoted.
+  const [board, setBoard] = useState<Record<string, LiveQuote> | null>(null);
+  useEffect(() => { let on = true; liveBoard().then((b) => { if (on) setBoard(b); }); return () => { on = false; }; }, [v0.good]);
+  const lq = board?.[v0.good];
+  const liveSide = lq ? (v0.side === "npc_buys" ? lq.pays : lq.asks) : undefined;
+  const v: ParleyT = liveSide === undefined ? v0 : { ...v0, going: liveSide, noQuote: liveSide == null };
+  const resale = lq?.pays ?? null;   // what the Market pays: what a lot you buy would fetch if you sold it on
   const sheet = sheetOf(v.portrait);
   const still = reducedMotion();
   const buying = v.side === "npc_buys";
@@ -240,6 +250,15 @@ function Table({ v, setV, arrived }: { v: ParleyT; setV: (x: ParleyT) => void; a
   const offersSoFar = v.talk.filter((t) => t.offer != null && !t.action).map((t) => t.offer!);
   const overMarket = v.going != null ? (buying ? v.theirOffer - v.going : v.going - v.theirOffer) * v.qty : 0;
   const lotLine = (price: number) => `${v.qty} x ${price} = ${(price * v.qty).toLocaleString()}`;
+  // The lot, valued at the one Market number this table names (the Market pays N when you sell; stalls sell at N
+  // when you buy), and sized from the real ratio to your average rush.
+  const lotWorth = v.going != null && v.stake ? v.going * v.qty : null;
+  const size = lotWorth != null ? rushShare(lotWorth, v.stake?.avgRush) : null;
+  const gname = v.goodName.toLowerCase();
+  const worthLine = lotWorth == null ? ""
+    : buying ? ` Sold there, your ${v.qty} would bring about ${lotWorth.toLocaleString()}${size ? `, ${size}` : ""}.`
+    : ` ${v.qty} from the stalls would cost about ${lotWorth.toLocaleString()}${size ? `, ${size}` : ""}.`;
+  const resaleLine = buying || resale == null ? "" : ` The Market pays ${resale.toLocaleString()} for ${gname} right now: the number to beat if you mean to sell it on.`;
 
   return (
     <Paper tone="solid" pad="flush" className={cx("a2-cvp", `is-${sheet.id}`, v.final && "is-final", done && "is-done")}
@@ -255,7 +274,7 @@ function Table({ v, setV, arrived }: { v: ParleyT; setV: (x: ParleyT) => void; a
 
         <div className="a2-cvp-plate">
           <b>{name}{title && <small> {title}</small>}</b>
-          <span><GoodIcon good={v.good} size={22} />{buying ? "buying" : "selling"} {v.qty} {v.goodName.toLowerCase()}{v.stake ? <em className="a2-cvp-plate__stake">about {v.stake.value.toLocaleString()}</em> : null}</span>
+          <span><GoodIcon good={v.good} size={22} />{buying ? "buying" : "selling"} {v.qty} {v.goodName.toLowerCase()}{lotWorth != null ? <em className="a2-cvp-plate__stake">about {lotWorth.toLocaleString()}</em> : null}</span>
         </div>
         {v.memory && <span className="a2-cvp-memo">{MEMORY_TAG[v.memory.kind] ?? "Remembers you"}</span>}
         {v.waiting && !v.memory && !done && v.exchanges === 0 && <span className="a2-cvp-memo">Waiting for a word with you</span>}
@@ -304,7 +323,7 @@ function Table({ v, setV, arrived }: { v: ParleyT; setV: (x: ParleyT) => void; a
               <b>{v.final ? `${name}'s last word` : "Your answer"}</b>
               <span className={cx("a2-cvp-rounds", v.exchangesLeft <= 1 && "is-last")} role="img" aria-label={v.final ? "All five rounds used" : `Round ${round} of ${v.maxExchanges}`}>
                 {Array.from({ length: v.maxExchanges }, (_, i) => <i key={i} className={i < v.exchanges ? "is-used" : i === v.exchanges ? "is-now" : ""} />)}
-                <small>{v.final ? `${v.maxExchanges} of ${v.maxExchanges}` : v.exchangesLeft === 1 ? "Last round" : `Round ${round} of ${v.maxExchanges}`}</small>
+                <small>{v.final ? `${v.maxExchanges} of ${v.maxExchanges}` : v.patience <= 1 ? "Patience nearly gone" : v.exchangesLeft === 1 ? "Last round" : `Round ${round} of ${v.maxExchanges}`}</small>
               </span>
             </div>
 
@@ -331,7 +350,7 @@ function Table({ v, setV, arrived }: { v: ParleyT; setV: (x: ParleyT) => void; a
             ) : (
               <>
                 <div className="a2-cvp-stances">
-                  {v.stances.map((s) => {
+                  {v.stances.filter((s) => (buying ? s.ask > v.theirOffer : s.ask < v.theirOffer)).map((s) => {
                     const c = stanceCopy(s.id, firstAsk, v.side);
                     const tooDear = !buying && s.ask > maxPay;
                     return (
@@ -339,7 +358,7 @@ function Table({ v, setV, arrived }: { v: ParleyT; setV: (x: ParleyT) => void; a
                               onClick={() => { haptic("press"); reply(s.id, s.ask); }}>
                         <span>{c.label}</span>
                         <b>{s.ask}</b>
-                        <small>{tooDear ? "past your purse" : (buying ? s.ask <= v.theirOffer : s.ask >= v.theirOffer) ? "shakes on it" : c.sub}</small>
+                        <small>{tooDear ? "past your purse" : c.sub}</small>
                       </button>
                     );
                   })}
@@ -355,7 +374,7 @@ function Table({ v, setV, arrived }: { v: ParleyT; setV: (x: ParleyT) => void; a
                   <b>Shake on {v.theirOffer} each</b>
                   <small>{!buying && v.theirOffer > maxPay ? `More than your purse holds (${maxPay} each at most)`
                     : worseThanMarket ? `${lotLine(v.theirOffer)}, and ${marketSays(buying, v.going!)}`
-                    : `${lotLine(v.theirOffer)} ${buying ? "to you" : "from you"}${overMarket > 0 ? `, ${overMarket.toLocaleString()} better than ${theOtherWay(buying)}` : ""}`}</small>
+                    : `${lotLine(v.theirOffer)} ${buying ? "to you" : "from you"}${overMarket > 0 ? `, about ${overMarket.toLocaleString()} better than ${theOtherWay(buying)} at ${v.going}` : ""}`}</small>
                 </span>
               </Btn>
               <div className="a2-cvp-close__row">
@@ -372,7 +391,8 @@ function Table({ v, setV, arrived }: { v: ParleyT; setV: (x: ParleyT) => void; a
               {v.condition && <p className="a2-cvp-about__cond"><img src="/assets/ui/icon_scale.png" alt="" />{v.condition.note}</p>}
               {v.persona.blurb && <p><b>{name}.</b> {v.persona.blurb} {sheet.toyWarn}</p>}
               {offersSoFar.length > 1 && <p>{name}'s offers so far: {offersSoFar.join(", ")}.</p>}
-              {(v.going != null || v.noQuote) && <p>{v.going == null ? `${noMarket(buying)}, so ${name} is the only ${buying ? "buyer" : "seller"} in town for this.${buying ? ` You hold ${held}.` : ""}` : buying ? `For ${v.goodName.toLowerCase()}, ${marketSays(true, v.going)} right now. You hold ${held}.` : `For ${v.goodName.toLowerCase()}, ${marketSays(false, v.going)} right now.`}{v.stake ? ` This lot is worth about ${v.stake.value.toLocaleString()} coppers${v.stake.sharePct ? `, ${v.stake.sharePct >= 45 ? "half" : v.stake.sharePct >= 29 ? "a third" : v.stake.sharePct >= 22 ? "a quarter" : "a fifth"} of one of your rushes` : ""}.` : ""}</p>}
+              {(v.going != null || v.noQuote) && <p>{v.going == null ? `${noMarket(buying)}, so ${name} is the only ${buying ? "buyer" : "seller"} in town for this.${buying ? ` You hold ${held}.` : ""}` : buying ? `For ${gname}, ${marketSays(true, v.going)} right now. You hold ${held}.` : `For ${gname}, ${marketSays(false, v.going)} right now.`}{worthLine}{resaleLine}</p>}
+              {!buying && useOf(v.good) && <p>{useOf(v.good)}</p>}
             </div>
           </div>
         )}
@@ -384,7 +404,7 @@ function Table({ v, setV, arrived }: { v: ParleyT; setV: (x: ParleyT) => void; a
             <small>{v.state === "accepted" ? `Now, what would ${name} really have gone to?` : `So what was ${name} holding back?`}</small>
           </div>
         )}
-        {done && showReveal && v.reveal && <Reveal v={v} live={live} busy={busy === "next"} onNext={next} />}
+        {done && showReveal && v.reveal && <Reveal v={v} live={live} busy={busy === "next"} onNext={next} liveGoing={liveSide} />}
         {done && showReveal && !v.reveal && <p className="a2-cvp-tomorrow">The table is cleared. A new traveller pitches up at dawn.</p>}
       </div>
     </Paper>

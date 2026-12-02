@@ -40,7 +40,7 @@ export function normPatrons(raw: any): Patrons {
   const st = d.stone ?? {};
   const fp = d.first_patron;
   const nx = m.next;
-  return {
+  const out: Patrons = {
     tiers: arr(d.tiers).map((t): PatronTier => ({
       id: str(t.id), name: str(t.name, TIER_NAME[str(t.id)] ?? "Fixture"), price: num(t.price), renown: num(t.renown), icon: t.icon ? str(t.icon) : null,
       blurb: str(t.blurb), state: t.state === "owned" || t.state === "next" ? t.state : "later",
@@ -62,9 +62,22 @@ export function normPatrons(raw: any): Patrons {
       rank: num(r.rank, i + 1), playerId: str(r.player_id), name: str(r.name ?? r.merchant, "A merchant"), shop: str(r.shop_name), portrait: r.portrait ?? null, house: houseOf(r.house),
       total: num(r.total), plaques: num(r.plaques), best: bestOf(r.best), firstPatron: !!r.first_patron, me: !!r.me,
     })),
-    // A plaque's achievement renown does score in the Wars, so a line that says otherwise is not shown (trust round).
-    pip: /no Wars points/i.test(str(d.pip)) || !d.pip ? "A plaque buys no customers, and it is not counted in your worth on the standings. It buys standing: your name on the town, for good." : str(d.pip),
+    // Numbers round: coppers buy no Wars points (a plaque's renown and any honour it brings are unscored), so the
+    // server's own line is shown as it is.
+    pip: str(d.pip) || "A plaque buys no customers, and it is not counted in your worth on the standings. It buys standing: your name on the town, for good.",
   };
+  return tieByFirstGift(out);
+}
+
+/** Equal totals on the wall go to the earlier gift (the same rule the title follows), and the places are renumbered
+    from that one order so the list, "you are Nth" and every nudge agree. */
+function tieByFirstGift(p: Patrons): Patrons {
+  const first = new Map<string, number>();
+  for (const w of [...p.wall, ...p.me.plaques]) if (w.playerId && w.day) first.set(w.playerId, Math.min(first.get(w.playerId) ?? Infinity, w.day));
+  const day = (r: PatronRow) => first.get(r.playerId) ?? Infinity;
+  const ranking = p.ranking.map((r, i) => ({ r, i })).sort((a, b) => b.r.total - a.r.total || day(a.r) - day(b.r) || a.i - b.i).map(({ r }, k) => ({ ...r, rank: k + 1 }));
+  const mine = ranking.find((r) => r.me);
+  return { ...p, ranking, me: { ...p.me, rank: mine ? mine.rank : p.me.rank } };
 }
 
 export interface Endowed {

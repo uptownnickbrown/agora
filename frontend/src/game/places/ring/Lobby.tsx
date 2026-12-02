@@ -6,6 +6,7 @@ import { Btn, Coin, GoodIcon, Paper, Seg, cx } from "../../../ui";
 import { fx, haptic, sfx } from "../../../juice";
 import { game, useGame } from "../../store";
 import { say } from "../guild/source";
+import { liveBoard, type LiveQuote } from "../guild/data";
 import { ringBell } from "./data";
 import { BellRow } from "./parts";
 import type { Cart, CartKind, Offer, RingFront } from "./types";
@@ -36,6 +37,11 @@ export function Lobby({ front, onCart, onReload, onPick, onLeavePrice, onPrize }
   const [busy, setBusy] = useState(false);
   const [swing, setSwing] = useState(0);
   const bell = useRef<HTMLSpanElement>(null);
+  // The two live Market numbers (numbers round): a cart you buy from is weighed against what stalls sell at, a caller
+  // you sell to against what the Market pays. The Ring's own "usual" price is never printed.
+  const [board, setBoard] = useState<Record<string, LiveQuote>>({});
+  useEffect(() => { let on = true; liveBoard().then((b) => { if (on) setBoard(b); }); return () => { on = false; }; }, [front.day, front.bells.used]);
+  const liveOf = (k: CartKind, g: string): number | null => (k === "buy" ? board[g]?.asks : board[g]?.pays) ?? null;
 
   const offers = front.offers[kind];
   const barred = front.barred[kind];
@@ -100,7 +106,7 @@ export function Lobby({ front, onCart, onReload, onPick, onLeavePrice, onPrize }
                           onClick={() => { sfx.play("tap"); haptic("tap"); setGoods((g) => ({ ...g, [kind]: o.good })); }}>
                     <GoodIcon good={o.good} size={34} />
                     <span className="a2-rl-good__txt">
-                      <b><span>{o.name}</span><span className="a2-rl-good__px"><Coin size={15} />{o.going.toLocaleString()}</span></b>
+                      <b><span>{o.name}</span>{liveOf(kind, o.good) != null && <span className="a2-rl-good__px" title={kind === "buy" ? "What stalls sell at" : "What the Market pays"}><Coin size={15} />{liveOf(kind, o.good)!.toLocaleString()}</span>}</b>
                       <small>{no ? (kind === "buy" ? "sold at the Ring today" : "bought at the Ring today") : kind === "sell" ? `you hold ${o.held}` : WHY[o.why] ?? (o.held ? `you hold ${o.held}` : "for trading")}</small>
                     </span>
                   </button>
@@ -114,8 +120,8 @@ export function Lobby({ front, onCart, onReload, onPick, onLeavePrice, onPrize }
           {offer && (
             <p className="a2-rl__pitch">
               {kind === "buy"
-                ? <>A caravanner rolls in with a cartload of {lower(offer.name)}, sized to a shop like yours. The price opens above the usual <b>{offer.going.toLocaleString()}</b> and drops, and rivals are waiting on their own prices.{useOf(offer.good) ? <span className="a2-rl__use"> {useOf(offer.good)}</span> : null}</>
-                : <>A caller comes wanting {lower(offer.name)}{offer.held ? <> (you hold <b>{offer.held}</b>)</> : null}. The offer opens under the usual <b>{offer.going.toLocaleString()}</b> and climbs until the order is filled. One tap can sell the lot.</>}
+                ? <>A caravanner rolls in with a cartload of {lower(offer.name)}, sized to a shop like yours. The price starts high and drops, and rivals are waiting on their own prices.{liveOf("buy", offer.good) != null ? <> Stalls sell {lower(offer.name)} at <b>{liveOf("buy", offer.good)!.toLocaleString()}</b> right now.</> : null}{useOf(offer.good) ? <span className="a2-rl__use"> {useOf(offer.good)}</span> : null}</>
+                : <>A caller comes wanting {lower(offer.name)}{offer.held ? <> (you hold <b>{offer.held}</b>)</> : null}. The offer starts low and climbs until the order is filled. One tap can sell the lot.{liveOf("sell", offer.good) != null ? <> The Market pays <b>{liveOf("sell", offer.good)!.toLocaleString()}</b> for it right now.</> : null}</>}
             </p>
           )}
           <Btn variant="gold" size="lg" block shine={!busy} busy={busy} disabled={!good} onClick={ring} sound={false} data-act="ring"

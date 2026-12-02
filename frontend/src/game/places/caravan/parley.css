@@ -306,3 +306,4 @@
 .a2-cvp-plate__stake { margin-left: 4px; padding: 2px 7px; border-radius: 99px; background: rgba(40, 22, 8, .35); font: 800 13px/1.2 var(--f-ui); font-style: normal; color: var(--gold-l, #F3D683); white-space: nowrap; }
 .a2-cvp-roomleft { margin: 0; padding: 8px 12px; border-radius: 12px; background: rgba(226, 174, 69, .18); font: 600 13.5px/1.4 var(--f-ui); color: var(--ink2); }
 .a2-cvp-roomleft b { color: var(--ink-strong); }
+
