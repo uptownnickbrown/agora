@@ -122,8 +122,16 @@ def test_thresholds_leave_a_real_middle():
             assert up - down >= 2 and up > base >= down >= 0
             for v in range(down - 1, up + 2):
                 assert fc.option_for(max(v, 0), up, down) in ("up", "same", "down")
+    # A price question about news: "about the same" is about 5%, widened by a
+    # jumpy good's own wobble to 10% at most (stage 5: a 9% move was being
+    # marked "about the same").
+    up, down = fc.thresholds("close", 0.12, 100, [100, 101, 100, 99])
+    assert (up, down) == (105, 95)
     up, down = fc.thresholds("close", 0.12, 100, [100, 130, 90, 140])   # a jumpy good
-    assert up - 100 > 12   # the swing widens the middle band
+    assert 5 < up - 100 <= 10
+    # A volume keeps the template's share, widened by its recent swing.
+    up, down = fc.thresholds("volume", 0.25, 20, [20, 40, 10, 44])
+    assert up - 20 > 5
 
 
 def test_option_details_state_the_thresholds_in_coppers():
@@ -181,7 +189,7 @@ async def test_every_scripted_beat_gets_its_question():
               "ceiling_volume", "ceiling_lifted", "quiet_spell", "caravan_rush", "charter_choice",
               "licence_auction", "gray_skies", "soot_levy", "harbour_quota", "market_wars"}
     missing = needed - set(used)
-    assert not missing, f"scripted beats without a question: {missing} (used {sorted(used)})"
+    assert not missing, f"scripted beats without a question: {missing} (used {used})"
     assert quiet_days >= 1
     assert len(used) >= 12   # a varied diet, not one question on repeat
     # festival before drought before auctions: each lands on its own side of its beat

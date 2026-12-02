@@ -77,15 +77,43 @@ async def this_week(db: AsyncSession, world: World) -> dict:
                          if x["id"] == lesson_id), None)
         if view is not None and view["available"]:
             warn = (view.get("confounds") or [None])[0]
-            items.append({
-                "key": "lesson", "minutes": MINUTES["lesson"], "tab": "interventions",
-                "title": f"Run the one-click lesson “{view['title']}”",
-                # One reason and one sentence: the Interventions tab has the rest.
-                "detail": (f"{LESSON_WHY.get(week, '')} "
-                           f"{view['summary'].split('. ')[0].rstrip('.')}.".strip()
-                           + (f" Before you start: {warn.split('. ')[0].rstrip('.')}." if warn else "")),
-                "alternatives": view.get("alternatives") or [] if warn else [],
-                "action": "Preview it on the Interventions tab", "lesson_id": lesson_id})
+            alts = view.get("alternatives") or []
+            good = None
+            if warn and alts:
+                # Something is already moving the lesson's usual good. Recommend
+                # the lesson on a good that is clear, outright: the card used to
+                # name the usual good, and the preview then flagged it.
+                swapped = next((x for x in await int_svc.lessons_view(
+                    db, world, goods={lesson_id: alts[0]["good"]})
+                    if x["id"] == lesson_id), None)
+                if swapped is not None and swapped["available"] \
+                        and not swapped.get("confounds"):
+                    usual = T.GOODS[view["good"]].name.lower() if view.get("good") in T.GOODS \
+                        else "its usual good"
+                    reason = warn.split(". ")[0].rstrip(".")
+                    reason = reason[:1].lower() + reason[1:]
+                    good, view = alts[0]["good"], swapped
+                    name = alts[0]["name"].lower()
+                    items.append({
+                        "key": "lesson", "minutes": MINUTES["lesson"], "tab": "interventions",
+                        "title": f"Run the one-click lesson “{view['title']}” on {name}",
+                        "detail": (f"{LESSON_WHY.get(week, '')} "
+                                   f"{view['summary'].split('. ')[0].rstrip('.')}. "
+                                   f"On {name} this week, not {usual}: {reason}.").strip(),
+                        "alternatives": alts[1:], "good": good,
+                        "action": f"Preview it on {name} in the Interventions tab",
+                        "lesson_id": lesson_id})
+            if good is None:
+                items.append({
+                    "key": "lesson", "minutes": MINUTES["lesson"], "tab": "interventions",
+                    "title": f"Run the one-click lesson “{view['title']}”",
+                    # One reason and one sentence: the Interventions tab has the rest.
+                    "detail": (f"{LESSON_WHY.get(week, '')} "
+                               f"{view['summary'].split('. ')[0].rstrip('.')}.".strip()
+                               + (f" Before you start: {warn.split('. ')[0].rstrip('.')}."
+                                  if warn else "")),
+                    "alternatives": alts if warn else [],
+                    "action": "Preview it on the Interventions tab", "lesson_id": lesson_id})
         else:
             beat = await db.scalar(
                 select(ScheduledEvent).where(

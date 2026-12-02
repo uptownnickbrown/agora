@@ -49,6 +49,93 @@ async function downloadFile(path: string, fallbackName: string): Promise<string>
   return name;
 }
 
+/** The Gini coefficient of the class's net worth, on its own 0 to 1 scale
+    (the server stores basis points; an economist reads 0.21, never 2079). */
+const giniOf = (v: any): number =>
+  typeof v?.gini === "number" ? v.gini : Math.round((v?.gini_bp || 0) / 100) / 100;
+
+function GiniLine({ vitals }: { vitals: any[] }) {
+  const pts = (vitals || []).map(giniOf);
+  if (pts.length < 2) return <div className="muted">not enough history yet</div>;
+  const W = 340, H = 56, lo = Math.min(...pts), hi = Math.max(...pts), last = pts[pts.length - 1];
+  const top = Math.max(0.5, Math.ceil(hi * 10) / 10);       // the axis starts at 0, always
+  const X = (i: number) => 4 + (i / (pts.length - 1)) * (W - 50);
+  const Y = (g: number) => H - 8 - (g / top) * (H - 20);
+  const line = pts.map((g, i) => `${X(i).toFixed(1)},${Y(g).toFixed(1)}`).join(" ");
+  return (
+    <div>
+      <svg className="sparkline" width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img"
+           aria-label={`Gini coefficient of net worth, now ${last.toFixed(2)}`}
+           style={{ maxWidth: "100%", height: "auto" }}>
+        <line x1={4} x2={W - 46} y1={Y(0)} y2={Y(0)} stroke="#3b3023" strokeOpacity={0.25} />
+        <polygon points={`${X(0)},${Y(0)} ${line} ${X(pts.length - 1)},${Y(0)}`} fill="#c4633e" opacity={0.12} />
+        <polyline fill="none" stroke="#c4633e" strokeWidth={2.2} strokeLinejoin="round"
+                  strokeLinecap="round" points={line} />
+        <circle cx={X(pts.length - 1)} cy={Y(last)} r={3.4} fill="#c4633e" stroke="#fffdf6" strokeWidth={1.4} />
+        <text x={X(pts.length - 1) + 7} y={Y(last) + 4} fontSize={13} fontWeight={700}
+              fill="#3b3023">{last.toFixed(2)}</text>
+        <text x={4} y={12} fontSize={10} fill="#6b5d49">{top.toFixed(1)}</text>
+        <text x={4} y={H - 1} fontSize={10} fill="#6b5d49">0</text>
+      </svg>
+      <div className="muted" style={{ fontSize: SMALL, lineHeight: 1.4, marginBottom: 6 }}>
+        {last.toFixed(2)} today; between {lo.toFixed(2)} and {hi.toFixed(2)} so far this term.
+        0 means every merchant holds the same net worth, 1 means one merchant holds it all.
+        This is a Gini of net worth, so wealth is the like-for-like comparison: across US
+        households it is roughly 0.8, against about 0.4 for income after taxes and transfers.
+      </div>
+    </div>
+  );
+}
+
+/** One good's day prices, with the days demand went unfilled marked under
+    the line: a bar per day, as tall as the units that found no seller. A
+    binding price ceiling shows here the night it is decreed. */
+function PriceCard({ good, pts }: { good: string; pts: any[] }) {
+  const seen = (pts || []).filter((p) => p.close != null);
+  const short = (pts || []).filter((p) => (p.unfilled || 0) > 0);
+  const W = 210, H = 56, B = 18;                       // B: the band the bars stand in
+  const days = (pts || []).map((p) => p.day);
+  const d0 = Math.min(...days), d1 = Math.max(...days);
+  const X = (day: number) => 3 + ((day - d0) / Math.max(1, d1 - d0)) * (W - 6);
+  const lo = Math.min(...seen.map((p) => p.close)), hi = Math.max(...seen.map((p) => p.close));
+  const Y = (v: number) => H - 4 - ((v - lo) / Math.max(1, hi - lo)) * (H - 10);
+  const top = Math.max(1, ...short.map((p) => p.unfilled));
+  const last = seen[seen.length - 1];
+  const worst = short.reduce((a: any, p: any) => (!a || p.unfilled >= a.unfilled ? p : a), null);
+  const latest = short[short.length - 1];
+  return (
+    <div style={{ flex: "1 1 200px" }}>
+      <div className="kicker" style={{ fontSize: SMALL }}>
+        <GoodIcon good={good} size={16} /> {good}{last ? ` · ${last.close}` : ""}</div>
+      {seen.length < 2 ? <div className="muted" style={{ fontSize: SMALL }}>not enough history yet</div> : (
+        <svg className="sparkline" width={W} height={H + (short.length ? B : 0)}
+             viewBox={`0 0 ${W} ${H + (short.length ? B : 0)}`} role="img"
+             style={{ maxWidth: "100%", height: "auto" }}
+             aria-label={`${good} day prices${latest ? `; unfilled demand of ${latest.unfilled} units on day ${latest.day}` : ""}`}>
+          <polyline fill="none" stroke="#5c7a4f" strokeWidth={2} strokeLinejoin="round"
+                    strokeLinecap="round"
+                    points={seen.map((p) => `${X(p.day).toFixed(1)},${Y(p.close).toFixed(1)}`).join(" ")} />
+          {short.length > 0 && <line x1={3} x2={W - 3} y1={H + B - 1} y2={H + B - 1}
+                                     stroke="#3b3023" strokeOpacity={0.25} />}
+          {short.map((p) => (
+            <rect key={p.day} x={X(p.day) - 2.5} width={5} rx={1}
+                  y={H + B - 1 - Math.max(2, (p.unfilled / top) * (B - 3))}
+                  height={Math.max(2, (p.unfilled / top) * (B - 3))} fill="#c4633e">
+              <title>{`Day ${p.day}: demand for ${p.unfilled} units went unfilled`}</title>
+            </rect>
+          ))}
+        </svg>
+      )}
+      {latest && (
+        <div style={{ fontSize: SMALL, lineHeight: 1.35, color: "var(--terracotta-dark)", fontWeight: 600 }}>
+          Unfilled demand: {latest.unfilled} units on day {latest.day}
+          {worst && worst.day !== latest.day ? ` (most: ${worst.unfilled} on day ${worst.day})` : ""}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function copyText(text: string, notify: Notify, done: string) {
   const p = navigator.clipboard?.writeText(text);
   if (p) p.then(() => notify(done)).catch(() => notify("Copying is blocked in this browser.", true));
@@ -293,7 +380,7 @@ function ThisWeek({ wid, go }: { wid: string; go: (tab: string, f?: Focus) => vo
               {it.more} more on the Feed.</div>}
             {it.action && (
               <button className="quiet" style={{ marginTop: "auto", minHeight: TAP, alignSelf: "flex-start" }}
-                      onClick={() => go(it.tab, { lesson: it.lesson_id, lo: it.lo_id })}>
+                      onClick={() => go(it.tab, { lesson: it.lesson_id, lo: it.lo_id, good: it.good })}>
                 {it.action}</button>
             )}
           </div>
@@ -386,9 +473,8 @@ function Dashboard({ wid, notify, go }: {
           <h3>Vitals over time</h3>
           <div className="kicker" style={{ fontSize: SMALL }}>trade volume</div>
           <Sparkline points={data.vitals.map((v: any) => v.volume)} width={340} height={56} />
-          <div className="kicker" style={{ fontSize: SMALL }}>wealth inequality (Gini)</div>
-          <Sparkline points={data.vitals.map((v: any) => v.gini_bp)} width={340} height={56}
-                     stroke="#c4633e" />
+          <div className="kicker" style={{ fontSize: SMALL }}>wealth inequality (Gini coefficient)</div>
+          <GiniLine vitals={data.vitals} />
           <div className="kicker" style={{ fontSize: SMALL }}>fish stock</div>
           <Sparkline points={data.vitals.map((v: any) => v.fish_stock)} width={340}
                      height={56} stroke="#4a7a96" />
@@ -397,13 +483,15 @@ function Dashboard({ wid, notify, go }: {
       <div className="row">
         <div className="panel grow">
           <h3>Price charts</h3>
+          <div className="muted" style={{ fontSize: SMALL, marginBottom: 6 }}>
+            Each line is a good's day price, the figure the students' Market board, the Crier
+            and Call It show. A bar under a line marks a day on which buyers at the going
+            (or legal) price found nothing to buy: unfilled demand, in units.</div>
           <div className="row">
-            {Object.entries(data.charts).map(([good, pts]: [string, any]) => (
-              <div key={good} style={{ flex: "1 1 200px" }}>
-                <div className="kicker" style={{ fontSize: SMALL }}><GoodIcon good={good} size={16} /> {good}</div>
-                <Sparkline points={pts.map((p: any) => p.close)} width={210} height={56} />
-              </div>
-            ))}
+            {Object.entries(data.charts)
+              .sort(([, a]: [string, any], [, b]: [string, any]) =>
+                Number(b.some((p: any) => p.unfilled > 0)) - Number(a.some((p: any) => p.unfilled > 0)))
+              .map(([good, pts]: [string, any]) => <PriceCard key={good} good={good} pts={pts} />)}
           </div>
         </div>
         <div className="panel" style={{ flex: "1 1 300px", maxWidth: 420 }}>
@@ -1009,7 +1097,7 @@ function Interventions({ wid, notify, prefill, focus }: {
 
   return (
     <div className="col">
-    <Lessons wid={wid} notify={notify} openId={focus.lesson} />
+    <Lessons wid={wid} notify={notify} openId={focus.lesson} openGood={focus.good} />
     <div className="row">
       <div className="panel" style={{ flex: "1 1 260px", maxWidth: 360 }}>
         <h3>Single interventions</h3>
@@ -1064,20 +1152,36 @@ function Interventions({ wid, notify, prefill, focus }: {
 /** Lessons: a short, dated sequence of related interventions behind one
     click. Each card is its own preview: the exact steps, days and prices,
     and anything already in force that would muddy what the class sees. */
-function Lessons({ wid, notify, openId }: { wid: string; notify: Notify; openId?: string }) {
+function Lessons({ wid, notify, openId, openGood }: {
+  wid: string; notify: Notify; openId?: string; openGood?: string;
+}) {
   const [data, setData] = useState<any>(null);
   const [open, setOpen] = useState<string | null>(openId || null);
-  const [swap, setSwap] = useState<Record<string, string>>({});   // lesson id -> good to run it on
+  // lesson id -> good to run it on (the dashboard may send one: a good that is clear)
+  const [swap, setSwap] = useState<Record<string, string>>(
+    openId && openGood ? { [openId]: openGood } : {});
   const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState<string | null>(null);
   const load = useCallback((sw: Record<string, string> = {}) => {
     const first = Object.entries(sw)[0];
     const q = first ? `?swap=${encodeURIComponent(`${first[0]}:${first[1]}`)}` : "";
     return api.get(`/worlds/${wid}/instructor/lessons${q}`).then(setData).catch(() => {});
   }, [wid]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(openId && openGood ? { [openId]: openGood } : {}); }, [load, openId, openGood]);
   useEffect(() => { if (openId) setOpen(openId); }, [openId]);
   if (!data) return null;
 
+  async function stop(lesson: any) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const out = await api.post(`/worlds/${wid}/instructor/lessons/stop`, { lesson_id: lesson.id });
+      notify(`Lesson stopped: ${out.title}. ${out.summary}`);
+      setStopping(null);
+      await load();
+    } catch (e: any) { notify(e.message, true); }
+    setBusy(false);
+  }
   async function launch(lesson: any) {
     if (busy) return;
     setBusy(true);
@@ -1088,7 +1192,11 @@ function Lessons({ wid, notify, openId }: { wid: string; notify: Notify; openId?
       const later = out.scheduled.length
         ? ` ${out.scheduled.length} more step${out.scheduled.length === 1 ? "" : "s"} scheduled through day ${
             Math.max(...out.scheduled.map((x: any) => x.day))}.` : "";
-      notify(`Lesson started: ${out.title}.${later}`);
+      const skipped = (out.skipped || []).length
+        ? ` ${out.skipped.length} step${out.skipped.length === 1 ? " was" : "s were"} skipped as already in force.` : "";
+      const replaced = (out.replaced || []).length
+        ? ` It replaces ${out.replaced.length} step${out.replaced.length === 1 ? "" : "s"} already on the course calendar.` : "";
+      notify(`Lesson started: ${out.title}.${later}${skipped}${replaced}`);
       setSwap({});
       await load();
     } catch (e: any) { notify(e.message, true); }
@@ -1126,9 +1234,9 @@ function Lessons({ wid, notify, openId }: { wid: string; notify: Notify; openId?
           <ol style={{ margin: "10px 0 0", paddingLeft: 22, fontSize: 14, lineHeight: 1.45 }}>
             {sel.steps.map((st: any, i: number) => (
               <li key={i} style={{ marginBottom: 6 }}>
-                <b>{st.when === "now" ? `Now (day ${st.day})` : titleize(st.when)}</b>
+                <b>{st.skipped ? "Skipped" : st.when === "now" ? `Now (day ${st.day})` : titleize(st.when)}</b>
                 <span className="muted">, {titleize(st.kind).toLowerCase()}.</span>{" "}
-                {st.what}
+                <span className={st.skipped ? "muted" : undefined}>{st.what}</span>
               </li>
             ))}
           </ol>
@@ -1180,6 +1288,24 @@ function Lessons({ wid, notify, openId }: { wid: string; notify: Notify; openId?
                 ? `Runs through the close of day ${sel.ends_day}. Students see each step as news from the Town Crier.`
                 : sel.unavailable_reason}</span>
           </div>
+          {sel.can_stop && (
+            <div className="moment-card" style={{ marginTop: 10 }}>
+              <div style={{ fontSize: 14 }}>{sel.stop}</div>
+              <div className="row" style={{ gap: 8, marginTop: 8, alignItems: "center" }}>
+                {stopping === sel.id ? (
+                  <>
+                    <button className="sell" disabled={busy} style={{ minHeight: TAP }}
+                            onClick={() => stop(sel)}>{busy ? "Stopping…" : "Stop it at tonight's close"}</button>
+                    <button className="quiet" style={{ minHeight: TAP }} onClick={() => setStopping(null)}>
+                      Keep it running</button>
+                  </>
+                ) : (
+                  <button className="quiet" disabled={busy} style={{ minHeight: TAP }}
+                          onClick={() => setStopping(sel.id)}>Stop this lesson…</button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -1271,8 +1397,9 @@ function LoDetail({ lo, students }: { lo: any; students: any[] }) {
       )}
       <EvidenceLine counts={lo.evidence} label="evidence behind this column" />
       <div className="muted" style={{ fontSize: 13, marginTop: 12 }}>
-        Students see this objective with their own score in Pip's Study and can
-        practice it directly, so low cells often recover between lectures.
+        Students see this objective with their own score in Pip's Roost, on the
+        Ledger of Seals, and can practice it there, so low cells often recover
+        between lectures.
       </div>
     </>
   );
@@ -1368,7 +1495,10 @@ function Heatmap({ wid, focusLo }: { wid: string; focusLo?: string }) {
           kinds of evidence: tutor checks and practice, the question after a
           Shop Rush, and Call It forecasts (a forecast counts for less, because
           part of it is luck). Click any column for the full objective, the
-          class picture, and where its evidence came from.
+          class picture, and where its evidence came from. The two right-hand
+          columns are the same evidence averaged two ways: over the objectives a
+          student has been assessed on, and as the Gradebook grades it, where an
+          objective with no evidence yet counts as 0.
         </div>
         <EvidenceLine counts={data.evidence} label="evidence so far" />
       </div>
@@ -1410,10 +1540,18 @@ function Heatmap({ wid, focusLo }: { wid: string; focusLo?: string }) {
                     </div>
                   </th>
                 ))}
-                <th style={{ fontSize: 13, verticalAlign: "bottom", padding: "4px 2px" }}>
+                <th style={{ fontSize: 13, verticalAlign: "bottom", padding: "4px 2px" }}
+                    title="The average over the objectives this student has been assessed on">
                   <div style={{ writingMode: "vertical-rl", transform: "rotate(180deg)",
                                 height: 150, margin: "0 auto", fontWeight: 700 }}>
-                    Average
+                    On what is assessed
+                  </div>
+                </th>
+                <th style={{ fontSize: 13, verticalAlign: "bottom", padding: "4px 2px" }}
+                    title="The Gradebook's mastery: an objective with no evidence yet counts as 0">
+                  <div style={{ writingMode: "vertical-rl", transform: "rotate(180deg)",
+                                height: 150, margin: "0 auto", fontWeight: 700 }}>
+                    Graded (blanks as 0)
                   </div>
                 </th>
               </tr>
@@ -1432,6 +1570,8 @@ function Heatmap({ wid, focusLo }: { wid: string; focusLo?: string }) {
                 ))}
                 <td style={{ textAlign: "center", fontWeight: 700 }}>
                   {data.class_avg ?? ""}</td>
+                <td style={{ textAlign: "center", fontWeight: 700, padding: "0 6px" }}>
+                  {data.class_graded ?? ""}</td>
               </tr>
               {data.students.map((s: any) => (
                 <tr key={s.player_id || s.merchant}>
@@ -1454,6 +1594,9 @@ function Heatmap({ wid, focusLo }: { wid: string; focusLo?: string }) {
                   <td style={{ textAlign: "center", fontWeight: 600,
                                color: "var(--ink-soft)" }}>
                     {s.avg ?? "—"}</td>
+                  <td style={{ textAlign: "center", fontWeight: 600, padding: "0 6px" }}
+                      title={`${s.assessed} of ${data.objectives ?? data.los.length} objectives assessed`}>
+                    {s.graded ?? "—"}</td>
                 </tr>
               ))}
             </tbody>
@@ -1677,7 +1820,8 @@ function Gradebook({ wid, notify }: { wid: string; notify: Notify }) {
           <th title="Days with any activity, out of the days the world has been open since the student joined">
             Days active</th>
           <th>Participation</th>
-          <th>Mastery</th><th>Grade</th><th>Objectives</th>
+          <th title="Graded mastery: the average across the objectives taught so far, where an objective with no evidence yet counts as 0. The Mastery tab shows it beside the average over what has been assessed.">
+            Mastery (blanks as 0)</th><th>Grade</th><th>Objectives</th>
           <th title="Tutor checks and practice / Shop Rush questions / Call It records">
             Evidence</th></tr></thead>
         <tbody>

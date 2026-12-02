@@ -69,17 +69,11 @@ async def dashboard(db: DB, world: WorldDep, instructor: Instructor):
             .order_by(WorldDayStat.world_day)
         )
     ).all()
-    snaps = (
-        await db.scalars(
-            select(PriceSnapshot).where(PriceSnapshot.world_id == world.id)
-            .order_by(PriceSnapshot.world_day)
-        )
-    ).all()
-    charts: dict[str, list] = {}
-    for s in snaps:
-        charts.setdefault(s.good_id, []).append(
-            {"day": s.world_day, "close": s.close, "volume": s.volume,
-             "unfilled": s.unfilled_demand})
+    # One price of record: each day's `close` is its day price, the figure the
+    # students' board, the Crier and Call It print (services/prices).
+    from ..services import prices as prices_svc
+
+    charts = await prices_svc.charts(db, world)
     return {
         "world": {"id": str(world.id), "week": world.current_week, "day": world.world_day,
                   "state": world.state, "join_code": world.join_code,
@@ -93,7 +87,10 @@ async def dashboard(db: DB, world: WorldDep, instructor: Instructor):
         "roster": [{"merchant": p.merchant_name, "coins": p.coins,
                     "last_active_day": p.last_active_day,
                     "player_id": str(p.id)} for p in players],
-        "vitals": [{"day": d.world_day, "gini_bp": d.gini_bp, "volume": d.total_volume,
+        # `gini` is the coefficient itself (0 = everyone holds the same, 1 = one
+        # merchant holds it all), two decimals; `gini_bp` is the stored integer.
+        "vitals": [{"day": d.world_day, "gini_bp": d.gini_bp,
+                    "gini": round((d.gini_bp or 0) / 10000.0, 2), "volume": d.total_volume,
                     "active": d.active_players, "smog": d.smog,
                     "fish_stock": d.fish_stock} for d in day_stats],
         "charts": charts,
@@ -289,6 +286,17 @@ async def run_lesson(body: LessonIn, db: DB, world: WorldDep, instructor: Instru
 
 
 # -- the class roster ---------------------------------------------------------------
+
+class LessonStopIn(BaseModel):
+    lesson_id: str
+
+
+@router.post("/worlds/{world_id}/instructor/lessons/stop")
+async def stop_lesson(body: LessonStopIn, db: DB, world: WorldDep, instructor: Instructor):
+    """Stop a running lesson: its remaining steps are cancelled and what it
+    put in force lifts at tonight's close."""
+    return await int_svc.stop_lesson(db, world, body.lesson_id)
+
 
 @router.get("/worlds/{world_id}/instructor/roster")
 async def roster_get(db: DB, world: WorldDep, instructor: Instructor):

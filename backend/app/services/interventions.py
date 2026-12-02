@@ -166,6 +166,8 @@ async def _preview(kind: str, p: dict, db: AsyncSession | None, world: World | N
         return (f"Every works pays {per_unit} coppers per unit of smoke at the daily close. "
                 "A scrubber becomes worth buying once the levy it saves exceeds its cost.")
     if kind == "fishing_quota":
+        if p.get("per_player_per_day") in (None, ""):
+            return "Lifts the fishing quota."
         n = _whole(p, "per_player_per_day", "a quota")
         stock = f" The stock is {world.fish_stock} now." if world is not None else ""
         return f"Each merchant may land at most {n} fish a day.{stock}"
@@ -314,10 +316,48 @@ async def _pre_shock_close(db, world, good: str) -> int | None:
         .order_by(PriceSnapshot.world_day.desc()).limit(1))
 
 
+async def price_before_now(db, world, good: str, shock: dict | None = None) -> dict:
+    """ "Its price before the drought", for a ceiling decreed in the same
+    breath as the shock. Returns {"price", "yesterday", "going", "before_day"}.
+
+    With no drought running yet: the lower of yesterday's day price (the
+    price of record the class saw this morning) and what the good is going
+    for at this moment. Both are prices from before the shock.
+
+    With a drought already in force (`shock` is its entry in the world's
+    conditions): the day price of the last day before it began, `before_day`.
+
+    Either way the ceiling is never above what the good is going for now, so
+    with supply cut it is certain to bind."""
+    from . import prices as prices_svc
+
+    q = (await prices_svc.quotes(db, world)).get(good) or {}
+    yesterday, going = q.get("day_price_yesterday"), q.get("going")
+    before_day = None
+    known = [int(x) for x in (yesterday, going) if x]
+    if shock is not None and shock.get("since_day") is not None:
+        from .forecast import interventions_at_close
+
+        since = int(shock["since_day"])
+        # A shock the close itself fired did not touch that day's trading.
+        root = (shock.get("goods") or [good])[0]
+        at_close = ("supply_shock", root) in await interventions_at_close(db, world, since)
+        last = since if at_close else since - 1
+        rec = (await prices_svc.record(db, world, last - 14, last, [good])).get(good, {})
+        if rec:
+            before_day = max(rec)
+            known = [int(rec[before_day]["price"])] + ([int(going)] if going else [])
+    price = min(known) if known else int(T.GOODS[good].anchor)
+    return {"price": price, "yesterday": yesterday, "going": going, "before_day": before_day,
+            "before_price": (known[0] if before_day is not None else None)}
+
+
 async def _price_ceiling(db, world, p):
     price = p.get("price")
     if price is None and p.get("anchor") == "pre_shock":
         price = await _pre_shock_close(db, world, p["good"])
+    if price is None and p.get("anchor") == "before_now":
+        price = (await price_before_now(db, world, p["good"]))["price"]
     if price is None:
         price = await last_close(db, world, p["good"]) or T.GOODS[p["good"]].anchor
     rules = dict(world.market_rules or {})
@@ -466,6 +506,11 @@ async def _smog_tax(db, world, p):
 
 async def _fishing_quota(db, world, p):
     rules = dict(world.fishing_rules or {})
+    if p.get("per_player_per_day") in (None, ""):
+        # No number: the quota is lifted (a stopped lesson asks for this).
+        rules.pop("quota", None)
+        world.fishing_rules = rules
+        return "The royal fishery quota is lifted."
     rules["quota"] = int(p["per_player_per_day"])
     world.fishing_rules = rules
     return f"Royal fishery quota: {p['per_player_per_day']} fish per merchant per day."
@@ -617,6 +662,55 @@ LESSONS: dict[str, dict] = {
                     "What did bakers do with loaves they would not sell at the capped price?",
                     "Why did the price jump, not drift, when the ceiling was lifted?"],
     },
+    "shortage_today": {
+        "title": "Shortage by nightfall",
+        "concept": "Price ceilings and shortages (OpenStax Ch. 3)",
+        "from_week": 2,
+        "summary": ("One click, and both parts take effect at once: a drought cuts the "
+                    "grain supply, and a ceiling holds bread at its price before the "
+                    "drought. For the rest of today fewer loaves are offered at the legal "
+                    "price than the town wants, so buyers queue at the cap and go home "
+                    "without bread. Tonight's close records that unfilled demand as a "
+                    "shortage, on the Dashboard price chart and in the Feed. The ceiling "
+                    "is repealed three days later; the drought runs six days, so the "
+                    "class also sees the price jump when the cap comes off."),
+        # When a drought is already running (the course script starts one in
+        # week 3), the lesson does not start a second: it is the ceiling alone.
+        "summary_running": ("A drought is already cutting the grain supply{until}, so the "
+                            "lesson does not start another. One click holds bread at its "
+                            "price before that drought, in force at once. For the rest of "
+                            "today fewer loaves are offered at the legal price than the "
+                            "town wants, so buyers queue at the cap and go home without "
+                            "bread. Tonight's close records that unfilled demand as a "
+                            "shortage, on the Dashboard price chart and in the Feed. The "
+                            "ceiling is repealed three days later."),
+        "steps": [
+            {"offset": 0, "kind": "supply_shock",
+             "params": {"good": "grain", "price_mult": 1.6, "qty_mult": 0.45, "days": 6,
+                        "gather_mult": T.DROUGHT_GATHER_MULT,
+                        "downstream": ["flour", "bread"]},
+             "headline": "Drought! The fields crack and the grain withers.",
+             "what": ("Drought: grain supply falls for six days, and flour and bread "
+                      "follow. It takes hold the moment you click.")},
+            {"offset": 0, "kind": "price_ceiling",
+             "params": {"good": "bread", "anchor": "before_now"},
+             "headline": "The Royal Granary decrees: bread shall not sell above its old price!",
+             "what": "Ceiling on bread at its price before the drought, in force at once."},
+            {"offset": 3, "kind": "repeal_ceiling", "params": {"good": "bread"},
+             "headline": "The Bread Decree is repealed. The Crown is baffled by empty shelves.",
+             "what": "The ceiling is repealed."},
+        ],
+        "watch": ["Tonight, after the close: bread's unfilled demand on the Dashboard price "
+                  "chart, and a shortage card for bread in the Feed.",
+                  "The bread lane during the day: buyers standing at the capped price and "
+                  "few or no stalls selling at it.",
+                  "The day the ceiling is repealed: where the price goes, and how fast."],
+        "debrief": ["By nightfall there was bread nobody could buy at the legal price. "
+                    "Who got the loaves that were sold, and how was that decided?",
+                    "The decree was meant to keep bread affordable. For whom did it work?",
+                    "What would bread have cost tonight with the drought and no decree, "
+                    "and who would have gone without then?"],
+    },
     "floor_surplus": {
         "title": "A price floor that binds",
         "concept": "Price floors and surpluses (OpenStax Ch. 3)",
@@ -686,11 +780,42 @@ LESSONS: dict[str, dict] = {
 }
 
 
-async def _resolve_step(db: AsyncSession, world: World, step: dict) -> dict:
+def _shock_in_force(conds: list[dict] | None, step: dict, day: int) -> dict | None:
+    """The world's own condition that already does what this shock step would
+    (a drought on the same good, still running on `day`), or None."""
+    if step["kind"] != "supply_shock" or not conds:
+        return None
+    want = "drought" if float(step["params"].get("qty_mult", 1)) < 1 else "glut"
+    for c in conds:
+        if c.get("kind") == want and step["params"].get("good") in (c.get("goods") or []) \
+                and (c.get("until_day") is None or int(c["until_day"]) >= day):
+            return c
+    return None
+
+
+async def _resolve_step(db: AsyncSession, world: World, step: dict,
+                        conds: list[dict] | None = None, start: int | None = None,
+                        shock: dict | None = None) -> dict:
     """A lesson step with its relative amounts turned into coppers from the
-    world's current prices (read-only)."""
+    world's current prices (read-only). `conds` are the world's conditions:
+    a shock step whose shock is already in force is marked `skip` (the lesson
+    does not start a second drought on top of the first). `shock` is that
+    running condition, for the ceiling that anchors on the price before it."""
     params = dict(step["params"])
     note = step["what"]
+    day = (world.world_day if start is None else int(start)) + int(step["offset"])
+    running = _shock_in_force(conds, step, day)
+    if running is not None:
+        until = running.get("until_day")
+        what = "drought" if running["kind"] == "drought" else "glut"
+        return {"offset": int(step["offset"]), "kind": step["kind"], "params": params,
+                "headline": step.get("headline"), "skip": True,
+                "what": (f"A {what} is already in force on {_good_name(params['good'])}"
+                         + (f" (since day {running['since_day']}" if running.get("since_day")
+                            is not None else " (")
+                         + (f", through day {until})" if until is not None else ")")
+                         + ", so the lesson does not start a second one. This step is "
+                         "skipped.")}
     if "price_from" in step:
         spec = step["price_from"]
         base = await last_close(db, world, spec["good"]) or T.GOODS[spec["good"]].anchor
@@ -706,8 +831,84 @@ async def _resolve_step(db: AsyncSession, world: World, step: dict) -> dict:
     if step["kind"] == "price_ceiling" and params.get("anchor") == "pre_shock":
         base = await last_close(db, world, params["good"]) or T.GOODS[params["good"]].anchor
         note = f"{note} Bread last closed at {int(base)}."
+    if step["kind"] == "price_ceiling" and params.get("anchor") == "before_now":
+        # Fixed here, before the shock runs, so the preview and the click
+        # decree the same number.
+        ref = await price_before_now(db, world, params["good"], shock)
+        params.pop("anchor")
+        params["price"] = ref["price"]
+        name = _good_name(params["good"])
+        seen = []
+        if ref["before_day"] is not None:
+            seen.append(f"it traded at {int(ref['before_price'])} on day {ref['before_day']}, "
+                        "the last day before the drought")
+        elif ref["yesterday"]:
+            seen.append(f"yesterday's price was {int(ref['yesterday'])}")
+        if ref["going"]:
+            seen.append(f"it is going for {int(ref['going'])} now")
+        note = (f"Ceiling on {name} at {ref['price']} coppers, its price before the drought"
+                + (f" ({'; '.join(seen)}; the ceiling takes the lower)" if len(seen) == 2
+                   else f" ({seen[0]})" if seen else "")
+                + ". In force at once: with the drought on, fewer loaves are offered at "
+                f"{ref['price']} than the town wants, buyers queue at the cap, and tonight's "
+                "close records the unfilled demand as a shortage.")
     return {"offset": int(step["offset"]), "kind": step["kind"], "params": params,
-            "headline": step.get("headline"), "what": note}
+            "headline": step.get("headline"), "what": note, "skip": False}
+
+
+async def _resolve_lesson(db: AsyncSession, world: World, lesson: dict, start: int,
+                          conds: list[dict]) -> list[dict]:
+    """Every step of a lesson resolved from the world as it stands, in order."""
+    shock = None
+    for step in lesson["steps"]:
+        hit = _shock_in_force(conds, step, start + int(step["offset"]))
+        if hit is not None:
+            shock = hit
+    return [await _resolve_step(db, world, step, conds, start, shock)
+            for step in lesson["steps"]]
+
+
+_SAME_RULE = {"price_ceiling": ("price_ceiling", "repeal_ceiling"),
+              "price_floor": ("price_floor", "repeal_floor"), "tax": ("tax",)}
+
+
+async def _scripted_overlap(db: AsyncSession, world: World, lesson: dict, start: int,
+                            lesson_id: str | None = None) -> list[ScheduledEvent]:
+    """Beats already on the calendar (the course script's, or booked by hand)
+    that set or lift the same rule on the same good WHILE this lesson would
+    be running. Launching the lesson replaces them: left alone, tonight's
+    scripted decree would overwrite the lesson's ceiling with another price,
+    or a scripted repeal would end it early. Beats after the lesson's last
+    day are a separate episode and are left alone."""
+    if lesson_id is not None and _in_flight(world, lesson_id, lesson):
+        return []
+    ends = start + max(int(s["offset"]) for s in lesson["steps"])
+    wanted: set[tuple[str, str]] = set()
+    for step in lesson["steps"]:
+        good = step["params"].get("good")
+        for kind in _SAME_RULE.get(step["kind"], ()):
+            wanted.add((kind, good))
+    if not wanted:
+        return []
+    rows = (await db.scalars(select(ScheduledEvent).where(
+        ScheduledEvent.world_id == world.id, ~ScheduledEvent.executed,
+        ScheduledEvent.world_day >= max(start, world.world_day),
+        ScheduledEvent.world_day <= ends)
+        .order_by(ScheduledEvent.world_day))).all()
+    return [ev for ev in rows if (ev.kind, (ev.params or {}).get("good")) in wanted]
+
+
+def _overlap_words(events: list[ScheduledEvent]) -> list[str]:
+    names = {"price_ceiling": "a ceiling on {g}", "repeal_ceiling": "the repeal of the {g} ceiling",
+             "price_floor": "a floor on {g}", "repeal_floor": "the repeal of the {g} floor",
+             "tax": "a change to the levy on {g}"}
+    out = []
+    for ev in events:
+        good = (ev.params or {}).get("good")
+        what = names.get(ev.kind, ev.kind).format(g=_good_name(good) if good in T.GOODS else good)
+        out.append(f"The course calendar already has {what} at the close of day "
+                   f"{ev.world_day}; the lesson replaces it.")
+    return out
 
 
 def lesson_for(lesson_id: str, good: str | None = None) -> dict:
@@ -826,10 +1027,47 @@ def lesson_alternatives(world: World, conds: list[dict], lesson_id: str) -> list
     return out
 
 
+def _lesson_footprint(lesson: dict) -> set[tuple[str, str | None]]:
+    """What a lesson puts its hands on: {(rule family, good)}."""
+    family = {"price_ceiling": "ceiling", "repeal_ceiling": "ceiling",
+              "price_floor": "floor", "repeal_floor": "floor", "tax": "tax",
+              "subsidy": "subsidy", "supply_shock": "supply", "demand_shock": "demand",
+              "fishery_season": "fishery", "fishing_quota": "fishery"}
+    return {(family[s["kind"]], s["params"].get("good"))
+            for s in lesson["steps"] if s["kind"] in family}
+
+
+def _running_twin(world: World, lesson_id: str, lesson: dict) -> str | None:
+    """Another lesson that is still playing out on the same rule and good."""
+    mine = _lesson_footprint(lesson)
+    goods = (world.config or {}).get("lesson_goods") or {}
+    for other_id in ((world.config or {}).get("lessons_run") or {}):
+        if other_id == lesson_id or other_id not in LESSONS:
+            continue
+        try:
+            other = lesson_for(other_id, goods.get(other_id))
+        except GameError:
+            other = lesson_for(other_id)
+        if _in_flight(world, other_id, other) and mine & _lesson_footprint(other):
+            start = int(world.config["lessons_run"][other_id])
+            ends = start + max(int(s["offset"]) for s in other["steps"])
+            return (f"\"{other['title']}\" is still running on the same market "
+                    f"(through day {ends}). Two lessons there at once could not be told "
+                    "apart; stop that one first or wait for it to finish.")
+    return None
+
+
 def _lesson_block(world: World, lesson_id: str, lesson: dict) -> str | None:
     """Why this lesson cannot be launched right now, or None."""
     if world.state not in ("onboarding", "active", "tournament"):
         return "The world is not running."
+    stopped = ((world.config or {}).get("lessons_stopped") or {}).get(lesson_id)
+    if stopped is not None and world.world_day <= int(stopped):
+        return ("This lesson was stopped today; what it put in force lifts at tonight's "
+                f"close. It can be launched again from day {int(stopped) + 1}.")
+    twin = _running_twin(world, lesson_id, lesson)
+    if twin:
+        return twin
     for step in lesson["steps"]:
         goods = [step["params"].get("good")] + list(step["params"].get("downstream") or [])
         for good in goods:
@@ -860,29 +1098,66 @@ async def lessons_view(db: AsyncSession, world: World, start_day: int | None = N
         except GameError:
             lesson = lesson_for(lesson_id)
         steps = []
-        for step in lesson["steps"]:
-            r = await _resolve_step(db, world, step)
+        running = _in_flight(world, lesson_id, lesson)
+        if running:
+            # A lesson that is running shows the schedule it was launched
+            # with (what is done, what is still to come), not a fresh preview
+            # resolved from today's prices as if it were about to start again.
+            began = int((world.config or {})["lessons_run"][lesson_id])
+            was_skipped = set(((world.config or {}).get("lesson_skipped") or {}).get(lesson_id) or [])
+            rules = world.market_rules or {}
+            for i, step in enumerate(lesson["steps"]):
+                day = began + int(step["offset"])
+                good = step["params"].get("good")
+                what = step["what"]
+                book = {"price_ceiling": "ceilings", "price_floor": "floors", "tax": "taxes"}.get(step["kind"])
+                if book and good in (rules.get(book) or {}) and int(step["offset"]) == 0:
+                    what += f" In force now at {rules[book][good]} coppers."
+                skipped = i in was_skipped
+                fired = day < world.world_day or int(step["offset"]) == 0
+                steps.append({"day": day,
+                              "when": "skipped" if skipped else f"done on day {day}" if fired
+                              else f"at the close of day {day}",
+                              "kind": step["kind"], "params": dict(step["params"]),
+                              "what": ("Already in force when the lesson started, so this "
+                                       "step was skipped." if skipped else what),
+                              "crier": None if skipped else step.get("headline"),
+                              "skipped": skipped})
+        for r in ([] if running else await _resolve_lesson(db, world, lesson, start, conds)):
             day = start + r["offset"]
             steps.append({"day": day,
                           # A scheduled step fires at the close that ends its day.
-                          "when": "now" if day == world.world_day
+                          "when": "skipped" if r["skip"] else "now" if day == world.world_day
                           else f"at the close of day {day}",
                           "kind": r["kind"], "params": r["params"], "what": r["what"],
-                          "crier": r["headline"]})
+                          "crier": None if r["skip"] else r["headline"],
+                          "skipped": r["skip"]})
         block = _lesson_block(world, lesson_id, lesson)
-        running = _in_flight(world, lesson_id, lesson)
+        overlap = _overlap_words(await _scripted_overlap(db, world, lesson, start, lesson_id))
+        summary = lesson["summary"]
+        if lesson.get("summary_running") and any(st["skipped"] for st in steps):
+            hit = None if running else next(
+                (c for step in lesson["steps"]
+                 if (c := _shock_in_force(conds, step, start + int(step["offset"])))), None)
+            until = hit.get("until_day") if hit else None
+            summary = lesson["summary_running"].replace(
+                "{until}", f" (through day {until})" if until is not None else "")
         confounds = [] if running else lesson_confounds(conds, lesson)
         alts = [a for a in lesson_alternatives(world, conds, lesson_id)
                 if a["good"] != lesson.get("good")] if confounds else []
         out.append({"id": lesson_id, "title": lesson["title"], "concept": lesson["concept"],
-                    "from_week": lesson["from_week"], "summary": lesson["summary"],
+                    "from_week": lesson["from_week"], "summary": summary,
                     "steps": steps, "ends_day": max(s["day"] for s in steps),
                     "watch": lesson["watch"], "debrief": lesson["debrief"],
-                    "conflicts": _lesson_conflicts(world, lesson, lesson_id),
+                    "conflicts": _lesson_conflicts(world, lesson, lesson_id) + overlap,
                     # Something else already moving this lesson's good, and
                     # the goods it could run on instead (one click each).
                     "good": lesson.get("good"), "confounds": confounds,
                     "alternatives": alts, "running": running,
+                    # A running lesson can be stopped: `stop` says in a sentence
+                    # exactly what the button would do.
+                    "can_stop": running,
+                    "stop": (await stop_preview(db, world, lesson_id)) if running else None,
                     "available": block is None, "unavailable_reason": block})
     return out
 
@@ -902,9 +1177,24 @@ async def run_lesson(db: AsyncSession, world: World, lesson_id: str,
     if start < world.world_day:
         raise GameError("a lesson starts today or on a future world-day")
     executed, scheduled = [], []
-    for step in lesson["steps"]:
-        r = await _resolve_step(db, world, step)
+    # Every amount is fixed from the world as it stands BEFORE any step runs
+    # (the preview does the same), so a ceiling "at the price before the
+    # drought" is not read off a market the drought has already moved.
+    from .dawn import conditions as world_conditions
+
+    conds = await world_conditions(db, world)
+    resolved = await _resolve_lesson(db, world, lesson, start, conds)
+    replaced = []
+    for ev in await _scripted_overlap(db, world, lesson, start):
+        replaced.append({"day": ev.world_day, "kind": ev.kind,
+                         "good": (ev.params or {}).get("good")})
+        await db.delete(ev)
+    skipped = []
+    for r in resolved:
         day = start + r["offset"]
+        if r["skip"]:
+            skipped.append({"day": day, "kind": r["kind"], "why": r["what"]})
+            continue
         if day == world.world_day:
             out = await execute(db, world, r["kind"], r["params"], r["headline"])
             executed.append({"day": day, "kind": r["kind"], "params": r["params"],
@@ -917,6 +1207,11 @@ async def run_lesson(db: AsyncSession, world: World, lesson_id: str,
             scheduled.append({"day": day, "kind": r["kind"], "params": r["params"]})
     config = dict(world.config or {})
     config["lessons_run"] = {**(config.get("lessons_run") or {}), lesson_id: start}
+    config["lesson_skipped"] = {**(config.get("lesson_skipped") or {}),
+                                lesson_id: [i for i, r in enumerate(resolved) if r["skip"]]}
+    if lesson_id in (config.get("lessons_stopped") or {}):
+        config["lessons_stopped"] = {k: v for k, v in config["lessons_stopped"].items()
+                                     if k != lesson_id}
     if lesson.get("good"):
         config["lesson_goods"] = {**(config.get("lesson_goods") or {}),
                                   lesson_id: lesson["good"]}
@@ -925,4 +1220,162 @@ async def run_lesson(db: AsyncSession, world: World, lesson_id: str,
                                              "steps": len(lesson["steps"]),
                                              "good": lesson.get("good")})
     return {"lesson": lesson_id, "title": lesson["title"], "start_day": start,
-            "good": lesson.get("good"), "executed": executed, "scheduled": scheduled}
+            "good": lesson.get("good"), "executed": executed, "scheduled": scheduled,
+            "skipped": skipped, "replaced": replaced}
+
+
+# -- stopping a lesson that is running ---------------------------------------------------
+#
+# The class needs a different week, or the lesson landed on the wrong day. A
+# stop cancels the lesson's steps that have not fired and lifts what it put in
+# force AT TONIGHT'S CLOSE, through ordinary scheduled interventions: today's
+# trading finishes under one set of rules (so today's Call It is not voided by
+# a mid-day repeal) and tomorrow opens clean. A shock it started is cut short
+# to end with today.
+
+def _lesson_as_run(world: World, lesson_id: str) -> tuple[dict, int] | None:
+    start = ((world.config or {}).get("lessons_run") or {}).get(lesson_id)
+    if start is None or lesson_id not in LESSONS:
+        return None
+    good = ((world.config or {}).get("lesson_goods") or {}).get(lesson_id)
+    try:
+        lesson = lesson_for(lesson_id, good)
+    except GameError:
+        lesson = lesson_for(lesson_id)
+    return lesson, int(start)
+
+
+async def _stop_plan(db: AsyncSession, world: World, lesson_id: str) -> dict | None:
+    """What stopping would do, without doing it: {"cancel": [ScheduledEvent],
+    "lift": [(kind, params, headline, words)], "shocks": [Intervention]}."""
+    found = _lesson_as_run(world, lesson_id)
+    if found is None:
+        return None
+    lesson, start = found
+    if not _in_flight(world, lesson_id, lesson):
+        return None
+    today = world.world_day
+    rules = world.market_rules or {}
+    fishing = world.fishing_rules or {}
+    pending = (await db.scalars(select(ScheduledEvent).where(
+        ScheduledEvent.world_id == world.id, ~ScheduledEvent.executed,
+        ScheduledEvent.world_day >= today))).all()
+    cancel, lift, shocks = [], [], []
+    seen: set[tuple] = set()
+    for step in lesson["steps"]:
+        day = start + int(step["offset"])
+        good = step["params"].get("good")
+        for ev in pending:
+            if ev.world_day == day and ev.kind == step["kind"] and ev not in cancel \
+                    and (ev.params or {}).get("good") == good:
+                cancel.append(ev)
+                break
+        key = (step["kind"], good)
+        if key in seen:
+            continue
+        seen.add(key)
+        fired = day <= today and not any(
+            ev.world_day == day and ev.kind == step["kind"] for ev in cancel)
+        if not fired:
+            continue
+        if step["kind"] == "price_ceiling" and good in (rules.get("ceilings") or {}):
+            lift.append(("repeal_ceiling", {"good": good},
+                         f"The decree on {_good_name(good)} is withdrawn.",
+                         f"the ceiling on {_good_name(good)} is repealed"))
+        elif step["kind"] == "price_floor" and good in (rules.get("floors") or {}):
+            lift.append(("repeal_floor", {"good": good},
+                         f"The price guarantee on {_good_name(good)} is withdrawn.",
+                         f"the floor on {_good_name(good)} is withdrawn"))
+        elif step["kind"] == "tax" and good in (rules.get("taxes") or {}):
+            lift.append(("tax", {"good": good, "per_unit": 0},
+                         f"The levy on {_good_name(good)} is lifted.",
+                         f"the levy on {_good_name(good)} is lifted"))
+        elif step["kind"] == "fishery_season" and fishing.get("closed"):
+            lift.append(("fishery_season", {"closed": False}, "The fishery reopens!",
+                         "the fishery reopens"))
+        elif step["kind"] == "fishing_quota" and fishing.get("quota") is not None:
+            lift.append(("fishing_quota", {"per_player_per_day": None},
+                         "The royal fishery quota is lifted.", "the fishing quota is lifted"))
+        elif step["kind"] in ("supply_shock", "demand_shock"):
+            rows = (await db.scalars(select(Intervention).where(
+                Intervention.world_id == world.id, Intervention.kind == step["kind"],
+                Intervention.world_day == day).order_by(Intervention.created_at.desc()))).all()
+            for iv in rows:
+                params = iv.params or {}
+                goods = params.get("goods") or [params.get("good")]
+                if good in goods and day + int(params.get("days", 3)) > today + 1:
+                    shocks.append(iv)
+                    break
+    return {"lesson": lesson, "start": start, "cancel": cancel, "lift": lift,
+            "shocks": shocks}
+
+
+def _stop_words(plan: dict) -> str:
+    parts = []
+    n = len(plan["cancel"])
+    if n:
+        parts.append(f"its {n} remaining step{'s' if n != 1 else ''} "
+                     f"{'are' if n != 1 else 'is'} cancelled")
+    parts += [words for _k, _p, _h, words in plan["lift"]]
+    for iv in plan["shocks"]:
+        what = "drought" if iv.kind == "supply_shock" else "demand shock"
+        parts.append(f"the {what} ends with today")
+    if not parts:
+        return "Stops the lesson. Nothing it started is still in force."
+    text = "; ".join(parts)
+    return (f"Stops the lesson at tonight's close: {text}. Today's trading finishes "
+            "under the rules the class has seen all day.")
+
+
+async def stop_preview(db: AsyncSession, world: World, lesson_id: str) -> str | None:
+    plan = await _stop_plan(db, world, lesson_id)
+    return _stop_words(plan) if plan is not None else None
+
+
+async def stop_lesson(db: AsyncSession, world: World, lesson_id: str) -> dict:
+    """Stop a running lesson (see the note above). Refused when it is not
+    running. One transaction, under the world's exclusive gate."""
+    if lesson_id not in LESSONS:
+        raise GameError(f"unknown lesson {lesson_id}")
+    await locking.enter_world(db, world, exclusive=True)
+    plan = await _stop_plan(db, world, lesson_id)
+    if plan is None:
+        raise GameError("This lesson is not running, so there is nothing to stop.")
+    today = world.world_day
+    words = _stop_words(plan)
+    for ev in plan["cancel"]:
+        await db.delete(ev)
+    for kind, params, headline, _words in plan["lift"]:
+        # Dated today: the close that ends today fires it (close._fire_scheduled).
+        db.add(ScheduledEvent(world_id=world.id, world_day=today, kind=kind,
+                              params={**params, "headline": headline}))
+    for iv in plan["shocks"]:
+        params = dict(iv.params or {})
+        days = today - iv.world_day + 1
+        goods = [g for g in (params.get("goods") or [params.get("good")]) if g]
+        side = "sell" if iv.kind == "supply_shock" else "buy"
+        by_good, _town, _caravans = await townsfolk.ensure_curves(db, world)
+        for g in goods + list(params.get("downstream") or []):
+            sched = by_good.get(g, {}).get(side)
+            if sched is not None and sched.revert_day is not None:
+                sched.revert_day = min(int(sched.revert_day), today + 1)
+        rules = dict(world.market_rules or {})
+        yields = dict(rules.get("yields") or {})
+        for g in goods:
+            if g in yields:
+                yields[g] = {**yields[g], "until": min(int(yields[g].get("until") or today + 1),
+                                                       today + 1)}
+        rules["yields"] = yields
+        world.market_rules = rules
+        iv.params = {**params, "days": days, "stopped_day": today}
+    config = dict(world.config or {})
+    config["lessons_run"] = {k: v for k, v in (config.get("lessons_run") or {}).items()
+                             if k != lesson_id}
+    config["lessons_stopped"] = {**(config.get("lessons_stopped") or {}), lesson_id: today}
+    world.config = config
+    await emit(db, world, "lesson_stopped", {"lesson": lesson_id, "day": today,
+                                             "cancelled": len(plan["cancel"]),
+                                             "lifts": [k for k, _p, _h, _w in plan["lift"]]})
+    return {"lesson": lesson_id, "title": plan["lesson"]["title"], "stopped_day": today,
+            "cancelled": len(plan["cancel"]), "lifts": [w for _k, _p, _h, w in plan["lift"]],
+            "summary": words}

@@ -165,7 +165,10 @@ async def test_the_brief_names_who_to_check_in_with_and_why(game):
     out = await _iget(game, "digest/preview?week=2")
     block = out["markdown"].split("### Check in with")[1].split("\n\n")[0]
     assert "no activity since day 6 (6 days)" in block
-    assert "mastery 30% (class 65%)" in block and "equilibrium 30%" in block
+    # Both mastery figures, each named (stage 5: the heatmap said 65 and the
+    # gradebook 58 for one student, with nothing to say why).
+    assert "mastery 30% on what is assessed (class 65%)" in block
+    assert "graded with blanks as 0" in block and "equilibrium 30%" in block
     assert "last 3 tutor checks wrong" in block
     assert block.count("\n- ") == 2                       # the third student is fine
     assert re.search(r"<h3[^>]*>Check in with</h3>", out["html"])

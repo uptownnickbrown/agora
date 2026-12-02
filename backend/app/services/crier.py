@@ -383,32 +383,32 @@ async def _gather(db: AsyncSession, world: World, day: int) -> dict:
                 "shop_name": ident["shop_name"], "shop": label, "portrait": ident["portrait"],
                 "rank": ident["rank"], "house": ident["house"]}
 
-    # prices: the day's closes with the days before for a trail
-    snaps = (await db.scalars(
-        select(PriceSnapshot).where(
-            PriceSnapshot.world_id == world.id,
-            PriceSnapshot.world_day <= day,
-            PriceSnapshot.world_day > day - 40,
-            PriceSnapshot.close.is_not(None)).order_by(PriceSnapshot.world_day))).all()
-    by_good: dict[str, list[PriceSnapshot]] = {}
-    for s in snaps:
-        by_good.setdefault(s.good_id, []).append(s)
+    # prices: the day's DAY PRICE with the days before for a trail. This is
+    # the one price of record (services/prices): the figure Call It is judged
+    # on and the Market board calls "yesterday". `close` carries it, so the
+    # table, the lead and the movers all tell the same number; the day's raw
+    # last trade rides along as `last_print`.
+    from . import prices as prices_svc
+
+    record = await prices_svc.record(db, world, day - 39, day)
     prices = []
-    for gid, rows in by_good.items():
+    for gid, days in record.items():
         good = T.GOODS.get(gid)
-        today = rows[-1] if rows[-1].world_day == day else None
+        today = days.get(day)
         if good is None or today is None:
             continue
-        before = rows[:-1]
-        prev = before[-1].close if before else None
-        delta = (today.close - prev) if prev is not None else 0
+        before = [days[d] for d in sorted(days) if d < day]
+        prev = before[-1]["price"] if before else None
+        delta = (today["price"] - prev) if prev is not None else 0
         prices.append({
-            "good": gid, "name": good.name, "tier": good.tier, "close": int(today.close),
+            "good": gid, "name": good.name, "tier": good.tier, "close": int(today["price"]),
+            "day_price": int(today["price"]), "how": today["how"],
+            "last_print": int(today["print"]),
             "prev": prev, "delta": delta,
             "pct": round(100.0 * delta / prev, 1) if prev else 0.0,
             "dir": "up" if delta > 0 else "down" if delta < 0 else "flat",
-            "volume": int(today.volume or 0),
-            "trail": [int(r.close) for r in rows[-TRAIL_DAYS:]],
+            "volume": int(today["volume"]),
+            "trail": [int(days[d]["price"]) for d in sorted(days)[-TRAIL_DAYS:]],
         })
     prices.sort(key=lambda r: (_TIER_ORDER.get(r["tier"], 9), r["name"]))
 
@@ -570,9 +570,8 @@ def _lead(facts: dict, seed: str, avoid: set[str]) -> tuple[dict, dict]:
         if paras and len(paras[0]) > len(lede) + 3:
             rest = [paras[0][len(lede):].strip(), *rest]
         rest = [_plain(r) for r in rest if r]
-        if mover:
-            rest.append(f"Meanwhile {mover['name'].lower()} closed at {_c(mover['close'])}, "
-                        f"{'up' if mover['delta'] > 0 else 'down'} {_c(abs(mover['delta']))} on the day.")
+        # The day's mover is told once, in the Market story below the lead
+        # (`_candidates` gets `mover`); it used to be said here as well.
         return ({"kind": "beat", "headline": _plain(title), "lede": lede, "body": rest[:3],
                  "art": beat["art"], "good": None, "tpl": "beat", "scripted": True}, mover)
 

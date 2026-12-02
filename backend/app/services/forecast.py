@@ -93,7 +93,7 @@ WARMUP_DAYS = 3                     # the first days of a world: no history to j
 # average price, each print held inside the town's ladder band, so one late
 # wash trade cannot decide the result for the class. With fewer units than this
 # traded between students it falls back to the (band-clamped) close.
-MIN_PRINT_UNITS = 3
+from .prices import MIN_PRINT_UNITS  # noqa: E402  (the rule lives with the price of record)
 
 
 def _seed_root(world: World) -> str:
@@ -116,6 +116,13 @@ class GoodFacts:
     recent_move: bool = False        # the price changed at least once in the last three days
     how: str = "close"               # "vwap" when `close` is a volume-weighted day price
     warm: bool = False               # too early in the world to tell a dead market from a new one
+    by_day: dict = field(default_factory=dict)       # {day: day price}, the last two weeks
+    vol_by_day: dict = field(default_factory=dict)   # {day: units students moved}
+
+    def price_on(self, day: int) -> tuple[int, int] | None:
+        """(day, price) for `day`, or for the nearest earlier day that had a price."""
+        days = [d for d in self.by_day if d <= day]
+        return (max(days), self.by_day[max(days)]) if days else None
 
     @property
     def live(self) -> bool:
@@ -152,6 +159,12 @@ class Facts:
     # The town project while its fund is open (services/project.forecast_facts):
     # {"raised","target","days_left","givers_yesterday","coins_yesterday"} or None.
     project: dict | None = None
+    # The last day each of those goods traded under its ceiling.
+    repealed_last: dict = field(default_factory=dict)
+    # Goods that news is touching right now (a condition in force, one that
+    # ended in the last two days, a decree): a "quiet" question never asks
+    # about them, because for them it is not a quiet day.
+    touched: set = field(default_factory=set)
 
     @property
     def alive(self) -> bool:
@@ -178,79 +191,80 @@ async def day_figures(db: AsyncSession, world: World, day: int,
     MIN_PRINT_UNITS changed hands ("vwap"). Otherwise the day's close, held
     inside the same band ("close"). A single late wash trade can move this
     only in proportion to the units it carried and never past the band, so it
-    cannot decide a question the way a raw last print could. A pure read."""
-    from .market import town_states
-    from .shops import retail_band
+    cannot decide a question the way a raw last print could. A pure read.
 
-    town = await town_states(db, world)
-    rows = (await db.execute(
-        select(DbTrade.good_id, DbTrade.price, DbTrade.qty).where(
-            DbTrade.world_id == world.id, DbTrade.world_day == day))).all()
-    prints: dict[str, list[tuple[int, int]]] = {}
-    for gid, price, qty in rows:
-        prints.setdefault(gid, []).append((int(price), int(qty)))
-    out: dict[str, tuple[int, str]] = {}
-    for gid in set(closes) | set(prints):
-        if gid not in T.GOODS:
-            continue
-        lo, hi = retail_band(world, gid, town.get(gid))
-        pr = prints.get(gid, [])
-        units = sum(q for _, q in pr)
-        if units >= MIN_PRINT_UNITS:
-            total = sum(max(lo, min(hi, p)) * q for p, q in pr)
-            out[gid] = (max(1, int(round(total / units))), "vwap")
-        elif closes.get(gid):
-            out[gid] = (max(lo, min(hi, int(closes[gid]))), "close")
-    return out
+    The rule lives in services/prices (the one price of record): the board,
+    the Crier and the instructor's charts print the same figure."""
+    from . import prices
+
+    return await prices.for_day(db, world, day, closes)
+
+
+HISTORY_DAYS = 14        # how far back a question may reach for "the price before the news"
+
+# What a shock on one good does to the goods made from it.
+_DOWNSTREAM = {"grain": ("flour", "bread")}
+
+
+async def _before_day(db: AsyncSession, world: World, kinds: tuple[str, ...], good: str,
+                      day: int, cache: dict) -> int:
+    """The last day `good` traded BEFORE an intervention dated `day` took
+    hold: `day` itself when the daily close fired it (it landed after that
+    day's trading), else the day before."""
+    if day not in cache:
+        cache[day] = await interventions_at_close(db, world, day)
+    return day if any((k, good) in cache[day] for k in kinds) else day - 1
 
 
 async def gather_facts(db: AsyncSession, world: World) -> Facts:
     from . import dawn as dawn_svc
+    from . import prices as prices_svc
     from .fun import fish_capacity
     from .market import good_unlocked
 
     today = world.world_day
-    snaps = (await db.scalars(
-        select(PriceSnapshot).where(PriceSnapshot.world_id == world.id,
-                                    PriceSnapshot.world_day >= today - 8,
-                                    PriceSnapshot.world_day < today)
-        .order_by(PriceSnapshot.world_day))).all()
-    by_good: dict[str, list[PriceSnapshot]] = {}
-    for s in snaps:
-        by_good.setdefault(s.good_id, []).append(s)
+    # Day prices, the one price of record (services/prices): the base, the
+    # chart and the answer are one measure, on every day of the window.
+    record = await prices_svc.record(db, world, today - HISTORY_DAYS, today - 1)
     goods: dict[str, GoodFacts] = {}
     total_volume = 0
-    figures = await day_figures(db, world, today - 1, {
-        gid: next((r.close for r in reversed(rs) if r.world_day == today - 1 and r.close), None)
-        for gid, rs in by_good.items()})
     for gid, good in T.GOODS.items():
         if not good_unlocked(world, gid):
             continue
-        rows = by_good.get(gid, [])
-        closes = [r.close for r in rows if r.close]
-        series = closes[-7:]
-        last = rows[-1] if rows else None
-        # Yesterday's entry is the day's price (see day_figures), the same
-        # figure the question resolves against, so the base, the chart and
-        # the answer are one measure.
-        fig = figures.get(gid) if (last is not None and last.world_day == today - 1) else None
-        if fig is not None and series:
-            series = series[:-1] + [fig[0]]
-        gf = GoodFacts(gid, good.name, series=series, warm=today < WARMUP_DAYS)
+        days = record.get(gid, {})
+        ordered = sorted(days)
+        series = [days[d]["price"] for d in ordered][-7:]
+        gf = GoodFacts(gid, good.name, series=series, warm=today < WARMUP_DAYS,
+                       by_day={d: days[d]["price"] for d in ordered},
+                       vol_by_day={d: days[d]["volume"] for d in ordered})
         if series:
             gf.close = series[-1]
             if len(series) >= 2 and series[-2]:
                 gf.move = (series[-1] - series[-2]) / series[-2]
             gf.moves = sum(1 for a, b in zip(series[-5:], series[-4:]) if a != b)
             gf.recent_move = any(a != b for a, b in zip(series[-4:], series[-3:]))
-        if fig is not None:
-            gf.how = fig[1]
-        if last is not None and last.world_day == today - 1:
-            gf.volume = int(last.volume or 0)
+        if ordered and ordered[-1] == today - 1:
+            gf.how = days[today - 1]["how"]
+            gf.volume = int(days[today - 1]["volume"] or 0)
             total_volume += gf.volume
         goods[gid] = gf
 
-    conditions = await dawn_svc.conditions(db, world)
+    at_close: dict = {}
+    conditions = [dict(c) for c in await dawn_svc.conditions(db, world)]
+    rules = world.market_rules or {}
+    touched: set[str] = set()
+    for c in conditions:
+        kind = c.get("kind")
+        for g in c.get("goods") or []:
+            touched.add(g)
+            if kind in ("drought", "glut"):
+                touched.update(_DOWNSTREAM.get(g, ()))
+        since = c.get("since_day")
+        root = (c.get("goods") or [None])[0]
+        if since is not None and root and kind in ("drought", "glut"):
+            c["before_day"] = await _before_day(db, world, ("supply_shock",), root, since, at_close)
+        elif since is not None and root and kind in ("festival", "boom", "slump"):
+            c["before_day"] = await _before_day(db, world, ("demand_shock",), root, since, at_close)
     teaser = await dawn_svc.teaser(db, world)
 
     shocks = (await db.scalars(
@@ -268,13 +282,44 @@ async def gather_facts(db: AsyncSession, world: World) -> Facts:
         gone = today - (iv.world_day + days)
         if 0 <= gone <= 1:
             hot = iv.kind == "demand_shock" and float(params.get("price_mult", 1.5) or 1) >= 1
-            ended.append({"kind": iv.kind, "hot": hot, "copy": iv.crier_copy or "",
-                          "goods": list(params.get("goods") or [params.get("good")])})
+            scarce = iv.kind == "supply_shock" and float(params.get("qty_mult", 0.5) or 1) < 1
+            hit = [g for g in (params.get("goods") or [params.get("good")]) if g]
+            ended.append({"kind": iv.kind, "hot": hot, "scarce": scarce,
+                          "copy": iv.crier_copy or "", "goods": hit,
+                          "downstream": [g for g in (params.get("downstream") or []) if g],
+                          # the last day the shock was in force
+                          "last_day": iv.world_day + days - 1})
+            touched.update(hit)
+            touched.update(g for g in (params.get("downstream") or []) if g)
     repeals = (await db.scalars(
         select(Intervention).where(Intervention.world_id == world.id,
                                    Intervention.kind == "repeal_ceiling",
                                    Intervention.world_day >= today - 2))).all()
-    repealed = [str((r.params or {}).get("good")) for r in repeals if (r.params or {}).get("good")]
+    repealed, repealed_last = [], {}
+    for r in repeals:
+        good = (r.params or {}).get("good")
+        if not good:
+            continue
+        repealed.append(str(good))
+        repealed_last[str(good)] = await _before_day(
+            db, world, ("repeal_ceiling",), str(good), r.world_day, at_close)
+        touched.add(str(good))
+    # A decree's "before": the last day the good traded free of it.
+    decree_before: dict[str, int] = {}
+    if rules.get("ceilings"):
+        decrees = (await db.scalars(select(Intervention).where(
+            Intervention.world_id == world.id, Intervention.kind == "price_ceiling",
+            Intervention.world_day >= today - 30).order_by(Intervention.world_day))).all()
+        for iv in decrees:                       # ordered: the latest decree wins
+            good = (iv.params or {}).get("good")
+            if good in rules["ceilings"]:
+                decree_before[good] = await _before_day(
+                    db, world, ("price_ceiling",), good, int(iv.world_day), at_close)
+    for book in ("ceilings", "floors", "taxes", "subsidies"):
+        touched.update((rules.get(book) or {}).keys())
+    for c in conditions:
+        if c.get("kind") == "ceiling" and (c.get("goods") or [None])[0] in decree_before:
+            c["before_day"] = decree_before[c["goods"][0]]
     auction = await db.scalar(
         select(func.count()).select_from(Intervention).where(
             Intervention.world_id == world.id, Intervention.kind == "license_auction",
@@ -282,11 +327,11 @@ async def gather_facts(db: AsyncSession, world: World) -> Facts:
     posts = (await db.scalars(
         select(CrierPost.title).where(CrierPost.world_id == world.id,
                                       CrierPost.world_day >= today - 4))).all()
-    rules = world.market_rules or {}
     fishing = world.fishing_rules or {}
     return Facts(
         day=today, week=world.current_week, goods=goods, total_volume=total_volume,
         conditions=conditions, teaser=teaser, ended=ended, repealed=repealed,
+        repealed_last=repealed_last, touched=touched,
         auction_recent=bool(auction), titles=[t.lower() for t in posts],
         smog=int(world.smog or 0), fish_stock=int(world.fish_stock or 0),
         fish_cap=int(fish_capacity(world)),
@@ -368,12 +413,19 @@ def _t_festival_eve(f: Facts, rng):
     return {"good": good} if good else None
 
 
+def _since(cond: dict, why: str) -> dict:
+    """Anchor a question on the last day before the condition took hold."""
+    day = cond.get("before_day")
+    return {"anchor_day": day, "anchor_why": why} if day is not None else {}
+
+
 def _t_festival_on(f: Facts, rng):
     cs = f.cond("festival")
     if not cs:
         return None
     good = _pick_good(f, cs[0].get("goods") or [], rng)
-    return {"good": good, "cond": cs[0]} if good else None
+    return ({"good": good, "cond": cs[0], **_since(cs[0], "before the festival began")}
+            if good else None)
 
 
 def _t_lanterns_out(f: Facts, rng):
@@ -384,37 +436,106 @@ def _t_lanterns_out(f: Facts, rng):
                 r"festival|lantern", e["copy"], re.I):
             good = _pick_good(f, e["goods"], rng)
             if good:
-                return {"good": good}
+                return {"good": good, "anchor_day": e["last_day"],
+                        "anchor_why": "the festival's last day"}
     return None
 
 
 def _t_drought_grain(f: Facts, rng):
     for c in f.cond("drought"):
-        if "grain" in (c.get("goods") or []) and _live_good(f, "grain"):
-            return {"good": "grain", "cond": c}
+        if "grain" in (c.get("goods") or []) and _live_good(f, "grain") \
+                and "grain" not in f.skip:
+            # Not on the drought's first day. Merchants sell their own grain
+            # to the town's buyers, and those buyers only bid more once the
+            # caravans stop filling them, so grain's day price holds for a day
+            # and then runs (5, 5, 13 in the seeded class). A question asked
+            # on that first day marked "supply fell, so the price rises" wrong
+            # for nearly everyone. Flour and bread come by caravan and move
+            # the same day: `drought_downstream` takes the first morning.
+            before = c.get("before_day")
+            if before is not None and f.day <= int(before) + 1:
+                return None
+            return {"good": "grain", "cond": c, **_since(c, "before the drought began")}
     return None
 
 
 def _t_drought_down(f: Facts, rng):
-    if not any("grain" in (c.get("goods") or []) for c in f.cond("drought")):
+    cs = [c for c in f.cond("drought") if "grain" in (c.get("goods") or [])]
+    if not cs:
         return None
     good = _pick_good(f, ["flour", "bread"], rng)
-    return {"good": good} if good else None
+    return {"good": good, **_since(cs[0], "before the drought began")} if good else None
+
+
+def _t_drought_over(f: Facts, rng):
+    """The rains are back: a supply shock ended in the last two days."""
+    if f.cond("drought"):
+        return None
+    for e in f.ended:
+        if e["kind"] == "supply_shock" and e.get("scarce"):
+            good = _pick_good(f, e["goods"] + e.get("downstream", []), rng)
+            if good:
+                return {"good": good, "anchor_day": e["last_day"],
+                        "anchor_why": "the drought's last day"}
+    return None
+
+
+def _t_boom_over(f: Facts, rng):
+    """The caravan has moved on: a demand boom (not the festival) ended."""
+    if f.cond("boom"):
+        return None
+    for e in f.ended:
+        if e["kind"] == "demand_shock" and e["hot"] and not re.search(
+                r"festival|lantern", e["copy"], re.I):
+            good = _pick_good(f, e["goods"], rng)
+            if good:
+                return {"good": good, "anchor_day": e["last_day"],
+                        "anchor_why": "the last day the visitors were buying"}
+    return None
+
+
+def _t_slump_over(f: Facts, rng):
+    """The quiet spell has lifted."""
+    if f.cond("slump"):
+        return None
+    for e in f.ended:
+        if e["kind"] == "demand_shock" and not e["hot"]:
+            good = _pick_good(f, e["goods"], rng)
+            if good:
+                return {"good": good, "anchor_day": e["last_day"],
+                        "anchor_why": "the last day of the quiet spell"}
+    return None
 
 
 def _t_ceiling_volume(f: Facts, rng):
     # "How many will change hands" needs a market that changes hands.
-    goods = [g for g in f.ceilings if g in f.goods
-             and (f.goods[g].volume >= LIVE_VOLUME or not f.alive)]
+    # It is judged against the day before the decree, so that is the day that
+    # has to have been a market (under the cap, yesterday's count is small
+    # because of the cap, which is the point of the question).
+    def traded(g: str) -> int:
+        cond = next((c for c in f.cond("ceiling") if g in (c.get("goods") or [])), {})
+        gf, before = f.goods[g], cond.get("before_day")
+        days = [d for d in gf.vol_by_day if before is not None and d <= before]
+        return int(gf.vol_by_day[max(days)]) if days else gf.volume
+
+    goods = [g for g in f.ceilings if g in f.goods and g not in f.skip
+             and (traded(g) >= LIVE_VOLUME or not f.alive)]
     if not goods:
         return None
     good = sorted(goods)[0]
-    return {"good": good, "cap": f.ceilings[good]}
+    cond = next((c for c in f.cond("ceiling") if good in (c.get("goods") or [])), {})
+    return {"good": good, "cap": f.ceilings[good], **_since(cond, "before the decree")}
 
 
 def _t_ceiling_lifted(f: Facts, rng):
     goods = [g for g in f.repealed if _live_good(f, g)]
-    return {"good": goods[0]} if goods else None
+    if not goods:
+        return None
+    out = {"good": goods[0]}
+    if goods[0] in f.repealed_last:
+        out.update(anchor_day=f.repealed_last[goods[0]],
+                   anchor_why="its last day under the decree")
+    return out
 
 
 def _t_quiet_spell(f: Facts, rng):
@@ -422,7 +543,8 @@ def _t_quiet_spell(f: Facts, rng):
     if not cs:
         return None
     good = _pick_good(f, cs[0].get("goods") or [], rng)
-    return {"good": good, "cond": cs[0]} if good else None
+    return ({"good": good, "cond": cs[0], **_since(cs[0], "before the quiet spell")}
+            if good else None)
 
 
 def _t_caravan(f: Facts, rng):
@@ -430,7 +552,8 @@ def _t_caravan(f: Facts, rng):
     if not cs:
         return None
     good = _pick_good(f, cs[0].get("goods") or [], rng)
-    return {"good": good, "cond": cs[0]} if good else None
+    return ({"good": good, "cond": cs[0], **_since(cs[0], "before the caravan came")}
+            if good else None)
 
 
 def _t_licence(f: Facts, rng):
@@ -478,7 +601,7 @@ def _t_lighthouse(f: Facts, rng):
 
 
 def _t_quiet_close(f: Facts, rng):
-    pool = [g for g in f.goods if f.is_live(g) and g not in f.skip]
+    pool = [g for g in f.goods if f.is_live(g) and g not in f.skip and g not in f.touched]
     if not pool:
         return None
     return {"good": sorted(pool)[rng.randrange(len(pool))]}
@@ -488,6 +611,8 @@ def _mover(f: Facts, up: bool):
     best, best_move = None, 0.0
     for gid, gf in sorted(f.goods.items()):
         if not gf.close or gf.volume < 3 or len(gf.series) < 2:
+            continue
+        if gid in f.touched:          # news explains this move: it is not a quiet one
             continue
         move = gf.move if up else -gf.move
         if move >= 0.2 and abs(gf.series[-1] - gf.series[-2]) >= 4 and move > best_move:
@@ -515,7 +640,7 @@ TEMPLATES: tuple[Tpl, ...] = (
     Tpl("ceiling_volume", "ch3-price-ceiling", "volume", 0.25, False,
         "A price decree is in force",
         "By royal decree, {gn} may not sell above {cap} coppers. {Gn} changed hands {base} times "
-        "yesterday. How many will change hands today?",
+        "{when}. How many will change hands today?",
         (("down", 100, "Held below its market price, sellers hold back and some buyers find none, so fewer sales happen."),
          ("same", 60, "The decree has been in force a while, so trade has already settled at its low level."),
          ("up", 40, "The price is lower, so more people want it, and more gets sold."),
@@ -529,7 +654,7 @@ TEMPLATES: tuple[Tpl, ...] = (
     Tpl("ceiling_lifted", "ch3-price-ceiling", "close", 0.15, False,
         "The decree is over",
         "The Crown has lifted the cap on {gn}, and sellers may ask what they like again. {Gn} settled at "
-        "{base} yesterday. Where will it settle today?",
+        "{base} {when}. Where will it settle today?",
         (("up", 100, "With the cap gone, sellers who held back return and ask what the scarce stock is worth, so the price jumps toward the market level."),
          ("same", 60, "If the cap was never really biting, lifting it changes nothing."),
          ("down", 40, "Sellers rush back with the goods they were holding, and the bigger supply pushes the price down."),
@@ -542,26 +667,26 @@ TEMPLATES: tuple[Tpl, ...] = (
         ("shortage", "rise", "sellers", "supply", "price", "market")),
     Tpl("festival_on", "ch3-demand-vs-qd", "close", 0.12, False,
         "The Lantern Festival is on",
-        "The Lantern Festival is on and the streets are full. {Gn} settled at {base} yesterday. "
+        "The Lantern Festival is on and the streets are full. {Gn} settled at {base} {when}. "
         "Where will they settle today?",
         (("up", 100, "Revelers want more {gn} at every price, so demand shifts right and the price climbs."),
-         ("same", 60, "Yesterday's close already had the festival in it, so the price holds where buyers and sellers settled."),
+         ("same", 60, "Makers saw the festival coming and stocked up, so the extra buyers are met and the price holds."),
          ("down", 50, "Makers rush to sell into the crowd, and the extra supply takes the edge off the price."),
          ("down", 0, "When a price has gone up, it has to come back down by tomorrow.")),
         {"up": "The price rose. More buyers at every price is a shift of demand, and the new crowd pulled the price up the supply curve.",
-         "same": "The price held. A shift in demand moves the price once; after that it stays until something else moves it.",
+         "same": "The price held near where it stood before the festival. Sellers had stocked up for the crowd, and the extra supply met the extra demand.",
          "down": "The price slipped. Sellers answered the crowd with more goods, and extra supply took the edge off."},
         _t_festival_on,
         "Say whether the festival shifts demand or moves along it, and what that does to price.",
         ("demand", "shift", "right", "more", "buyers", "price")),
     Tpl("lanterns_out", "ch3-shortage-surplus", "close", 0.12, False,
         "The lanterns have gone out",
-        "The lanterns have gone out and the revelers are heading home. {Gn} settled at {base} yesterday. "
+        "The lanterns have gone out and the revelers are heading home. {Gn} settled at {base} {when}. "
         "Where will they settle today?",
         (("down", 100, "The extra demand is gone and sellers who stocked up are left with too much, so the price slides."),
-         ("same", 60, "Markets take a few days to adjust, so yesterday's price mostly holds."),
+         ("same", 60, "Markets take a few days to adjust, so the festival price mostly holds."),
          ("up", 40, "Shelves are bare after the rush, so scarcity keeps the price high."),
-         ("up", 0, "A price that was high yesterday will be high today because prices have momentum.")),
+         ("up", 0, "A price that was high during the festival will stay high because prices have momentum.")),
         {"up": "The price stayed high. Thin shelves after the rush kept sellers firm, though the extra buyers had gone.",
          "same": "The price held for now. Prices take a few days to find a new level once demand shifts back.",
          "down": "The price fell. Demand shifted back left, and goods made for the crowd were left with too few buyers."},
@@ -585,7 +710,7 @@ TEMPLATES: tuple[Tpl, ...] = (
     Tpl("drought_grain", "ch3-shift-vs-movement", "close", 0.12, False,
         "The drought",
         "The drought has withered the fields, so less grain is coming to market. Grain settled at {base} "
-        "yesterday. Where will it settle today?",
+        "{when}. Where will it settle today?",
         (("up", 100, "Less grain reaches the market, so supply shifts left and the price rises."),
          ("same", 60, "Millers hold grain in store, so the shortage takes a few days to bite."),
          ("down", 50, "Anyone with grain in the barn sells early out of worry, which briefly swamps the buyers."),
@@ -598,7 +723,7 @@ TEMPLATES: tuple[Tpl, ...] = (
         ("supply", "shift", "left", "less", "scarce", "price")),
     Tpl("drought_downstream", "ch3-equilibrium", "close", 0.12, False,
         "Grain is short",
-        "Grain is scarce, and {gn} is made from it. {Gn} settled at {base} yesterday. Where will it settle today?",
+        "Grain is scarce, and {gn} is made from it. {Gn} settled at {base} {when}. Where will it settle today?",
         (("up", 100, "Costlier, scarcer grain means millers and bakers make less, so supply shrinks and the price rises."),
          ("same", 60, "Makers have {gn} in store, so the price holds until the stores run low."),
          ("down", 50, "Buyers cut back when prices climb, and fewer sales can pull the close down."),
@@ -612,7 +737,7 @@ TEMPLATES: tuple[Tpl, ...] = (
     Tpl("quiet_spell", "ch3-demand-vs-qd", "close", 0.12, False,
         "A quiet spell",
         "A quiet spell has settled on the market, and fewer townsfolk are buying {goods}. {Gn} settled at "
-        "{base} yesterday. Where will it settle today?",
+        "{base} {when}. Where will it settle today?",
         (("down", 100, "Demand has shifted left, so at every price fewer people buy, and the price falls."),
          ("same", 60, "Sellers hold their price and sit on their stock for now."),
          ("up", 0, "Fewer sales means sellers must charge more to make up the lost income."),
@@ -625,7 +750,7 @@ TEMPLATES: tuple[Tpl, ...] = (
         ("demand", "fall", "shift", "left", "fewer", "price")),
     Tpl("caravan_rush", "ch3-shift-vs-movement", "close", 0.12, False,
         "A caravan has come to town",
-        "A trade caravan has arrived, hungry for {goods}. {Gn} settled at {base} yesterday. Where will it "
+        "A trade caravan has arrived, hungry for {goods}. {Gn} settled at {base} {when}. Where will it "
         "settle today?",
         (("up", 100, "More buyers means demand shifts right, so the price rises."),
          ("same", 50, "The caravan only buys so much, and the town's own supply covers it."),
@@ -735,31 +860,75 @@ TEMPLATES: tuple[Tpl, ...] = (
         _t_lighthouse,
         "Explain why a good that everyone enjoys, paid for or not, is hard to fund by voluntary gifts.",
         ("free rid", "everyone", "exclude", "others pay", "voluntary", "public")),
+    # News that has just ENDED. After every in-force question in this list, so
+    # that on a morning with both, the news that is still running is asked first.
+    Tpl("drought_over", "ch3-shift-vs-movement", "close", 0.12, False,
+        "The rains are back",
+        "The rains are back and grain is coming to market again. {Gn} settled at {base} {when}. "
+        "Where will it settle today?",
+        (("down", 100, "More grain reaches the market again, so supply shifts back to the right and the price falls."),
+         ("same", 60, "Barns and shelves are empty after the drought, so it takes a few days of refilling before the price gives way."),
+         ("up", 40, "Buyers who went without during the drought all come back at once, and that holds the price up."),
+         ("down", 0, "Good weather makes everyone cheerful, and cheerful sellers charge less.")),
+        {"up": "The price stayed high. Supply is returning, but buyers who had gone without came back at once and took what there was.",
+         "same": "The price held for now. Stores run down in the drought have to be refilled before the extra supply shows in the price.",
+         "down": "The price fell. Supply shifted back to the right: more on offer at every price, so the price came down."},
+        _t_drought_over,
+        "Say what the end of a drought does to supply and so to the price.",
+        ("supply", "shift", "right", "more", "returns", "price")),
+    Tpl("boom_over", "ch3-demand-vs-qd", "close", 0.12, False,
+        "The visitors have gone",
+        "The visiting buyers have packed up and left. {Gn} settled at {base} {when}. Where will it "
+        "settle today?",
+        (("down", 100, "The extra buyers are gone, so demand shifts back left and the price falls."),
+         ("same", 60, "Sellers got used to the higher price and hold out for it a few days longer."),
+         ("up", 40, "The visitors emptied the shelves, so what little is left stays dear."),
+         ("up", 0, "A price that was high while they were here stays high because prices have momentum.")),
+        {"up": "The price stayed high. The visitors left the shelves thin, and scarcity outlasted them for a day.",
+         "same": "The price held for now. Sellers were slow to give up the price the visitors paid.",
+         "down": "The price fell. Demand shifted back left: fewer buyers at every price, so the price came down."},
+        _t_boom_over,
+        "Say what happens to demand and to the price when a wave of buyers leaves.",
+        ("demand", "shift", "left", "fewer", "buyers", "price")),
+    Tpl("slump_over", "ch3-demand-vs-qd", "close", 0.12, False,
+        "The quiet spell has lifted",
+        "The quiet spell is over and the townsfolk are buying {gn} again. {Gn} settled at {base} {when}. "
+        "Where will it settle today?",
+        (("up", 100, "The buyers are back, so demand shifts back to the right and the price rises."),
+         ("same", 60, "Sellers sat on unsold stock through the lull, so the returning buyers are easily supplied at the old price."),
+         ("down", 40, "Sellers are anxious to clear what piled up, and keep cutting."),
+         ("up", 0, "A price that has been low for a while is due a rise.")),
+        {"up": "The price rose. Demand shifted back to the right: more buyers at every price, so the price climbed.",
+         "same": "The price held. Stock left over from the lull met the returning buyers.",
+         "down": "The price slipped again. Sellers were still clearing what the quiet spell left them."},
+        _t_slump_over,
+        "Say what returning demand does to the price, and what unsold stock does to that.",
+        ("demand", "shift", "right", "buyers", "stock", "price")),
     Tpl("quiet_jump", "ch3-shortage-surplus", "close", 0.12, True,
         "A price jumped",
-        "{Gn} jumped {pct_moved}% yesterday and settled at {base}. Nothing else is in the news. Where will "
-        "it settle today?",
-        (("same", 100, "With no news today, the new price is where buyers and sellers last agreed, so it mostly holds."),
-         ("down", 60, "A jump above the usual price draws in new sellers, and their supply pulls it back."),
-         ("up", 50, "Whatever pushed the price up is still working its way through the market."),
+        "{Gn} jumped {pct_moved}% yesterday and settled at {base}, and nothing in the news explains it. "
+        "Where will it settle today?",
+        (("down", 100, "Nothing shifted supply or demand, so the jump left the price above where they meet. Sellers come for the dear price, buyers hold off, and it is pulled back."),
+         ("same", 60, "With no news today, the new price is where buyers and sellers last agreed, so it mostly holds."),
+         ("up", 40, "Whatever pushed the price up is still working its way through the market."),
          ("up", 0, "A price that rose will keep rising because it is rising.")),
-        {"up": "The price kept climbing. Whatever lifted it was bigger than one day.",
-         "same": "The price held. With no new news, the market had already found its footing.",
-         "down": "The price came back. A price above where sellers would happily offer draws new supply that pulls it down."},
+        {"up": "The price kept climbing. Whatever lifted it was bigger than one day, so look for a cause the Crier has not printed yet.",
+         "same": "The price held. The jump has stuck for now, which says something real moved it.",
+         "down": "The price came back. Above the price where supply meets demand, more is offered than buyers will take, and that surplus pulls the price down."},
         _t_jump,
         "Explain what pulls a price that jumped back, or keeps it there.",
         ("supply", "demand", "sellers", "buyers", "equilibrium", "price")),
     Tpl("quiet_slide", "ch3-shortage-surplus", "close", 0.12, True,
         "A price slid",
-        "{Gn} slid {pct_moved}% yesterday and settled at {base}. Nothing else is in the news. Where will it "
-        "settle today?",
-        (("same", 100, "With no news today, the new price is where buyers and sellers last agreed, so it mostly holds."),
-         ("up", 60, "A drop below the usual price draws in bargain hunters, and their demand pulls it back up."),
-         ("down", 50, "Whatever pushed the price down is still working its way through the market."),
+        "{Gn} slid {pct_moved}% yesterday and settled at {base}, and nothing in the news explains it. "
+        "Where will it settle today?",
+        (("up", 100, "Nothing shifted supply or demand, so the slide left the price below where they meet. Bargain hunters come in, sellers hold back, and it is pulled back up."),
+         ("same", 60, "With no news today, the new price is where buyers and sellers last agreed, so it mostly holds."),
+         ("down", 40, "Whatever pushed the price down is still working its way through the market."),
          ("down", 0, "A price that fell will keep falling because it is falling.")),
-        {"up": "The price came back. Cheap goods bring buyers in, and their demand pulls the price up.",
-         "same": "The price held. With no new news, the market had already found its footing.",
-         "down": "The price kept sliding. Whatever pushed it down was bigger than one day."},
+        {"up": "The price came back. Below the price where supply meets demand, buyers want more than is offered, and that shortage pulls the price up.",
+         "same": "The price held. The slide has stuck for now, which says something real moved it.",
+         "down": "The price kept sliding. Whatever pushed it down was bigger than one day, so look for a cause the Crier has not printed yet."},
         _t_slide,
         "Explain what pulls a price that fell back, or keeps it there.",
         ("supply", "demand", "sellers", "buyers", "equilibrium", "price")),
@@ -778,7 +947,7 @@ TEMPLATES: tuple[Tpl, ...] = (
         ("commons", "overuse", "nobody", "shared", "stock", "own")),
     Tpl("quiet_close", "ch3-equilibrium", "close", 0.12, True,
         "A quiet day",
-        "No news today. {Gn} settled at {base} yesterday. Where will it settle today?",
+        "No news touches {gn} today. {Gn} settled at {base} yesterday. Where will it settle today?",
         (("same", 100, "With no news, nothing has shifted supply or demand, so the price stays near where buyers and sellers last agreed."),
          ("up", 50, "Yesterday's close may have been a low print, so ordinary haggling nudges it back up."),
          ("down", 50, "Yesterday's close may have been a high print, so ordinary haggling nudges it back down."),
@@ -816,30 +985,48 @@ def _metric_base(f: Facts, tpl: Tpl, params: dict) -> int | None:
     return None
 
 
+NEWS_BAND = 0.05          # a news question about a price: "about the same" is within 5%...
+NEWS_BAND_MAX = 0.10      # ...widened by the good's own ordinary wobble, to 10% at most
+QUIET_BAND_MAX = 0.12     # a quiet-day band is never wider than this share of the base
+
+
 def thresholds(metric: str, pct: float, base: int,
                series: list[int] | None = None, quiet: bool = False) -> tuple[int, int]:
     """(up_at, down_at): a value at or above `up_at` is "up", at or below
-    `down_at` is "down", anything between is "same". The "same" band is at
-    least `pct` of the base and at least 60% of the good's recent typical
-    day-to-day swing (capped), so a jumpy thin market does not make "about the
-    same" an impossible call.
+    `down_at` is "down", anything between is "same".
+
+    A NEWS question about a price asks whether the news moved it, against the
+    price before the news. "About the same" there means what a reader takes
+    it to mean: within about 5% (playtests: a 9% rise from 172 to 188 was
+    marked "about the same", and three quarters of a class were marked wrong
+    for calling a 9% fall "lower"). The band widens to the good's own ordinary
+    day-to-day wobble (the MEDIAN recent swing, so the shock itself does not
+    inflate it) but never past 10% of the base.
 
     A QUIET-day question has no news to lean on, so its band is calibrated to
-    the good's own recent swings instead: the median absolute day-to-day change
-    (within bounds). Then about half of the recent days would have been "same"
-    and the rest split between up and down, so no answer is a free one."""
+    the good's own recent swings: the median absolute day-to-day change, at
+    least 4% of the base and at most 12%. Then about half of the recent days
+    would have been "same" and no answer is a free one.
+
+    Other measures (a volume, the fish stock, the haze) keep the template's
+    own share, with the recent-swing floor for a volume."""
     delta = max(MIN_DELTA[metric], math.ceil(base * pct))
-    if series and len(series) >= 3 and metric in ("close", "volume"):
-        swings = sorted(abs(b - a) for a, b in zip(series, series[1:]))
-        if quiet:
-            median = swings[len(swings) // 2]
-            # Never tighter than QUIET_BAND_MIN of the base: a band of one
-            # copper either side of 154 reads as a broken question.
-            floor = math.ceil(base * QUIET_BAND_MIN) if metric == "close" else 0
-            delta = max(MIN_DELTA[metric], floor, min(median, math.ceil(base * 0.3)))
-        else:
-            swing = sum(swings) / len(swings)
-            delta = max(delta, min(math.ceil(0.6 * swing), math.ceil(base * 0.35)))
+    swings = (sorted(abs(b - a) for a, b in zip(series, series[1:]))
+              if series and len(series) >= 3 and metric in ("close", "volume") else [])
+    median = swings[len(swings) // 2] if swings else 0
+    if metric == "close" and quiet:
+        # Never tighter than QUIET_BAND_MIN of the base: a band of one copper
+        # either side of 154 reads as a broken question.
+        delta = max(MIN_DELTA[metric], math.ceil(base * QUIET_BAND_MIN),
+                    min(median, math.ceil(base * QUIET_BAND_MAX)))
+    elif metric == "close":
+        delta = max(MIN_DELTA[metric], math.ceil(base * NEWS_BAND),
+                    min(median, math.ceil(base * NEWS_BAND_MAX)))
+    elif swings and quiet:
+        delta = max(MIN_DELTA[metric], min(median, math.ceil(base * 0.3)))
+    elif swings:
+        swing = sum(swings) / len(swings)
+        delta = max(delta, min(math.ceil(0.6 * swing), math.ceil(base * 0.35)))
     up_at = base + delta
     down_at = max(1 if metric == "close" else 0, base - delta)
     return up_at, down_at
@@ -872,8 +1059,37 @@ def _fmt(text: str, data: dict) -> str:
         return text
 
 
+def _anchored(f: Facts, tpl: Tpl, params: dict) -> tuple[int, int] | None:
+    """(day, figure) for a news question's base: the good's price (or volume)
+    on the last day BEFORE the news took hold, or None to use yesterday's.
+
+    A shock moves a price once. Asked against yesterday's price on the second
+    or third day of a drought, "where will bread settle today?" is nearly
+    always "about the same", and a student who reasoned "supply fell, so the
+    price is up" is marked wrong for being right (playtest: four news
+    questions, four answers of "no change", none of the class right, while
+    grain tripled). Asked against the price before the news, the question is
+    the textbook comparison: before the shift, and after it."""
+    day = params.get("anchor_day")
+    gf = f.goods.get(params.get("good"))
+    if day is None or gf is None or tpl.metric not in ("close", "volume"):
+        return None
+    if tpl.metric == "volume":
+        days = [d for d in gf.vol_by_day if d <= day]
+        return (max(days), int(gf.vol_by_day[max(days)])) if days else None
+    return gf.price_on(int(day))
+
+
 def build_spec(f: Facts, tpl: Tpl, params: dict, rng: random.Random) -> dict | None:
     base = _metric_base(f, tpl, params)
+    when, base_day = "yesterday", f.day - 1
+    anchored = _anchored(f, tpl, params)
+    if anchored is not None:
+        base_day, base = anchored
+        why = params.get("anchor_why") or ""
+        when = (f"yesterday, {why}" if base_day == f.day - 1 and why
+                else "yesterday" if base_day == f.day - 1
+                else f"on day {base_day}, {why}" if why else f"on day {base_day}")
     if base is None or (tpl.metric == "close" and not base):
         return None
     good = params.get("good")
@@ -890,7 +1106,7 @@ def build_spec(f: Facts, tpl: Tpl, params: dict, rng: random.Random) -> dict | N
             "pct_moved": params.get("pct_moved", ""), "room": f.fish_cap,
             "up_at": up_at, "down_at": down_at,
             "raised": params.get("raised", ""), "target": params.get("target", ""),
-            "left_txt": params.get("left_txt", "")}
+            "left_txt": params.get("left_txt", ""), "when": when}
     labels = LABELS[tpl.metric]
     details = _details(tpl.metric, up_at, down_at)
     options = [{"id": oid, "label": labels[i], "detail": details[oid]}
@@ -907,6 +1123,9 @@ def build_spec(f: Facts, tpl: Tpl, params: dict, rng: random.Random) -> dict | N
         "template": tpl.key, "week": f.week, "kicker": tpl.kicker, "prompt": _fmt(tpl.prompt, data),
         "metric": tpl.metric, "unit": UNITS[tpl.metric], "good_id": good, "good_name": gname or None,
         "base": int(base), "up_at": up_at, "down_at": down_at,
+        # The day the base was measured on, and how to say it ("yesterday",
+        # "on day 16, before the drought began").
+        "base_day": int(base_day), "base_when": when,
         "options": options, "reasons": chips, "key": key,
         "explain": {k: _fmt(v, data) for k, v in tpl.explain.items()},
         "lo_id": tpl.lo, "lo_short": lo.short,
@@ -914,6 +1133,11 @@ def build_spec(f: Facts, tpl: Tpl, params: dict, rng: random.Random) -> dict | N
         "context": {"series": series, "condition": (
             {"kind": cond.get("kind"), "title": cond.get("title"), "art": cond.get("art")}
             if cond else None), "base": int(base), "up_at": up_at, "down_at": down_at,
+            "base_day": int(base_day), "base_when": when,
+            # A label for the base on a chart or a ruler.
+            "base_label": ("Yesterday" if base_day == f.day - 1 else f"Day {base_day}")
+            + (f", {params['anchor_why']}" if anchored is not None and params.get("anchor_why")
+               else ""),
             "unit": UNITS[tpl.metric],
             "how": (FIGURE_NOTE if tpl.metric == "close" else None)},
     }
@@ -1171,8 +1395,13 @@ async def resolved_view(db: AsyncSession, world: World, player: Player,
     pick = await _my_pick(db, forecast, player)
     out = forecast.outcome
     key = spec.get("key") or {}
+    # Resolved questions only (never today's open call): each reason with the
+    # answer it argues for and how sound it is, so the reveal can name the
+    # reason that fits what happened.
     reasons = [{"id": r["id"], "text": r["text"],
-                "sound": (key.get(r["id"], {}).get("score", 0) >= 80)}
+                "sound": (key.get(r["id"], {}).get("score", 0) >= 80),
+                "supports": key.get(r["id"], {}).get("supports"),
+                "score": int(key.get(r["id"], {}).get("score", 0))}
                for r in spec["reasons"]]
     reward = (pick.reward or None) if pick is not None else None
     return {
@@ -1563,8 +1792,15 @@ async def _honesty_notes(db: AsyncSession, world: World, spec: dict, opt: str,
             out.append(f"Only {units} {'unit' if units == 1 else 'units'} changed hands, so one "
                        "keen buyer or seller set the day's price. The shift may be real; the "
                        "sample was tiny.")
-    sound = {k["supports"] for k in (spec.get("key") or {}).values() if k.get("score", 0) >= 80}
-    if sound and opt not in sound:
+    key = (spec.get("key") or {}).values()
+    sound = {k["supports"] for k in key if k.get("score", 0) >= 80}
+    fair = {k["supports"] for k in key if k.get("score", 0) >= 60}
+    if sound and opt not in fair:
+        # Only when the outcome defies EVERY sound-or-fair reason on the card
+        # (60 and up). When a fair reason does fit (stores softened the first
+        # days), the outcome's own explanation has already said so. A reason
+        # keyed at 50 or under is a long shot, and an outcome only it explains
+        # is still called what it is.
         out.append(f"The textbook reasoning pointed to \"{labels[sorted(sound)[0]].lower()}\" "
                    "and the tape went the other way. That happens when other news or a small "
                    "sample pushes back, and it does not make the reasoning wrong.")
@@ -1575,18 +1811,19 @@ def _actual_line(spec: dict, actual: int, how: str = "vwap") -> str:
     name = spec.get("good_name") or ""
     base = spec["base"]
     metric = spec["metric"]
+    then = spec.get("base_when") or "yesterday"       # "on day 16, before the drought began"
     if metric == "close" and how == "close":
         # Fewer than MIN_PRINT_UNITS changed hands between merchants: there is
         # nothing to average, and saying "the average of the day's trades"
         # beside "0 units changed hands" contradicts itself.
         return (f"{name} ended the day at {actual} (too few units changed hands between "
                 f"merchants to average, so the day's last price in the lane stands; "
-                f"yesterday {base}).")
+                f"it was {base} {then}).")
     if metric == "close":
         return (f"{name} settled at {actual} for the day (the average of the day's trades by "
-                f"units, held inside the town's price band; yesterday {base}).")
+                f"units, held inside the town's price band; it was {base} {then}).")
     if metric == "volume":
-        return f"{actual} {name.lower()} changed hands (yesterday {base})."
+        return f"{actual} {name.lower()} changed hands (it was {base} {then})."
     if metric == "total_volume":
         return f"{actual} units changed hands in all (yesterday {base})."
     if metric == "stock":

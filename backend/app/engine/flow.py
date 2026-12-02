@@ -159,6 +159,14 @@ def plan_side(
           sellers pinned at a floor: the surplus). When the price is free to
           move, an unserved crowd is not a shortage, it is a price about to
           change (the touch creeps), so those give-ups are not counted.
+      w   the queue's net growth today WHILE THE LAW HELD THE PRICE: crowd
+          members who arrived, found nothing at the legal price and are still
+          standing there. `u` only counts those whose patience ran out, which
+          takes half a day to begin, so on the day a ceiling is decreed `u`
+          alone says "no shortage" while the square is full of people who
+          could not buy. The day's shortage is u + w (see `shortfall`):
+          everyone who came for the good at the legal price and went
+          unserved, whether they gave up or are still waiting at the bell.
     """
     state = state or {}
     buy = curve.side == BUY
@@ -167,11 +175,14 @@ def plan_side(
     crowd = float(state.get("c") or 0.0)
     t = state.get("t")
     unmet = float(state.get("u") or 0.0)
+    waiting = float(state.get("w") or 0.0)
+    crowd_was = crowd
     prev_flow = state.get("f")
     posted = state.get("p") or {}
     fresh = t is None
     if not rungs:
-        return {}, {"lv": {}, "c": 0.0, "t": t, "p": {}, "u": round(unmet, 3), "f": 0.0}
+        return {}, {"lv": {}, "c": 0.0, "t": t, "p": {}, "u": round(unmet, 3),
+                    "w": round(waiting, 3), "f": 0.0}
 
     # 1. What was taken since the last tick.
     crowd_left = 0
@@ -243,12 +254,14 @@ def plan_side(
         if prev_flow and crowd_flow < prev_flow and not hit:
             crowd *= crowd_flow / prev_flow     # the touch moved on; fewer qualify
         crowd += crowd_flow * dt
+        pinned = ((ceiling is not None and touch >= ceiling) if buy
+                  else (floor is not None and touch <= floor))
         if crowd > crowd_cap:
-            pinned = ((ceiling is not None and touch >= ceiling) if buy
-                      else (floor is not None and touch <= floor))
             if pinned:
                 unmet += crowd - crowd_cap       # they gave up and went home
             crowd = crowd_cap
+        if pinned:
+            waiting += crowd - crowd_was         # ...and these are still standing there
 
     # 5. The book this side wants.
     shaded_keys = {r.key for r in shaded}
@@ -273,11 +286,21 @@ def plan_side(
         "t": round(t, 4),
         "p": {str(p): [q, k] for p, (q, k) in desired.items()},
         "u": round(unmet, 3),
+        "w": round(waiting, 3),
         "f": round(crowd_flow, 4),
     }
     if curve.offset:
         new_state["o"] = curve.offset
     return desired, new_state
+
+
+def shortfall(state: dict | None) -> float:
+    """The day's unserved flow on one side while the law held its price: the
+    crowd members who gave up (`u`) plus the queue's net growth (`w`). On the
+    demand side under a ceiling this is the day's shortage; on the supply
+    side under a floor, its surplus. Never negative."""
+    state = state or {}
+    return max(0.0, float(state.get("u") or 0.0) + max(0.0, float(state.get("w") or 0.0)))
 
 
 def diff_book(resting: dict[int, int], desired: dict[int, tuple[int, str]]
@@ -334,9 +357,11 @@ class FlowLadder(Agent):
         day's shortage). Resets the counters."""
         out = {}
         for good, st in self.states.items():
-            if st.get("u"):
-                out[good] = st["u"]
-                st["u"] = 0.0
+            short = shortfall(st)
+            if short:
+                out[good] = short
+            st["u"] = 0.0
+            st["w"] = 0.0
         return out
 
 

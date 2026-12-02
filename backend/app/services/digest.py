@@ -56,20 +56,18 @@ async def week_mover(db: AsyncSession, world: World, week: int) -> dict | None:
     biggest price story, or None for a quiet week."""
     day_lo = (week - 1) * T.DAYS_PER_WEEK + 1
     day_hi = week * T.DAYS_PER_WEEK
-    snaps = (
-        await db.scalars(
-            select(PriceSnapshot).where(
-                PriceSnapshot.world_id == world.id,
-                PriceSnapshot.world_day.between(day_lo, day_hi),
-                PriceSnapshot.close.is_not(None),
-            ).order_by(PriceSnapshot.world_day)
-        )
-    ).all()
+    # Day prices, the one price of record (services/prices): the same figures
+    # the week's Call It questions were judged on.
+    from . import prices as prices_svc
+
     series: dict[str, list[int]] = {}
     volume: dict[str, int] = {}
-    for s in snaps:
-        series.setdefault(s.good_id, []).append(s.close)
-        volume[s.good_id] = volume.get(s.good_id, 0) + int(s.volume or 0)
+    for good, pts in (await prices_svc.charts(db, world, day_lo, day_hi)).items():
+        for pt in pts:
+            if pt["close"] is None:
+                continue
+            series.setdefault(good, []).append(int(pt["close"]))
+            volume[good] = volume.get(good, 0) + int(pt["volume"] or 0)
     best: tuple[int, float, str, int, int] | None = None
     for good, closes in series.items():
         if len(closes) < 2 or closes[0] == 0 or not volume.get(good):
@@ -191,8 +189,11 @@ async def build_digest(db: AsyncSession, world: World, week: int) -> EmailMessag
                         + (f" ({row['email']})" if row["email"] else "")
                         + f": {'; '.join(row['reasons'])}.")
         tail.append("")
-    tail += ["The current gradebook is attached as CSV, in percent, one row per student "
-             "keyed on email. A Canvas-format file is on the console's Gradebook tab.", ""]
+    # Said as what it is: a CSV export. (An earlier draft said it "imports
+    # directly into most LMS gradebooks", which nobody had verified.)
+    tail += ["The current gradebook is attached. It exports as a CSV for your LMS gradebook: "
+             "in percent, one row per student, keyed on email. A file in Canvas's column "
+             "layout is on the console's Gradebook tab.", ""]
 
     # One renderer-safe document: the playbook may have been polished by a
     # model, and a wrapped line or an unpaired asterisk shows as a literal

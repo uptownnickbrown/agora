@@ -313,21 +313,32 @@ async def student_snapshot(db: AsyncSession, world: World, player: Player) -> di
                                 Inventory.qty > 0))).all()
     snap["holdings"] = {i.good_id: i.qty for i in invs}
     try:
-        from ..services.shops import going_map
+        # The live Market board, every good, from the one place every screen
+        # reads its prices (services/prices): what a unit is going for now,
+        # what the Market pays and asks this minute, today's day price so far
+        # and yesterday's. A student looking at "garments 168" on the Call It
+        # screen was told "I can't see the garments board from here".
+        from ..services import prices as prices_svc
 
-        going = await going_map(db, world)
+        quotes = await prices_svc.quotes(db, world)
         board = {}
         for gid in list(snap["holdings"]) + ([player.aptitude_good] if player.aptitude_good else []):
-            info = going.get(gid)
-            if info and gid not in board:
-                board[gid] = {"going": info["going"], "change_pct": info["change_pct"],
-                              "last_close": info["last_close"]}
+            q = quotes.get(gid)
+            if q and gid not in board:
+                board[gid] = {"going": q["going"], "change_pct": q["change_pct"],
+                              "last_close": q["day_price_yesterday"]}
         snap["board"] = board
-        snap["all_going"] = {g: {"going": i["going"], "change_pct": i["change_pct"]}
-                             for g, i in going.items()}
+        snap["all_going"] = {g: {"going": q["going"], "change_pct": q["change_pct"]}
+                             for g, q in quotes.items()}
+        snap["market"] = {g: {"going": q["going"], "pays": q["market_pays"],
+                              "asks": q["market_asks"], "today": q["day_price"],
+                              "yesterday": q["day_price_yesterday"],
+                              "units_today": q["volume_today"]}
+                          for g, q in quotes.items()}
     except Exception:
         snap["board"] = {}
         snap["all_going"] = {}
+        snap["market"] = {}
     try:
         shelves = (await db.scalars(
             select(ShopListing).where(ShopListing.world_id == world.id,
@@ -364,7 +375,15 @@ async def student_snapshot(db: AsyncSession, world: World, player: Player) -> di
         from ..services import dawn as dawn_svc
         from ..services import forecast as forecast_svc
 
-        snap["conditions"] = [c["title"] for c in await dawn_svc.conditions(db, world)][:4]
+        conds = await dawn_svc.conditions(db, world)
+        snap["conditions"] = [c["title"] for c in conds][:6]
+        # ...and how long each has been running, so "the quiet spell is three
+        # days old" is something Pip knows, not something he guesses from the
+        # morning's headline.
+        snap["news"] = [{"title": c["title"], "kind": c.get("kind"),
+                         "goods": [g for g in (c.get("goods") or []) if g],
+                         "since_day": c.get("since_day"), "until_day": c.get("until_day")}
+                        for c in conds][:6]
         row = await forecast_svc.forecast_for(db, world, world.world_day)
         if row is not None:
             called = await db.scalar(select(ForecastPick.id).where(
@@ -393,6 +412,7 @@ async def student_snapshot(db: AsyncSession, world: World, player: Player) -> di
         snap["shop_days"] = await shop_days(db, world, player)
     except Exception:
         snap["shop_days"] = []
+    snap["revenue_tests"] = revenue_tests(snap["shop_days"])
     try:
         # Today's letter is the game's own: Pip knows what it asks (and never
         # hands over its answer), so "I can't see your letter" is never true.
@@ -410,14 +430,83 @@ async def student_snapshot(db: AsyncSession, world: World, player: Player) -> di
     mastery = (await db.scalars(
         select(MasteryEstimate).where(MasteryEstimate.world_id == world.id,
                                       MasteryEstimate.player_id == player.id))).all()
-    weak = sorted((m for m in mastery if LEARNING_OBJECTIVES.get(m.lo_id)),
-                  key=lambda m: m.score)[:3]
-    snap["weak"] = [{"lo_id": m.lo_id, "short": LEARNING_OBJECTIVES[m.lo_id].short,
-                     "pct": round(m.score / 10)} for m in weak]
+    # One source for "your weakest seal": the rule the Roost's letter uses to
+    # offer "one more from the pile" (weakest_seals below), so Pip and the
+    # Ledger never name two different seals.
+    snap["weak"] = weakest_seals(
+        {m.lo_id: (m.score, m.attempts) for m in mastery}, world.current_week)
     snap["week_los"] = [lo.short for lo in LEARNING_OBJECTIVES.values()
                         if lo.week == world.current_week]
     snap["rules"] = world.market_rules or {}
     return snap
+
+
+def weakest_seals(estimates: dict, week: int, n: int = 3) -> list[dict]:
+    """The student's thinnest seals, the first one being THE weakest: this
+    week's thinnest objective (one never answered counts as thinnest of all)
+    unless every one of this week's stands at 85 or more, else the thinnest of
+    everything taught so far. It is the rule the Roost's letter applies
+    (frontend pip/letters.ts weakestSkill); the two must agree.
+    `estimates` is {lo_id: (score 0..1000, attempts)}."""
+    def seal(lo) -> dict:
+        score, attempts = estimates.get(lo.id, (None, 0))
+        seen = score is not None and int(attempts or 0) > 0
+        return {"lo_id": lo.id, "short": lo.short, "week": lo.week,
+                "pct": round(score / 10) if seen else None, "unseen": not seen}
+
+    def rank(s: dict) -> tuple:
+        return (-1 if s["unseen"] else s["pct"], -s["week"], s["lo_id"])
+
+    taught = [seal(lo) for lo in LEARNING_OBJECTIVES.values() if lo.week <= week]
+    if not taught:
+        return []
+    now = [s for s in taught if s["week"] == week]
+    pool = now if any(rank(s)[0] < 85 for s in now) else taught
+    first = min(pool, key=rank)
+    rest = sorted((s for s in taught if s is not first and not s["unseen"]), key=rank)
+    return [first, *rest][:n]
+
+
+REVENUE_SAME = 0.04     # two takings within this share of each other are "about equal"
+
+
+def revenue_tests(days: list[dict]) -> list[dict]:
+    """The total revenue test, read off the student's own till: for a good
+    that sold at one tag on one day and another tag on another day, which tag
+    took more. More coppers at the higher tag: demand was inelastic over that
+    range; fewer: elastic; about the same: unit elastic. One entry per good
+    (its two most recent single-tag days). Pure."""
+    by_good: dict[str, list[dict]] = {}
+    for d in days or []:
+        for g in d.get("goods") or []:
+            if len(g.get("tags") or []) == 1 and g.get("units"):
+                by_good.setdefault(g["good"], []).append(
+                    {"day": d["day"], "tag": int(g["tags"][0]), "units": int(g["units"]),
+                     "coins": int(g["tags"][0]) * int(g["units"])})
+    out = []
+    for good, rows in by_good.items():
+        rows.sort(key=lambda r: -r["day"])
+        pair = next(((a, b) for i, a in enumerate(rows) for b in rows[i + 1:]
+                     if a["tag"] != b["tag"]), None)
+        if pair is None:
+            continue
+        hi, lo = sorted(pair, key=lambda r: -r["tag"])
+        gap = abs(hi["coins"] - lo["coins"]) / max(1, max(hi["coins"], lo["coins"]))
+        verdict = ("unit elastic" if gap <= REVENUE_SAME
+                   else "inelastic" if hi["coins"] > lo["coins"] else "elastic")
+        out.append({"good": good, "high": hi, "low": lo, "verdict": verdict})
+    return out
+
+
+def _revenue_test_text(t: dict) -> str:
+    hi, lo = t["high"], t["low"]
+    what = {"unit elastic": "about the same takings at both tags, which is unit elastic demand "
+                            "over that range",
+            "inelastic": "more taken at the higher tag, which is inelastic demand over that range",
+            "elastic": "less taken at the higher tag, which is elastic demand over that range"}
+    return (f"{t['good']}: {hi['units']} at {hi['tag']} = {hi['coins']} (day {hi['day']}) "
+            f"against {lo['units']} at {lo['tag']} = {lo['coins']} (day {lo['day']}): "
+            f"{what[t['verdict']]}")
 
 
 SHOP_DAYS_BACK = 3      # days of the student's own till Pip can always see
@@ -514,6 +603,33 @@ def snapshot_text(snap: dict) -> str:
                      "how a tag or a day went): " + " ".join(_shop_day_text(d) for d in days))
     elif snap.get("shop_days") is not None:
         parts.append("Their shop sold nothing in the last three days.")
+    if snap.get("revenue_tests"):
+        parts.append(
+            "The revenue test on their own till (when their numbers come up, NAME the "
+            "concept, e.g. \"that is unit elastic\", and point them to the Revenue test seal "
+            "in their Ledger; it only holds if the shelf did not sell out on either day): "
+            + "; ".join(_revenue_test_text(t) for t in snap["revenue_tests"][:3]) + ".")
+    mk = snap.get("market") or {}
+    if mk:
+        from .. import template as T
+
+        def one(g: str, q: dict) -> str:
+            text = f"{T.GOODS[g].name.lower() if g in T.GOODS else g} going {q['going']}"
+            bits = []
+            if q.get("yesterday"):
+                bits.append(f"yesterday's day price {q['yesterday']}")
+            if q.get("today"):
+                bits.append(f"today's so far {q['today']}")
+            if g in snap.get("holdings", {}) or g in snap.get("shelves", {}):
+                if q.get("pays"):
+                    bits.append(f"best buyer pays {q['pays']}")
+                if q.get("asks"):
+                    bits.append(f"cheapest stall asks {q['asks']}")
+            return text + (f" ({', '.join(bits)})" if bits else "")
+
+        parts.append("The Market board right now (public, live; these are the figures on the "
+                     "student's own screens, so you CAN see the board): "
+                     + "; ".join(one(g, q) for g, q in mk.items() if q.get("going")) + ".")
     lt = snap.get("letter")
     if lt:
         parts.append(
@@ -546,15 +662,38 @@ def snapshot_text(snap: dict) -> str:
         from .playbook import one_line
 
         parts.append(f"This morning's Crier leads with: \"{one_line(snap['paper'], 160)}\".")
-    if snap.get("conditions"):
+    if snap.get("news"):
+        def running(c: dict) -> str:
+            text = str(c["title"]).rstrip(".! ")
+            since, until = c.get("since_day"), c.get("until_day")
+            bits = []
+            if c.get("goods"):
+                bits.append("on " + ", ".join(c["goods"]))
+            if since is not None:
+                n = max(1, int(snap["day"]) - int(since) + 1)
+                bits.append(f"since day {since}, {n} day{'s' if n != 1 else ''} running")
+            if until is not None:
+                bits.append("its last day is today" if int(until) <= int(snap["day"])
+                            else f"through day {until}")
+            return text + (f" ({'; '.join(bits)})" if bits else "")
+
+        parts.append("In force today (public), with how long each has run: "
+                     + "; ".join(running(c) for c in snap["news"]) + ".")
+    elif snap.get("conditions"):
         parts.append("In force today (public): " + "; ".join(snap["conditions"]) + ".")
     if snap.get("rules"):
         parts.append(f"Market rules: {snap['rules']}.")
     if snap.get("week_los"):
         parts.append("This week's topics: " + ", ".join(snap["week_los"]) + ".")
     if snap.get("weak"):
-        parts.append("Weakest seals: " + ", ".join(f"{w['short']} ({w['pct']}%)"
-                                                      for w in snap["weak"]) + ".")
+        def seal(w: dict) -> str:
+            return f"{w['short']} ({'not pressed yet' if w.get('pct') is None else str(w['pct']) + '%'})"
+
+        first, rest = snap["weak"][0], snap["weak"][1:]
+        parts.append(f"Their weakest seal (always name THIS one when asked; it is the one the "
+                     f"Roost offers a practice letter on): {seal(first)}."
+                     + (" Other thin seals: " + ", ".join(seal(w) for w in rest) + "."
+                        if rest else ""))
     return " ".join(parts)
 
 
@@ -731,6 +870,22 @@ def canned_reply(message: str, snap: dict | None, rng: random.Random | None = No
     rng = rng or random.Random()
     m = (message or "").lower()
     snap = snap or {}
+    tests = snap.get("revenue_tests") or []
+    if tests and re.search(r"elastic|revenue|which tag|better tag|higher tag|lower tag", m):
+        gid = _mentioned_good(message)
+        t = next((x for x in tests if x["good"] == gid), tests[0])
+        hi, lo = t["high"], t["low"]
+        name = {"unit elastic": "That is unit elastic demand: the higher tag lost you buyers in "
+                                "the same proportion it gained you coppers a sale.",
+                "inelastic": "That is inelastic demand over that range: the higher tag lost you "
+                             "few enough buyers that it took more.",
+                "elastic": "That is elastic demand over that range: the higher tag lost you so "
+                           "many buyers that it took less."}[t["verdict"]]
+        return (f"Your own till has the answer for {t['good']}. At {hi['tag']} you sold "
+                f"{hi['units']}, which is {hi['coins']} coppers. At {lo['tag']} you sold "
+                f"{lo['units']}, which is {lo['coins']}. {name} It is the Revenue test in your "
+                "Ledger of Seals. One caution: it only holds if the shelf did not sell out on "
+                "either day.")
     eff, cap = snap.get("effort"), snap.get("effort_cap", 40)
     rank = snap.get("rank") or {}
 

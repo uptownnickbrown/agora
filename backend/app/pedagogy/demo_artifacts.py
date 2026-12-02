@@ -71,13 +71,12 @@ HOOKS: dict[str, str] = {
 # -- facts, read from the world ---------------------------------------------------
 
 async def _closes(db: AsyncSession, world: World, good: str, lo: int, hi: int) -> dict[int, dict]:
-    rows = (await db.scalars(
-        select(PriceSnapshot).where(
-            PriceSnapshot.world_id == world.id, PriceSnapshot.good_id == good,
-            PriceSnapshot.world_day.between(lo, hi), PriceSnapshot.close.is_not(None))
-        .order_by(PriceSnapshot.world_day))).all()
-    return {r.world_day: {"close": int(r.close), "volume": int(r.volume or 0),
-                          "unfilled": int(r.unfilled_demand or 0)} for r in rows}
+    """The good's day prices (the one price of record, services/prices)."""
+    from ..services import prices as prices_svc
+
+    rec = (await prices_svc.record(db, world, lo, hi, [good])).get(good, {})
+    return {day: {"close": int(r["price"]), "volume": int(r["volume"]),
+                  "unfilled": int(r["unfilled"])} for day, r in sorted(rec.items())}
 
 
 async def _beat(db: AsyncSession, world: World, kind: str, lo: int, hi: int,

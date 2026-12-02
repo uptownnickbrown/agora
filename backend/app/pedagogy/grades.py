@@ -267,7 +267,12 @@ async def mastery_heatmap(db: AsyncSession, world: World) -> dict:
             "player_id": str(p.id),
             "merchant": p.merchant_name,
             "scores": scores,
+            # Two averages, each under its own name. `avg` is over the
+            # objectives this student has been assessed on; `graded` is the
+            # Gradebook's mastery, where an objective with no evidence counts
+            # 0 (a student assessed on half the objectives at 70% is graded 35%).
             "avg": round(sum(assessed) / len(assessed) / 10) if assessed else None,
+            "graded": (round(sum(assessed) / len(relevant) / 10) if relevant else None),
             "assessed": len(assessed),
         })
 
@@ -287,10 +292,14 @@ async def mastery_heatmap(db: AsyncSession, world: World) -> dict:
             "evidence": evidence["by_lo"].get(lo.id, _no_evidence()),
         })
     all_cells = [c for s in grid for c in s["scores"].values() if c is not None]
+    graded = [s["graded"] for s in grid if s["graded"] is not None]
     return {
         "los": los,
         "students": grid,
         "class_avg": round(sum(all_cells) / len(all_cells) / 10) if all_cells else None,
+        # The class's graded mastery (the Gradebook column's average).
+        "class_graded": round(sum(graded) / len(graded)) if graded else None,
+        "objectives": len(relevant),
         "evidence": evidence["total"],
         "evidence_names": EVIDENCE_NAMES,
     }

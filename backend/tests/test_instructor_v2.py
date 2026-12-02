@@ -713,7 +713,8 @@ async def test_a_lesson_previews_its_exact_steps(game):
     out = (await _iget(game, "lessons")).json()
     day = out["day"]
     by_id = {l["id"]: l for l in out["lessons"]}
-    assert set(by_id) == {"ceiling_shortage", "floor_surplus", "tax_wedge", "commons_rescue"}
+    assert set(by_id) == {"ceiling_shortage", "shortage_today", "floor_surplus", "tax_wedge",
+                          "commons_rescue"}
     floor = by_id["floor_surplus"]
     assert floor["available"] and floor["unavailable_reason"] is None
     assert [(s["day"], s["when"], s["kind"]) for s in floor["steps"]] == [

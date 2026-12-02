@@ -325,8 +325,8 @@ async def open_day(db: AsyncSession, world: World, *, now: float | None = None) 
                 sched.qty_mult = 1.0
                 sched.revert_day = None
             state = sched.state
-            if state and (state.get("u") or state.get("day")):
-                sched.state = {**state, "u": 0.0, "day": {}}
+            if state and (state.get("u") or state.get("w") or state.get("day")):
+                sched.state = {**state, "u": 0.0, "w": 0.0, "day": {}}
     rules = dict(world.market_rules or {})
     yields = {g: y for g, y in (rules.get("yields") or {}).items()
               if y.get("until") is None or world.world_day < y["until"]}

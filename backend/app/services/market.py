@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import template as T
 from ..engine.orderbook import Order as EngineOrder
+from ..engine.flow import shortfall
 from ..engine.orderbook import OrderBook
 from ..models import (
     CrierPost,
@@ -635,7 +636,9 @@ async def snapshot_day(db: AsyncSession, world: World, unfilled: dict[str, int])
             continue
         m = marks.get(good_id, {})
         buy = town.get(good_id, {}).get("buy")
-        unmet = round(float((buy.state or {}).get("u") or 0.0)) if buy is not None else 0
+        # Everyone who came for the good at the legal price and went unserved:
+        # those who gave up and those still queueing at the bell (flow.shortfall).
+        unmet = round(shortfall(buy.state)) if buy is not None else 0
         db.add(PriceSnapshot(
             world_id=world.id, good_id=good_id, world_day=world.world_day,
             open=m.get("open"), high=m.get("high"), low=m.get("low"), close=m.get("last"),
@@ -717,6 +720,11 @@ async def book_snapshot(db: AsyncSession, world: World, good_id: str, depth: int
 
 
 async def price_history(db: AsyncSession, world: World, good_id: str) -> list[dict]:
+    """A good's closed days. `close` stays the day's raw last trade (this is
+    the candle the legacy chart draws); `day_price` is the price of record
+    for the day (services/prices)."""
+    from . import prices
+
     rows = (
         await db.scalars(
             select(PriceSnapshot)
@@ -724,9 +732,13 @@ async def price_history(db: AsyncSession, world: World, good_id: str) -> list[di
             .order_by(PriceSnapshot.world_day)
         )
     ).all()
+    rec = (await prices.record(db, world, rows[0].world_day, rows[-1].world_day, [good_id])
+           ).get(good_id, {}) if rows else {}
     return [
         {"day": r.world_day, "open": r.open, "high": r.high, "low": r.low,
-         "close": r.close, "volume": r.volume, "unfilled_demand": r.unfilled_demand}
+         "close": r.close, "volume": r.volume, "unfilled_demand": r.unfilled_demand,
+         "day_price": (rec.get(r.world_day) or {}).get("price"),
+         "day_price_how": (rec.get(r.world_day) or {}).get("how")}
         for r in rows
     ]
 
@@ -773,24 +785,17 @@ def _tags(world: World, good_id: str, sides: dict) -> list[str]:
 
 
 async def market_board(db: AsyncSession, world: World, player: Player) -> dict:
-    """Every good at a glance. Pure read."""
+    """Every good at a glance. Pure read.
+
+    Prices come from services/prices (one price of record): `last_close` and
+    `day_price_yesterday` are the last closed day's DAY PRICE, the figure Call
+    It is judged on and the Crier prints; `day_price` is today's so far;
+    `last_print` is yesterday's raw last trade for anyone who wants it."""
+    from . import prices
+
     town = await town_states(db, world)
     marks = await day_marks(db, world, town)
-    touch = (await db.execute(
-        select(DbOrder.good_id, DbOrder.side, func.max(DbOrder.price),
-               func.min(DbOrder.price))
-        .where(DbOrder.world_id == world.id, DbOrder.status == "open")
-        .group_by(DbOrder.good_id, DbOrder.side))).all()
-    bids = {g: hi for g, side, hi, lo in touch if side == "buy"}
-    asks = {g: lo for g, side, hi, lo in touch if side == "sell"}
-    snaps = (await db.execute(
-        select(PriceSnapshot.good_id, PriceSnapshot.world_day, PriceSnapshot.close)
-        .where(PriceSnapshot.world_id == world.id, PriceSnapshot.close.is_not(None),
-               PriceSnapshot.world_day >= world.world_day - 21)
-        .order_by(PriceSnapshot.world_day))).all()
-    closes: dict[str, list[int]] = {}
-    for g, _day, close in snaps:
-        closes.setdefault(g, []).append(close)
+    quotes = await prices.quotes(db, world, town=town, marks=marks)
     held = dict((await db.execute(
         select(Inventory.good_id, Inventory.qty).where(
             Inventory.world_id == world.id, Inventory.player_id == player.id))).all())
@@ -801,23 +806,22 @@ async def market_board(db: AsyncSession, world: World, player: Player) -> dict:
         .group_by(DbOrder.good_id))).all())
     goods = []
     for g in T.GOODS.values():
-        if g.unlock_week > world.current_week:
+        q = quotes.get(g.id)
+        if q is None:
             continue
-        series = closes.get(g.id, [])
-        last_close_px = series[-1] if series else None
-        m = marks.get(g.id, {})
-        ref = m.get("last") or last_close_px or g.anchor
-        going = going_price(ref, bids.get(g.id), asks.get(g.id))
         goods.append({
             "id": g.id, "name": g.name, "tier": g.tier,
-            "going": going, "last_close": last_close_px,
-            "change_pct": _change_pct(going, last_close_px),
-            "spark": series[-14:],
-            "best_buy": bids.get(g.id), "best_sell": asks.get(g.id),
+            "going": q["going"], "last_close": q["day_price_yesterday"],
+            "change_pct": q["change_pct"],
+            "day_price": q["day_price"], "day_price_how": q["day_price_how"],
+            "day_price_yesterday": q["day_price_yesterday"],
+            "last_print": q["last_print"],
+            "spark": q["series"][-14:],
+            "best_buy": q["market_pays"], "best_sell": q["market_asks"],
             "held": int(held.get(g.id, 0) or 0),
             "my_stalls": int(stalls.get(g.id, 0) or 0),
             "tags": _tags(world, g.id, town.get(g.id, {})),
-            "volume_today": m.get("volume", 0) + m.get("town_volume", 0),
+            "volume_today": q["volume_today"],
         })
     posts = (await db.scalars(
         select(CrierPost).where(CrierPost.world_id == world.id)
@@ -864,16 +868,31 @@ async def market_lane(db: AsyncSession, world: World, player: Player, good_id: s
 
     town = await town_states(db, world)
     marks = (await day_marks(db, world, town)).get(good_id, {})
-    history = (await db.execute(
+    # One price of record (services/prices): a past day's `close` here is its
+    # DAY PRICE, the figure the board, the Crier and Call It all print; the
+    # raw last trade of each day rides along as `print`.
+    from . import prices
+
+    raw = (await db.execute(
         select(PriceSnapshot.world_day, PriceSnapshot.close, PriceSnapshot.volume)
         .where(PriceSnapshot.world_id == world.id, PriceSnapshot.good_id == good_id)
         .order_by(PriceSnapshot.world_day.desc()).limit(30))).all()
-    history = [{"day": d, "close": c, "volume": v} for d, c, v in reversed(history)]
+    raw = list(reversed(raw))
+    rec = (await prices.record(db, world, raw[0][0], raw[-1][0], [good_id])
+           ).get(good_id, {}) if raw else {}
+    history = [{"day": d, "close": (rec[d]["price"] if d in rec else c), "print": c,
+                "volume": v} for d, c, v in raw]
+    last_print = next((h["print"] for h in reversed(history) if h["print"]), None)
     last_close_px = next((h["close"] for h in reversed(history) if h["close"]), None)
     best_buy = bid_curve[0][0] if bid_curve else None
     best_sell = ask_curve[0][0] if ask_curve else None
-    going = going_price(marks.get("last") or last_close_px or good.anchor,
-                        best_buy, best_sell)
+    going = prices.within_the_law(
+        going_price(marks.get("last") or last_print or good.anchor, best_buy, best_sell),
+        rules_for(world, good_id))
+    lo_band, hi_band = (await prices._bands(db, world, town))[1][good_id]
+    so_far = prices.settle(
+        (await prices._prints(db, world, world.world_day, world.world_day)
+         ).get((good_id, world.world_day), []), marks.get("last"), lo_band, hi_band)
 
     # The tape: student trades (anonymous) and the town's own deals, newest first.
     now = time.time()
@@ -896,6 +915,9 @@ async def market_lane(db: AsyncSession, world: World, player: Player, good_id: s
         "good_id": good_id, "name": good.name, "tier": good.tier,
         "going": going, "last_close": last_close_px,
         "change_pct": _change_pct(going, last_close_px),
+        "day_price": so_far[0] if so_far else None,
+        "day_price_how": so_far[1] if so_far else None,
+        "day_price_yesterday": last_close_px, "last_print": last_print,
         "best_buy": best_buy, "best_sell": best_sell,
         "stalls": stalls, "buyers": buyers,
         "curve": {"asks": ask_curve, "bids": bid_curve},
