@@ -43,7 +43,7 @@ Measured on the live API, 2026-12-01 (smoke below). Cost is per call at measured
 
 | Route | Old model | New model | Thinking / effort | max_tokens (old to new) | Latency | Cost / call |
 |---|---|---|---|---|---|---|
-| grade (free-text answer) | claude-haiku-4-5 | claude-haiku-5-5 | disabled / low | 200 to 600 | 0.8-1.0 s | $0.00009 |
+| grade (free-text answer) | claude-haiku-4-5 | claude-haiku-5-5 | adaptive / low (was disabled; see MODEL_EVAL.md) | 200 to 2000 | 1.8 s | $0.00014 |
 | crier_polish | claude-haiku-4-5 | claude-haiku-5-5 | disabled / low + JSON schema | 300 to 600 | 1.2-1.9 s | $0.0001 |
 | caravan_line | claude-haiku-4-5 | claude-haiku-5-5 | disabled / low, 2.5 s, no retry | 120 to 300 | 0.7-0.9 s | $0.00007 |
 | pip_chat | claude-sonnet-4-6 | claude-sonnet-5-5 | adaptive / low | 400 to 2500 | 4.4-4.5 s | $0.0058 warm cache, $0.016 cold |
@@ -216,3 +216,9 @@ catch a regression in pass rates of roughly 10 points, not to rank close configs
 ## Tests
 
 `tests/test_model_calls.py`: 55 tests (8 routes x 6 scenarios: thinking block first then text, refusal, max_tokens with no text, API timeout error, no key, budget exhausted; plus pricing, cap knob, thinking spelling per model, no prefill/sampling params, refused/cut-off calls still counted, a grade reply with no score falling back to keywords). Full suite: 729 passed, 28 skipped. `tests/test_hardening_exploits.py` budget pins updated: 42 tokens became 180 micro-dollars; `DAILY_TOKEN_BUDGET` became `llm.daily_cap_micros(world)`.
+
+## Evaluation
+
+The before-and-after evaluation is in [MODEL_EVAL.md](MODEL_EVAL.md): grading agreement on written and
+multiple-choice answers, appeals, Pip chat, question generation and the Crier polish. Its one finding that changed
+code is the written-answer grader, which now runs with adaptive thinking.

@@ -23,5 +23,6 @@ code is right. In an API contract, a later section supersedes an earlier one.
 | [STAGE5_SPEC.md](STAGE5_SPEC.md) | Stage 5 brief: things to want and things to risk, calibrated on real play. |
 | [STAGE5_API.md](STAGE5_API.md) | Stage 5 contract: lease-share rent, kit grades, spots, the Patrons' Wall, Ring and Caravan stakes, consignment, the chest. |
 | [MODEL_MIGRATION.md](MODEL_MIGRATION.md) | The move to Haiku 5.5, Sonnet 5.5 and Opus 5.5 through `pedagogy/llm.py`, and the daily spend cap. |
+| [MODEL_EVAL.md](MODEL_EVAL.md) | The before-and-after model evaluation: grading, appeals, Pip chat, question generation, the Crier. |
 | [FRONTEND.md](FRONTEND.md) | The game shell: layout of `frontend/src`, the store, juice, atoms, CSS conventions, how to add a place. |
 | [ASSETS.md](ASSETS.md) | The painted art manifest: scenes, folk, shop kit, crests, UI pieces, Pip, fish and effects. |
