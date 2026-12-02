@@ -289,6 +289,13 @@
 .a2 .a2-dkc__flip { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform .65s var(--spring); cursor: pointer; }
 .a2 .a2-dkc__flip.is-up { transform: rotateY(180deg); cursor: default; }
 .a2 .a2-dkc__back, .a2 .a2-dkc__face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; border-radius: 18px; }
+/* Which side shows is decided here, not by backface-visibility alone: WebKit flattens the 3D context while the deal-in
+   animates the slot's opacity, and then the face showed through mirrored. The swap lands as the turn passes 90 degrees
+   (85ms into the .65s spring), so the card reads right in every engine whether or not the 3D survives. */
+.a2 .a2-dkc__back { transform: rotateY(0deg); }
+.a2 .a2-dkc__face { visibility: hidden; }
+.a2 .a2-dkc__flip.is-up .a2-dkc__back { visibility: hidden; transition: visibility 0s linear 85ms; }
+.a2 .a2-dkc__flip.is-up .a2-dkc__face { visibility: visible; transition: visibility 0s linear 85ms; }
 .a2 .a2-dkc__back {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--cream);
   background: repeating-linear-gradient(45deg, #2d4a3a 0 10px, #35564a 10px 20px);
@@ -482,6 +489,7 @@
   .a2 .a2-dkc__face.is-shown .a2-dkc__form { animation: none; opacity: 1; }
   .a2 .a2-dks img.is-fresh { animation: none; }
   .a2 .a2-dkc__flip { transition-duration: .01s; }
+  .a2 .a2-dkc__flip.is-up .a2-dkc__back, .a2 .a2-dkc__flip.is-up .a2-dkc__face { transition-delay: 0s; }
 }
 
 /* The Market Wars from the water: your house, today's objective, housemates who scored (house.tsx). */
