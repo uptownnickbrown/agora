@@ -510,3 +510,58 @@ week's prize (a Fine Olive Tree, worth 3,000) was taken at 2,832, 384 before the
 A works pays 30% of what its tiers cost at the final bell (the close of day 48). At anchor prices a tier-1 bakery
 (1,300) bought with 5 nights left returns 1,490 (1,100 of output and 390 scrap); with 2 nights left, 830. Before, the
 break-even was 6 nights. `world.term.works` carries the figure for every works and tier.
+
+## 11. The push at Pip's tag, and the tag band (pushfix)
+
+The numbers round made a bold push "a real risk" against a generic tag. Pip's tag is already the best price for the
+player's own crowd, so at that tag the bold ask was judged against a purse the tag sits on, and a refusal knocked the
+price 18% under the tag. Measured below at Pip's tag for the day, on a copy of the integrate4 seed (week 1, 4 and 6
+merchants, plus 24 brand-new merchants joining week 1 and week 4), through the real rush service: for every customer
+who could pay the tag, what "a little more" and "push your luck" would each have done, by the purse tell the player
+saw. Coached grand-opening customers are left out. Script: `scratchpad/pushfix/measure.py`.
+
+**Mechanism.** Every customer has a hidden *give*: the share of their purse that is the most they pay when asked for
+more than the tag, dealt per customer from the session seed (the world's secret), so it cannot be rerolled.
+Easygoing customers draw 0.80 to 1.30 (a cheeky ask can land past the purse); prickly ones (the temper tell hints
+which) draw 0.60 to 0.88. An ask lands when it is at most purse x give, to the nearest copper. "A little more" from an
+easygoing customer is never refused while the purse covers it, and a missed small ask always pays the tag. A refused
+bold ask pays the tag, except: a prickly customer whose temper tell warned you (or a regular who remembers the last
+ask) walks out when the ask was past the purse; a haggler who would not even have paid "a little more" knocks the
+price under the tag by what a little more would have added (100 to 94, 9 to 8). The grand opening's coached customers
+and exact-change folk have no give. The reveal shows each pushed customer's reach (purse x give).
+
+Bold push at Pip's tag, by purse tell (n = customers who could pay the tag):
+
+| | n | small ask lands | bold lands | pays tag | knocked under | walked |
+|---|---|---|---|---|---|---|
+| **Before**, all | 1,443 | 78% (9% walked) | 53% | 2% | 29% | 16% (4% with no warning) |
+| deep purse tell | 485 | 100% | 100% | 0% | 0% | 0% |
+| tight purse tell | 223 | 4% | 0% | 4% | 61% | 36% |
+| neither deep nor tight | 735 | 86% | 39% | 3% | 38% | 20% |
+| **After**, all | 1,726 | 73% (none walked) | 57% | 24% | 9% | 10% (all warned) |
+| deep purse tell | 598 | 96% | 91% | 7% | 2% | 0% |
+| tight purse tell | 279 | 24% | 10% | 41% | 16% | 34% |
+| neither deep nor tight | 849 | 73% | 49% | 30% | 11% | 9% |
+
+By world, after (small ask / bold on deep / neither / tight): week 1 63% / 88% / 46% / 8% (n 326); week 4 83% / 89% /
+56% / 17% (n 357); week 6 75% / 92% / 47% / 14% (n 525); brand-new merchants 70% / 92% / 48% / 4% (n 518). The week-1
+tags are 8 and 9 coppers, where "a little more" is one copper (11 to 12%). A knock is 6 to 12% under the tag (before:
+18 to 33%). The bold ask was the best of the three choices on 57% of customers and the worst on 19% (before: 53% and
+35%). `tests/test_pushfix.py` pins these as ranges over a seeded sample.
+
+**The tag band.** Pip's tag for a good is worked out for a normally stocked shelf: each earlier rush counts as the
+merchant's usual shelf of the good, never under 8 units (`shops.NORMAL_SHELF`), so a day with 3 units out no longer
+makes the third-keenest purse of the week tomorrow's tag. It is then held between what stalls sold at as the day
+opened and 1.6 times that (with no stall selling, what the Market paid and 1.6 times the shoppers' going price), so no
+order placed during the day, anyone's, moves anyone's tag. The basis line says so when the band set the number
+("That points to 408, but Pip keeps the tag within 1.6 times what stalls sold at this morning (214): 343.", a
+week-4 baker on the seed).. Nothing is stored:
+every read recomputes, so the seeded worlds needed no rebuild. The crate ships at the same number.
+
+| Same seed, 105 (merchant, good) tags | before | after |
+|---|---|---|
+| Outside [stalls, 1.6 x stalls] as the day opened | 24 | 0 |
+| Outside the same band on the live board (it moved after the open) | 34 | 26 |
+| Week-4 garments (stalls opened at 200, now 168) | 351, 306 | 294, 300 |
+| Week-4 bread (stalls opened at 214, now 230) | 518, 430 | 229, 343 |
+| Week-4 openings at Pip's tag where the customer walked | 582 of 1,046 | 399 of 1,005 |

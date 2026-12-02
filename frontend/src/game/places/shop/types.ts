@@ -273,9 +273,11 @@ export interface RevealCustomer {
   /** a push: the price named and how it went */
   ask?: number | null;
   push?: "landed" | "missed" | "walked" | null;
+  /** a push: the most an ask over the tag could have got (their purse times their give) */
+  reach?: number | null;
   upsell?: "took" | "declined" | null;
   returning?: boolean;
-  /** would have walked out over a failed push */
+  /** prickly about being pushed: gives less when asked for more */
   touchy?: boolean;
   /** the cues they showed at the counter */
   tells?: string[];

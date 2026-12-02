@@ -81,13 +81,17 @@ export function pushLesson(how: "missed" | "walked", tells: Tell[], /** a face t
   }
   const cue = purse ? PURSE_CUE[purse.id] : null;
   if (purse && cue === "count") return `${quote(purse)} was the hint: that purse had nothing spare.`;
+  // the temper tell reads how far an ask can go: the prickly ones give less for being pushed, whatever the purse
+  if (temper && STANCE[temper.id] === "tense") return `${quote(temper)} was the hint: a prickly customer gives less when pushed, however full the purse.`;
   if (purse && cue === "weigh") return `${quote(purse)} meant a little room, just not that much.`;
   if (purse && cue === "hidden") return "They gave nothing away, so that ask was a coin toss.";
+  if (purse && cue === "spill") return "A full purse, and still a no. Some folk will not be pushed today. A read is a guess, never a promise.";
   return purse ? "The purse looked fuller than it was. Cues are right most of the time, never always." : "With nothing to read, an ask over the tag is a coin toss.";
 }
 
 /** The same, for a push that landed: one short line that names what was read right. */
 export function pushPraise(tells: Tell[]): string {
   const purse = tells.find((t) => t.about === "purse"), cue = purse ? PURSE_CUE[purse.id] : null;
-  return cue === "spill" ? "A deep purse, well read." : cue === "jingle" ? "Room in that purse, and you saw it." : cue === "hidden" ? "A blind ask, and it landed." : "Nicely judged.";
+  const temper = tells.find((t) => t.about === "temper"), easy = temper ? STANCE[temper.id] === "easy" : false;
+  return cue === "spill" ? "A deep purse, well read." : cue === "jingle" ? "Room in that purse, and you saw it." : easy && (cue === "count" || cue === "weigh") ? "That easy smile was worth more than the purse said." : cue === "hidden" ? "A blind ask, and it landed." : "Nicely judged.";
 }

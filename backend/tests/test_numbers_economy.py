@@ -334,27 +334,48 @@ def _cust(budget, tells=None, touchy=False):
     return c, cur
 
 
-def test_a_bold_push_on_an_unvouched_purse_can_be_knocked_under_the_tag():
+def test_a_bold_push_is_judged_against_the_purse_times_the_give():
+    """Pushfix (replaces the numbers round's "unvouched purse" rule, which made
+    a bold push at Pip's tag nearly always fail): the ask is judged against the
+    purse times the customer's hidden give (rushfolk.PUSH_GIVE)."""
     perks = {"stretch_pct": 0}
-    bold = rushfolk.push_prices(100)["bold"]
-    # a purse that just covers the bold ask: with a deep-purse cue it lands
-    c, cur = _cust(bold, tells=[{"id": "fat_purse", "about": "purse"}])
-    assert rush_svc._resolve(c, cur, "push", perks, bold)["push"] == "landed"
-    # with no cue vouching for it, over many customers about half refuse...
-    fails = 0
-    for i in range(400):
-        c, cur = _cust(int(bold * 1.05))
-        c["i"] = i
-        out = rush_svc._resolve(c, cur, "push", perks, bold)
-        if out["push"] == "missed":
-            fails += 1
-            # ...and knock the price under the tag by as much as you reached
-            assert out["knocked"] and out["unit"] == 100 - (bold - 100)
-    assert 0.2 <= fails / 400 <= 0.8
-    # a small ask ("a little more") that misses still pays the tag
+    p = rushfolk.push_prices(100)
+    # an easygoing customer with give: a bold ask lands past a purse the tag sits on
     c, cur = _cust(101)
-    out = rush_svc._resolve(c, cur, "push", perks, rushfolk.push_prices(100)["nudge"])
+    cur["give"] = 1.2
+    out = rush_svc._resolve(c, cur, "push", perks, p["bold"])
+    assert out["push"] == "landed" and out["unit"] == p["bold"] and out["reach"] == 121
+    # a prickly one with a deep purse can still refuse: they pay the tag
+    c, cur = _cust(150, tells=[{"id": "fat_purse", "about": "purse"}], touchy=True)
+    cur["give"] = 0.7
+    out = rush_svc._resolve(c, cur, "push", perks, p["bold"])
     assert out["push"] == "missed" and out["unit"] == 100 and not out.get("knocked")
+    # ...and walks only when a temper tell warned of it and the ask was past the purse
+    c, cur = _cust(110, touchy=True)
+    cur["give"] = 0.7
+    assert rush_svc._resolve(c, cur, "push", perks, p["bold"])["push"] == "missed"
+    cur["tells"] = cur["tells"] + [{"id": "foot_tapping", "about": "temper"}]
+    out = rush_svc._resolve(c, cur, "push", perks, p["bold"])
+    assert out["push"] == "walked" and not out["sold"]
+    # a haggler who would not even have paid a little more squeezes back, a little
+    c, cur = _cust(102)
+    c["haggle"] = True
+    cur["give"] = 1.0
+    out = rush_svc._resolve(c, cur, "push", perks, p["bold"])
+    assert out["knocked"] and out["unit"] == rushfolk.knocked_price(100) == 94
+    # a small ask ("a little more") that misses pays the tag, never less, and
+    # never sends anyone out, prickly and warned or not
+    for touchy in (False, True):
+        c, cur = _cust(101, touchy=touchy)
+        c["haggle"] = True
+        cur["give"] = 0.6
+        cur["tells"] = cur["tells"] + [{"id": "foot_tapping", "about": "temper"}]
+        out = rush_svc._resolve(c, cur, "push", perks, p["nudge"])
+        assert out["push"] == "missed" and out["unit"] == 100 and not out.get("knocked")
+    # an easygoing customer is never refused "a little more" the purse covers
+    c, cur = _cust(110)
+    cur["give"] = 0.8
+    assert rush_svc._resolve(c, cur, "push", perks, p["nudge"])["push"] == "landed"
 
 
 def test_every_good_has_a_seller_for_the_template():

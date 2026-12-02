@@ -149,7 +149,7 @@ const PUSH_MISSED: Bank = {
   shopper: ["{ask}? I saw the tag. {tag}, or I walk.", "Nice try. {tag}."],
   caravan: ["We read tags for a living. {tag} each.", "{tag}, as posted. Do not test the caravan."],
 };
-/** A bold push on a purse nobody vouched for: they knock the price UNDER the tag (the server's PUSH_KNOCKED). */
+/** A refused bold push on a haggler: they knock the price a little UNDER the tag (the server's PUSH_KNOCKED). */
 const PUSH_KNOCKED: Bank = {
   regular: ["{ask}? Then I will have it for {paid}, and we will call it even.", "That is a cheeky price. {paid}, and I am doing you a favour."],
   thrifty: ["{ask}?! For that I want it at {paid}. Take it or I go.", "You asked too much, so now I ask less. {paid}."],

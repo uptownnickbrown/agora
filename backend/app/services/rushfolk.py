@@ -589,16 +589,28 @@ PURSE_TELLS_BY_TYPE = {
 }
 # For these the typed cue is always used (a generic one would contradict the chip).
 TYPED_ONLY = {("thrifty", "plenty"), ("thrifty", "deep"), ("flush", "tight")}
-# The cues that vouch for a deep purse: only these make a bold push a safe bet.
+# The cues that read as a deep purse.
 DEEP_TELL_IDS = frozenset({cue for cue, _ in PURSE_TELLS["deep"]}
                           | {cue for (_t, b), rows in PURSE_TELLS_BY_TYPE.items()
                              if b == "deep" for cue, _ in rows})
-# Numbers round, directive 5: a bold push ("Push your luck") on a purse no cue
-# vouches for is a real gamble. Such a customer takes it only if it sits
-# inside a seeded share of their purse (WARY_SHARE), and one who refuses
-# knocks the price UNDER the tag by as much as you over-reached. Measured in
-# BALANCE.md: about half of bold pushes fail without a deep-purse cue.
-WARY_SHARE = (0.90, 1.0)
+# Pushfix: how a customer takes being asked for more than the tag. Each one
+# has a hidden GIVE, a share of their purse that is the most they will pay
+# when asked (dealt per customer from the world's secret, so it cannot be
+# rerolled). An easygoing customer may stretch past the purse for a cheeky
+# ask, or balk short of it; a prickly one (the temper tell hints which) gives
+# less for being pushed. The purse tell reads the purse and the temper tell
+# reads the give, so both are worth reading. "A little more" from an
+# easygoing customer is never refused while the purse covers it. Measured at
+# Pip's tag in
+# BALANCE.md: a bold push lands about half the time with neither a deep nor a
+# tight purse tell, most of the time on a deep one, rarely on a tight one.
+PUSH_GIVE = {False: (0.80, 1.30), True: (0.60, 0.88)}     # easygoing | prickly
+# A refused bold ask: who walks out, and who squeezes back. Only a prickly
+# customer who warned you (a temper tell, or a regular who remembers the last
+# ask) walks, and only when the ask was past their purse. A haggler who would
+# not even have paid "a little more" knocks the price under the tag by what a
+# little more would have added. Everyone else pays the tag; the streak breaks.
+# (WARN_TELL_IDS, below the temper tells.)
 HAGGLE_TELLS = {
     # how close an over-budget customer is to paying what you ask
     "firm": [("still_reaching", "Still has a hand on the goods."),
@@ -617,6 +629,8 @@ TEMPER_TELLS = {
             ("leaning_on_counter", "Leans on the counter for a chat."),
             ("humming", "Hums a tune while they wait.")],
 }
+# The tells that warn a bold ask may send them out of the door.
+WARN_TELL_IDS = frozenset({cue for cue, _ in TEMPER_TELLS[True]} | {"regular_wary"})
 READ_P = {"regular": 0.78, "thrifty": 0.84, "flush": 0.78, "shopper": 0.70, "caravan": 0.55}
 OFF_BY_ONE_P = 0.12
 TEMPER_SHOWN_P = 0.75
@@ -677,6 +691,19 @@ def push_prices(tag: int) -> dict:
     bold = max(nudge + 1, int(math.ceil(tag * (1 + PUSH_BOLD))))
     top = max(bold, int(math.floor(tag * (1 + PUSH_MAX))))
     return {"nudge": nudge, "bold": bold, "max": top}
+
+
+def push_give(touchy: bool, seed: str) -> float:
+    """This customer's hidden give (PUSH_GIVE), from the session's seed."""
+    lo, hi = PUSH_GIVE[bool(touchy)]
+    return round(random.Random(f"{seed}:give").uniform(lo, hi), 3)
+
+
+def knocked_price(tag: int) -> int:
+    """What a haggler who squeezes back pays: the tag less what "a little
+    more" would have added (100 -> 94, 9 -> 8). Never under one copper."""
+    tag = max(1, int(tag))
+    return max(1, tag - (push_prices(tag)["nudge"] - tag))
 
 
 def upsell_price(tag: int) -> int | None:

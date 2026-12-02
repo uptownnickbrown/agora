@@ -460,6 +460,22 @@ def edge_pct(price: float, against: float) -> int | None:
 DAY_OPEN_KEY = "day_open"      # World.config: the Market as the day opened (close.py)
 OWN_CROWD_DAYS = 3             # the merchant's last three rush days...
 OWN_CROWD_MIN = 5              # ...and at least five customers who wanted the good
+# Pushfix: the tag is worked out for a normally stocked shelf. With three
+# units out, "the tag that would have taken the most" is the third-keenest
+# purse of the week (bread at 500 with stalls at 258). Each earlier rush counts
+# as if it had held the merchant's usual shelf of the good, never under this.
+NORMAL_SHELF = 8
+
+
+def tag_band(stalls: int | None, pays: int | None, ref: float) -> tuple[int, int]:
+    """(low, high): where Pip's tag for a good may sit, so a player can check
+    it against the Market. Never under what stalls sell at (else what the
+    Market pays), never over SUGGEST_BAND_TOP times what stalls sell at (else
+    times the shoppers' going price, when no stall is selling)."""
+    base = int(stalls) if stalls else None
+    lo = max(int(pays or 0), base or 0, 1)
+    hi = int(math.ceil((base or max(1.0, float(ref))) * SUGGEST_BAND_TOP))
+    return lo, max(lo, hi)
 
 
 async def store_day_open(db: AsyncSession, world: World) -> None:
@@ -535,16 +551,26 @@ async def own_crowd(db: AsyncSession, world: World, player: Player) -> dict:
     return out
 
 
+def usual_shelf(rushes: list[dict] | None) -> int:
+    """The merchant's usual shelf of a good across `rushes` ([{stock, met}]):
+    the median they put out, never under NORMAL_SHELF."""
+    stocks = sorted(int(r["stock"]) for r in rushes or [] if int(r["stock"] or 0) > 0)
+    mid = stocks[len(stocks) // 2] if stocks else 0
+    return max(NORMAL_SHELF, mid)
+
+
 def _best_for_crowd(met: list[dict], rushes: list[dict] | None = None) -> int:
     """The single tag that would have taken the most from these customers. With
     `rushes` ([{stock, met}], the merchant's own earlier rushes) each rush can
-    sell only what its shelf held then: the tag that would have taken most
-    across those rushes as they really were. Never the units out today."""
+    sell only a normally stocked shelf (`usual_shelf`: the merchant's usual
+    shelf of the good, at least NORMAL_SHELF), so a thin shelf on one day never
+    turns the third-keenest purse into tomorrow's tag. Never the units out
+    today."""
     best_p, best_take = 0, 0
+    shelf = usual_shelf(rushes)
     for p in sorted({int(c["budget"]) for c in met}):
         if rushes:
-            take = p * sum(min(r["stock"] if r["stock"] > 0 else 10 ** 6,
-                               sum(c["qty"] for c in r["met"] if c["budget"] >= p))
+            take = p * sum(min(shelf, sum(c["qty"] for c in r["met"] if c["budget"] >= p))
                            for r in rushes)
         else:
             take = p * sum(c["qty"] for c in met if c["budget"] >= p)
@@ -585,27 +611,30 @@ async def day_tag(db: AsyncSession, world: World, player: Player, goods,
         mood = opened.get("mood")
         o_pays, o_asks = opened.get("pays"), opened.get("asks")
         met = crowd_data["met"].get(g) or []
+        # Pushfix: the band every tag is held in, so a player can check it
+        # against the Market: never under what stalls sell at, never over 1.6
+        # times it. From the Market as the day opened (stored by the close), so
+        # an order placed today, anyone's, cannot move anyone's tag.
+        b_asks, b_pays = o_asks, o_pays
+        lo, hi = tag_band(b_asks, b_pays, ref)
         if len(met) >= OWN_CROWD_MIN:
             source, confidence = "your_crowd", "steady"
-            tag = _best_for_crowd(met, crowd_data["shelves"].get(g))
-            if o_pays:
-                tag = max(tag, int(o_pays))     # never under what the Market pays
+            best = _best_for_crowd(met, crowd_data["shelves"].get(g))
+            tag = max(lo, min(hi, best))
             crowd = int(round(len(met) / max(1, crowd_data["rushes"])))
             k = len(crowd_data["days"])
             line = (f"From your own crowd: {len(met)} customers wanted {name} over your last "
-                    f"{k} rush day{'s' if k != 1 else ''}, and a steady {tag} would have taken "
-                    f"the most from them.")
+                    f"{k} rush day{'s' if k != 1 else ''}")
+            if tag == best:
+                line += f", and a steady {tag} would have taken the most from them."
+            else:
+                line += f". {_band_note(tag, best, b_asks, b_pays)}"
         else:
             source, confidence = "walk_ins", "rough"
             # Walk-ins are centred well above the Market: the dearest tag about
-            # six in ten of them can pay, never under what stalls sell at and
-            # never past the band the trust round set (1.6 x stalls).
-            tag = rushfolk.sensible_tag(ref, g, mood)
-            if o_asks:
-                tag = min(tag, int(math.ceil(int(o_asks) * SUGGEST_BAND_TOP)))
-                tag = max(tag, int(o_asks))
-            if o_pays:
-                tag = max(tag, int(o_pays))
+            # six in ten of them can pay, held in the same band.
+            read = rushfolk.sensible_tag(ref, g, mood)
+            tag = max(lo, min(hi, read))
             on = (crowd_data["stocked"] or set()) | {g}
             weights = {x: T.flow_spec(x).demand_q ** 0.6 for x in on if x in T.GOODS}
             crowd = int(round(walk_ins * weights[g] / max(1e-9, sum(weights.values()))))
@@ -613,15 +642,32 @@ async def day_tag(db: AsyncSession, world: World, player: Player, goods,
             line = (f"Not enough of your own customers for {name} yet, so this is Pip's read "
                     f"of the walk-ins, who pay more than the stalls: about "
                     f"{max(1, round(pct0 / 10))} in 10 can pay {tag}.")
+            if tag != read:
+                line += f" {_band_note(tag, read, b_asks, b_pays)}"
         pct = int(round(100 * rushfolk.share_who_can_pay(tag, ref, g, mood)))
         live = ctx["going"].get(g) or {}
         out[g] = {"tag": int(tag), "basis": line, "line": line, "source": source,
-                  "confidence": confidence, "why": source,
+                  "confidence": confidence, "why": source, "band": [int(lo), int(hi)],
                   "crowd": max(0, crowd), "can_pay_pct": pct, "day": int(world.world_day),
                   "qty": max(2, int(math.ceil(max(1, crowd) * 1.3)) + 1),
                   "market_pays": live.get("market_pays"),
                   "market_asks": live.get("market_asks")}
     return out
+
+
+def _band_note(tag: int, wanted: int, stalls: int | None, pays: int | None) -> str:
+    """One plain sentence for a tag the Market band set (pushfix)."""
+    if tag < wanted:
+        if stalls:
+            return (f"That points to {wanted}, but Pip keeps the tag within "
+                    f"{SUGGEST_BAND_TOP:g} times what stalls sold at this morning "
+                    f"({stalls}): {tag}.")
+        return f"That points to {wanted}, but Pip keeps the tag within reach of the Market: {tag}."
+    if stalls:
+        return (f"That points to {wanted}, but Pip never tags under what stalls sold at "
+                f"this morning ({stalls}): {tag}.")
+    return (f"That points to {wanted}, but Pip never tags under what the Market paid this "
+            f"morning ({pays}): {tag}.")
 
 
 async def suggest_for(db: AsyncSession, world: World, player: Player,

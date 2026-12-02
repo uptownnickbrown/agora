@@ -35,7 +35,7 @@ from tests.conftest import hdr
 pytestmark = pytest.mark.anyio
 
 HIDDEN = {"budget", "touchy", "second", "haggle", "lowball", "stretch", "stick", "plain",
-          "script", "purse", "room", "customers"}
+          "script", "purse", "room", "customers", "give", "reach"}
 
 
 @pytest.fixture
@@ -191,24 +191,36 @@ async def test_a_push_past_the_budget_costs_the_streak_or_the_customer(game):
     assert res["sold"] and res["price"] == 100 and res["push"] == "missed" and res["tip"] == 0
     assert res["mood"] == "grumble" and res["streak_broken"] and r["streak"] == 0
     assert res["extra"] == 0
-    # a touchy one walks out, and nothing is sold
-    shelf_before = r["shelves"][0]["qty"]
+    # pushfix: a small ask never sends anyone out, even a prickly customer
+    # who warned you: they pay the tag
     await _pin(game, sid, 3, budget=104, touchy=True)
-    r = await _act(game, alice, sid, 3, "push", price=106)
+    res = (await _act(game, alice, sid, 3, "push", price=106))["result"]
+    assert res["sold"] and res["push"] == "missed" and res["price"] == 100
+    # a prickly one who warned you (an honest temper tell), asked boldly past
+    # the purse, walks out, and nothing is sold (was: on a small ask)
+    cur = await _pin(game, sid, 4, budget=104, touchy=True)
+    assert any(t["id"] in rushfolk.WARN_TELL_IDS for t in cur["tells"])
+    shelf_before = (await _get(game, alice, f"shop/rush/{sid}"))["shelves"][0]["qty"]
+    r = await _act(game, alice, sid, 4, "push", price=118)
     res = r["result"]
     assert not res["sold"] and res["push"] == "walked" and res["mood"] == "walk"
     assert r["walked"] == 1 and r["shelves"][0]["qty"] == shelf_before
     # exactly at the budget lands; one copper over does not
-    await _pin(game, sid, 4, budget=106)
-    assert (await _act(game, alice, sid, 4, "push", price=106))["result"]["push"] == "landed"
-    await _pin(game, sid, 5, budget=105)
-    assert (await _act(game, alice, sid, 5, "push", price=106))["result"]["push"] == "missed"
-    # numbers round: a bold ask (118) on a purse no cue vouches for, refused,
-    # is knocked UNDER the tag by as much as it reached
-    await _pin(game, sid, 6, budget=117)
-    res = (await _act(game, alice, sid, 6, "push", price=118))["result"]
-    assert res["push"] == "missed" and res["knocked"] and res["price"] == 82
-    assert res["extra"] == -18
+    await _pin(game, sid, 5, budget=106)
+    assert (await _act(game, alice, sid, 5, "push", price=106))["result"]["push"] == "landed"
+    await _pin(game, sid, 6, budget=105)
+    assert (await _act(game, alice, sid, 6, "push", price=106))["result"]["push"] == "missed"
+    # pushfix: a bold ask (118) just past an easygoing purse with no give
+    # (117) is refused and they pay the tag; a haggler who would not even have
+    # paid a little more knocks it a little UNDER the tag, by what "a little
+    # more" would have added (was: by as much as you reached, 82)
+    await _pin(game, sid, 7, budget=117)
+    res = (await _act(game, alice, sid, 7, "push", price=118))["result"]
+    assert res["push"] == "missed" and not res["knocked"] and res["price"] == 100
+    await _pin(game, sid, 8, budget=104, haggle=True)
+    res = (await _act(game, alice, sid, 8, "push", price=118))["result"]
+    assert res["push"] == "missed" and res["knocked"] and res["price"] == 94
+    assert res["extra"] == -6
 
 
 async def test_exact_change_is_exact_at_the_counter_and_on_the_card(game):
@@ -1000,11 +1012,13 @@ async def test_the_ledger_balances_through_pushes_pairs_and_tips(game):
     assert sum(p["qty"] * p["price"] for p in sales) == reveal["revenue"]
     for c in reveal["customers"]:
         if c["outcome"] == "bought":
-            assert c["unit"] <= c["budget"] or c["push"] is None      # nobody pays past their limit...
+            # nobody pays past their limit for an ask (pushfix: the purse
+            # times their give, `reach`, shown once the rush is over)...
+            assert c["push"] is None or c["unit"] <= c["reach"]
             if c["push"] == "landed":
-                assert c["unit"] == c["ask"] <= c["budget"]
+                assert c["unit"] == c["ask"] <= c["reach"]
             if c["push"] == "missed":
-                assert c["ask"] > c["budget"] and c["unit"] < c["ask"]
+                assert c["ask"] > c["reach"] and c["unit"] < c["ask"]
         if c["push"] == "walked":
             assert c["ask"] > c["budget"] and c["touchy"] and c["outcome"] == "walked"
     assert reveal["pushes"]["tried"] == sum(1 for c in reveal["customers"] if c["push"])

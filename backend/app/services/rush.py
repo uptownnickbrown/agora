@@ -990,6 +990,31 @@ def _lower_to(session: RushSession, c: dict, tag: int) -> dict | None:
             "odds": odds, "tell": text}
 
 
+def _give(session: RushSession, c: dict) -> float:
+    """The customer's hidden give for an ask over the tag (rushfolk.PUSH_GIVE),
+    dealt from the session's seed (itself from the world's secret). The
+    tutored grand opening's customers and the exact-change folk have none: a
+    push on them is judged against the purse alone. A pinned `give` on the
+    customer (tests, seeded scenes) wins."""
+    if "give" in c:
+        return float(c["give"])
+    if c.get("plain") or c.get("persona") in rushfolk.EXACT_CHANGE:
+        return 1.0
+    return rushfolk.push_give(bool(c.get("touchy")), f"{session.seed}:{c['i']}")
+
+
+def _push_reach(c: dict, cur: dict) -> int:
+    """The most this customer pays when asked for more than the tag: their
+    limit here times their give. Someone who knows a cheaper shop never
+    stretches past it, and exact change is exact."""
+    tag = int(cur["tag"])
+    cap = _cap_at(c, tag)
+    give = float(cur.get("give", 1.0))
+    if (c["type"] == "shopper" and c.get("rival")) or c.get("persona") in rushfolk.EXACT_CHANGE:
+        give = min(give, 1.0)
+    return int(math.floor(cap * give + 0.5))          # to the nearest copper
+
+
 def _make_current(session: RushSession, c: dict, tag: int, shelf_qty: int | None = None,
                   relowered: bool = False) -> dict:
     op = opening_for(c, tag)
@@ -1030,6 +1055,9 @@ def _make_current(session: RushSession, c: dict, tag: int, shelf_qty: int | None
         cur["relowered"] = True
     if kind == "buy":
         cur["push"] = rushfolk.push_prices(tag)          # from the tag alone
+        # Pushfix: how far an ask over the tag can go with them (hidden, on
+        # the server's copy of the counter only; `_public` never sends it).
+        cur["give"] = _give(session, c)
         each = rushfolk.upsell_price(tag)
         if (c.get("upsell") and int(c["qty"]) == 1 and each is not None
                 and (shelf_qty is None or shelf_qty >= 2)):
@@ -1558,28 +1586,34 @@ def _resolve(c: dict, cur: dict, action: str, perks: dict, price: int | None = N
         return {"sold": False, "unit": 0, "mood": "walk"}
     if kind == "buy":
         if action == "push":
-            ask = int(price if price is not None else (cur.get("push") or {}).get("nudge", tag + 1))
-            bold = ask >= int((cur.get("push") or rushfolk.push_prices(tag))["bold"])
-            # a deep-purse cue, or the "That cheap?" face, vouches for the purse
-            vouched = (any(t.get("id") in rushfolk.DEEP_TELL_IDS for t in cur.get("tells") or [])
-                       or cur.get("shown_mood", cur.get("mood")) == "steal")
-            room = _cap_at(c, tag)
-            if bold and not vouched:
-                # a purse nobody vouched for: a seeded share of it is all
-                # they will stretch to for a bold ask (numbers round)
-                w = random.Random(f"wary:{c['i']}:{c.get('lowball')}:{budget}").uniform(
-                    *rushfolk.WARY_SHARE)
-                room = int(math.floor(room * w))
-            if ask <= room:
-                return {"sold": True, "unit": ask, "mood": "happy", "push": "landed", "ask": ask}
-            if c.get("touchy"):
-                return {"sold": False, "unit": 0, "mood": "walk", "push": "walked", "ask": ask}
-            if bold and not vouched:
-                # they knock you down by as much as you reached
-                knocked = max(1, tag - (ask - tag))
-                return {"sold": True, "unit": knocked, "mood": "grumble", "push": "missed",
-                        "ask": ask, "knocked": True}
-            return {"sold": True, "unit": tag, "mood": "grumble", "push": "missed", "ask": ask}
+            prices = cur.get("push") or rushfolk.push_prices(tag)
+            ask = int(price if price is not None else prices.get("nudge", tag + 1))
+            bold = ask >= int(prices["bold"])
+            # Pushfix: judged against the purse times the customer's hidden
+            # give (rushfolk.PUSH_GIVE), so a bold ask can land past a purse
+            # the tag already sits on, and a prickly customer may refuse one
+            # the purse could cover.
+            reach = _push_reach(c, cur)
+            if not bold and not c.get("touchy"):
+                reach = max(reach, _cap_at(c, tag))  # easygoing: a little more the purse covers
+            out = {"ask": ask, "reach": reach}
+            if ask <= reach:
+                return {"sold": True, "unit": ask, "mood": "happy", "push": "landed", **out}
+            if bold:
+                warned = any(t.get("id") in rushfolk.WARN_TELL_IDS
+                             for t in cur.get("tells") or [])
+                if c.get("touchy") and warned and ask > _cap_at(c, tag):
+                    # a prickly customer who warned you, asked past the purse
+                    return {"sold": False, "unit": 0, "mood": "walk", "push": "walked", **out}
+                knock = rushfolk.knocked_price(tag)
+                if c.get("haggle") and reach < int(prices["nudge"]) and knock < tag:
+                    # a haggler who would not even have paid a little more
+                    # squeezes back, by what a little more would have added
+                    return {"sold": True, "unit": knock, "mood": "grumble", "push": "missed",
+                            "knocked": True, **out}
+            # "a little more", refused (or a bold ask most customers refuse):
+            # they pay the tag, never less, and never walk over a small ask
+            return {"sold": True, "unit": tag, "mood": "grumble", "push": "missed", **out}
         if action == "upsell":
             each = int(cur["upsell"]["price"])
             # The second unit costs them (2 x each - tag) more than buying one
@@ -1664,6 +1698,7 @@ async def act(db: AsyncSession, world: World, player: Player, session_id: str, i
         out = {"sold": False, "unit": 0, "mood": "walk", "callback": "refused"}
     else:
         out = _resolve(c, cur, action, perks, ask)
+    reach = out.get("reach")             # what an ask over the tag could get (hidden)
     listing = by_good[c["good_id"]]
     want = int(out.get("qty") or cur.get("qty") or c["qty"])
     if out.get("upsell") == "took" and listing.qty < 2:
@@ -1753,7 +1788,7 @@ async def act(db: AsyncSession, world: World, player: Player, session_id: str, i
         "outcome": outcome, "paid": coins, "unit": unit if outcome == "bought" else 0,
         "action": action, "kind": cur["kind"], "tag": cur["tag"],
         "rival": cur.get("rival"), "tip": tip, "mood": out["mood"],
-        "ask": ask, "push": pushed, "upsell": upsold,
+        "ask": ask, "push": pushed, "upsell": upsold, "reach": reach,
         "upsell_offered": bool(cur.get("upsell")),
         "relowered": bool(cur.get("relowered") or callback), "levy": levy,
         "callback": callback, "offered": int(price) if callback else None,
@@ -1784,8 +1819,8 @@ async def act(db: AsyncSession, world: World, player: Player, session_id: str, i
               "push": pushed, "asked": ask,
               "extra": ((unit - int(cur["tag"])) * qty
                         if pushed == "landed" or out.get("knocked") else 0),
-              # a bold push on a purse no cue vouched for, refused: they paid
-              # UNDER the tag by as much as you reached (`extra` is negative)
+              # a refused bold ask on a haggler: they paid a little UNDER the
+              # tag (`extra` is negative; rushfolk.knocked_price)
               "knocked": bool(out.get("knocked")),
               "upsell": upsold, "streak_broken": pushed in ("missed", "walked"),
               # an accepted callback is a sale at exactly the agreed price
@@ -2123,8 +2158,12 @@ async def finish(db: AsyncSession, world: World, player: Player, s: RushSession,
             "good_id": r["good_id"], "qty": c["qty"], "budget": f["budget"],
             "outcome": r["outcome"], "paid": r["paid"],
             "sold_qty": f["sold_qty"], "unit": unit,
-            "room": (f["budget"] - unit) if r["outcome"] == "bought" else None,
+            # a push that landed past the purse left no room (never negative)
+            "room": max(0, f["budget"] - unit) if r["outcome"] == "bought" else None,
             "ask": r.get("ask"), "push": r.get("push"), "upsell": r.get("upsell"),
+            # pushfix: the most an ask over the tag could have got from them
+            # (their purse times their give), shown once the rush is over
+            "reach": r.get("reach") if r.get("push") else None,
             "returning": bool(c.get("returning")), "touchy": bool(c.get("touchy")),
             "tells": r.get("tells") or []})
     s.reveal = {

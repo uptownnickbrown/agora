@@ -135,7 +135,7 @@ function Chart({ curve, people, good, moved, unmet, spot }: { curve: Curve; peop
         {sel ? (
           <span className="a2-reveal__sel">
             <b>{sel.name}</b> would pay <b>{sel.budget}</b>{sel.qty > 1 ? ` each for ${sel.qty}` : ""}:{" "}
-            {sel.outcome === "bought" ? (sel.push === "landed" ? `paid ${sel.paid} when you asked` : sel.push === "missed" ? `paid ${sel.paid} after refusing ${sel.ask}` : sel.upsell === "took" ? `took two at ${sel.paid}` : `paid ${sel.paid}`)
+            {sel.outcome === "bought" ? (sel.push === "landed" ? (sel.ask != null && sel.ask > sel.budget ? `paid ${sel.paid} when you asked, more than any tag would have got` : `paid ${sel.paid} when you asked`) : sel.push === "missed" ? (sel.ask != null && sel.ask <= sel.budget ? `paid ${sel.paid} after refusing ${sel.ask}: not in the mood to be pushed` : `paid ${sel.paid} after refusing ${sel.ask}`) : sel.upsell === "took" ? `took two at ${sel.paid}` : `paid ${sel.paid}`)
               : sel.outcome === "bare" ? "the shelf was bare" : sel.push === "walked" ? `walked out when you asked ${sel.ask}` : "walked out"}
             {sel.tells && sel.tells.length > 0 && <em className="a2-reveal__told">At the counter: {sel.tells.slice(0, 2).map((t) => t.replace(/\.$/, "")).join(". ")}.</em>}
           </span>
