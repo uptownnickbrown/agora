@@ -307,6 +307,13 @@ ITEM_PROJECT_GIFTS = (
     ("lf2", "The lighthouse fund grows",
      "{who} led the day with {top_c}, and the fund now holds {raised_c} of the {target_c} it needs."),
 )
+# Findings-guild 5: the day the fund fills is the town's story, ahead of the
+# day's other news (a scripted beat keeps the lead; this tops the column).
+ITEM_PROJECT_FULL = (
+    ("lff1", "The lighthouse fund is full!",
+     "{finisher} laid down the last copper{match_txt}. {raised_c} raised by {givers_c} givers, "
+     "and the light will shine on everyone, givers or not."),
+)
 ITEM_PROJECT_QUIET = (
     ("lfq1", "A quiet day for the lighthouse fund",
      "Not a copper went in. The fund stands at {raised_c} of {target_c} with {left_txt} to go, "
@@ -572,6 +579,8 @@ async def _gather(db: AsyncSession, world: World, day: int) -> dict:
     project = await project_svc.crier_facts(db, world, day)
     if project is not None:
         project["top"] = face(project.pop("top_id"))
+        fin = project.pop("finisher_id", None)
+        project["finisher"] = face(fin) if fin else None
 
     return {
         "wars": wars, "project": project,
@@ -757,14 +766,22 @@ def _candidates(facts: dict, seed: str, avoid: set[str], lead_mover: dict | None
             out.append((96, _item("honours", tid, h, _fill(t, {"roll": roll}), who=hs[0]["who"])))
 
     project = facts.get("project")
-    if project and project["state"] in ("open", "funded"):
+    if project and (project["state"] in ("open", "funded") or project.get("funded_today")):
         left = project["days_left"]
         f = {"raised_c": _c(project["raised"]), "target_c": _c(project["target"]),
              "top_c": _c(project["top_coins"]),
              "givers_c": ("One merchant" if project["day_givers"] == 1
                           else f"{project['day_givers']} merchants"),
              "left_txt": "one day" if left == 1 else f"{left} days" if left else "hours"}
-        if project["day_givers"] and project.get("top"):
+        if project.get("funded_today"):
+            fin = project.get("finisher") or project.get("top")
+            m = int(project.get("matched_today") or 0)
+            f.update({"finisher": fin["name"] if fin else "A merchant",
+                      "match_txt": f", and the Guild matched {_c(m)} that day" if m else "",
+                      "givers_c": f"{int(project.get('givers_total') or 0):,}"})
+            tid, h, t = _pick(rng("project"), ITEM_PROJECT_FULL, set())
+            out.append((150, _item("project", tid, _fill(h, f), _fill(t, f), who=fin)))
+        elif project["day_givers"] and project.get("top"):
             tid, h, t = _pick(rng("project"), ITEM_PROJECT_GIFTS, avoid)
             f["who"] = project["top"]["name"]
             out.append((72, _item("project", tid, _fill(h, f), _fill(t, f), who=project["top"])))
@@ -1136,8 +1153,20 @@ async def set_stamp(db: AsyncSession, world: World, player: Player, day: int, it
 
 
 async def open_edition(db: AsyncSession, world: World, day: int) -> dict | None:
-    """Store a back-dated edition so it stays the same paper from now on."""
+    """Store a back-dated edition so it stays the same paper from now on.
+    The first open also freezes it: once anyone has read an edition its lead
+    is never polished (a reload showed a different headline and lede from
+    the one the dawn had quoted). The worker polishes right after the close,
+    before anyone reads."""
     data, _ = await edition_data(db, world, day, persist=True)
+    if data is not None and not data.get("read"):
+        row = await db.scalar(select(CrierEdition).where(
+            CrierEdition.world_id == world.id, CrierEdition.world_day == day)
+            .with_for_update().execution_options(populate_existing=True))
+        if row is not None:
+            row.data = {**row.data, "read": True}
+            await db.flush()
+            data = row.data
     return data
 
 
@@ -1251,7 +1280,22 @@ def _parse_polish(text: str, lead: dict, keep: frozenset = frozenset()) -> dict 
     old = set(_NUM.findall(lead["template"]["headline"] + " " + lead["template"]["lede"]))
     if not old <= set(_NUM.findall(head + " " + lede)):
         return None
+    # ...and no direction the facts do not state: a rewrite once narrated "tags
+    # cut to keep things moving" and "prices sag" over a day the price rose.
+    source = " ".join([lead["template"]["headline"], lead["template"]["lede"],
+                       *(lead.get("body") or [])]).lower()
+    new = (head + " " + lede).lower()
+    for words in (_FALL_WORDS, _RISE_WORDS):
+        if words.search(new) and not words.search(source):
+            return None
     return {"headline": head, "lede": lede}
+
+
+_FALL_WORDS = re.compile(r"\b(fall|fell|falls|falling|drop|drops|dropped|sag|sags|sagging|cut|cuts|"
+                         r"slump|slumps|slid|slide|slides|tumble|tumbles|tumbled|dip|dips|dipped|"
+                         r"cheaper|lower|down)\b")
+_RISE_WORDS = re.compile(r"\b(rise|rose|rises|rising|climb|climbs|climbed|jump|jumps|jumped|soar|"
+                         r"soars|soared|surge|surges|surged|dearer|higher|up)\b")
 
 
 POLISH_MAX_TRIES = 2     # model calls one edition may ever cost, whoever opens it and how often
@@ -1262,7 +1306,7 @@ def polish_wanted(data: dict | None) -> bool:
     """Is a polish still worth queueing for this edition? Not once it is
     polished, and not once its tries are spent (a reply the checker rejects is
     common, and must not be asked for again on every open)."""
-    if not data or (data.get("lead") or {}).get("polished"):
+    if not data or (data.get("lead") or {}).get("polished") or data.get("read"):
         return False
     return int(data.get("polish_tries") or 0) < POLISH_MAX_TRIES
 
@@ -1330,8 +1374,8 @@ async def _polish_once(db: AsyncSession, world: World, day: int) -> bool:
         # let a polish that landed while the model was thinking keep its text.
         row = await db.scalar(select(CrierEdition).where(CrierEdition.id == row_id)
                               .with_for_update().execution_options(populate_existing=True))
-        if row is None or row.polished:
-            return False
+        if row is None or row.polished or row.data.get("read"):
+            return False      # someone read it while the model was thinking: it stays
         lead = row.data["lead"]
     row.data = {**row.data, "lead": {**lead, **parsed, "polished": True}}
     row.polished = True

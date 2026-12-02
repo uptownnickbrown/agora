@@ -466,7 +466,10 @@ async def test_a_failing_model_leaves_the_template(game, monkeypatch):
         assert await crier_svc.polish(db, world, day) is False
 
 
-async def test_opening_the_paper_polishes_after_the_response(game, monkeypatch):
+async def test_an_edition_once_read_never_changes_its_lead(game, monkeypatch):
+    """Numbers round (findings-crier 2): the same edition led with one headline
+    and then another on reload, because opening it queued a polish. The
+    worker polishes after the close; once anyone has read it, it is frozen."""
     alice = game["students"][0]
     day = (await _close(game))["world_day"]
     async with game["session_factory"]() as db:
@@ -478,5 +481,24 @@ async def test_opening_the_paper_polishes_after_the_response(game, monkeypatch):
     first = await _post(game, alice, f"crier/editions/{day}/open")
     assert first["polished"] is False                      # the response never waits for the model
     again = await _get(game, alice, f"crier/editions/{day}")
-    assert again["polished"] is True and again["lead"]["headline"] == "The square speaks, politely"
-    assert client.calls == 1
+    assert again["polished"] is False and again["lead"]["headline"] == first["lead"]["headline"]
+    async with game["session_factory"]() as db:
+        async with db.begin():
+            assert await crier_svc.polish(db, await _world(game, db), day) is False
+    assert client.calls == 0
+    # an edition nobody has read yet is still polished (the worker, after the close)
+    day2 = (await _close(game))["world_day"]
+    async with game["session_factory"]() as db:
+        async with db.begin():
+            world = await _world(game, db)
+            await crier_svc.edition_data(db, world, day2, persist=True)
+    async with game["session_factory"]() as db:
+        async with db.begin():
+            tpl2 = (await crier_svc.edition_row(db, await _world(game, db), day2)).data["lead"]["template"]
+    nums2 = " ".join(crier_svc._NUM.findall(tpl2["headline"] + " " + tpl2["lede"]))
+    client2 = _Client(json.dumps({"headline": "The square speaks, politely",
+                                  "lede": f"A tidy close at the stalls, with the pigeons unbothered {nums2}."}))
+    monkeypatch.setattr(crier_svc, "_llm_client", lambda: client2)
+    await crier_svc.polish_in_background(uuid.UUID(game["world_id"]), day2)
+    read = await _post(game, alice, f"crier/editions/{day2}/open")
+    assert read["polished"] is True and read["lead"]["headline"] == "The square speaks, politely"

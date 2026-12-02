@@ -269,7 +269,10 @@ const CONSOLE_CSS = `
   .ic-form > label { text-align: left; margin-top: 8px; }
 }
 .ic .plaque, .ic .tag, .ic .kicker, .ic .muted { font-size: 13px; }
-.ic a.ic-link { display: inline-block; padding: 12px 0; min-height: 20px; white-space: nowrap; }
+.ic a.ic-link { display: inline-block; padding: 12px 0; min-height: 20px; white-space: nowrap;
+  color: var(--ink); font-weight: 600; text-decoration: underline;
+  text-decoration-color: var(--gold); text-underline-offset: 3px; }
+.ic a.ic-link:hover, .ic a.ic-link:focus-visible { color: var(--wood); }
 @media (prefers-reduced-motion: reduce) { .ic-tile { transition: none; } }
 `;
 
@@ -896,7 +899,7 @@ function Feed({ wid, notify, onRespond, onRoster }: {
                 {c.good ? `: ${c.good}` : ""}
               </span>
               {c.ms.length > 1 && <span className="count-badge" style={{ fontSize: SMALL }}>
-                {c.ms.length} days</span>}
+                flagged on {c.ms.length} days</span>}
               <span className="muted" style={{ fontSize: SMALL }}>
                 {c.dayLo === c.dayHi ? `day ${c.dayHi}` : `days ${c.dayLo} to ${c.dayHi}`}
               </span>

@@ -105,7 +105,7 @@ HONOURS: dict[str, dict] = {
     "best_forecaster": {"achievement": "wars_best_forecaster", "title": "Oracle of the Wars",
                         "label": "Best forecaster", "unit": "calls right"},
     "best_steward": {"achievement": "wars_best_steward", "title": "Keeper of the Harbour",
-                     "label": "Best steward", "unit": "fish put back"},
+                     "label": "Best steward", "unit": "fish put back", "min": 3},
 }
 TITLES: dict[str, str] = {
     CHAMPION_ACHIEVEMENT: "Champion of the Market Wars",
@@ -123,7 +123,17 @@ _EVENT_KINDS = ("renown", "rush_finished", "errand_done", "forecast_reward",
 # Renown that was handed out, not earned: never scores.
 # patron and bell_overflow renown is already granted unscored; listed as belt and braces.
 _SKIP_REASONS = frozenset({"seed", "demo_furnish", "dev", "dev_grant", "dev_preset",
-                           "patron", "bell_overflow"})
+                           "patron", "bell_overflow",
+                           # numbers round, directive 4: renown that coppers set off.
+                           "project_gift"})
+# Achievements whose trigger is a purchase with coppers: their renown lifts rank
+# like any other but never scores for a house (a 1,200-copper lamp earned
+# "Patron of the Town" and moved Quill up a place). Patrons' Wall plaques, the
+# lighthouse gifts and a licence bought at the Crown's auction. Kit, fronts,
+# spots and grades grant no achievement or renown at all
+# (tests/test_numbers_backend.py buys each during the Wars).
+BOUGHT_ACHIEVEMENTS = frozenset({"patron", "first_patron", "lighthouse_patron",
+                                 "lighthouse_founder", "monopolist"})
 
 
 # =============================================================================
@@ -340,7 +350,9 @@ class Tally:
         if calls:
             out.append({"key": "best_forecaster", "player": calls[0], "value": calls[1]})
         steward = self._best(lambda p: self.released.get(p.id, 0))
-        if steward:
+        # Findings-guild 15: one fish put back won Keeper of the Harbour by
+        # default. An honour needs a real showing.
+        if steward and steward[1] >= HONOURS["best_steward"]["min"]:
             out.append({"key": "best_steward", "player": steward[0], "value": steward[1]})
         return out
 
@@ -351,6 +363,8 @@ def _units(kind: str, payload: dict) -> tuple[str, int] | None:
         reason = str(payload.get("reason") or "")
         if reason in _SKIP_REASONS or reason.startswith(("achievement:wars_",
                                                          f"achievement:{CHAMPION_ACHIEVEMENT}")):
+            return None
+        if reason.startswith("achievement:") and reason[len("achievement:"):] in BOUGHT_ACHIEVEMENTS:
             return None
         return "renown", int(payload.get("amount") or 0)
     if kind == "rush_finished":
@@ -428,7 +442,8 @@ def rules_view() -> dict:
                       "title": TITLES[CHAMPION_ACHIEVEMENT],
                       "achievement": CHAMPION_ACHIEVEMENT},
             "honours": [{"key": k, "label": h["label"], "title": h["title"],
-                         "achievement": h["achievement"]} for k, h in HONOURS.items()],
+                         "achievement": h["achievement"], "min": h.get("min", 1),
+                         "unit": h["unit"]} for k, h in HONOURS.items()],
         },
     }
 
@@ -451,8 +466,9 @@ def _house_row(row: dict, viewer_team: uuid.UUID | None, leader_score: int) -> d
 
 def standing_of(board: list[dict], team_id: uuid.UUID | None, as_of: str) -> dict | None:
     """THE rank and gap a house is shown during the Wars, on every screen:
-    its place of all houses in the race, and the gap to the house directly
-    above it (or, in first place, its lead over the house below). Screens
+    its place of all houses in the race, and the gap to the leader (or, in
+    first place, its lead over the house below); `above` is the house directly
+    above, for "what it takes to pass". Screens
     showed "2nd, 52 behind Lantern", "3rd, 72 behind Anchor" and "3rd, 2
     behind Lantern" within minutes, from snapshots, the leader and the house
     above. `as_of` names when it was true ("now", or "at the close of day
@@ -471,11 +487,18 @@ def standing_of(board: list[dict], team_id: uuid.UUID | None, as_of: str) -> dic
                       "gap": above["score"] - me["score"]} if above else None),
            "below": ({**profile_svc.house_view(below["team"]), "score": below["score"],
                       "lead": me["score"] - below["score"]} if below else None)}
+    # Numbers round, directive 2: ONE gap on every Wars surface, to the leader
+    # (the shell's ribbon, hub, dawn and final bell already say "149 behind
+    # Anchor"). `above` stays for "what it takes to pass" the next house up.
+    top = board[0]
+    out["leader"] = ({**profile_svc.house_view(top["team"]), "score": top["score"],
+                      "gap": top["score"] - me["score"]}
+                     if top["score"] > me["score"] else None)
     name = me["team"].name
     place = _ordinal(me["pos"]) + (" (shared)" if out["tied"] else "")
-    if out["above"]:
-        out["line"] = (f"{name} is {place} of {len(board)}, {out['above']['gap']} behind "
-                       f"{out['above']['name']}")
+    if out["leader"]:
+        out["line"] = (f"{name} is {place} of {len(board)}, {out['leader']['gap']} behind "
+                       f"{out['leader']['name']}")
     elif out["below"]:
         out["line"] = (f"{name} is {place} of {len(board)}, {out['below']['lead']} ahead of "
                        f"{out['below']['name']}")

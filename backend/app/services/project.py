@@ -767,7 +767,13 @@ async def crier_facts(db: AsyncSession, world: World, day: int) -> dict | None:
         if r.world_day == day:
             that_day[r.player_id] = that_day.get(r.player_id, 0) + r.coins
     top = max(that_day.items(), key=lambda kv: (kv[1], str(kv[0])), default=None)
+    filled = proj.funded_day == day and proj.state in ("funded", "lit")
+    last = next((r.player_id for r in reversed(rows) if r.world_day == day), None) if filled else None
     return {
+        # Findings-guild 5: the day the fund filled is the town's own story.
+        "funded_today": filled, "finisher_id": last,
+        "matched_today": matched_through(proj, day) - matched_through(proj, day - 1),
+        "light_day": (proj.params or {}).get("light_day"),
         "state": proj.state, "target": int(proj.target), "raised": raised,
         "pct": _pct(raised, proj.target),
         "day_coins": sum(that_day.values()), "day_givers": len(that_day),

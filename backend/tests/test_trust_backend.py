@@ -239,7 +239,7 @@ async def test_the_answered_letter_comes_back_with_every_answer_and_the_mark_tha
 
 # -- 6. One rank and one gap in the Market Wars ---------------------------------------
 
-def test_the_wars_standing_is_one_place_and_the_gap_to_the_house_above():
+def test_the_wars_standing_is_one_place_and_one_gap_to_the_leader():
     import types
     import uuid as _uuid
 
@@ -255,9 +255,12 @@ def test_the_wars_standing_is_one_place_and_the_gap_to_the_house_above():
     assert st["pos"] == 3 and st["of"] == 5 and st["tied"]
     assert st["above"]["name"] == "House Lantern" and st["above"]["gap"] == 21
     assert st["below"]["name"] == "House Ember" and st["below"]["lead"] == 169
-    assert st["line"] == "House Quill is 3rd (shared) of 5, 21 behind House Lantern"
+    # numbers round: the one gap every surface shows is to the leader
+    assert st["leader"]["name"] == "House Anchor" and st["leader"]["gap"] == 83
+    assert st["line"] == "House Quill is 3rd (shared) of 5, 83 behind House Anchor"
     top = standing_of(board, board[0]["team_id"], "at the close of day 46")
-    assert top["above"] is None and top["line"].endswith("62 ahead of House Lantern")
+    assert top["above"] is None and top["leader"] is None
+    assert top["line"].endswith("62 ahead of House Lantern")
     assert top["as_of"] == "at the close of day 46"
 
 

@@ -286,9 +286,9 @@ async def test_the_night_of_a_decree_the_console_prints_the_ceiling_not_the_morn
 
     day, cards = await _with_db(game, seed)
     (card,) = cards
-    assert "3 sold at up to 245 coppers before the decree and none at the legal price since" \
+    assert "3 units sold at up to 245 coppers before the decree and none at the legal price since" \
         in card.summary
-    assert "against 3 sold by merchants" not in card.summary
+    assert "against 3 units sold by merchants" not in card.summary
     assert card.payload["sold_before_decree"] == 3 and card.payload["sold_at_ceiling"] == 0
 
     r = await game["client"].get(f"/worlds/{game['world_id']}/instructor/dashboard",

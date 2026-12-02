@@ -224,7 +224,7 @@ _PINS = [
     ("w2-eq-5", "The price to rise", "unsold"),
     ("w2-diag-equil", "At a price of 0", "zero"),
     ("w3-elastic-def", "0.33", "wrong way up"),
-    ("w4-cost-3", "8.8c", "average"),
+    ("w4-cost-3", "8.8 coppers", "average"),
     ("w5-mr-4", "275", "total revenue"),
     ("w6-commons-2", "A subsidy", "rewarding"),
     ("w7-anti-3", "A forced sale", "owning"),

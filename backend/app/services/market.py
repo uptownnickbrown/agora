@@ -276,6 +276,27 @@ class Book:
         return fills, row, filled
 
 
+async def _asks_within(db: AsyncSession, world: World, player: Player, good_id: str,
+                       qty: int, limit: int) -> tuple[int, int]:
+    """(units, cost): how many of `qty` the open stalls (not the player's own)
+    sell at `limit` or under, cheapest first as the engine fills them, and what
+    those units cost. A pure read."""
+    rows = (await db.execute(
+        select(DbOrder.price, DbOrder.remaining).where(
+            DbOrder.world_id == world.id, DbOrder.good_id == good_id,
+            DbOrder.side == "sell", DbOrder.status == "open", DbOrder.remaining > 0,
+            DbOrder.player_id != player.id, DbOrder.price <= limit)
+        .order_by(DbOrder.price, DbOrder.seq))).all()
+    units = cost = 0
+    for p, rem in rows:
+        take = min(int(rem), qty - units)
+        if take <= 0:
+            break
+        units += take
+        cost += take * int(p)
+    return units, cost
+
+
 def _refund(owner: Player, row: DbOrder) -> None:
     if not owner.is_npc and row.side == "buy":
         adjust_coins(owner, row.price * row.remaining)
@@ -357,17 +378,54 @@ async def place_order(
                             f"would be selling to yourself. Take the sign down first, "
                             f"or ask more than {own}.")
 
+    # Numbers round, directive 3: a buy is checked against what it will really
+    # cost. "Buy 2 now -253" (123 + 130) was refused to a purse of 258 because
+    # the escrow wanted 2 x 130 = 260. When the purse cannot hold the whole
+    # limit, the units the stalls have at or under it are bought now at their
+    # own prices (validated fill by fill, like a market buy) and only the rest
+    # is escrowed at the limit. A refusal names the figure.
+    now_units = 0
+    if not player.is_npc and side == "buy" and price is not None \
+            and player.coins < price * qty:
+        avail, walked = await _asks_within(db, world, player, good_id, qty, price)
+        hold = walked + (qty - avail) * price
+        if avail == 0 or hold > player.coins:
+            name = good.name.lower()
+            if avail >= qty:
+                why = f"Buying {qty} {name} now costs {hold}"
+            elif avail:
+                why = (f"{avail} {name} can be bought now for {walked}, and a sign for the other "
+                       f"{qty - avail} at {price} each holds {(qty - avail) * price}, "
+                       f"{hold} in all")
+            else:
+                why = f"A sign for {qty} {name} at {price} each holds {hold}"
+            raise GameError(f"{why}, and your purse holds {player.coins}. Try fewer, or a "
+                            f"lower price.")
+        now_units = avail
+
     # Escrow. (A market buy escrows nothing and is validated fill by fill.)
     if not player.is_npc:
         if side == "sell":
             await adjust_goods(db, world.id, player, good_id, -qty)
         elif price is not None:
-            adjust_coins(player, -price * qty)
+            adjust_coins(player, -price * (qty - now_units))
 
     book = await Book.load(db, world, good_id, contra_of=side)
     expires_day = (world.world_day + FOREVER_DAYS if player.is_npc
                    else world.world_day + ttl_days - 1)
-    fills, order_row, filled_qty = await book.submit(player, side, qty, price, expires_day)
+    fills: list = []
+    filled_qty = 0
+    order_row = None
+    if now_units:
+        fills, _, filled_qty = await book.submit(player, side, now_units, None, expires_day)
+        if any(f.price > price for f in fills) or filled_qty != now_units:
+            # Belt and braces: the walk above is the engine's own order, so this
+            # never fires; if it did, the request rolls back whole.
+            raise GameError("The stalls changed while you were buying. Please try again.")
+    if qty - now_units > 0:
+        more, order_row, got = await book.submit(player, side, qty - now_units, price,
+                                                 expires_day)
+        fills, filled_qty = fills + more, filled_qty + got
 
     remaining = qty - filled_qty
     if order_row is not None:

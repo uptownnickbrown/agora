@@ -321,7 +321,7 @@ async def test_shortage_by_nightfall_end_to_end(town3):
     payload = card["payload"] if "payload" in card else card.get("data", {})
     if (payload or {}).get("sold_before_decree"):
         assert "before the decree" in card["summary"]
-        assert f"against {payload['volume']} sold by merchants" not in card["summary"]
+        assert f"against {payload['volume']} unit" not in card["summary"]
     # The students' own record has it too.
     hist = (await town3["client"].get(f"/worlds/{wid}/markets/bread/history",
                                       headers=student)).json()

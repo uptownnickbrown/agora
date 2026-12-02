@@ -649,17 +649,19 @@ async def test_pip_can_read_the_last_days_of_the_students_own_till(game, monkeyp
     assert days[7]["coins"] == 120 and days[7]["units"] == 6
     bread = days[8]["goods"][0]
     assert (bread["rush_units"], bread["night_units"], bread["tags"]) == (3, 2, [26])
-    assert days[8]["coins"] == 3 * 26 + 2 + 2 * 26
+    # numbers round: the 2 in tips are on top of the takings, said once and apart
+    assert days[8]["coins"] == 3 * 26 + 2 * 26 and days[8]["tips"] == 2
     text = tutor.snapshot_text(snap)
-    assert "Day 7: 6 bread at 20 for 120 coppers" in text
-    assert "Day 8: 5 bread at 26 for 132 coppers (3 in the rush, 2 overnight or to visitors)" in text
+    assert "Day 7: 6 bread sold at 20 for 120 coppers" in text
+    assert ("Day 8: 5 bread sold at 26 for 130 coppers (3 in the rush, 2 overnight or to "
+            "visitors); 130 coppers in all, plus 2 in tips on top.") in text
 
     r = await game["client"].post(
         f"/worlds/{game['world_id']}/tutor/chat", headers=hdr(s["token"]),
         json={"message": "I raised my bread tag yesterday and sold fewer loaves but I'm not "
                          "sure if I made more money. How do I tell?"})
     reply = r.json()["reply"]
-    assert "120 coppers" in reply and "132 coppers" in reply
+    assert "120 coppers" in reply and "130 coppers" in reply and "2 in tips" in reply
     assert "don't have" not in reply and "do not have" not in reply
 
 

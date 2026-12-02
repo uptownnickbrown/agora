@@ -204,7 +204,8 @@ works, your stalls, price movers, your rank against rivals, the Crier's lead \
 story, yesterday's forecast and today's errands.
 - Call It (Pip's Roost): one forecast question a day, the same for the whole \
 class, about a price, volume or the harbour. Pick an answer, 1 to 3 feathers \
-of confidence and a reason. You can change your mind until the nightly close. \
+of confidence and a reason. Once the wax is on (sealed) they have two minutes to \
+take the call back on the call screen; after that it is locked until the close. \
 Right calls pay renown and a few coppers, scaled by feathers; calling it at \
 all pays a little renown; nothing is ever taken away. After the close you see \
 the answer and how the class split. Your reasoning counts toward mastery \
@@ -372,6 +373,36 @@ def _client():
 
 # -- who the student is right now -------------------------------------------------------
 
+async def _pip_tags(db: AsyncSession, world: World, player: Player, snap: dict) -> dict:
+    """Numbers round, directive 1: "Pip's tag for today" per good on the
+    shelves or in the pack, from THE one recommendation (services/shops
+    .day_tag, fixed for the day), so the tag the shelf card calls Pip's is
+    the one Pip recognises and can explain. {good: {"tag", "basis",
+    "confidence", "crowd"}}; empty when the shop service cannot say."""
+    try:
+        from .. import template as T
+        from ..services import shops as shops_svc
+
+        units = {g: int(v["qty"]) for g, v in (snap.get("shelves") or {}).items()}
+        # A shelf that sold out today still has its tag for the day (the shop
+        # screen keeps showing it), so Pip must still know it.
+        for g in (await db.scalars(select(ShopListing.good_id).where(
+                ShopListing.world_id == world.id, ShopListing.player_id == player.id))).all():
+            if g in T.GOODS and g not in units:
+                units[g] = 0
+        for g, q in (snap.get("holdings") or {}).items():
+            if g in T.GOODS and g not in units and int(q or 0) > 0:
+                units[g] = int(q)
+        if not units:
+            return {}
+        recs = await shops_svc.day_tag(db, world, player, list(units))
+        return {g: {"tag": int(r["tag"]), "basis": r.get("basis") or r.get("line") or "",
+                    "confidence": r.get("confidence"), "crowd": r.get("crowd")}
+                for g, r in recs.items() if r and r.get("tag")}
+    except Exception:
+        return {}
+
+
 async def student_snapshot(db: AsyncSession, world: World, player: Player) -> dict:
     """Structured facts about THIS student and PUBLIC world state, used both to
     ground the LLM and to write useful canned replies. Nothing here is another
@@ -431,6 +462,7 @@ async def student_snapshot(db: AsyncSession, world: World, player: Player) -> di
         snap["shelves"] = {s.good_id: {"price": s.price, "qty": s.qty} for s in shelves}
     except Exception:
         snap["shelves"] = {}
+    snap["tags"] = await _pip_tags(db, world, player, snap)
     snap["crate"] = None
     if not snap["shelves"]:
         try:
@@ -469,6 +501,16 @@ async def student_snapshot(db: AsyncSession, world: World, player: Player) -> di
                          "share_pct": terms["share_pct"],
                          "last_night": ({k: last[k] for k in ("due", "fixed", "share", "takings")}
                                         if last else None)}
+        # Numbers round, directive 2: "rent tonight" is ONE server figure on
+        # every screen (the shop's landlord card, the Works, the dawn), so Pip
+        # quotes that same figure, labelled "so far" before the close.
+        try:
+            tonight = (await shopfront_svc.rent_view(db, world, player, front))["tonight"]
+            snap["lease"]["tonight"] = {"due": int(tonight["due"]),
+                                        "so_far": bool(tonight.get("so_far")),
+                                        "line": tonight.get("line")}
+        except Exception:
+            snap["lease"]["tonight"] = None
     except Exception:
         snap["lease"] = None
     try:
@@ -664,10 +706,13 @@ async def shop_days(db: AsyncSession, world: World, player: Player) -> list[dict
         qty, price = int(pl.get("qty") or 0), int(pl.get("price") or 0)
         g = by_day.setdefault(int(day), {}).setdefault(
             good, {"good": good, "rush_units": 0, "rush_coins": 0, "night_units": 0,
-                   "night_coins": 0, "tags": []})
+                   "night_coins": 0, "tips": 0, "tags": []})
         where = "rush" if pl.get("via") == "rush" else "night"
         g[f"{where}_units"] += qty
-        g[f"{where}_coins"] += qty * price + (int(pl.get("tip") or 0) if where == "rush" else 0)
+        # Numbers round, directive 2: tips are on top of the takings and are
+        # said once, apart (the reveal's "tips +4"), never folded into them.
+        g[f"{where}_coins"] += qty * price
+        g["tips"] += int(pl.get("tip") or 0) if where == "rush" else 0
         if price and price not in g["tags"]:
             g["tags"].append(price)
     out = []
@@ -680,6 +725,7 @@ async def shop_days(db: AsyncSession, world: World, player: Player) -> list[dict
             g["coins"] = g["rush_coins"] + g["night_coins"]
         out.append({"day": day, "goods": goods,
                     "coins": sum(g["coins"] for g in goods),
+                    "tips": sum(g["tips"] for g in goods),
                     "units": sum(g["units"] for g in goods)})
     return out
 
@@ -694,9 +740,11 @@ def _shop_day_text(d: dict) -> str:
             split.append(f"{g['rush_units']} in the rush")
         if g["night_units"]:
             split.append(f"{g['night_units']} overnight or to visitors")
-        bits.append(f"{g['units']} {g['good']} {tag} for {g['coins']} coppers"
+        bits.append(f"{g['units']} {g['good']} sold {tag} for {g['coins']} coppers"
                     + (f" ({', '.join(split)})" if split else ""))
-    return f"Day {d['day']}: {'; '.join(bits)}; {d['coins']} coppers in all."
+    tips = int(d.get("tips") or 0)
+    return (f"Day {d['day']}: {'; '.join(bits)}; {d['coins']} coppers in all"
+            + (f", plus {tips} in tips on top" if tips else "") + ".")
 
 
 def snapshot_text(snap: dict) -> str:
@@ -722,6 +770,17 @@ def snapshot_text(snap: dict) -> str:
     if snap.get("shelves"):
         parts.append("Shop shelves: " + ", ".join(
             f"{v['qty']} {g} tagged {v['price']}" for g, v in snap["shelves"].items()) + ".")
+    tags = snap.get("tags") or {}
+    if tags:
+        parts.append(
+            "Pip's tag for today (YOUR one recommendation: the shelf card, stock sheet, pre-open "
+            "check and rush all print these same numbers as \"Pip says N\" or \"Pip's tag\", "
+            "and they hold all day): " + "; ".join(
+                f"{g} {t['tag']} (basis: {t['basis'].rstrip('.')})" for g, t in tags.items())
+            + ". When the student quotes one of these, it is yours: own it and explain its "
+              "basis. A rush reveal's best price is that one crowd's best, not a new tag; "
+              "tomorrow's tag takes that crowd into account. Never name a different tag for "
+              "today.")
     crate = snap.get("crate")
     if crate:
         keep = crate["suggest_tag"] - crate["wholesale"]
@@ -767,7 +826,10 @@ def snapshot_text(snap: dict) -> str:
             "it is a per-sale cost, so each extra sale keeps "
             f"{100 - int(lease['share_pct'])}% of its price after rent."
             + (f" Last night's rent: {bill['due']} ({bill['fixed']} fixed + {bill['share']} "
-               f"share of {bill['takings']} taken)." if bill else ""))
+               f"share of {bill['takings']} taken)." if bill else "")
+            + (f" Rent tonight{' so far' if lease['tonight']['so_far'] else ''}: "
+               f"{lease['tonight']['due']} (the same figure their shop and Works screens show; "
+               "quote this one)." if lease.get("tonight") else ""))
     wc = snap.get("works_cost")
     if wc and wc.get("total"):
         parts.append(f"Their works' upkeep and wages last night: {wc['total']} coppers ("
@@ -1008,12 +1070,23 @@ def _canned_price_talk(message: str, snap: dict) -> str | None:
 
     name = T.GOODS[gid].name
     live = _live_words(info)
+    mine = (snap.get("tags") or {}).get(gid)
+    if mine and re.search(r"\btag\b|pip says|your tag|you said|recommend|suggest|what should i (?:ask|charge)", m):
+        return (f"That {mine['tag']} for {name.lower()} is my tag for today, and it holds until "
+                f"the close. {mine['basis'].rstrip('.')}. For {name.lower()} right now, {live}. A "
+                "reveal's best price is one crowd's best; tomorrow's tag takes that crowd into "
+                "account.")
     conds = snap.get("conditions") or []
     why = (f" In force today: {conds[0].rstrip('.! ')}." if conds else "")
     if re.search(r"why|expensive|cheap|up\b|down\b|jump|drop|spike|crash", m):
         return (f"For {name.lower()} right now, {live}.{why} A price moves when something shifts "
                 "the buyers or the sellers, so look for what changed on either side: news, a rule, "
                 "a rush of stock, a rush of shoppers.")
+    if mine:
+        return (f"My tag for {name.lower()} today is {mine['tag']}: "
+                f"{mine['basis'].rstrip('.')}. For {name.lower()} right now, {live}. A shopper "
+                "can buy from a stall instead of you, so a tag far over what stalls sell at leans "
+                "on shoppers who do not compare.")
     return (f"I will not set your price, but here is a read: for {name.lower()}, {live}. A "
             "shopper can buy from a stall instead of you, so a tag far over what stalls sell at "
             "leans on shoppers who do not compare, and selling to the Market gets you only what it "
@@ -1096,8 +1169,8 @@ def canned_reply(message: str, snap: dict | None, rng: random.Random | None = No
         fc = snap.get("forecast")
         today = (f" Today's question is about {fc['kicker'].lower()}." if fc and fc.get("kicker") else "")
         return ("Call It is one question a day about the market, the same for everyone. Pick an "
-                "answer, 1 to 3 feathers and the reason that fits, and change your mind any time "
-                f"before the close. Nothing is ever taken away.{today}")
+                "answer, 1 to 3 feathers and the reason that fits. Once you seal it you have two "
+                f"minutes to take it back, then it is locked. Nothing is ever taken away.{today}")
     if re.search(r"rush|open the shop|customer", m):
         r = snap.get("rush")
         mine = (f" Your last rush made {r['revenue']} coppers from {r['units']} units and "
@@ -1107,10 +1180,15 @@ def canned_reply(message: str, snap: dict | None, rng: random.Random | None = No
                 "more or offer two for a little less; over it they haggle or leave. Watch their "
                 "tells. The card at the end plots every budget, which is your own demand "
                 f"curve.{mine}")
+    tonight = (snap.get("lease") or {}).get("tonight")
+    if tonight and re.search(r"\brent\b|lease|landlord", m):
+        so_far = " so far" if tonight.get("so_far") else ""
+        return (f"Your rent tonight{so_far} is {tonight['due']}, the same figure your shop "
+                "shows. " + _fill_guide("{LEASE_CANNED}"))
     for pattern, text in _MECHANICS:
         if pattern.search(m):
             return text
-    if re.search(r"price|tag|charge|how much|sell for|expensive|cheap|worth", m):
+    if re.search(r"price|tag|charge|how much|sell for|expensive|cheap|worth|pip says", m):
         talk = _canned_price_talk(message, snap)
         if talk:
             return talk

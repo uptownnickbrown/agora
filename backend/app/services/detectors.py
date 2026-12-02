@@ -192,7 +192,8 @@ def move_story(good_id: str, up: bool, units: int, usual: float, conds: list[dic
     if usual < 3:
         return (f"{first} Too few units of {name} change hands to read the quantity "
                 f"({units} today), so ask the class what they saw in the lane.")
-    seen = f"{units} units changed hands against a usual {usual:.0f}"
+    seen = (f"{units} {'unit' if units == 1 else 'units'} changed hands against "
+            f"a usual {usual:.0f}")
     if units <= usual * 0.8:
         why = ("price up and quantity down is what a fall in supply looks like" if up else
                "price down and quantity down is what a fall in demand looks like")
@@ -278,17 +279,25 @@ async def _liquidity_and_shortage(db, world) -> list:
                            DbTrade.world_day == world.world_day, DbTrade.price > cap))).one()
                 before = int(before or 0)
             since = max(0, int(snap.volume or 0) - before)
-            sold = (f"{snap.volume} sold by merchants" if not before else
-                    f"{before} sold at up to {before_top} coppers before the decree and "
+            def units(n: int) -> str:
+                return f"{n} {'unit' if n == 1 else 'units'}"
+            sold = (f"{units(int(snap.volume or 0))} sold by merchants" if not before else
+                    f"{units(before)} sold at up to {before_top} coppers before the decree and "
                     f"{since if since else 'none'} at the legal price since")
+            # Numbers round: a grouped Feed card shows this text under "days
+            # 18 to 21", so the day is named rather than "today"; and with
+            # nothing sold at the cap there is no "who got what was sold".
+            ask = ("Worth asking who got what was sold, and what decided it once the price "
+                   "could not." if since else
+                   f"Nobody got {name} at the legal price. Worth asking what would have "
+                   "rationed it if some had come.")
             out.append(_moment(
                 world, "shortage", "alert",
-                f"Shortage under the ceiling: demand for {snap.unfilled_demand} "
-                f"{'unit' if snap.unfilled_demand == 1 else 'units'} of {name} went unfilled "
-                f"today at the legal price{f' of {cap} coppers' if cap else ''}, against "
+                f"Shortage under the ceiling: demand for {units(int(snap.unfilled_demand))} "
+                f"of {name} went unfilled on day {world.world_day} at the legal "
+                f"price{f' of {cap} coppers' if cap else ''}, against "
                 f"{sold}. Buyers were willing to pay the capped price and found too little "
-                "on offer. Worth asking who got what was sold, and what decided it once the "
-                "price could not.",
+                f"on offer. {ask}",
                 {"good": snap.good_id, "unfilled": snap.unfilled_demand,
                  "volume": snap.volume, "ceiling_active": True, "ceiling": cap,
                  "sold_before_decree": before, "sold_at_ceiling": since}))

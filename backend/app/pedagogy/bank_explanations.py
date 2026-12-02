@@ -88,9 +88,9 @@ EXPLANATIONS: dict[str, str] = {
     "w1-budget-diag":
         "Bundle C lies outside the budget line, meaning its total cost exceeds your income. A and B are tempting if you forget that points beyond the line, not just on it, are the unaffordable ones.",
     "w1-marg-2":
-        "The 120c is a sunk cost: it is gone whether or not you work today. Only today's extra benefits and extra costs matter for this decision. Counting it against today's harvest is the classic trap because it feels like responsible accounting but distorts the choice.",
+        "The 120 coppers is a sunk cost: it is gone whether or not you work today. Only today's extra benefits and extra costs matter for this decision. Counting it against today's harvest is the classic trap because it feels like responsible accounting but distorts the choice.",
     "w1-marg-3":
-        "Sell the first 3: each brings 60c against 40c of inputs, a 20c gain. The last two would cost 70c each and bring only 60c, losing 10c apiece. Selling all 5 tempts because the whole order still shows a profit, and selling 4 tempts because the average cost stays under 60c, but the decision turns on what each extra tool adds.",
+        "Sell the first 3: each brings 60 coppers against 40 coppers of inputs, a 20 coppers gain. The last two would cost 70 coppers each and bring only 60 coppers, losing 10 coppers apiece. Selling all 5 tempts because the whole order still shows a profit, and selling 4 tempts because the average cost stays under 60 coppers, but the decision turns on what each extra tool adds.",
     "w1-marg-4":
         "Stop when the next cast's expected catch is worth less than the best other use of that effort. Fishing until the bar is empty tempts because unused effort feels wasted, and comparing totals or averages tempts because the day still looks profitable, but only the next cast is still yours to decide.",
     "w1-opp-1":
@@ -98,7 +98,7 @@ EXPLANATIONS: dict[str, str] = {
     "w1-opp-2":
         "Compare the next cast with the best other use of that effort: if the catch is worth more, cast; if not, do the other thing. \"Worth more than nothing\" tempts because any catch feels like a gain, but the effort had another use and the catch has to beat it.",
     "w1-opp-3":
-        "The opportunity cost is what you give up by fishing: 3 wool worth about 90c total. Effort cost tempts because it feels like the real sacrifice, but opportunity cost is the forgone alternative's value, not the resource itself.",
+        "The opportunity cost is what you give up by fishing: 3 wool worth about 90 coppers total. Effort cost tempts because it feels like the real sacrifice, but opportunity cost is the forgone alternative's value, not the resource itself.",
     "w1-opp-4":
         "Keeping the wool means forgoing the coins you could earn by selling it now. \"It came free\" tempts many students, but the original cost is irrelevant; opportunity cost is always the best alternative you give up going forward, not what you paid before.",
     "w1-trade-1":
@@ -182,9 +182,9 @@ EXPLANATIONS: dict[str, str] = {
     "w4-ac-diag":
         "When MC is below AC, each extra unit costs less than the current average, dragging it down. When MC rises above AC, each unit costs more, pushing the average up. The minimum must fall exactly where they cross because that is the switch point between falling and rising.",
     "w4-cost-2":
-        "Total cost adds fixed plus variable: 14c + (6c x 4) = 38c. The 24c trap is tempting because variable costs change with output, but fixed costs are real costs too and must be included.",
+        "Total cost adds fixed plus variable: 14 coppers + (6 coppers x 4) = 38 coppers. The 24 coppers trap is tempting because variable costs change with output, but fixed costs are real costs too and must be included.",
     "w4-cost-3":
-        "Marginal cost is the added cost of one more unit, so it equals only the extra grain for that sack. The \"44c divided by five\" trap tempts students who confuse marginal cost with average total cost.",
+        "Marginal cost is the added cost of one more unit, so it equals only the extra grain for that sack. The \"44 coppers divided by five\" trap tempts students who confuse marginal cost with average total cost.",
     "w4-cost-4":
         "The nightly upkeep is owed regardless of output, making it fixed. The other choices all change with production level, which is the classic sign of a variable cost, not a fixed one.",
     "w4-diag-costs":
@@ -256,11 +256,11 @@ EXPLANATIONS: dict[str, str] = {
     "w6-pig-3":
         "The levy makes each producer compare its cost of cutting smoke with the levy per unit; those who can clean up cheaply find that cheaper than paying, so they cut the most. \"Whoever produces the most smoke\" tempts because size feels decisive, but the cost of cutting is what drives the choice.",
     "w6-pig-4":
-        "The scrubber pays off only if cumulative savings (60c per night times enough nights) exceed the 250c upfront cost. \"Never\" tempts because 250c feels large, but fixed costs are only relevant compared to future benefits, not as an absolute barrier.",
+        "The scrubber pays off only if cumulative savings (60 coppers per night times enough nights) exceed the 250 coppers upfront cost. \"Never\" tempts because 250 coppers feels large, but fixed costs are only relevant compared to future benefits, not as an absolute barrier.",
     "w6-pigou-1":
         "The tax adds the external harm directly to the firm's private cost, so it produces and pollutes only up to the point where the full social cost is covered. Revenue and punishment may follow, but they are side effects, not the economic purpose.",
     "w6-psc-2":
-        "Social cost adds the external harm to the private cost: 30c you pay plus 10c your neighbors bear equals 40c. The 30c trap is tempting because your ledger is real, but it ignores costs shifted onto others.",
+        "Social cost adds the external harm to the private cost: 30 coppers you pay plus 10 coppers your neighbors bear equals 40 coppers. The 30 coppers trap is tempting because your ledger is real, but it ignores costs shifted onto others.",
     "w6-psc-3":
         "Producers only face private costs, so the good looks cheaper to make than it truly is, and output expands past the social optimum. \"Exactly the right amount\" tempts students who forget that unpaid external costs mean private and social incentives diverge.",
     "w6-psc-4":
@@ -513,13 +513,13 @@ WRONG: dict[str, dict[int, str]] = {
         3: "It is fair to assume a chart only shows choices you can make. Check each point against the line: anything past it costs more than you have.",
     },
     "w1-marg-2": {
-        1: "Wanting to earn your money back first is a very human feeling. The 120c is gone whatever you do today, so it cannot tell you whether today's work is worth doing.",
+        1: "Wanting to earn your money back first is a very human feeling. The 120 coppers is gone whatever you do today, so it cannot tell you whether today's work is worth doing.",
         2: "Charging the farm against today's harvest feels like careful bookkeeping. That money is spent whether you work or rest, so it should not tip today's decision either way.",
         3: "Spreading a big cost over the week sounds reasonable for a ledger. For today's choice, a cost you cannot get back does not change what working today gains you.",
     },
     "w1-marg-3": {
         1: "You are right that the whole order still makes money. Look at the last two tools on their own, though: each costs more to make than the caravan pays for it.",
-        2: "The average cost does stay under 60c, which makes a fourth tool look fine. An average hides what that one extra tool costs, so price the fourth tool by itself.",
+        2: "The average cost does stay under 60 coppers, which makes a fourth tool look fine. An average hides what that one extra tool costs, so price the fourth tool by itself.",
         3: "Stopping early feels safe. Check the third tool by itself first: it still costs less to make than it sells for.",
     },
     "w1-marg-4": {
@@ -730,12 +730,12 @@ WRONG: dict[str, dict[int, str]] = {
     "w4-ac-2": {
         1: "You are right that total cost goes up with every loaf. The average is a different thing: think of a low mark being added to your results.",
         2: "One loaf among many does feel too small to matter. Every loaf counts in an average, so one that costs less than the rest nudges it a little.",
-        3: "You have the direction right. The new loaf is only one among all the loaves baked, so it pulls the average toward 12c without bringing it all the way.",
+        3: "You have the direction right. The new loaf is only one among all the loaves baked, so it pulls the average toward 12 coppers without bringing it all the way.",
     },
     "w4-ac-3": {
         1: "Spreading the fixed cost does help the average, which makes this tempting. This loaf costs more than the average loaf so far, and that pushes the other way harder.",
         2: "One loaf among many does feel too small to matter. Every loaf counts in an average, so one that costs more than the rest nudges it a little.",
-        3: "You have the direction right. The new loaf is only one among all the loaves baked, so it pulls the average toward 26c without taking it all the way.",
+        3: "You have the direction right. The new loaf is only one among all the loaves baked, so it pulls the average toward 26 coppers without taking it all the way.",
     },
     "w4-ac-4": {
         1: "The two low points are easy to mix up. Marginal cost can already be climbing while it is still under the average, and it keeps pulling the average down until it catches up.",
@@ -943,7 +943,7 @@ WRONG: dict[str, dict[int, str]] = {
         3: "A cap and a levy both aim at less smoke, so they are easy to mix up. A levy sets a price on smoke and lets each producer decide how much to make.",
     },
     "w6-psc-2": {
-        1: "Your ledger is real, and it does show 30c. The neighbors also pay something for each iron you make, and society's cost counts everyone.",
+        1: "Your ledger is real, and it does show 30 coppers. The neighbors also pay something for each iron you make, and society's cost counts everyone.",
         2: "The soot is the part that is easy to overlook, so it is good that you spotted it. The coal is still a real cost of making iron, so both belong in the sum.",
         3: "You have found both numbers, but the harm is a cost and not a saving. Costs to different people add together.",
     },

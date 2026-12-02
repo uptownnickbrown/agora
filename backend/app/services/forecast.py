@@ -1404,6 +1404,8 @@ async def resolved_view(db: AsyncSession, world: World, player: Player,
                 "score": int(key.get(r["id"], {}).get("score", 0))}
                for r in spec["reasons"]]
     reward = (pick.reward or None) if pick is not None else None
+    if reward:
+        reward = {**reward, **_reward_explained(spec, pick, out.get("option"), reward)}
     return {
         "id": str(forecast.id), "day": forecast.world_day, "template": spec["template"],
         "kicker": spec["kicker"], "prompt": spec["prompt"], "options": spec["options"],
@@ -1420,6 +1422,45 @@ async def resolved_view(db: AsyncSession, world: World, player: Player,
         "class_split": await class_split(db, forecast, spec, pick),
         "explanation": out.get("explanation"),
     }
+
+
+def _reward_explained(spec: dict, pick: ForecastPick, option: str | None, reward: dict) -> dict:
+    """Numbers round: the renown on the reveal adds up in front of the student
+    ("+8 if right" was promised and "+13" paid with no sum shown), and a
+    written line marked under 80 says what would have raised it. Pure; read
+    from the stored reward, so calls resolved before this change explain too.
+    {"renown_parts": [{"label", "amount"}] | None, "because_tip": str | None}"""
+    parts: list[dict] = []
+    if pick.correct:
+        parts.append({"label": f"right, with {pick.confidence} feather"
+                               f"{'s' if pick.confidence != 1 else ''}",
+                      "amount": RENOWN_RIGHT.get(pick.confidence, 0)})
+    elif pick.correct is False and RENOWN_UNSURE_WRONG.get(pick.confidence, 0):
+        parts.append({"label": "honest doubt on a call that missed",
+                      "amount": RENOWN_UNSURE_WRONG[pick.confidence]})
+    parts.append({"label": "for making the call", "amount": RENOWN_CALLED})
+    streak = int(reward.get("streak") or 0)
+    bonus = min(STREAK_BONUS_CAP, max(0, streak - 1))
+    if bonus:
+        parts.append({"label": f"a {streak}-day calling streak", "amount": bonus})
+    explained = sum(x["amount"] for x in parts) == int(reward.get("renown") or 0)
+    tip = None
+    score = reward.get("because_score")
+    if pick.because and score is not None and int(score) < 80:
+        key = spec.get("key") or {}
+        texts = {r["id"]: r["text"] for r in spec.get("reasons") or []}
+        aim = option or pick.pick
+        best = max((rid for rid, k in key.items() if k.get("supports") == aim
+                    and int(k.get("score", 0)) >= 80 and rid in texts),
+                   key=lambda rid: int(key[rid]["score"]), default=None)
+        if best:
+            tip = (f"Your line earned {int(score)} of 100. A full mark names what moved and "
+                   f"which way it pushes the price, as the soundest reason here does: "
+                   f"\"{texts[best].rstrip('.')}.\"")
+        else:
+            tip = (f"Your line earned {int(score)} of 100. A full mark names what moved, on "
+                   "which side (buyers or sellers), and which way that pushes the price.")
+    return {"renown_parts": parts if explained else None, "because_tip": tip}
 
 
 async def dawn_block(db: AsyncSession, world: World, player: Player, day: int) -> dict | None:
