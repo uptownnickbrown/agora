@@ -167,9 +167,11 @@ function pipOn(e: Ended, reach: BoardGood[], shelves: Shelf[], orders: OpenOrder
     const word = SPELL_WORD[e.tag] ?? "the old price";
     for (const g of reach) {
       const name = g.name.toLowerCase();
-      // a shopper's other choice is the cheapest stall, so that is what a shop tag is held against
+      // a shopper's other choice is the cheapest stall, so that is what a shop tag is held against.
+      // Pip's own tag for the shelf can sit anywhere up to 1.6 x what stalls sell at (walk-ins pay more
+      // than the Market), so only a tag above that band is stale: below it, this card would argue with Pip.
       const asks = g.best_sell;
-      const shelf = asks != null ? shelves.find((x) => x.good === g.id && x.qty > 0 && x.price > asks * 1.2) : undefined;
+      const shelf = asks != null ? shelves.find((x) => x.good === g.id && x.qty > 0 && x.price > Math.ceil(asks * 1.6)) : undefined;
       if (shelf && asks != null) {
         return {
           text: `Your ${name} tag in the shop still says ${fmt(shelf.price)}. That was ${word}. In the Market, stalls sell ${name} at ${fmt(asks)} now.`,

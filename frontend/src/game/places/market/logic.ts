@@ -231,6 +231,25 @@ export function makePlan(lane: Lane, side: Side, qty: number, price: number, coi
   return { side, qty, price, fills, filled, gross, purse, rest, kind: rest ? (filled ? "mixed" : "rest") : "now", block };
 }
 
+/** The orders that buy exactly what the button quotes. The town sets a buy
+    aside at its top price (qty x the most you will pay) before it walks the
+    stalls, so one order can need more than the walked cost on the button
+    (2 flour at 123 and 130 is 253 to pay, but 260 to set aside). When the
+    purse sits between the two, buy stall by stall at each stall's own price:
+    every hold is then exactly what that step costs, and the button stays true.
+    null when one order is fine. */
+export function buySteps(plan: Plan, coins: number): { qty: number; price: number }[] | null {
+  if (plan.side !== "buy" || plan.block || plan.qty * plan.price <= coins) return null;
+  const steps: { qty: number; price: number }[] = [];
+  const add = (qty: number, price: number) => {
+    const last = steps[steps.length - 1];
+    if (last && last.price === price) last.qty += qty; else steps.push({ qty, price });
+  };
+  for (const f of plan.fills) add(f.qty, f.row.price);
+  if (plan.rest) add(plan.rest.qty, plan.rest.price);
+  return steps.length > 1 ? steps : null;
+}
+
 /** The price at which the whole quantity deals at once (the simplest path). */
 export function bestInstant(lane: Lane, side: Side, qty: number): number {
   const rows = counterparts(lane, side);
@@ -300,7 +319,13 @@ export function friendly(detail: string, lane: Lane): string {
   if (/yourself/i.test(d)) return cap(d);
   if (/not (yet )?traded/i.test(d)) return `${lane.name} is not traded in town yet.`;
   if (/world has ended/i.test(d)) return "The semester is over and the market has closed for good.";
-  if (/(insufficient|not enough|afford).*(coin|copper)|coins?\b.*short/i.test(d)) return "Your purse cannot cover that. Try fewer, or a lower price.";
+  if (/(insufficient|not enough|afford).*(coin|copper)|coins?\b.*short/i.test(d)) {
+    // "not enough coins (have 103, need 104)": say the two numbers, so the refusal explains itself
+    const m = d.match(/have\s+(\d+)\D+need\s+(\d+)/i);
+    return m
+      ? `That order sets aside ${fmt(Number(m[2]))} coppers and your purse holds ${fmt(Number(m[1]))}. Try one fewer, or a lower top price.`
+      : "Your purse cannot cover that. Try fewer, or a lower price.";
+  }
   if (/(insufficient|not enough|only have|don't have)/i.test(d)) return `Your pack does not hold that many ${unit(lane.good_id, 2)}.`;
   if (!d) return "The market clerk shook his head. Try again in a moment.";
   return cap(d.replace(/\border book\b/gi, "lane").replace(/\b(bid|ask)s?\b/gi, "price")) + (/[.!?]$/.test(d) ? "" : ".");

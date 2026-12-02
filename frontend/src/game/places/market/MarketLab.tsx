@@ -7,7 +7,7 @@
      <MarketLabSection />                                                    the gallery block (drop into Lab.tsx)
 
    scenario: fresh | mid | late | thin | rains (the morning a drought ended; shelf=0 drops the shop tag) | spike (bread falls in a drought) | capped | shortage (the lesson day: buyers queued at a bread cap)     good: any good id (omit for the board)     side: sell | buy
-   view=curves opens on the staircase      alive=0 freezes the town (steady screenshots)
+   view=curves opens on the staircase      alive=0 freezes the town (steady screenshots)      tight=N: a purse of exactly N from the cheapest stalls of good
    beat=mysale | undercut | outbid | sellout | jump (&at=ms) stages that moment      click=<sel>|<sel> taps in turn */
 import React, { useEffect, useState } from "react";
 import type { Me } from "../../../api";
@@ -39,6 +39,8 @@ export function MarketLabPage() {
     const base = fixtureState();
     const mock = makeMockMarket(sc, {
       alive: q.get("alive") !== "0",
+      // ?tight=3: a purse of exactly what 3 from the cheapest stalls of ?good cost (less than 3 x the dearest of them)
+      tight: q.get("tight") && q.get("good") ? { good: q.get("good")!, qty: Number(q.get("tight")) || 2 } : undefined,
       onPurse: (coins, inventory, open_orders) => {
         const s = useGame.getState().state;
         if (s) useGame.setState({ state: { ...s, player: { ...s.player, coins }, inventory, open_orders } });
@@ -97,6 +99,7 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "The morning the drought ended", q: "scenario=rains" },
   { label: "First sale: one tap sells", q: "scenario=fresh&good=wool" },
   { label: "Point at a buyer: sell to them and everyone keener", q: "scenario=mid&good=bread&click=.a2-who--buyer:nth-child(3) .a2-who__in" },
+  { label: "A purse that covers the walked cost exactly: the button's total is what you pay", q: "scenario=mid&good=flour&side=buy&alive=0&tight=3&click=.a2-mdk__qb:last-child|.a2-mdk__qb:last-child" },
   { label: "Point at a stall: buy from here", q: "scenario=mid&good=garments&side=buy&click=.a2-who--stall:nth-child(2) .a2-who__in" },
   { label: "The ruler, and where your stall would stand", q: "scenario=mid&good=flour&side=sell&click=.a2-mdk__price|.a2-mdk__nb:last-child|.a2-mdk__nb:last-child|.a2-mdk__nb:last-child|.a2-mdk__nb:last-child" },
   { label: "A deal: step up, goods cross, coins arc", q: "scenario=mid&good=bread&alive=0&click=.a2-who--buyer:nth-child(3) .a2-who__in|.a2-cta" },

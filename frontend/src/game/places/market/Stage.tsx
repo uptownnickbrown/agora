@@ -227,7 +227,7 @@ function Who({ t, good, going, dealing, tapped, flag, still, reg, onPick, onReta
         {stall && tag}
         <span className={cx("a2-who__nm", (t.more || t.after != null) && "is-one")}>
           {t.more || t.after != null ? <span>{label.length > 11 ? nick(label) : label}</span> : label}
-          {t.more && live && <small>+{t.more.n} {stall ? "dearer" : "lower"}</small>}
+          {t.more && live && <small>{stall ? "up" : "down"} to {t.more.to}</small>}
           {t.after != null && live && <small>{stall ? "next pile" : "then pays"}</small>}
         </span>
         {!!t.hit && !dealing && (t.row.qty > 1 || t.hit > 1) && <span className="a2-who__gain">{gain}</span>}

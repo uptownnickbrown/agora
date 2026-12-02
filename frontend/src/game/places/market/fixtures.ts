@@ -187,6 +187,8 @@ export function makeMockMarket(sc: MarketScenario, opts: {
   onPurse?: (coins: number, held: Record<string, number>, orders: ReturnType<MockMarket["orders"]>) => void;
   /** the town deals by itself every few seconds (default true) */
   alive?: boolean;
+  /** a purse of exactly what buying `qty` of `good` from the cheapest stalls costs (the "tight purse" Lab state) */
+  tight?: { good: string; qty: number };
 } = {}): MockMarket {
   const setup = SETUPS[sc];
   let coins = setup.coins;
@@ -269,6 +271,14 @@ export function makeMockMarket(sc: MarketScenario, opts: {
       history, prints, volume: prints.reduce((n, x) => n + x.qty, 0), high: ps.length ? Math.max(...ps) : null, low: ps.length ? Math.min(...ps) : null,
       rules, tags: setup.tags?.[g.id] ?? [], dayHist,
     });
+  }
+  if (opts.tight) {
+    const b = books.get(opts.tight.good);
+    if (b) {
+      let rem = opts.tight.qty, cost = 0;
+      for (const r of b.stalls.slice().sort((x, y) => x.price - y.price)) { if (rem <= 0) break; const q = Math.min(rem, r.qty); cost += q * r.price; rem -= q; }
+      if (rem === 0) coins = cost;
+    }
   }
   for (const m of setup.mine ?? []) {
     const b = books.get(m.good);
@@ -503,15 +513,16 @@ export function makeMockMarket(sc: MarketScenario, opts: {
       }
       const rows = sell ? b.buyers : b.stalls;
       rows.sort((x, y) => (sell ? y.price - x.price : x.price - y.price));
-      // can the purse cover the worst case?
+      // can the purse cover it? Like the town (services/market.py), a buy with a top price sets
+      // aside qty x that price before it walks the stalls; with no top price, the walked cost
       if (!sell) {
-        let rem = qty, cost = 0;
-        for (const r of rows) {
-          if (rem <= 0 || (price != null && r.price > price)) break;
-          const q = Math.min(rem, r.qty); cost += q * r.price; rem -= q;
+        let cost = 0;
+        if (price != null) cost = qty * price;
+        else {
+          let rem = qty;
+          for (const r of rows) { if (rem <= 0) break; const q = Math.min(rem, r.qty); cost += q * r.price; rem -= q; }
         }
-        if (price != null) cost += rem * price;
-        if (cost > coins) throw new Error("insufficient coins for that order");
+        if (cost > coins) throw new Error(`not enough coins (have ${coins}, need ${cost})`);
       }
       const fills: OrderResult["fills"] = [];
       let rem = qty, delta = 0;

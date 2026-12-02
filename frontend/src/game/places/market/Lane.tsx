@@ -12,7 +12,7 @@ import type { MarketSource } from "./data";
 import { AgainstStrip, Decrees, HeldStrip, OrderSheet, ShortageStrip, PriceChart, StandHint, withoutOrder } from "./lanebits";
 import { capQueue, chipOf, contraryTag, decreeHold, freeDir, loudDir } from "./prices";
 import {
-  ago, bestInstant, chanceWord, clamp, count, counterparts, fairQty, fmt, friendly, makePlan, ord, queueSpot, quip, rowKey,
+  ago, bestInstant, buySteps, chanceWord, clamp, count, counterparts, fairQty, fmt, friendly, makePlan, ord, queueSpot, quip, rowKey,
   nick, rulerSpan, shortName, suppressedLine, TAGS, unit,
 } from "./logic";
 import type { Plan } from "./logic";
@@ -142,11 +142,13 @@ function chatter(lane: Lane, n: number): { face: Face; from: Side; text: string 
   const lines = fromStall ? [
     i === 0 ? `Cheapest ${us} in the lane. ${r.price}!` : `${r.price} a ${u}. Worth the walk.`,
     tag === "over:drought" ? "Rain at last. Nobody pays drought prices now." : tag === "over:festival" ? "The crowds went home. I'll take less." : tag === "drought" ? "Hard to come by this week. Price reflects it." : tag === "festival" ? "Festival week! Buy before they're gone." : tag === "bumper" ? "So much about I can hardly give it away." : `Fresh ${us}! ${r.price} each.`,
-    lane.best_buy != null && i === 0 ? `Somebody offer me more than ${lane.best_buy}, please.` : `${r.qty} left at ${r.price}.`,
+    // the best offer from somebody else, as the board's "the Market pays" counts it (your own sign left out)
+    buyers.length && i === 0 ? `Somebody offer me more than ${buyers[0].price}, please.` : `${r.qty} left at ${r.price}.`,
   ] : [
     i === 0 ? `Who'll sell me a ${u} for ${r.price}?` : `${r.price} is my limit. I can wait.`,
     tag === "over:drought" ? "The drought is over. I'll wait for it to get cheaper." : tag === "over:festival" ? "Festival's done. My purse is shut again." : tag === "drought" ? "These prices! Blame the drought." : tag === "lull" ? "Quiet today. No hurry on my side." : tag === "festival" ? "Festival coppers burning a hole in my pocket." : `I'd take ${r.qty} at ${r.price}, coppers ready.`,
-    lane.best_sell != null && i === 0 ? `Stalls sell at ${lane.best_sell}? I'll hold at ${r.price}.` : "Somebody always gives in before the bell.",
+    // the cheapest stall that is not yours, the board's "stalls sell at"
+    stalls.length && i === 0 ? `Stalls sell at ${stalls[0].price}? I'll hold at ${r.price}.` : "Somebody always gives in before the bell.",
     // the same face can be a keen buyer here and a careful one at a shop counter: they say why
     ...(r.owner.kind === "townsfolk" ? [`Here I buy for the whole household, so ${r.price} it is. At a shop counter it's my own purse, and that's tighter.`] : []),
     // under a cap with nothing for sale: the queue says so
@@ -693,8 +695,34 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
       }
     }
     try {
-      const res = await src.order({ good_id: good, side, qty, price: plan.price, ttl_days: 2 });
-      await perform(res, { side, qty, price: plan.price }, ready, pre);
+      // the button quotes the walked cost; when the purse covers that but not qty x the top price,
+      // buy stall by stall so the town sets aside exactly what each step costs
+      const steps = buySteps(plan, coins);
+      if (!steps) {
+        const res = await src.order({ good_id: good, side, qty, price: plan.price, ttl_days: 2 });
+        await perform(res, { side, qty, price: plan.price }, ready, pre);
+      } else {
+        let res: OrderResult = { order_id: null, status: "unfilled", fills: [], filled_qty: 0, coins_delta: 0 };
+        let asked = 0, at = plan.price, tail: string | null = null;
+        for (let i = 0; i < steps.length; i++) {
+          const s = steps[i];
+          let r: OrderResult;
+          try { r = await src.order({ good_id: good, side, qty: s.qty, price: s.price, ttl_days: 2 }); }
+          catch (e: any) { if (i === 0) throw e; tail = friendly(e?.message ?? "", ready); break; }
+          asked += s.qty; at = s.price;
+          res = {
+            order_id: r.order_id ?? res.order_id,
+            status: r.status === "open" ? "open" : r.status === "suppressed" && !res.filled_qty ? "suppressed" : res.filled_qty + (r.filled_qty ?? 0) > 0 ? "filled" : r.status,
+            fills: res.fills.concat(r.fills ?? []),
+            filled_qty: res.filled_qty + (r.filled_qty ?? 0),
+            coins_delta: res.coins_delta + (r.coins_delta ?? 0),
+          };
+          // the lane moved under us (a stall sold out, a sign went up): stop here and say what happened
+          if (r.status !== "filled" || (r.filled_qty ?? 0) < s.qty) break;
+        }
+        await perform(res, { side, qty: asked, price: at }, ready, pre);
+        if (tail) setNote({ tone: "info", text: tail });
+      }
     } catch (e: any) {
       setDealKeys(new Set()); setReceipt(null);
       refuse(friendly(e?.message ?? "", ready));
