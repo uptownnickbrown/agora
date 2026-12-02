@@ -70,6 +70,9 @@ QUESTION = {"lo": "ch3-deadweight", "prompt": "Rina values a loaf", "tap": "coin
 CHAT_QUESTION = "How do I know if my shop prices are too high?"
 # A lesson on the console's Interventions tab, opened to its preview. The shot only reads: it never presses "Start this lesson".
 THIS_WEEK = '.panel:has(h3:text-is("This week"))'   # the first card on the console's Dashboard tab
+# The lesson pictures are taken in a world with NO drought running. In the demo world the scripted week-3 drought
+# is still on, so the lesson's preview there says its drought step is skipped, which is not what the page describes.
+LESSON_INSTRUCTOR = os.environ.get("AGORA_SHOT_LESSON_INSTRUCTOR", "qaw6.instructor@agora-u.edu")
 LESSON = "Shortage by nightfall"                 # the one-click lesson the page's Thursday paragraph describes
 LESSON_TILE = f'.panel:has(h3:text-is("Lessons")) [role="button"]:has(b:text-is("{LESSON}"))'
 LESSON_OPEN = '.panel:has(h3:text-is("Lessons")) ol'
@@ -78,7 +81,7 @@ LESSON_OPEN = '.panel:has(h3:text-is("Lessons")) ol'
 # who:      the account the shot is taken as
 #           lab        nobody: a Lab fixture page, no login, no server
 #           visitor    the demo door (POST /demo/student), one new visitor per run
-#           instructor qademo.instructor@agora-u.edu / agora-qa, read-only
+#           instructor qademo.instructor@agora-u.edu / agora-qa, read-only (a shot's `account` names another: the lesson shots do)
 #           email      the Monday Brief's own HTML (the instructor's GET digest/preview), rendered alone
 # url:      path on AGORA_WEB; {wid} is the demo world's id
 # viewport: CSS pixels, always shot at 2x
@@ -104,10 +107,12 @@ SHOTS: list[dict] = [
          out=[("rush-sm.webp", 400), ("rush.webp", 600), ("rush-2x.webp", 780)]),
     dict(name="reveal", who="lab", url=SHOP + "?preset=mid&view=reveal&seed=12", viewport=PHONE,
          steps=[("wait_for", ".a2-reveal__cardhead"), ("wait", 3500),
-                ("scroll_to", "document.querySelector('.a2-reveal__cardhead').parentElement", -5), ("wait", 900)],   # the card's title and Pip's question both in view
+                ("scroll_to", "document.querySelector('.a2-reveal__cardhead').parentElement", -13), ("wait", 900)],   # the card's title and Pip's question both in view
          clip=None, out=[("reveal-sm.webp", 400), ("reveal.webp", 600), ("reveal-2x.webp", 780)]),
-    dict(name="lane", who="lab", url=MARKET + "?scenario=mid&good=bread", viewport=PHONE,
-         steps=[("wait_for", ".a2-who--stall"), ("wait", 1800)], clip=None,
+    dict(name="lane", who="lab", url=MARKET + "?scenario=shortage&good=bread&alive=0&side=buy", viewport=PHONE,
+         # the bread lane on the day of a price ceiling: the shortage strip, no stalls, buyers stamped "Unserved"
+         # (the everyday lane, with classmates' stalls, is the `undercut` shot)
+         steps=[("wait_for", ".a2-against"), ("wait", 2000)], clip=None,
          out=[("lane-sm.webp", 400), ("lane.webp", 600), ("lane-2x.webp", 780)]),
     dict(name="ring", who="lab", url=RING + "?cart=buy&at=6300&freeze=1", viewport=PHONE,
          steps=[("wait_for", ".a2-rc__dialwrap"), ("wait", 1500)], clip=None,
@@ -134,11 +139,11 @@ SHOTS: list[dict] = [
          clip=("panels", ["This week"], 12), out=[("thisweek-800.webp", 800)], quality=82),
 
     # ── one-click lessons ──
-    dict(name="lesson", who="instructor", url="/#/{wid}", viewport=DESK,
+    dict(name="lesson", who="instructor", account=LESSON_INSTRUCTOR, url="/#/{wid}", viewport=DESK,
          steps=[("tab", "Interventions"), ("click", LESSON_TILE), ("wait_for", LESSON_OPEN), ("wait", 700)],
          clip=("panels", ["Lessons"], 16), out=[("lesson-1600.webp", 1600), ("lesson-2x.webp", 2240)], quality=80),
 
-    dict(name="lesson-m", who="instructor", url="/#/{wid}", viewport=(840, 900),      # phones get a narrower console (above its 760px breakpoint)
+    dict(name="lesson-m", who="instructor", account=LESSON_INSTRUCTOR, url="/#/{wid}", viewport=(840, 900),      # phones get a narrower console (above its 760px breakpoint)
          steps=[("tab", "Interventions"), ("click", LESSON_TILE), ("wait_for", LESSON_OPEN), ("wait", 1500)],
          clip=("panels", ["Lessons"], 12), out=[("lesson-800.webp", 800)], quality=82),
 
@@ -274,7 +279,7 @@ class Session:
     def __init__(self, reuse: str | None):
         self.reuse = Path(reuse) if reuse else None
         self._visitor: dict | None = None
-        self._instructor: dict | None = None
+        self._instructors: dict[str, dict] = {}
         self._brief: str | None = None
 
     def visitor(self) -> dict:
@@ -296,12 +301,13 @@ class Session:
         self._visitor = v
         return v
 
-    def instructor(self) -> dict:
-        if not self._instructor:
-            token = api("/auth/login", body={"email": INSTRUCTOR[0], "password": INSTRUCTOR[1]})["token"]
+    def instructor(self, email: str | None = None) -> dict:
+        email = email or INSTRUCTOR[0]
+        if email not in self._instructors:
+            token = api("/auth/login", body={"email": email, "password": INSTRUCTOR[1]})["token"]
             wid = api("/auth/me", token)["worlds"][0]["world_id"]
-            self._instructor = {"token": token, "world_id": wid}
-        return self._instructor
+            self._instructors[email] = {"token": token, "world_id": wid}
+        return self._instructors[email]
 
     def brief_html(self) -> str:
         if not self._brief:
@@ -473,7 +479,7 @@ def shoot(browser, session: Session, shot: dict) -> bytes:
                 "localStorage.setItem('agora_returning', '1');"
                 f"localStorage.setItem('a2_dawn_{v['player_id']}', '{wid}:{v['day']}');")   # the morning report, skipped on this device only
         elif who == "instructor":
-            i = session.instructor()
+            i = session.instructor(shot.get("account"))
             wid = i["world_id"]
             ctx.add_init_script(f"localStorage.setItem('agora_token', {json.dumps(i['token'])});"
                                 "localStorage.setItem('agora_returning', '1');")
