@@ -152,7 +152,7 @@ async def test_grade(monkeypatch, scenario):
         assert (score, feedback) == (85, "Right on the mechanism.")
         (call,) = client.calls
         assert call["model"] == get_settings().model_grader
-        assert call["thinking"] == {"type": "disabled"}                 # Haiku: no thinking
+        assert "thinking" not in call                                    # the grader thinks (adaptive is the default)
     else:
         assert (score, feedback) == (70, "A solid instinct. I can see the key idea in there.")
         if scenario == "budget":
@@ -364,7 +364,7 @@ def test_the_defaults_are_the_current_models():
 
 
 def test_thinking_off_is_spelled_per_model():
-    off = llm.ROUTES["grade"]
+    off = llm.ROUTES["crier_polish"]
     assert llm._thinking_param(off, "claude-haiku-5-5") == {"type": "disabled"}
     assert llm._thinking_param(off, "claude-sonnet-5-5") == {"type": "between_tools"}
     assert llm._thinking_param(off, "claude-opus-5-5") is None
@@ -431,3 +431,11 @@ async def test_a_refused_or_cut_off_call_still_counts_against_the_budget():
             await llm.ask(FakeClient(scenario), "grade", world=world, system="s",
                           messages=[{"role": "user", "content": "x"}])
         assert llm.spent_micros(world) > before
+
+
+def test_grading_thinks_because_it_decides_mastery():
+    """The written-answer grader runs with adaptive thinking: with thinking off
+    it passed 18% of wrong-but-plausible answers on the labelled set."""
+    route = llm.ROUTES["grade"]
+    assert route.thinking == "adaptive" and route.max_tokens >= 2000
+    assert llm._thinking_param(route, "claude-haiku-5-5") is None

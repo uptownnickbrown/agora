@@ -102,8 +102,12 @@ class Route:
 
 
 ROUTES: dict[str, Route] = {r.name: r for r in (
+    # Grading a written answer decides mastery, so it thinks (briefly). Measured
+    # on 155 hand-labelled answers (docs/design/MODEL_EVAL.md): with thinking off,
+    # 18% of wrong-but-plausible answers scored 50 or more; with adaptive
+    # thinking at low effort, 1%, for about $0.00014 a call and 1.8 s.
+    Route("grade", "model_grader", "low", "adaptive", 2000, 30.0),
     # Haiku: short, high-volume, latency-felt. No thinking; the reply is a line.
-    Route("grade", "model_grader", "low", "off", 600, 20.0),
     Route("crier_polish", "model_classify", "low", "off", 600, 20.0),
     Route("caravan_line", "model_classify", "low", "off", 300, 2.5, max_retries=0),
     # Sonnet: the tutor. Chat and the refine/appeal loop think only when a
