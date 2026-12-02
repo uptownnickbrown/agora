@@ -291,7 +291,7 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
                             </span>
                           )}
                           {stampsOf(s).today > 0 && <span className="a2-lot__stamps" aria-label={`${stampsOf(s).today} stamps today`}><img src="/assets/ui/stamp_lantern.png" alt="" /><b className="a2-num">{stampsOf(s).today}</b></span>}
-                          <Shopfront front={s.front} pieces={s.equipped} name={s.shop_name} still lit={s.open}
+                          <Shopfront front={s.front} pieces={s.equipped.map((id) => ({ id, grade: s.grades?.[id] ?? 0 }))} name={s.shop_name} still lit={s.open}
                                      goods={out.map((x) => x.good_id)} label={s.you ? "Back to your own shop" : `Step into ${s.shop_name}`}
                                      onClick={() => step(s)} />
                         </div>
@@ -374,8 +374,14 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
           <div className="a2-peek">
             <div className="a2-peek__stage">
               <Street className="a2-peek__street">
-                <div className="a2-peek__lot"><Shopfront front={sel.front} pieces={sel.equipped} name={sel.shop_name} lit={sel.open} goods={sel.shelves.filter((x) => x.qty > 0).map((x) => x.good_id)} /></div>
+                <div className="a2-peek__lot"><Shopfront front={sel.front} pieces={sel.equipped.map((id) => ({ id, grade: sel.grades?.[id] ?? 0 }))} name={sel.shop_name} lit={sel.open} goods={sel.shelves.filter((x) => x.qty > 0).map((x) => x.good_id)} /></div>
               </Street>
+              {sel.patron && (
+                <span className="a2-peek__plaque">
+                  <i aria-hidden />
+                  <span><b>{sel.patron.first_patron ? "First Patron of the town" : "A patron of the town"}</b>{sel.patron.best?.fixture ? `${sel.patron.best.fixture}. ` : ""}{sel.patron.total.toLocaleString("en-US")} coppers endowed.</span>
+                </span>
+              )}
               {warsOn && sel.houseKey && (
                 <span className={cx("a2-peek__house", mate(sel) && "is-mate")} style={{ ["--house" as any]: sel.houseColor ?? "#8A6A48" }}>
                   <Art src={`/assets/rank/house_${sel.houseKey}.webp`} fallback={<i />} />

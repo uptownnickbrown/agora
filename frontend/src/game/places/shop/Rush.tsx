@@ -10,13 +10,15 @@ import { Coin, cx, Icon, IconBtn, Portrait } from "../../../ui";
 import { portraitUrl } from "../../model";
 import { game } from "../../store";
 import { errorLine, isDropped, isStale, shopApi } from "./api";
-import { pieceArt, spotOf } from "./kit";
+import { kitArtFallback, pieceArt, spotOf } from "./kit";
+import { noteRush } from "./memory";
 import { Pile } from "./Stock";
 import { useHold } from "./TagRuler";
 import type { RushDriver } from "./practice";
 import { purseCue, pushLesson, pushPraise, stanceOf } from "./tells";
 import type { ActResponse, Customer, CustomerType, Reveal, Rival, RushAction, RushShelf, RushStart, Standing, Tell } from "./types";
 import { makeVoice, Noticed, shownSteal } from "./voice";
+import { ShopWars, starsLeft } from "./wars";
 import { count, folkName, fmt, goodName, snap, stepFor, tidyLine, TYPE_LABEL, unit } from "./words";
 
 type Phase = "banner" | "enter" | "wait" | "sending" | "result" | "idle" | "closing" | "counting" | "dropped";
@@ -107,7 +109,13 @@ function HaggleBtn({ tone, label, price, hot, odds, onPress, disabled }: {
   );
 }
 
-export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, practice, noticed, recs }: {
+export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, practice, noticed, recs, tutored, credit, wars }: {
+  /** false when the town calls this a grand opening but the shop has plainly traded before (a shopkeeper seeded mid-course): no coaching */
+  tutored?: boolean;
+  /** the kit piece that earns the tips, so a tip is credited to it */
+  credit?: { tips?: { name: string; art: string } | null } | null;
+  /** the player's house while the Market Wars run: every star scores for it */
+  wars?: ShopWars | null;
   /** the one recommended tag per good (shop/verdict.ts), so a mid-rush fix points where the tag sheet would */
   recs?: Record<string, number>;
   /** what the street might remark on: the shop's name, a new piece, a sell-out */
@@ -137,9 +145,9 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
   const [gone, setGone] = useState<"" | "sold" | "walk">("");
   const [line, setLine] = useState("");
   const [emote, setEmote] = useState<Emote>(null);
-  const grand = !!start.grand_opening && !practice;
+  const grand = !!start.grand_opening && !practice && tutored !== false;
   const [banner, setBanner] = useState<{ t: string; s?: string } | null>(practice ? { t: "Dry run", s: "Same faces, new tags" }
-    : start.resumed ? { t: "Back at the counter", s: "" } : grand ? { t: "Grand opening!", s: "Pip is at your elbow" } : start.token_spent ? { t: "Open again!", s: "One more, on the bell" } : { t: "Open!", s: "Here they come" });
+    : start.resumed ? { t: "Back at the counter", s: "" } : start.consignment ? { t: "On consignment", s: `${folkName(start.consignment.supplier.name)}'s crate of ${count(start.consignment.good_id, start.consignment.qty)}` } : grand ? { t: "Grand opening!", s: "Pip is at your elbow" } : start.token_spent ? { t: "Open again!", s: "One more, on the bell" } : { t: "Open!", s: "Here they come" });
   /** a price named over the tag is in the air: the customer is thinking it over */
   const [asking, setAsking] = useState<{ price: number; pair: boolean } | null>(null);
   const [coach, setCoach] = useState<string | null>(grand && !start.resumed ? start.coach ?? null : null);
@@ -155,7 +163,9 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
   const [problem, setProblem] = useState("");
   const [dearRun, setDearRun] = useState(0);
   /** a customer who found the tag too dear is standing there: match the market, or let them go */
-  const [dear, setDear] = useState<{ i: number; to: number; label: string } | null>(null);
+  const [dear, setDear] = useState<{ i: number; to: number; label: string; /** the keep-or-lower question was answered "keep" at this tag already */ again?: boolean } | null>(null);
+  /** the town is holding the clock for the customer at the counter */
+  const [held, setHeld] = useState(false);
   const [lost, setLost] = useState<Record<string, number>>({});
   const [frac, setFrac] = useState(1);
   const [ding, setDing] = useState(0);
@@ -178,16 +188,20 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
   const refs = {
     scene: useRef<HTMLDivElement>(null), cust: useRef<HTMLImageElement>(null), pile: useRef<HTMLDivElement>(null),
     bell: useRef<HTMLImageElement>(null), streak: useRef<HTMLSpanElement>(null), stars: useRef<HTMLSpanElement>(null),
-    tag: useRef<HTMLDivElement>(null),
+    tag: useRef<HTMLDivElement>(null), house: useRef<HTMLSpanElement>(null),
   };
   const live = useRef({
     alive: true, phase: "banner" as Phase, cust: null as Customer | null, deadline: Date.now() + (start.remaining_s ?? start.duration_s) * 1000,
     pending: null as { good_id: string; price: number } | null, lastAct: null as { i: number; action: RushAction; price?: number } | null,
     patienceT: 0, lastCall: false, closing: false, streak: start.streak ?? 0, stars: start.stars ?? 0, served: 0, asked: null as number | null,
-    matchAndGo: () => {}, shelves: start.shelves, fixFor: (_g: string, _tag: number): { to: number; label: string } | null => null,
+    matchAndGo: () => {}, shelves: start.shelves, fixFor: (_g: string, _tag: number, _c?: Customer | null): { to: number; label: string } | null => null,
     halfOk: (_c: Customer): boolean => true, greeted: new Set<number>(), ask: (_price: number) => {}, pair: () => {},
     /** when the server holds its clock for a coached customer, the moment the hold began */
     heldAt: 0, lowerOk: (_c: Customer): boolean => false,
+    /** per good, the tag the keep-or-lower question was last answered "keep" at */
+    dearKept: {} as Record<string, number>,
+    /** what a regular remembers of last time, and who said it first: one memory is one remark a rush */
+    memSeen: new Map<string, number>(), starsScored: 0, lastI: -1, closingSaid: false,
   });
   const L = live.current;
   const phaseTo = (p: Phase) => { L.phase = p; setPhase(p); };
@@ -199,6 +213,8 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
   const finish = useCallback(async (why?: string) => {
     if (L.closing) return;
     L.closing = true;
+    // how the street ended: seconds still on the clock when the last customer left, so the kit ladder can say what would pay off
+    if (!practice) noteRush({ idle: why === "no_more" ? Math.max(0, Math.round((L.deadline - Date.now()) / 1000)) : 0 });
     clearTimeout(L.patienceT);
     setPatience(null);
     setDear(null);
@@ -250,16 +266,23 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
 
   const enter = useCallback(async (c: Customer) => {
     if (!L.alive || L.closing) return;
-    L.cust = c;
+    // when a second face in the same rush would remember the very same thing about last time, theirs is left unsaid
+    const memo = c.tells.find((t) => t.about === "memory");
+    if (memo) {
+      const k = memo.text.replace(/^Visit \d+\.\s*/, ""), first = L.memSeen.get(k);
+      if (first != null && first !== c.i) c = { ...c, tells: c.tells.filter((t) => t !== memo) }; else L.memSeen.set(k, c.i);
+    }
+    L.cust = c; L.lastI = c.i;
     setGone("");
     setCust(c);
     setEmote(null);
     const shelfBare = c.opening.kind === "walk" && (L.shelves.find((x) => x.good_id === c.good_id)?.qty ?? 1) <= 0;
     setLine(shelfBare ? `Oh. No ${goodName(c.good_id).toLowerCase()} left? I will come earlier next time.` : tidyLine(voice.opening(c)));
     setDear(null); setMended(null); setAsking(null);
-    setCoach(c.coach ?? null);
+    setCoach(grand ? c.coach ?? null : null);
     setWaitsForYou(false);
     L.heldAt = c.hold_clock ? Date.now() : 0;
+    setHeld(!!c.hold_clock);
     phaseTo("enter");
     // each kind of customer arrives their own way
     if (c.type === "caravan") { sfx.play("thud"); haptic("heavy"); }
@@ -279,6 +302,7 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
       if (warm) { sfx.play("chime"); haptic("tick"); fx.burst({ at: refs.cust.current, n: 9, dist: 62, kind: "spark" }); }
       fx.floatText({ at: refs.cust.current, text: known.hail, tone: warm ? "star" : "note", dy: -70, dur: 1100 });
     }
+    if (c.closing && !L.closingSaid && !reducedMotion()) { L.closingSaid = true; fx.floatText({ at: refs.cust.current, text: "In before the bell", tone: "note", dy: -70, dur: 1100 }); }
     if (o.kind === "offer" && o.offer != null) { setEmote({ kind: "offer", text: `${o.offer}?` }); sfx.play("coo"); }
     else if (o.kind === "rival" && o.rival) { setEmote({ kind: "rival", text: `${o.rival.price}?` }); sfx.play("coo"); }
     else if (shownSteal(c)) setEmote({ kind: "steal", text: "A steal!" });
@@ -292,19 +316,23 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
       // the streak ends the moment they shake their head, whatever is tapped next: say so now, not after the tap
       if (L.streak >= 2 && !L.lowerOk(c) && !reducedMotion()) fx.floatText({ at: refs.streak.current ?? refs.cust.current, text: "streak lost", tone: "loss", dy: 30, dur: 900 });
       phaseTo("wait");
-      const fixTo = bare ? null : L.fixFor(c.good_id, c.tag);
-      if (fixTo) setDear({ i: c.i, ...fixTo });
-      const ms = fixTo ? (fast() ? 2400 : 4200) : fast() ? 700 : 1300;
-      if (fixTo) setPatience({ key: c.i, ms });
+      const fixTo = bare ? null : L.fixFor(c.good_id, c.tag, c);
+      /* the keep-or-lower question is put once per tag. After "keep", the next ones who balk are a count beside the tag, not a
+         stop; unless the town lets this very customer be called back at a lower price, which is a sale to win or lose each time */
+      const kept = !!fixTo && L.dearKept[c.good_id] === c.tag;
+      const ask = !!fixTo && (!kept || L.lowerOk(c));
+      if (fixTo && ask) setDear({ i: c.i, ...fixTo, again: kept });
+      const ms = ask ? (kept ? (fast() ? 1700 : 2800) : fast() ? 2400 : 4200) : fast() ? 700 : 1300;
+      if (ask) setPatience({ key: c.i, ms });
       clearTimeout(L.patienceT);
-      L.patienceT = window.setTimeout(() => { if (L.alive && !L.closing && L.phase === "wait" && L.cust === c) send("next", true); }, reducedMotion() && !fixTo ? 120 : ms);
+      L.patienceT = window.setTimeout(() => { if (L.alive && !L.closing && L.phase === "wait" && L.cust === c) send("next", true); }, reducedMotion() && !ask ? 120 : ms);
       return;
     }
     setDearRun(0);
     phaseTo("wait");
     clearTimeout(L.patienceT);
     // the grand opening's coached customers wait: a first-time reader is taking in Pip, the line, the tell and three buttons at once
-    if (grand && (c.coach || c.hold_clock)) { setPatience(null); setWaitsForYou(true); return; }
+    if ((grand && c.coach) || c.hold_clock) { setPatience(null); setWaitsForYou(true); return; }
     const ms = c.patience_s * 1000;
     setPatience({ key: c.i, ms });
     L.patienceT = window.setTimeout(() => { if (L.alive && L.phase === "wait" && L.cust === c) send("next", true); }, ms);
@@ -320,6 +348,8 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
     // the bell had already rung on the server: nothing was settled, close up
     if (!x) { setCust(null); setEmote(null); L.cust = null; finish(r.reason ?? "bell"); return; }
     if (r.remaining_s != null) L.deadline = Date.now() + r.remaining_s * 1000;
+    // kept waiting past their patience: the town says they had already gone
+    timedOut = timedOut || !!x.timed_out;
     const pushed = x.push ?? null, pair = x.upsell ?? null;
     const lowered = L.lastAct?.action === "lower" && L.lastAct.i === c.i;
     const sour = pushed === "missed" || pushed === "walked";
@@ -355,14 +385,25 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
       if (practice) { if (!reducedMotion()) fx.floatText({ at: custEl, text: `+${fmt(x.coins)}`, tone: "note", coin: true }); }
       else if (reducedMotion()) fx.bump("purse");
       else fx.coins({ from: custEl, amount: x.coins });
-      if (x.tip > 0 && !reducedMotion()) setTimeout(() => L.alive && fx.floatText({ at: custEl, text: `+${x.tip} tip`, tone: "note", dy: -86 }), 260);
+if (x.tip > 0 && !reducedMotion()) setTimeout(() => L.alive && fx.floatText({ at: custEl, text: credit?.tips ? `+${x.tip} tip: ${credit.tips.name}` : `+${x.tip} tip`, tone: "note", dy: -86 }), 260);
       setTake((t) => t + x.coins);
       setLost((m) => ({ ...m, [c.good_id]: 0 }));
       const starred = r.star ?? r.stars > L.stars;
+      // during the Wars the star goes on to the house crest, with what it is worth while stars still score today
+      const toHouse = () => {
+        if (!wars || practice || !refs.house.current || !L.alive) return;
+        const room = starsLeft(wars), scores = room == null || L.starsScored < room;
+        L.starsScored += 1;
+        fx.fly({ src: "/assets/ui/icon_star.png", from: refs.stars.current, to: refs.house.current, n: 1, size: 20, dur: 420, arc: 16, spread: 0, onDone: () => {
+          if (!L.alive) return;
+          fx.ring({ at: refs.house.current });
+          fx.floatText({ at: refs.house.current, text: scores ? (wars.starPts > 0 ? `+${wars.starPts} ${wars.short}` : `For ${wars.short}`) : "Today's stars are in", tone: scores ? "star" : "note", dy: 40, dur: 1100 });
+        } });
+      };
       if (starred) {
         setTimeout(() => {
           if (!L.alive) return;
-          fx.fly({ src: "/assets/ui/icon_star.png", from: refs.streak.current ?? custEl, to: refs.stars.current, n: 1, size: 26, dur: 480, arc: 30, spread: 0, onDone: () => { sfx.play("star"); fx.ring({ at: refs.stars.current }); setStars(r.stars); } });
+          fx.fly({ src: "/assets/ui/icon_star.png", from: refs.streak.current ?? custEl, to: refs.stars.current, n: 1, size: 26, dur: 480, arc: 30, spread: 0, onDone: () => { sfx.play("star"); fx.ring({ at: refs.stars.current }); setStars(r.stars); toHouse(); } });
         }, 240);
       } else setStars(r.stars);
       L.stars = r.stars;
@@ -396,6 +437,25 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
     enter(r.customer);
   };
 
+  /** A too-dear customer called back at a lower tag: the tag is saved, and the same face turns round and decides again. */
+  const callBack = (r: ActResponse) => {
+    if (r.shelves.length) { setShelves(r.shelves); L.shelves = r.shelves; }
+    if (r.remaining_s != null) L.deadline = Date.now() + r.remaining_s * 1000;
+    const c = r.customer!;
+    setDear(null); setAsking(null); setDearRun(0);
+    L.cust = c; setCust(c);
+    setLost((m) => ({ ...m, [c.good_id]: 0 }));
+    const still = c.opening.kind === "walk";
+    setEmote(still ? { kind: "walk", text: "Still too dear" } : c.opening.kind === "offer" && c.opening.offer != null ? { kind: "offer", text: `${c.opening.offer}?` } : { kind: "happy", text: "Oh?" });
+    setLine(still ? `${c.tag}? Kind of you to try. Still more than I have.` : c.opening.kind === "buy" ? `${c.tag}? Now that I can do.` : tidyLine(c.opening.line) || `${c.tag}? Closer. Let us talk.`);
+    if (!still) { sfx.play("chime"); haptic("success"); fx.burst({ at: refs.cust.current, kind: "spark", n: 10, dist: 60 }); }
+    phaseTo("wait");
+    clearTimeout(L.patienceT);
+    const ms = still ? 1300 : c.patience_s * 1000;
+    setPatience(still ? null : { key: c.i + 1000, ms });
+    L.patienceT = window.setTimeout(() => { if (L.alive && !L.closing && L.phase === "wait" && L.cust === c) send("next", true); }, ms);
+  };
+
   /** Ask the server where the rush stands and pick up from there. */
   const resync = async () => {
     try {
@@ -420,7 +480,10 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
     clearTimeout(L.patienceT);
     phaseTo("sending");
     setProblem("");
-    setWaitsForYou(false);
+    setWaitsForYou(false); setHeld(false);
+    // a too-dear customer sent on their way with the tag as it stands: the question has had its answer for this tag
+    if (action === "next" && c.opening.kind === "walk" && !timedOut) L.dearKept[c.good_id] = c.tag;
+    else if (action === "next" && c.opening.kind === "walk" && L.dearKept[c.good_id] == null) L.dearKept[c.good_id] = c.tag;
     // a clock the server held for this customer starts again from where it stopped
     if (L.heldAt) { L.deadline += Date.now() - L.heldAt; L.heldAt = 0; }
     L.lastAct = { i: c.i, action, price };
@@ -439,6 +502,7 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
       clearTimeout(slowT); setSlow(false);
       if (!L.alive) return;
       if (tag && L.pending === tag) { L.pending = null; setPending(null); }
+      if (!r.result && r.customer && !r.done && (r.relowered || (action === "lower" && r.customer.i === c.i))) { callBack(r); return; }
       await perform(r, c, timedOut);
     } catch (e) {
       clearTimeout(slowT); setSlow(false);
@@ -544,7 +608,9 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
 
   /* the one-tap mend for a tag that is scaring people off: the tag the sheet would recommend when the tag is over it, else a
      step off (never straight down to the Market's price: walk-ins pay more than the Market, and the tag sheet says so) */
-  L.fixFor = (g, tag) => {
+  L.fixFor = (g, tag, c) => {
+    // the town names the price this customer can be called back at
+    if (c?.opening.lower && c.actions?.includes("lower") && c.opening.lower.suggest < tag) return { to: Math.max(1, c.opening.lower.suggest), label: "their price" };
     const st = stepFor(tag || 10), rec = recs?.[g] ?? 0;
     if (rec > 0 && tag > rec) return { to: rec, label: "what most can pay" };
     const lower = Math.max(st, Math.min(tag - st, snap(tag * 0.9, st)));
@@ -562,15 +628,18 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
     if (here) send("lower", false, false, to);
     else if (go) { setMended(to); send("next"); }
   };
-  L.matchAndGo = () => { const c = L.cust, d = c && L.fixFor(c.good_id, c.tag); if (c && d) matchTo(d.to, c.good_id, true); };
+  L.matchAndGo = () => { const c = L.cust, d = c && L.fixFor(c.good_id, c.tag, c); if (c && d) matchTo(d.to, c.good_id, true); };
   const lostToTag = lost[good] ?? 0;
   // a one-tap fix between customers only once the tag has cost a sale AND sits over the recommended tag
-  const quick = !pending && !dear && lostToTag > 0 && (recs?.[good] ?? 0) > 0 && shownTag > recs![good] ? L.fixFor(good, shownTag) : null;
+  const quick = !pending && !dear && lostToTag > 0 && (((recs?.[good] ?? 0) > 0 && shownTag > recs![good]) || L.dearKept[good] === shownTag) ? L.fixFor(good, shownTag) : null;
 
   const typed = useTyped(line);
   const o = cust?.opening;
   const waiting = phase === "wait";
-  const qty = cust ? Math.max(1, cust.qty) : 1;
+  const want = cust ? Math.max(1, cust.qty) : 1;
+  // nobody is rung up for more than the shelf holds: the last one on it is all there is to sell
+  const qty = cust && shelf && shelf.qty > 0 ? Math.min(want, shelf.qty) : want;
+  const shortBy = want - qty;
   const tagNow = shelf?.price ?? 0;
   const mid = o?.halfway ?? (o?.offer != null ? Math.ceil((o.offer + tagNow) / 2) : 0);
   // "meet halfway" is only a choice when it is a different price from the other two
@@ -584,7 +653,7 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
   const stealTo = cust && !gone && phase === "wait" && shownSteal(cust) && !pending ? Math.max(shownTag + 2 * step, snap(shownTag * 1.1, step)) : null;
   const stealNudge = stealTo != null && stealTo < (walkedAt[good] ?? Infinity) ? stealTo : null;
   const has = (spot: string) => equipped.find((p) => spotOf(p.id, p.asset) === spot);
-  const awning = has("awning"), cat = has("pet"), lantern = has("doorside"), bunting = has("eaves");
+  const awning = has("awning"), cat = has("pet"), lantern = has("doorside"), bunting = has("eaves"), flag = equipped.find((p) => p.id === "banner_wars");
   // the pieces that live inside: one on the counter, one on the wall behind it
   const onCounter = equipped.find((p) => p.id === "scales" || p.id === "basket"), onWall = equipped.find((p) => p.id === "trophy_shelf" || p.id === "shelf");
   const totalLeft = shelves.reduce((n, s) => n + s.qty, 0);
@@ -596,12 +665,16 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
   // the server lists the legal actions; an older one never sends a push, so the bell stands alone
   const can = (a: string) => !cust?.actions || cust.actions.includes(a);
   const pushes = o?.kind === "buy" && o.push && can("push") ? o.push : null;
-  const point = waiting ? coached(coach, cust?.coach_action) : null;
+  const point = waiting && grand ? coached(coach, cust?.coach_action) : null;
   const goodsOut = Math.max(1, shelves.filter((x) => x.qty > 0).length);
   const stillToCome = cust ? Math.max(0, start.customers_total - (cust.i + 1)) : 0;
   // two at a tenth off only beats one at the tag when the second would not have sold anyway: more on the shelf than faces left to want it
   const spare = !!shelf && shelf.qty - 1 > stillToCome / goodsOut;
-  const pair = o?.kind === "buy" && o.upsell && can("upsell") && (spare || point === "pair" || !!cust?.coach) ? o.upsell : null;
+  const pair = o?.kind === "buy" && o.upsell && can("upsell") && (shelf?.qty ?? 0) >= o.upsell.qty && (spare || point === "pair" || (grand && !!cust?.coach)) ? o.upsell : null;
+  // the badge and the hands must tell one story: a "penny-pincher" whose purse jingles is shown without the badge
+  const cueAll = cust ? purseCue(cust) : null;
+  const chipClash = !!cust && ((cust.type === "thrifty" && (cueAll === "jingle" || cueAll === "spill")) || (cust.type === "flush" && (cueAll === "count" || cueAll === "weigh")));
+  const stillOut = Math.max(0, start.customers_total - (L.lastI + 1));
   const lowerHere = !!cust && L.lowerOk(cust);
   // when the server deals a cue for a haggle, the cue is the read: no second guess from this side of the counter
   const readOdds = !cust?.tells.some((t) => t.about === "purse");
@@ -648,6 +721,7 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
           </div>
           {cat && <img className="a2-rush__cat" src={pieceArt(cat.id, cat.asset)} alt="" />}
           {onWall && <img className="a2-rush__wall" src={pieceArt(onWall.id, onWall.asset)} alt="" />}
+          {flag && <img className="a2-rush__flag" src={pieceArt(flag.id, flag.asset)} alt="" onError={kitArtFallback} />}
           {onCounter && <img className="a2-rush__onc" src={pieceArt(onCounter.id, onCounter.asset)} alt="" />}
 
           {emote && cust && !gone && (
@@ -679,7 +753,7 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
 
         <div className="a2-rush__top">
           <IconBtn label="Step away from the counter" icon={<Icon.back />} onClick={onLeave} />
-          <span className="a2-rush__timer" role="timer" aria-label={`${left} seconds left`}>
+          <span className={cx("a2-rush__timer", held && waiting && "is-held")} role="timer" aria-label={held && waiting ? `The clock is stopped at ${left} seconds` : `${left} seconds left`}>
             <span className="a2-rush__dial">
               <svg viewBox="0 0 44 44" aria-hidden>
                 <circle className="a2-rush__dialtrack" cx="22" cy="22" r="19" />
@@ -687,9 +761,19 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
               </svg>
               <b className={cx("a2-num", left > 99 && "is-long")} key={left <= 10 ? left : "steady"}>{left}</b>
             </span>
-            <small>{left === 1 ? "second" : "seconds"}<br />left</small>
+            <small>{held && waiting ? <>clock<br />stopped</> : <>{left === 1 ? "second" : "seconds"}<br />left</>}</small>
           </span>
           {practice && <span className="a2-rush__dry">Dry run</span>}
+          {stillOut > 0 && phase !== "closing" && phase !== "counting" && (
+            <span className={cx("a2-rush__queue", left <= 10 && "is-late")} aria-label={`${stillOut} more waiting outside`}>
+              <span aria-hidden>{Array.from({ length: Math.min(3, stillOut) }, (_, i) => <i key={i} />)}</span><b className="a2-num">{stillOut}</b><small>outside</small>
+            </span>
+          )}
+          {wars && !practice && (
+            <span className="a2-rush__house" ref={refs.house} style={{ "--house": wars.tint } as React.CSSProperties} role="img" aria-label={`Every star scores for House ${wars.short}`}>
+              <img src={`/assets/rank/house_${wars.key}.webp`} alt="" draggable={false} />
+            </span>
+          )}
           <span className="a2-rush__stars" ref={refs.stars} key={stars}><img src="/assets/ui/icon_star.png" alt="" /><b className="a2-num">{stars}</b></span>
         </div>
       </div>
@@ -702,11 +786,13 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
                 <b>{cust.name}</b>
                 {known
                   ? <span className={cx("a2-rush__chip a2-rush__chip--known", `is-${cust.regular!.standing}`)}>{known.chip}<i className="a2-num">visit {cust.regular!.visits + 1}</i></span>
-                  : <span className={cx("a2-rush__chip", `a2-rush__chip--${cust.type}`)}>{cust.qty > 1 ? `Wants ${cust.qty}` : TYPE_LABEL[cust.type] ?? cust.type_label}</span>}
+                  : (cust.qty > 1 || !chipClash) && <span className={cx("a2-rush__chip", `a2-rush__chip--${chipClash ? "regular" : cust.type}`)}>{cust.qty > 1 ? `Wants ${cust.qty}` : TYPE_LABEL[cust.type] ?? cust.type_label}</span>}
+                {cust.closing && <span className="a2-rush__chip a2-rush__chip--closing">Closing time</span>}
                 <span className="a2-spacer" />
                 <span className="a2-rush__wants"><img src={`/assets/goods/${cust.good_id}.png`} alt="" />{count(cust.good_id, cust.qty)}</span>
               </div>
               <p>{typed || " "}</p>
+              {shortBy > 0 && !gone && phase !== "result" && o?.kind !== "walk" && <span className="a2-rush__short">Wanted {want}, and only {qty} {qty === 1 ? "is" : "are"} left. {folkName(cust.name)} will take {qty === 1 ? "it" : "them"}.</span>}
               {!gone && phase !== "result" && <Notice key={`n${cust.i}`} tells={cust.tells} known={!!known} />}
             </>
           ) : (
@@ -718,7 +804,7 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
         </div>
 
         <div className={cx("a2-rush__patience", waitsForYou && waiting && "is-waiting")} aria-hidden={!waitsForYou}>
-          {waitsForYou && waiting ? <span>No hurry. {cust ? folkName(cust.name) : "They"} will wait while you read.</span>
+          {waitsForYou && waiting ? <span>{held ? "No hurry. The clock is stopped while you read." : `${cust ? folkName(cust.name) : "They"} will wait for you. The clock will not.`}</span>
             : patience && <i key={patience.key} className={cx(phase !== "wait" && "is-held")} style={{ animationDuration: `${patience.ms}ms` }} />}
         </div>
 
@@ -769,22 +855,25 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
             </div>
           ) : cust && o && (waiting || phase === "sending") && (o.kind === "offer" || o.kind === "rival") && o.offer != null ? (
             <div className={cx("a2-rush__hags", !half && "a2-rush__hags--two", phase === "sending" && "is-busy")}>
-              <HaggleBtn tone="take" label={o.kind === "rival" ? "Match it" : "Take it"} price={o.offer} hot="1" odds="sure sale" disabled={!waiting}
+              <HaggleBtn tone="take" label={o.kind === "rival" ? "Match it" : "Take it"} price={o.offer} hot="1" disabled={!waiting}
+                         odds={mkt > 0 && o.offer < mkt ? `Market pays ${fmt(mkt)}` : "sure sale"}
                          onPress={() => send(o.kind === "rival" ? "match" : "take")} />
               {half && <HaggleBtn tone="meet" label="Meet halfway" price={mid} hot="2" odds={readOdds ? oddsWord(chance(cust, mid, tagNow)) : undefined} disabled={!waiting} onPress={() => send("halfway")} />}
               <HaggleBtn tone="firm" label="Hold firm" price={tagNow} hot={half ? "3" : "2"} odds={readOdds ? oddsWord(chance(cust, tagNow, tagNow, start.perks.charm)) : undefined} disabled={!waiting} onPress={() => send("firm")} />
             </div>
           ) : cust && o?.kind === "walk" && dear && dear.i === cust.i && (waiting || phase === "sending") ? (
-            <div className={cx("a2-rush__dear", phase === "sending" && "is-busy")} key={`dear${cust.i}`}>
+            <div className={cx("a2-rush__dear", dear.again && "a2-rush__dear--again", phase === "sending" && "is-busy")} key={`dear${cust.i}`}>
               <p>
                 <b>{lowerHere ? `Too dear for ${folkName(cust.name)}.` : `${folkName(cust.name)} is leaving: too dear.`}</b>{" "}
-                {(recs?.[cust.good_id] ?? 0) > 0 && cust.tag > recs![cust.good_id] ? <>Most walk-ins can pay about <em>{fmt(recs![cust.good_id])}</em>. Your tag says <em>{fmt(cust.tag)}</em>.</>
+                {lowerHere && !dear.again ? <>Call them back at <em>{fmt(dear.to)}</em> and the tag stays there for everyone after.</>
+                  : dear.again ? <>That is <em>{Math.max(2, lost[cust.good_id] ?? 2)}</em> put off by <em>{fmt(cust.tag)}</em>.</>
+                  : (recs?.[cust.good_id] ?? 0) > 0 && cust.tag > recs![cust.good_id] ? <>Most walk-ins can pay about <em>{fmt(recs![cust.good_id])}</em>. Your tag says <em>{fmt(cust.tag)}</em>.</>
                   : dearRun >= 2 ? <>That is {dearRun} in a row put off by <em>{fmt(cust.tag)}</em>.</> : <>{fmt(cust.tag)} is more than this purse holds.</>}
               </p>
               {lowerHere ? (
                 <div className="a2-rush__dearbtns">
                   <button type="button" className="a2-rush__fix" disabled={!waiting} onClick={() => matchTo(dear.to, cust.good_id, true)}>
-                    <small>Knock it down for {folkName(cust.name)}</small>
+                    <small>Call {folkName(cust.name)} back at</small>
                     <b className="a2-num"><Coin size={22} />{fmt(dear.to)}</b>
                   </button>
                   <button type="button" className="a2-rush__keep" disabled={!waiting} onClick={() => { sfx.play("tap"); send("next"); }}>
@@ -821,7 +910,7 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
                         : last.upsell === "took" ? `Sold ${count(last.good, last.qty)} at ${fmt(last.price)} each` : `Sold ${count(last.good, last.qty)}`}
                   </small>
                   <b className="a2-num"><Coin size={30} />+{fmt(last.coins)}</b>
-                  {last.note ? <em>{last.note}</em> : last.tip > 0 && <em>and a {last.tip} tip</em>}
+                  {last.note ? <em>{last.note}</em> : last.tip > 0 && <em className="a2-rush__tipline">and a {last.tip} tip{credit?.tips && <>, thanks to the {credit.tips.name.replace(/^The /, "")}<img src={credit.tips.art} alt="" draggable={false} /></>}</em>}
                 </>
               ) : last.push === "walked" ? (
                 <>
@@ -855,7 +944,7 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
           <div className="a2-grow">
             {!pending && stealNudge && phase !== "closing" ? (
               <button type="button" className="a2-rush__quick a2-rush__quick--up a2-rush__quick--big" onClick={() => { setTag(stealNudge); fx.burst({ at: refs.tag.current, kind: "spark", n: 8, dist: 44 }); }}>
-                <small>A steal for them</small><span>Ask <b>{fmt(stealNudge)}</b> next</span>
+                <small>That tag is a steal</small><span>Raise the tag to <b>{fmt(stealNudge)}</b></span>
               </button>
             ) : !pending && quick ? (
               <button type="button" className="a2-rush__quick a2-rush__quick--big" onClick={() => matchTo(quick.to, good, false)}>
@@ -882,7 +971,9 @@ export function Rush({ start, equipped, rivals, going, onDone, onLeave, driver, 
           <span className="a2-rush__trail">
             {trail.slice(-9).map((t, i) => <Portrait key={`${t.name}${i}`} name={t.name} src={portraitUrl(t.portrait)} size={24} className={t.ok ? "" : "is-lost"} />)}
           </span>
-          <span className="a2-small"><b>{totalLeft}</b> left on the shelves</span>
+          {start.consignment
+            ? <span className="a2-small a2-rush__owed"><b>{totalLeft}</b> left. {folkName(start.consignment.supplier.name)} takes <b>{fmt(start.consignment.wholesale)}</b> for each one sold</span>
+            : <span className="a2-small"><b>{totalLeft}</b> left on the shelves</span>}
         </div>
       </div>
     </div>

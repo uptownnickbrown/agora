@@ -34,7 +34,13 @@ export interface FolkNote {
 export interface KeptAnswer { choice: number; correct: boolean; explanation: string; correct_index: number | null }
 
 /** What the shop looked like, and how it went, the last time the bell rang: so the street can notice what changed. */
-export interface LastRush { kit: string[]; front: string; soldOut: boolean; rushes: number }
+export interface LastRush {
+  kit: string[]; front: string; soldOut: boolean; rushes: number;
+  /** the grade each piece wore, and the plaques on the Patrons' Wall, at that bell */
+  grades?: Record<string, number>; plaques?: number;
+  /** seconds still on the clock when the street ran out of customers (0 when the bell ended it) */
+  idle?: number;
+}
 
 interface Memory {
   dots: Record<string, GoodDots>; folk: Record<string, FolkNote>; seen: string[]; answers: Record<string, KeptAnswer>;
@@ -164,6 +170,10 @@ export const TOWNSFOLK: { name: string; portrait: string; type: string }[] = [
   { name: "Master Aldous", portrait: "folk/merchant", type: "flush" }, { name: "Lord Pettibone", portrait: "folk/nobleman", type: "flush" },
   { name: "Professor Inkwell", portrait: "folk/scholar", type: "flush" }, { name: "Marta", portrait: "folk/farmer", type: "shopper" },
   { name: "Bess Brine", portrait: "folk/fishwife", type: "shopper" }, { name: "Master Thrum", portrait: "folk/weaver", type: "shopper" },
+  { name: "Auntie Clover", portrait: "folk/beekeeper", type: "shopper" }, { name: "Old Wick", portrait: "folk/lamplighter", type: "regular" },
+  { name: "Meera Swift", portrait: "folk/mother", type: "thrifty" }, { name: "Lin Ochre", portrait: "folk/painter", type: "shopper" },
+  { name: "Kit Tolley", portrait: "folk/stable_lad", type: "regular" }, { name: "Ferris Nip", portrait: "folk/ratcatcher", type: "thrifty" },
+  { name: "Master Tock", portrait: "folk/clockmaker", type: "flush" }, { name: "Sir Percival Fopp", portrait: "folk/dandy", type: "flush" },
   { name: "Old Tam", portrait: "npc/caravan_tam", type: "caravan" }, { name: "Mirela", portrait: "npc/caravan_mirela", type: "caravan" },
   { name: "Sable", portrait: "npc/caravan_sable", type: "caravan" }, { name: "Brother Alms", portrait: "npc/caravan_alms", type: "caravan" },
   { name: "Grandmother Vex", portrait: "npc/caravan_vex", type: "caravan" },

@@ -242,6 +242,41 @@ const FOLK: Record<string, Partial<Record<Slot, L[]>>> = {
     buy: ["I judge a shop by its edges. Yours are tidy. {n}.", "A weaver counts every thread and every copper. {n}.", { t: "Good hand to it. {n}.", k: "soft" }],
     rival: ["{rival} has it at {rp}. I measure twice, you see."], walk: ["{tag}? The numbers do not weave.", "I have priced it elsewhere. No."], happy: ["Neatly done.", "A tidy bit of business."],
   },
+  "Auntie Clover": {
+    buy: ["Now that is a fair price, honey. {n}.", "My bees would approve of {the}. {n}, dear.", "Thirty years pricing honey, and I call {tag} honest. {n}."],
+    rival: ["{rival} has it for {rp}, honey. I only mention it.", "It is {rp} at {rival}, dear. A bee always knows the nearer flower."], walk: ["Bees work all summer for less than {tag}, dear.", "Too sweet a price for me, honey. Another day."],
+    happy: ["Lovely. I will give the bees your regards.", "Thank you, honey."], walked: ["Never mind, dear. The garden will keep me busy.", "Off to {rival}, then. No hard feelings, honey."],
+  },
+  "Old Wick": {
+    buy: ["Evening. Or is it morning... {n}, if you please.", "I lit forty lamps before breakfast. {n}.", "Fifty years up that ladder, and still I shop here. {n}."],
+    walk: ["Too dear for a man who works by candlelight. Good night.", "{tag}... I shall sleep on it. All day, most likely."], happy: ["Much obliged. Mind the lamp by your door, it flickers.", "Good night. Or morning. One of those."],
+  },
+  "Meera Swift": {
+    buy: ["Shh, he is asleep. {n}, quickly please.", "Every copper has a job already. This one's job is {the}. {n}.", "If it lasts, it is worth it. {n}, quietly."],
+    offer: ["I have counted it twice. {offer}, and not a copper more."], walk: ["{tag}? Not with a baby to feed. Sorry.", "Too much. And now he is stirring."], happy: ["Thank you. Quietly!", "Good. That is one thing done today."],
+  },
+  "Lin Ochre": {
+    buy: ["Oh, the colour of that! {n}.", "The light in here is lovely. {n}, please, before I start sketching.", "It is exactly the shade I wanted. {n}."],
+    rival: ["{rival} has it for {rp}, though theirs is a duller shade."], walk: ["{tag} is a great deal of paint money. No.", "A lovely thing. An unlovely number."],
+    happy: ["Wonderful. I shall paint it before I use it.", "Thank you! There is a smudge of blue on your counter. That was me."], walked: ["I will see what {rival} has. For the colour, you understand."],
+  },
+  "Kit Tolley": {
+    buy: ["Morning! The farrier sent me for {n}. He said {tag} would be about right.", "{n}, please! I have to run it straight back.", "I am on an errand. {n}, and could you count the change twice?"],
+    walk: ["Oh. He only gave me so much. I will have to run back and ask.", "{tag}? The farrier will have my ears."], happy: ["Thanks! I will run it straight back, honest.", "Brilliant. Is the change right? I always worry about the change."],
+  },
+  "Ferris Nip": {
+    buy: ["Between you and me, Pepper picked this shop. {n}.", "Pepper says {tag} is fair, and Pepper is a hard judge. {n}.", "A good week for rats is a good week for me. {n}."],
+    offer: ["Between you and me, Pepper thinks {offer} is generous. Do you not, Pepper?"], walk: ["Come on, Pepper. We know where we are not wanted.", "{tag}? Pepper growled. I trust the dog."],
+    happy: ["Pepper approves. That is rarer than you think.", "A pleasure. Mind your cellar, by the way."], walked: ["Come on, Pepper."],
+  },
+  "Master Tock": {
+    buy: ["Eleven minutes past. {n}, please. {tag} exactly? Good.", "I have four minutes. {n}.", "Precisely what I came for. {n}, and no dawdling."],
+    offer: ["Haggling wastes time. {offer}, and we are done."], walk: ["I have spent ninety seconds here. That is quite enough.", "{tag} is imprecise. Good day."], happy: ["Done in under a minute. Admirable.", "Punctual service. I shall return, on time."],
+  },
+  "Sir Percival Fopp": {
+    buy: ["Divine. {n}, and do wrap it beautifully.", "My mirror and I agree: {the} will suit me. {n}.", "One simply must. {n}."],
+    steal: ["Only {tag}? How dreary to pay so little. I shall take it anyway."], walk: ["{tag}? Dreary. Come along, mirror.", "No. It would not go with my coat."], happy: ["Divine. Simply divine.", "I shall be seen with it everywhere."],
+  },
   "Old Tam": { buy: ["Old Tam and the mule need {n}. The mule chose your shop.", "Been buying on this road forty years. {n}."], offer: ["Old Tam has bought {the} since before your granddad. {offer} each."], walk: ["Clementine says no, and I never argue with the mule."], happy: ["Good. Clementine approves."] },
   Mirela: { buy: ["Mirela does not browse. Mirela buys. {n}."], offer: ["Mirela does not argue. Mirela states: {offer} each."], walk: ["Mirela has paid less to kings."], happy: ["Mirela is content. This is rare."] },
   Sable: { buy: ["{n}. I have a tide to catch."], offer: ["{offer}. Sable does not say it twice."], walk: ["No. Sable is already gone."], happy: ["Done. Fast. Good."] },
@@ -267,6 +302,13 @@ const HELLO: Record<string, Partial<Record<Standing | "any", string[]>>> = {
   bare: { any: ["Last time your shelf was bare. I came early today.", "I walked here for nothing last time. You have some today, I see."] },
   pair: { any: ["Those two I took last time did not last. Here I am again.", "Two for a little less, last time. I liked that."] },
 };
+/* a memory that has been voiced once already this rush is not voiced again by the next face: they simply say hello */
+const PLAIN_HELLO: Partial<Record<Standing | "any", string[]>> = {
+  fond: ["There you are. My usual shop.", "I was passing, and my feet turned in by themselves.", "Do not tell the others, but this is my favourite door on the Row."],
+  wary: ["Here I am again. We shall see.", "One more go. Do not make me regret the walk."],
+  any: ["Me again.", "Back again. You have become a habit.", "I said I would be back, and here I am.", "Same door, same face. Good morning."],
+};
+const ONCE_A_RUSH = new Set(["bare", "too_dear", "snubbed", "stormed", "soured"]);
 const ASK: Record<"buy" | "steal" | "offer" | "rival" | "walk", string[]> = {
   buy: ["{n}, please.", "{n}, same as before.", "Just {the} today."], steal: ["And at {tag}? {n}, quickly."],
   offer: ["Could you do {offer} today?", "Say {offer}, for a familiar face?"], rival: ["Only, {rival} has it for {rp}.", "{rival} says {rp}, mind."],
@@ -288,6 +330,10 @@ export interface Noticed {
   rushes?: number;
   /** faces who were already at this counter earlier today, and how it went (the town's own book only remembers across days) */
   earlier?: Record<string, { good: string; bought: boolean; two?: boolean }>;
+  /** a piece raised a grade since the last rush: what a passer-by calls it, and the grade it wears now (1 Fine, 2 Gilded) */
+  gilded?: { word: string; grade: number } | null;
+  /** a fixture endowed on the Patrons' Wall since the last rush ("The Rosy Loaf Bench") */
+  plaque?: string | null;
 }
 /* twice in one day: they say so */
 const AGAIN_BOUGHT = ["Me again. The {last} from this morning is gone already.", "Twice in one day. Do not read anything into it.", "Back so soon, I know. You had what I wanted, so here I am."];
@@ -301,6 +347,9 @@ const PIECE_WORD: [RegExp, string][] = [
 /** What a passer-by would call a kit piece. */
 export const pieceWord = (id: string): string | null => PIECE_WORD.find(([re]) => re.test(id))?.[1] ?? null;
 const NOTICE: { when: (n: Noticed) => boolean; lines: (n: Noticed) => string[] }[] = [
+  { when: (n) => !!n.plaque, lines: (n) => [`I sat on ${n.plaque} this morning. Well, near it.`, `${n.plaque}. I read the brass on my way here.`, "Your name is on the town now. I saw the plaque."] },
+  { when: (n) => !!n.gilded && n.gilded.grade >= 2, lines: (n) => [`A gilt ${n.gilded!.word}! ${n.shop} is coming up in the world.`, `Is that real gold on the ${n.gilded!.word}? Do not answer that.`] },
+  { when: (n) => !!n.gilded, lines: (n) => [`Brass on the ${n.gilded!.word} now? Very smart.`, `The ${n.gilded!.word} has had a polish, I see. Fine work.`] },
   { when: (n) => n.fresh === "cat", lines: () => ["Is that a cat? When did you get a cat?", "I see the shop has a cat now. I approve."] },
   { when: (n) => n.fresh === "peacock", lines: () => ["A peacock. On this street. Well, well."] },
   { when: (n) => !!n.fresh, lines: (n) => [`New ${n.fresh}? Fancy.`, `I like the ${n.fresh}. It was not there last time.`, `The ${n.fresh} caught my eye from across the street.`] },
@@ -349,6 +398,7 @@ export function makeVoice(seed: string, noticed?: Noticed | null, rivalName?: (g
   const used = new Set<string>();
   const said = new Map<string, string>();
   let remarked = false, again = 0;
+  const voiced = new Set<string>();
   const day = DAYS[new Date().getDay() === 0 ? 6 : new Date().getDay() - 1];
 
   const fill = (t: string, c: Customer, extra: Record<string, string | number> = {}) => {
@@ -393,6 +443,8 @@ export function makeVoice(seed: string, noticed?: Noticed | null, rivalName?: (g
       const o = c.opening;
       const slot: "buy" | "steal" | "offer" | "rival" | "walk" = o.kind === "buy" ? (shownSteal(c) ? "steal" : "buy") : o.kind;
       let line: string | null = null;
+      // the town wrote this one about something it noticed (a grade, a plaque, the name over the door): it is said as sent, and it is the rush's one remark
+      if (o.noticed && o.line) { remarked = true; said.set(key, o.line); return o.line; }
       const reg = c.regular && c.regular.visits > 0 ? c.regular : null;
       const buying = slot === "buy" || slot === "steal";
       if (reg) {
@@ -400,7 +452,11 @@ export function makeVoice(seed: string, noticed?: Noticed | null, rivalName?: (g
         const nk = NOTE_KEY.find(([re]) => re.test(reg.note ?? ""))?.[1] ?? (reg.standing === "wary" ? "soured" : "fair");
         if (nk === "too_dear" && (slot === "buy" || slot === "steal")) line = choose(CAME_DOWN, c, "came");
         else {
-          const hello = choose(HELLO[nk]?.[reg.standing] ?? HELLO[nk]?.any ?? HELLO.fair.any!, c, "hello") ?? choose(HELLO[nk]?.any ?? HELLO.fair.any!, c, "hello2");
+          // the same grievance from every regular in a row rings false: the first says it, the rest just say hello
+          const stale = ONCE_A_RUSH.has(nk) && voiced.has(nk);
+          voiced.add(nk);
+          const hello = stale ? choose(PLAIN_HELLO[reg.standing] ?? PLAIN_HELLO.any!, c, "hello") ?? choose(PLAIN_HELLO.any!, c, "hello2")
+            : choose(HELLO[nk]?.[reg.standing] ?? HELLO[nk]?.any ?? HELLO.fair.any!, c, "hello") ?? choose(HELLO[nk]?.any ?? HELLO.fair.any!, c, "hello2");
           const ask = choose(ASK[slot], c, "ask") ?? ASK[slot][0];
           // two lines of speech at most: what they came for is on the chip beside their name, so a long hello stands alone
           line = hello ? (buying && fill(`${hello} ${ask}`, c).length > MAX_SAY ? hello : `${hello} ${ask}`) : null;

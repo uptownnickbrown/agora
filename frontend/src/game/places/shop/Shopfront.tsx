@@ -11,7 +11,13 @@ import { Art, cx } from "../../../ui";
 import { frontArt, pieceArt, placementOf, kitArtFallback } from "./kit";
 import { goodIcon } from "./words";
 
-export interface FrontPiece { id: string; asset?: string | null }
+export interface FrontPiece { id: string; asset?: string | null; /** 1 Fine (a brass trim), 2 Gilded (a gilt one) */ grade?: number }
+
+/** The small mark a raised piece carries wherever it is listed: one brass pip for Fine, two gilt ones for Gilded. */
+export function GradeMark({ grade, className }: { grade?: number | null; className?: string }) {
+  if (!grade || grade < 1) return null;
+  return <span className={cx("a2-grade", grade >= 2 ? "is-gilt" : "is-fine", className)} role="img" aria-label={grade >= 2 ? "Gilded" : "Fine"}><i />{grade >= 2 && <i />}</span>;
+}
 
 export function Shopfront({ front, pieces, name, goods, fresh, ghost, className, still, onClick, label, wipeFrom, wipeKey, lit }: {
   front: string;
@@ -75,9 +81,10 @@ export function Shopfront({ front, pieces, name, goods, fresh, ghost, className,
         };
         return (
           <span key={p.id} style={style} data-piece={p.id}
-                className={cx("a2-front__piece", `a2-front__piece--${pl.spot}`, fresh === p.id && "is-fresh", ghost === p.id && "is-ghost")}>
+                className={cx("a2-front__piece", `a2-front__piece--${pl.spot}`, fresh === p.id && "is-fresh", ghost === p.id && "is-ghost", p.grade === 1 && "is-fine", (p.grade ?? 0) >= 2 && "is-gilt")}>
             <span className="a2-front__life">
               <img src={art} alt="" draggable={false} onError={kitArtFallback} />
+              {(p.grade ?? 0) >= 2 && !still && <i className="a2-front__glint" aria-hidden />}
               {pl.spot === "doorside" && <i className="a2-front__glow" />}
               {/\/cat\.webp$/.test(art) && <i className="a2-front__lids" />}
               {sign?.id === p.id && mono && <b className={cx("a2-front__mono", /sign_gilt/.test(art) && "a2-front__mono--gilt")}>{mono}</b>}

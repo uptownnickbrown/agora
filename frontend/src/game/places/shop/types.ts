@@ -19,7 +19,30 @@ export interface Perks {
 
 export interface Rival { name: string; portrait?: string | null; price: number }
 
+/** The town's one recommended tag for a shelf, for the units actually on it. */
+export interface Suggest { tag: number; can_pay_pct: number; qty: number; line: string }
+
+/* ───────── rent as a lease: a fixed part and a share of the day's takings ───────── */
+export interface RentDay { day: number; takings: number; rent: number }
+export interface RentCompare { front: FrontId; name: string; fixed: number; share_pct: number; owned: boolean; current: boolean; /** the last closed days, with what this front's rent would have been on each */ days: RentDay[]; total: number }
+export interface Rent {
+  /** the fixed part, a night */
+  per_day: number; starts?: string | null; fixed: number; share_pct: number; text?: string | null;
+  last?: { day: number; coins: number; fixed: number; share: number; takings: number } | null;
+  compare: RentCompare[];
+  /** an owned front can be moved back into */
+  can_move: boolean;
+}
+/** Dressing spots: what is open, and where they came from. */
+export interface Slots { open: number; used: number; rank?: number | null; front?: number | null; bought?: number; max?: number; /** the next spot coppers can buy (null when there is none) */ next_spot?: { n: number; price: number; affordable: boolean; short: number } | null }
+/** What a shop has endowed on the Patrons' Wall. */
+export interface Patron { total: number; plaques: number; first_patron: boolean; best?: { tier: string; fixture: string } | null }
+/** A supplier's crate, left on trust when a bell token is rung over bare shelves. */
+export interface Consignment { supplier: { name: string; portrait?: string | null }; good_id: string; qty: number; wholesale: number; suggest_tag: number; owed_if_all_sell: number; line: string; tag?: number | null }
+export interface ConsignmentSettled { supplier: { name: string; portrait?: string | null }; good_id: string; qty: number; sold: number; returned: number; wholesale: number; owed: number; paid: number; kept: number; line: string }
+
 export interface Shelf {
+  suggest?: Suggest | null;
   good_id: string;
   price: number;
   qty: number;
@@ -30,7 +53,7 @@ export interface Shelf {
   yesterday?: { sold: number; walked: number; price: number } | null;
 }
 
-export interface Stockable { good_id: string; held: number; going: number }
+export interface Stockable { good_id: string; held: number; going: number; suggest?: Suggest | null }
 
 export interface HistoryDay { day: number; price: number; sold: number; walked: number }
 
@@ -72,19 +95,25 @@ export interface RushStatus {
   /** seconds left on the open rush, when the server says */
   open_remaining_s?: number | null;
   regulars: Regular[];
+  /** bare shelves and a token to ring: a supplier will leave a crate */
+  consignment?: Consignment | null;
 }
 
 export interface Front {
-  owner: { name: string; shop_name: string; portrait?: string | null; rank?: string | null };
+  owner: { name: string; shop_name: string; portrait?: string | null; rank?: string | null; patron?: Patron | null };
   front: FrontId;
   equipped: string[];
-  slots: { open: number; used: number };
+  /** pieces above Plain: 1 Fine, 2 Gilded */
+  grades: Record<string, number>;
+  /** the town speaks stage 5 (rent shares, grades, spots for coins) */
+  stage5: boolean;
+  slots: Slots;
   perks: Perks;
   shelves: Shelf[];
   stockable: Stockable[];
   rush: RushStatus;
   /** the fixed cost of keeping this front open, charged at every close */
-  rent: { per_day: number; starts?: string | null } | null;
+  rent: Rent | null;
   history: Record<string, HistoryDay[]>;
   /** only with the weather vane: which way tomorrow leans, per good */
   forecast: { good_id: string; mood: "up" | "down" | "flat" }[];
@@ -109,6 +138,10 @@ export interface Opening {
   push?: { nudge: number; bold: number; max: number } | null;
   /** buy only, sometimes: "two for a little less" */
   upsell?: { qty: number; price: number; total: number } | null;
+  /** the town wrote this line about something it noticed (the shop's name, a new piece, a grade, a plaque): say it as sent */
+  noticed?: string | null;
+  /** walk only: the price this customer can be called back at */
+  lower?: { suggest: number; min: number } | null;
 }
 
 /** A small visible cue: what the customer does with their purse, how they hold themselves, what they remember. */
@@ -139,6 +172,8 @@ export interface Customer {
   actions?: string[] | null;
   /** the server is holding the rush clock until this customer is answered (a coached customer on the grand opening) */
   hold_clock?: boolean;
+  /** one of the last faces through the door, brought by the extra seconds on the clock */
+  closing?: boolean;
 }
 
 export interface RushShelf { good_id: string; price: number; qty: number }
@@ -162,6 +197,10 @@ export interface RushStart {
   token_spent?: boolean;
   /** Pip's welcome (the grand opening) */
   coach?: string | null;
+  /** this rush sells a supplier's crate */
+  consignment?: Consignment | null;
+  /** how many of the customers arrive at closing time (brought by seconds on the clock) */
+  closing_customers?: number;
 }
 
 export interface ActResult {
@@ -180,6 +219,10 @@ export interface ActResult {
   extra?: number;
   upsell?: "took" | "declined" | null;
   streak_broken?: boolean;
+  /** kept waiting past their patience: they left before the answer came */
+  timed_out?: boolean;
+  /** a levy in force on this good, taken from the sale */
+  levy?: { per_unit: number; coins: number } | null;
 }
 
 export interface ActResponse {
@@ -194,6 +237,8 @@ export interface ActResponse {
   done: boolean;
   reason?: "bell" | "sold_out" | "no_more" | null;
   remaining_s?: number | null;
+  /** a too-dear customer was called back at a lower tag: `customer` is the same face, deciding again (no result yet) */
+  relowered?: boolean;
 }
 
 export interface RevealCustomer {
@@ -229,6 +274,8 @@ export interface Curve {
   /** what the Market's buyers were paying a unit when the bell rang */
   market_unit?: number | null;
   going?: number | null;
+  /** the town's recommended tag for this shelf next time (the same number the tag sheet shows) */
+  suggest_next?: number | null;
 }
 
 export interface Question {
@@ -267,7 +314,11 @@ export interface Reveal {
   grand_opening?: boolean;
   /** another free rush is waiting today */
   encore?: boolean;
-  bell_token?: { granted: number; tokens: number; cap: number; reason?: string | null } | null;
+  bell_token?: { granted: number; tokens: number; cap: number; reason?: string | null; /** the rope was full, so the token became something else */ converted?: { kind: string; amount: number; line: string } | null } | null;
+  consignment?: ConsignmentSettled | null;
+  levy?: { coins: number; per_unit: Record<string, number> } | null;
+  /** a grand opening that ran out with nobody served: it does not count, and the next rush is still the grand opening */
+  void?: boolean;
   /** customers still in the street when the bell rang */
   unmet?: number;
 }
@@ -323,13 +374,21 @@ export interface Piece {
   affordable: boolean;
   /** a sentence saying why it cannot be had yet, or null */
   locked: string | null;
+  /** 0 Plain, 1 Fine, 2 Gilded: kept when the piece is swapped out */
+  grade: number; grade_name?: string | null; max_grade: number;
+  /** the plain piece's perk (`perk` is the piece at its grade) */
+  base_perk?: Perk | null;
+  next_grade?: { grade: number; name: string; price: number; affordable: boolean; short: number; perk?: Perk | null; perk_text?: string | null } | null;
+  grades?: { grade: number; name: string; price: number; perk_text?: string | null }[];
 }
 
-export interface FrontTier { id: FrontId; name?: string; price: number; rank?: string | null; owned: boolean; current?: boolean; locked?: string | null; perk_text?: string | null; /** coppers a night */ rent?: number | null; blurb?: string | null }
+export interface FrontTier { id: FrontId; name?: string; price: number; rank?: string | null; owned: boolean; current?: boolean; locked?: string | null; perk_text?: string | null; /** coppers a night */ rent?: number | null; blurb?: string | null; /** the share of the day's takings on top of `rent` */ rent_share_pct?: number | null; rent_text?: string | null }
 
 export interface Kit {
   pieces: Piece[];
-  slots: { open: number; used: number };
+  slots: Slots;
+  /** what the whole kit has cost so far, and what every piece gilded would */
+  kit_value?: { spent: number; full_gilded: number } | null;
   front: FrontId;
   fronts: FrontTier[];
   perks?: Perks;
@@ -353,6 +412,8 @@ export interface RowShop {
   houseKey?: string | null; houseShort?: string | null; houseColor?: string | null;
   front: FrontId;
   equipped: string[];
+  grades?: Record<string, number>;
+  patron?: Patron | null;
   shelves: { good_id: string; price: number; qty: number }[];
   open: boolean;
   you?: boolean;
@@ -376,7 +437,7 @@ export interface ShopApi {
   mock: boolean;
   front(): Promise<Front>;
   setShelf(good_id: string, price: number, qty: number): Promise<void>;
-  rushStart(opts?: { use_token?: boolean }): Promise<RushStart>;
+  rushStart(opts?: { use_token?: boolean; /** take the supplier's crate (bare shelves, a token rung) */ consign?: boolean }): Promise<RushStart>;
   rushAct(body: { session_id: string; i: number; action: RushAction; tag?: { good_id: string; price: number }; /** a push: the price named */ price?: number }): Promise<ActResponse>;
   /** where a session stands: still open (pick it up) or finished (its reveal) */
   rushGet(session_id: string): Promise<{ open: RushStart } | { reveal: Reveal }>;
@@ -386,6 +447,12 @@ export interface ShopApi {
   kitBuy(id: string): Promise<{ auto_equipped: boolean }>;
   kitEquip(id: string, on: boolean): Promise<void>;
   setFront(id: FrontId): Promise<void>;
+  /** move into a front already owned (down, or back up) */
+  frontMove(id: FrontId): Promise<void>;
+  /** raise an owned piece one grade */
+  kitGrade(id: string): Promise<{ grade: number; grade_name: string; paid: number }>;
+  /** buy the next dressing spot */
+  kitSpot(): Promise<{ paid: number }>;
   shops(): Promise<RowShop[]>;
   buyFrom(player_id: string, good_id: string, qty: number): Promise<{ coins?: number; qty?: number; price?: number }>;
   /** the Market's instant price against what walk-ins pay (null on a server without it) */

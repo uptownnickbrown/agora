@@ -37,7 +37,9 @@ export const PLACEMENTS: Record<string, Placement> = {
 
 /* Pieces first painted as small icons (assets/cosmetics) that now have a proper painting in the kit: the kit's
    painting and kit.json's placement win over whatever the server remembers. */
-const REPAINTED: Record<string, string> = { banner_wars: "/assets/shopkit/banner_wars.webp", peacock: "/assets/shopkit/peacock.webp", fountain_small: "/assets/shopkit/fountain.webp", fountain: "/assets/shopkit/fountain.webp" };
+/* the Market Wars banner (art pass 3) waits in shopkit/pending/ until the server's registry claims it as a layer; the
+   fallback below finds it in either place, so the day it moves nothing here has to change */
+const REPAINTED: Record<string, string> = { banner_wars: "/assets/shopkit/pending/banner_wars.webp", peacock: "/assets/shopkit/peacock.webp", fountain_small: "/assets/shopkit/fountain.webp", fountain: "/assets/shopkit/fountain.webp" };
 const baseOf = (asset?: string | null) => asset?.split("/").pop()?.replace(/\.(png|webp)$/, "") ?? "";
 
 /* What the server's kit says about each piece id (its painting, its spot),
@@ -80,8 +82,11 @@ export function placementOf(id: string, asset?: string | null): Placement | null
 
 /** A kit painting that is not where it should be yet may still be waiting in the staging folder: try there once. */
 export function kitArtFallback(e: { currentTarget: HTMLImageElement }) {
-  const img = e.currentTarget, m = /\/assets\/shopkit\/([a-z_]+\.webp)$/.exec(img.getAttribute("src") ?? "");
-  if (m && !img.dataset.fell) { img.dataset.fell = "1"; img.src = `/assets/shopkit/pending/${m[1]}`; }
+  const img = e.currentTarget, src = img.getAttribute("src") ?? "";
+  if (img.dataset.fell) return;
+  const staged = /\/assets\/shopkit\/pending\/([a-z_]+\.webp)$/.exec(src), m = /\/assets\/shopkit\/([a-z_]+\.webp)$/.exec(src);
+  if (staged) { img.dataset.fell = "1"; img.src = `/assets/shopkit/${staged[1]}`; }
+  else if (m) { img.dataset.fell = "1"; img.src = `/assets/shopkit/pending/${m[1]}`; }
 }
 
 export const frontArt = (front: string) => `/assets/shopkit/${/^front_(base|fine|grand)$/.test(front) ? front : "front_base"}.webp`;

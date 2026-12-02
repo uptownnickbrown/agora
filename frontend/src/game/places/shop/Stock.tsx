@@ -107,7 +107,9 @@ function Editor({ line, front, onDone }: { line: Line; front: Front; onDone: (sa
   const mem = useShopMemory();
   const dots = mem.dots[line.good_id] ?? null;
   const max = line.onShelf + line.held;
-  const startQty = line.onShelf > 0 ? line.onShelf : Math.min(max, Math.max(1, line.held));
+  // a bare shelf starts at about one rush's worth (the town's own figure when it sends one), not the whole pack
+  const rushWorth = (front.stockable.find((p) => p.good_id === line.good_id)?.suggest ?? line.shelf?.suggest)?.qty ?? 0;
+  const startQty = line.onShelf > 0 ? line.onShelf : Math.min(max, Math.max(1, rushWorth > 0 ? Math.min(line.held, rushWorth) : line.held));
   const [qty, setQty] = useState(startQty);
   // the one recommended tag for this many units (shop/verdict.ts): the sheet, the look-over and the shelf row all read it
   const rec = recommend({ good: line.good_id, going: line.going, qty, dots, today });

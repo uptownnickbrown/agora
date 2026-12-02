@@ -11,11 +11,12 @@ const folk: [name: string, portrait: string, type: string][] = [
   ["Bess Brine", "folk/fishwife", "shopper"], ["Nan Sorrel", "folk/herbalist", "thrifty"], ["Old Fennick", "folk/thrifty", "thrifty"],
   ["Father Quill", "folk/monk", "thrifty"], ["Little Pim", "folk/child", "thrifty"],
 ];
-const breadBudgets = [212, 198, 190, 184, 178, 175, 172, 168, 160, 154, 146, 138, 126, 112];
+const breadBudgets = [236, 228, 221, 214, 206, 198, 190, 184, 176, 172, 148, 131, 118, 104];
 
-/** A late-game rush: 150 on bread all the way through, when 175 was the sweet spot. */
+/** A late-game rush: 150 on bread all the way through, when 172 was the sweet spot. The sums are exact: ten buyers took
+    eleven loaves at 150 (1,650); the same eleven at 172 is 1,892; garments took 1,100 against 1,340 at a steady 268. */
 export const fixtureRevealRaw = {
-  session_id: "fixture-rush", revenue: 2210, units: 13, walked: 4, stars: 3, best_streak: 7, tips: 34,
+  session_id: "fixture-rush", revenue: 2750, units: 15, walked: 4, stars: 3, best_streak: 7, tips: 34,
   renown: { gained: 21, total: 1541, rank: { id: "merchant", name: "Merchant" }, rank_up: null },
   reason: "bell",
   customers: [
@@ -28,13 +29,13 @@ export const fixtureRevealRaw = {
     { i: 16, name: "Lord Pettibone", portrait: "folk/nobleman", type: "flush", good_id: "garments", qty: 1, budget: 340, outcome: "bought", paid: 275 },
   ],
   curves: {
-    bread: { budgets: breadBudgets, your_tag: 150, sweet_spot: { price: 172, revenue: 1376 }, your_revenue: 1110 },
+    bread: { budgets: breadBudgets, your_tag: 150, sweet_spot: { price: 172, revenue: 1892 }, your_revenue: 1650 },
     garments: { budgets: [340, 292, 268], your_tag: 275, sweet_spot: { price: 268, revenue: 1340 }, your_revenue: 1100 },
   },
   question: {
     id: "rq:revenue_test:fixture", lo_id: "ch5-total-revenue", shape: "revenue_test",
-    prompt: "At 150, ten people bought bread and you took 1,110. Seven of them would have paid 172. What would a tag of 172 have taken?",
-    choices: ["Less: fewer buyers always means less in the till.", "About the same, since price and buyers cancel out.", "More: 8 loaves at 172 is 1,376.", "Nobody can say without opening again."],
+    prompt: "At 150, ten people bought eleven loaves and you took 1,650. All ten would have paid 172. What would a tag of 172 have taken?",
+    choices: ["Less: a dearer tag always means less in the till.", "About the same, since price and buyers cancel out.", "More: the same 11 loaves at 172 is 1,892.", "Nobody can say without opening again."],
     context: { good_id: "bread", tag: 150, sweet: 172 },
   },
   answered: null,

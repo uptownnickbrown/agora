@@ -16,16 +16,23 @@ import { BellRow } from "./Bells";
 import { answerFor, askedLately, KeptAnswer, lastRush, noteAsked, noteSkipped, rememberAnswer, wasSkipped } from "./memory";
 import { Bars } from "./Pays";
 import { PracticeDoor } from "./PracticeDoor";
-import type { Answer, Curve, Question, Regular, Reveal as RevealData, RevealCustomer, RushStatus } from "./types";
-import { folkName, fmt, goodName, tidyPrompt } from "./words";
+import { pieceArt } from "./kit";
+import { Pile } from "./Stock";
+import type { Answer, Curve, Kit, Perks, Question, Regular, Reveal as RevealData, RevealCustomer, RushStatus } from "./types";
+import { ShopWars, standingLine, starsLeft } from "./wars";
+import { count, folkName, fmt, goodName, PERK_KEY, tidyPrompt } from "./words";
 
 const W = 340, H = 196, PAD = { l: 30, r: 10, t: 16, b: 22 };
 
-function Chart({ curve, people, good, moved }: { curve: Curve; people: RevealCustomer[]; good: string; /** the tag was changed while the shop was open */ moved?: boolean }) {
+function Chart({ curve, people, good, moved, unmet }: { curve: Curve; people: RevealCustomer[]; good: string; /** the tag was changed while the shop was open */ moved?: boolean; /** customers still outside when the bell rang */ unmet?: number }) {
   const pts = useMemo(() => [...people].sort((a, b) => b.budget - a.budget), [people]);
   const [pick, setPick] = useState<number | null>(null);
   useEffect(() => setPick(null), [good]);
-  const n = Math.max(pts.length, 1);
+  // those who never reached the counter stand at the end of the row as grey marks: their purses were never seen
+  const late = Math.min(unmet ?? 0, 8);
+  const n = Math.max(pts.length + late, 1);
+  // the counter took more than any one steady tag could have: the line is the best steady tag, not a target that was missed
+  const beaten = curve.your_revenue >= curve.sweet_spot.revenue;
   // one deep purse must not flatten everybody else: the scale stops a little above the crowd and the outliers ride the top edge
   const sortedB = pts.map((p) => p.budget).sort((a, b) => a - b);
   const crowd = sortedB.length ? sortedB[Math.min(sortedB.length - 1, Math.floor(sortedB.length * 0.8))] : 1;
@@ -55,16 +62,8 @@ function Chart({ curve, people, good, moved }: { curve: Curve; people: RevealCus
           </g>
         ))}
         <line x1={PAD.l} x2={W - PAD.r} y1={H - PAD.b} y2={H - PAD.b} className="a2-reveal__base" />
-        {sweet > 0 && sweet !== tag && (
-          <g className="a2-reveal__sweet">
-            <line x1={PAD.l} x2={W - PAD.r} y1={y(sweet)} y2={y(sweet)} />
-            <text x={W - PAD.r - 2} y={y(sweet) + (sweetBelow ? 15 : -6)} textAnchor="end">sweet spot {sweet}</text>
-          </g>
-        )}
-        <g className="a2-reveal__tagline">
-          <line x1={PAD.l} x2={W - PAD.r} y1={y(tag)} y2={y(tag)} />
-          <text x={PAD.l + 3} y={y(tag) + (tagBelow ? 15 : -6)}>{sweet === tag ? `${moved ? "your last tag" : "your tag"} ${tag}: the sweet spot` : `${moved ? "your last tag" : "your tag"} ${tag}`}</text>
-        </g>
+        {sweet > 0 && sweet !== tag && <g className="a2-reveal__sweet"><line x1={PAD.l} x2={W - PAD.r} y1={y(sweet)} y2={y(sweet)} /></g>}
+        <g className="a2-reveal__tagline"><line x1={PAD.l} x2={W - PAD.r} y1={y(tag)} y2={y(tag)} /></g>
         {pts.map((p, i) => {
           const over = p.budget > top;
           const cx0 = x(i), by = over ? PAD.t - 2 : y(p.budget), paid = p.outcome === "bought" && p.paid != null ? y(p.paid) : null;
@@ -80,6 +79,13 @@ function Chart({ curve, people, good, moved }: { curve: Curve; people: RevealCus
             </g>
           );
         })}
+        {Array.from({ length: late }, (_, k) => {
+          const cx0 = x(pts.length + k);
+          return <g key={`late${k}`} className="a2-reveal__late"><line x1={cx0} x2={cx0} y1={H - PAD.b} y2={H - PAD.b - 26} /><circle cx={cx0} cy={H - PAD.b - 26} r={4.2} /></g>;
+        })}
+        {/* the labels go on last, each on a paper halo, so no stem ever runs through the words */}
+        {sweet > 0 && sweet !== tag && <g className="a2-reveal__sweet"><text x={W - PAD.r - 2} y={y(sweet) + (sweetBelow ? 15 : -6)} textAnchor="end">{beaten ? "best steady tag" : "sweet spot"} {sweet}</text></g>}
+        <g className="a2-reveal__tagline"><text x={PAD.l + 3} y={y(tag) + (tagBelow ? 15 : -6)}>{sweet === tag ? `${moved ? "your last tag" : "your tag"} ${tag}: the sweet spot` : `${moved ? "your last tag" : "your tag"} ${tag}`}</text></g>
         <text x={PAD.l} y={H - 6} className="a2-reveal__axis">keenest first</text>
         <text x={W - PAD.r} y={H - 6} textAnchor="end" className="a2-reveal__axis">least keen</text>
       </svg>
@@ -96,6 +102,7 @@ function Chart({ curve, people, good, moved }: { curve: Curve; people: RevealCus
             <span><i className="a2-reveal__key a2-reveal__key--bought" />paid</span>
             <span><i className="a2-reveal__key a2-reveal__key--walked" />walked</span>
             {pts.some((p) => p.outcome === "bare") && <span><i className="a2-reveal__key a2-reveal__key--bare" />bare shelf</span>}
+            {late > 0 && <span><i className="a2-reveal__key a2-reveal__key--late" />still outside</span>}
             <span className="a2-reveal__tap">tap a dot</span>
           </>
         )}
@@ -105,7 +112,7 @@ function Chart({ curve, people, good, moved }: { curve: Curve; people: RevealCus
 }
 
 function pipLine(curve: Curve | undefined, good: string, data: RevealData): string {
-  if (!curve || !curve.budgets.length) return "A quiet one. Stock a little more and they will come.";
+  if (!curve || !curve.budgets.length) return data.customers.length === 0 ? "The bell rang before anyone reached the counter. Nothing was sold and nothing was lost: the shelves are as you left them." : "A quiet one for this shelf. The street sends each walk-in for one thing.";
   const { sweet_spot: s, your_tag: t, your_revenue: mine } = curve;
   if (curve.budgets.length < 3 && !data.grand_opening && data.units > 0) return `Only ${curve.budgets.length === 1 ? "one person" : "two people"} came for ${goodName(good).toLowerCase()}, which is not a pattern yet. A fuller shelf and a busier shop draw more dots.`;
   if (data.units === 0) return "Nobody bought this time. Look at where the dots sit against your tag: every dot under the line is someone the tag turned away.";
@@ -200,7 +207,37 @@ function Street({ people }: { people: Regular[] }) {
   );
 }
 
-export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags, practice, onPractice, next, onAgain, onStock }: {
+/** How much of what this crowd would have paid ended up in the till: the rating that points the same way as the coppers. */
+function readOf(data: RevealData): { took: number; purse: number; pct: number; word: string } | null {
+  // those who found the shelf bare could not have been served at any tag: they are the chart's story, not this one's
+  const met = data.customers.filter((c) => c.budget > 0 && c.outcome !== "bare");
+  if (met.length < 3) return null;
+  const purse = met.reduce((n, c) => n + c.budget * Math.max(1, c.qty), 0);
+  if (purse <= 0) return null;
+  const pct = Math.max(0, Math.min(100, Math.round((data.revenue * 100) / purse)));
+  return { took: data.revenue, purse, pct, word: pct >= 85 ? "Hardly a copper left behind" : pct >= 70 ? "A well-read room" : pct >= 50 ? "A fair read of the room" : pct >= 30 ? "Half the room's coppers went home" : "Most of the room's coppers went home" };
+}
+
+/** When a cheap shelf took most of the turns at the counter: who came for it, and how little it was worth. */
+function crowdedOut(data: RevealData): { good: string; faces: number; of: number; worth: number; dear: string } | null {
+  const goods = Object.keys(data.curves);
+  if (goods.length < 2 || data.customers.length < 6) return null;
+  const rows = goods.map((g) => {
+    const mine = data.customers.filter((c) => c.good_id === g);
+    return { g, faces: mine.length, worth: mine.reduce((n, c) => n + c.budget * Math.max(1, c.qty), 0) };
+  });
+  const all = rows.reduce((n, r) => n + r.worth, 0), of = data.customers.length;
+  const cheap = rows.filter((r) => r.faces / of >= 0.34 && r.worth / Math.max(1, all) <= 0.12).sort((a, b) => b.faces - a.faces)[0];
+  const dear = rows.filter((r) => r.g !== cheap?.g).sort((a, b) => b.worth / Math.max(1, b.faces) - a.worth / Math.max(1, a.faces))[0];
+  return cheap && dear ? { good: cheap.g, faces: cheap.faces, of, worth: cheap.worth, dear: dear.g } : null;
+}
+
+export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags, practice, onPractice, next, onAgain, onStock, wars, kit, perks }: {
+  /** the player's house while the Market Wars run: the stars score for it */
+  wars?: ShopWars | null;
+  /** the kit as it stood, so what each piece earned can be credited to it */
+  kit?: Kit | null;
+  perks?: Perks | null;
   /** where today's rushes stand now (read after this one closed), so the till can offer the next one */
   next?: { rush: RushStatus; stocked: boolean; busy?: boolean };
   /** open the shop again: the encore, or a bell token */
@@ -265,7 +302,7 @@ export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags,
   const delta = real ? data.revenue - real.revenue : 0;
 
   const question = useMemo(
-    () => (q ? checkQuestion({ id: `rush:${sessionId}`, prompt: tidyPrompt(q.prompt, data.customers.map((c) => c.name)), choices: q.choices }) : null),
+    () => (q ? checkQuestion({ id: `rush:${sessionId}`, prompt: tidyPrompt(q.prompt, data.customers.map((c) => c.name)), choices: q.choices, lo_ids: q.lo_id ? [q.lo_id] : [] }) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [sessionId, q?.prompt],
   );
@@ -305,6 +342,43 @@ export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags,
   // a slim edge over the Market is not the headline: the coppers that stayed in their purses are (and always on a first day)
   const lead = !practice && (data.units === 0 ? data.walked > 0 : left > 0 && (data.grand_opening || (!!m && (m.edge_pct ?? 0) < 10 && left > m.took - m.would_pay)));
   const one = !!data.grand_opening && !practice;
+  const read = readOf(data);
+  const crowded = practice ? null : crowdedOut(data);
+  // what the kit did in this rush, piece by piece
+  const earned = (() => {
+    if (practice || !kit) return [];
+    const out: { id: string; art: string; name: string; did: string }[] = [];
+    for (const p of kit.pieces.filter((x) => x.equipped && x.perk)) {
+      const k = PERK_KEY[p.perk!.kind], v = p.perk!.value, art = pieceArt(p.id, p.asset);
+      if (k === "tip_pct" && data.tips > 0) out.unshift({ id: p.id, art, name: p.name, did: `${fmt(data.tips)} in tips` });
+      else if (k === "walk_ins") out.push({ id: p.id, art, name: p.name, did: `${v} more through the door` });
+      else if (k === "duration" && v >= 5) out.push({ id: p.id, art, name: p.name, did: `${v} more seconds on the clock` });
+    }
+    return out.slice(0, 4);
+  })();
+  // nobody was served at all: the bell rang on an untouched counter
+  const nobody = !practice && data.customers.length === 0 && data.units === 0;
+  const voided = !practice && (!!data.void || (nobody && !!data.grand_opening));
+  const scored = wars && !practice && data.stars > 0 ? Math.min(data.stars, starsLeft(wars) ?? data.stars) : 0;
+
+  if (voided || nobody) {
+    const canAgain = !!again && !!onAgain;
+    return (
+      <div className="a2-reveal a2-parchment">
+        <div className="a2-reveal__inner a2-reveal__inner--void">
+          <img className="a2-reveal__voidpip" src="/assets/pip/pip_idle.png" alt="Professor Pip" draggable={false} />
+          <h2 className="a2-h">{voided ? "You stepped away, and the doors are still open" : "The bell rang on a quiet counter"}</h2>
+          <p>{voided ? "Nobody was served, so this one does not count. Your grand opening is still waiting, with Pip at your elbow and no clock to race while you read."
+            : "Nobody reached the counter before the bell, so nothing was sold and nothing was lost. Your shelves are just as you left them."}</p>
+          <div className="a2-reveal__foot is-on">
+            <Btn variant="paper" onClick={onHome}>Back to the shop</Btn>
+            {canAgain && <Btn variant="gold" block shine busy={next?.busy} sound={false} onClick={() => { sfx.play("bell"); haptic("press"); onAgain!(); }}
+                              icon={<img src="/assets/ui/bell.png" alt="" style={{ width: 30, height: 30 }} />}>{voided ? "Open the doors again" : again === "token" ? "Ring a bell token" : "Ring it again"}</Btn>}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={cx("a2-reveal a2-parchment", practice && "a2-reveal--dry")}>
@@ -328,7 +402,7 @@ export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags,
           <div className={cx("a2-reveal__stars", stage >= 1 && "is-on")} ref={starsRef} aria-label={`${data.stars} stars`}>
             {data.stars > 0
               ? Array.from({ length: Math.min(data.stars, 7) }, (_, i) => <img key={i} src="/assets/ui/icon_star.png" alt="" style={{ animationDelay: `${i * 0.09}s` }} />)
-              : data.grand_opening && !practice ? null : <span className="a2-small">No stars this time. Three sales in a row earns the first.</span>}
+              : data.grand_opening && !practice ? null : <span className="a2-small">No streak stars this time. Three sales in a row earns the first.</span>}
             {data.grand_opening && !practice && <span className="a2-reveal__ribbon"><img src="/assets/ui/ribbon.png" alt="" draggable={false} />First day</span>}
           </div>
           <div className={cx("a2-reveal__facts", stage >= 1 && "is-on")}>
@@ -338,7 +412,21 @@ export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags,
             {data.tips > 0 && <span>tips <b>+{data.tips}</b></span>}
             {data.renown > 0 && <span className="a2-reveal__fact--gold"><b>+{data.renown}</b> renown</span>}
           </div>
-          <div className={cx("a2-reveal__played", stage >= 1 && "is-on")}><Played data={data} quiet={lead} /></div>
+          {scored > 0 && wars && (
+            <div className={cx("a2-reveal__house", stage >= 1 && "is-on")} style={{ "--house": wars.tint } as React.CSSProperties}>
+              <img src={`/assets/rank/house_${wars.key}.webp`} alt="" draggable={false} />
+              <span><b>{scored} {scored === 1 ? "star" : "stars"} for House {wars.short}{wars.starPts > 0 ? `: +${fmt(scored * wars.starPts)}` : ""}.</b> {wars.short} is {standingLine(wars)}.</span>
+            </div>
+          )}
+          {read && !one && (
+            <div className={cx("a2-reveal__read", stage >= 1 && "is-on")} aria-label={`You took ${read.pct} percent of what this crowd would have paid`}>
+              <span className="a2-reveal__readtop"><b>{read.word}</b><em className="a2-num">{read.pct}%</em></span>
+              <i aria-hidden><em style={{ width: `${read.pct}%` }} /></i>
+              <small>You took <b className="a2-num">{fmt(read.took)}</b> of the <b className="a2-num">{fmt(read.purse)}</b> the people you served or lost would have paid.</small>
+            </div>
+          )}
+          <div className={cx("a2-reveal__played", stage >= 1 && "is-on")}><Played data={data} quiet={lead || (!!read && !one)} /></div>
+
           {lead && (
             <p className={cx("a2-reveal__lead", stage >= 1 && "is-on")}>
               {data.units === 0 ? <><b>Nobody bought.</b> The dots below show what each of them would have paid. Your tag sat above nearly all of them.</>
@@ -358,9 +446,25 @@ export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags,
           {data.bell_token && !practice && (
             <div className={cx("a2-reveal__bell", stage >= 1 && "is-on")}>
               <BellRow held={data.bell_token.tokens} cap={data.bell_token.cap} size={26} />
-              <span><b>A bell token for your rope.</b> A new rank rings one in. It opens the shop for one more rush.</span>
+              {data.bell_token.granted > 0 ? <span><b>A bell token for your rope.</b> A new rank rings one in. It opens the shop for one more rush.</span>
+                : <span><b>Your rope is full.</b> {data.bell_token.converted?.line || "The token that would not fit was not wasted."}</span>}
             </div>
           )}
+          {data.consignment && !practice && (() => {
+            const c = data.consignment;
+            return (
+              <div className={cx("a2-reveal__crate", stage >= 1 && "is-on")}>
+                <Portrait name={c.supplier.name} src={portraitUrl(c.supplier.portrait)} size={44} />
+                <div className="a2-grow">
+                  <b>{folkName(c.supplier.name)}'s crate, settled</b>
+                  <p>{c.sold} of {count(c.good_id, c.qty)} sold. {folkName(c.supplier.name)} took <b className="a2-num">{fmt(c.owed)}</b> from the till ({fmt(c.wholesale)} each){c.returned > 0 ? <> and <b>{c.returned}</b> went back on the cart</> : null}.</p>
+                  <span className="a2-reveal__kept"><Coin size={18} /><b className="a2-num">{c.kept >= 0 ? "+" : ""}{fmt(c.kept)}</b> yours to keep, from goods you never had to make.</span>
+                </div>
+                <span className="a2-reveal__crateart" aria-hidden><Pile good={c.good_id} n={Math.max(1, c.returned)} max={4} size={24} /></span>
+              </div>
+            );
+          })()}
+          {data.levy && !practice && <p className={cx("a2-reveal__levy", stage >= 1 && "is-on")}>The town's levy took <b className="a2-num">{fmt(data.levy.coins)}</b> of that at the counter.</p>}
           {practice && <p className={cx("a2-reveal__drynote", stage >= 1 && "is-on")}>Nothing went in the till and nothing left the shelf. These were the same faces: tomorrow's street is a new draw, so the richest few may not come back.</p>}
         </header>
 
@@ -386,14 +490,29 @@ export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags,
                 </div>
               )
           )}
-          {curve && stage >= 2 && <Chart key={good} curve={curve} people={people} good={good} moved={took?.moved} />}
+          {curve && stage >= 2 && <Chart key={good} curve={curve} people={people} good={good} moved={took?.moved} unmet={good === goods[0] || goods.length === 1 ? data.unmet : 0} />}
           {curve && (
             <div className="a2-reveal__sum">
-              <span>You took <b>{fmt(curve.your_revenue)}</b>{took?.at != null && <>{took.mostly ? ", mostly at " : " at "}<b>{took.at}</b></>}</span>
-              {curve.sweet_spot.revenue > curve.your_revenue && people.length >= 3 && (
-                <span className="a2-reveal__sum--sweet">A steady <b>{curve.sweet_spot.price}</b> takes <b>{fmt(curve.sweet_spot.revenue)}</b></span>
-              )}
+              <span>You took <b>{fmt(curve.your_revenue)}</b>{took?.at != null ? <>{took.mostly ? ", mostly at " : " at "}<b>{took.at}</b></> : curve.your_revenue > 0 ? <>{took?.moved ? ", ending on a tag of " : " on a tag of "}<b>{curve.your_tag}</b></> : null}</span>
+              {people.length >= 3 && (curve.sweet_spot.revenue > curve.your_revenue
+                ? <span className="a2-reveal__sum--sweet">A steady <b>{curve.sweet_spot.price}</b> takes <b>{fmt(curve.sweet_spot.revenue)}</b></span>
+                : curve.sweet_spot.revenue > 0 && curve.your_revenue > 0 ? <span className="a2-reveal__sum--sweet">No steady tag beats that. The best, <b>{curve.sweet_spot.price}</b>, takes <b>{fmt(curve.sweet_spot.revenue)}</b></span> : null)}
             </div>
+          )}
+          {!!data.unmet && data.unmet > 0 && (
+            <p className="a2-reveal__unmet">
+              <span aria-hidden>{Array.from({ length: Math.min(6, data.unmet) }, (_, i) => <i key={i} />)}</span>
+              <span><b>{data.unmet} {data.unmet === 1 ? "was" : "were"} still outside when the bell rang.</b> {data.unmet === 1 ? "That one" : "They"} never reached the counter, so {data.unmet === 1 ? "that purse is" : "those purses are"} not on the chart. More walk-ins only pay when there are seconds to serve them.</span>
+            </p>
+          )}
+          {crowded && (
+            <p className="a2-reveal__noshow a2-reveal__noshow--cheap">
+              <span className="a2-reveal__noshowart" aria-hidden><GoodIcon good={crowded.good} size={24} /></span>
+              <span>
+                <b>{crowded.faces} of your {crowded.of} walk-ins came for {goodName(crowded.good).toLowerCase()}</b>, worth {fmt(crowded.worth)} coppers between them. Each walk-in comes for one thing, so every turn
+                the {goodName(crowded.good).toLowerCase()} took at the counter was a turn your {goodName(crowded.dear).toLowerCase()} did not get.
+              </span>
+            </p>
           )}
           {noShow.length > 0 && goods.length > 0 && (
             <p className="a2-reveal__noshow">
@@ -405,6 +524,13 @@ export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags,
             </p>
           )}
         </section>
+
+        {earned.length > 0 && (
+          <div className={cx("a2-reveal__kit", stage >= 3 && "is-on")} aria-label="What your kit earned">
+            <span className="a2-shoplabel">Your kit at work</span>
+            <div>{earned.map((e) => <span key={e.id} className="a2-reveal__kitchip"><img src={e.art} alt="" draggable={false} /><span><b>{e.did}</b><small>{e.name}</small></span></span>)}</div>
+          </div>
+        )}
 
         <section className={cx("a2-reveal__pip", stage >= 3 && "is-on", one && "a2-reveal__pip--brief")}>
           <img className="a2-reveal__pipimg" src={justNow || kept ? "/assets/pip/pip_ledger.png" : "/assets/pip/pip_talking.png"} alt="Professor Pip"

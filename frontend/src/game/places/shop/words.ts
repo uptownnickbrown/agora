@@ -4,7 +4,8 @@ import type { CustomerType, Perks, Perk } from "./types";
 const GOODS: Record<string, [name: string, one: string, many: string]> = {
   bread: ["Bread", "loaf", "loaves"],
   flour: ["Flour", "sack", "sacks"],
-  grain: ["Grain", "sheaf", "sheaves"],
+  // one unit word per good, the same one the Market lane and the Workshop use
+  grain: ["Grain", "sack", "sacks"],
   wool: ["Wool", "fleece", "fleeces"],
   cloth: ["Cloth", "bolt", "bolts"],
   garments: ["Garments", "garment", "garments"],
@@ -15,7 +16,7 @@ const GOODS: Record<string, [name: string, one: string, many: string]> = {
   iron: ["Iron", "bar", "bars"],
   tools: ["Tools", "tool", "tools"],
   herbs: ["Herbs", "bunch", "bunches"],
-  medicine: ["Medicine", "bottle", "bottles"],
+  medicine: ["Medicine", "vial", "vials"],
   glowdye: ["Glowdye", "jar", "jars"],
   tapestries: ["Tapestries", "tapestry", "tapestries"],
 };
@@ -69,8 +70,12 @@ export const snap = (v: number, step: number) => Math.max(step, Math.round(v / s
 
 /* ───────── perks ───────── */
 
-/** The most customers one rush can hold. */
-export const WALK_IN_CAP = 18;
+/** The most customers one rush can hold (18 on the older town; 24 once clock seconds bring closing-time customers). */
+export let WALK_IN_CAP = 18;
+export function setSeats(n: number) { WALK_IN_CAP = n; }
+/** How many customers a rush will bring: ten, the walk-in perks, and one closing-time face for every five extra seconds. */
+export const seatsFor = (p: Perks, stage5: boolean) => Math.min(stage5 ? 24 : 18, 10 + p.walk_ins + (stage5 ? Math.floor(Math.max(0, p.duration) / 5) : 0));
+export const GRADE_NAME = ["Plain", "Fine", "Gilded"];
 
 export interface PerkChip { key: keyof Perks; value: string; label: string; plus: boolean; minus: boolean }
 

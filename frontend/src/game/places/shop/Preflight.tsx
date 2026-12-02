@@ -10,7 +10,8 @@ import { errorLine, shopApi } from "./api";
 import { useShopMemory } from "./memory";
 import type { Front, Shelf } from "./types";
 import { shelfVerdict, Verdict } from "./verdict";
-import { count, fmt, goodName } from "./words";
+import { ShopWars, standingLine } from "./wars";
+import { count, fmt, goodName, seatsFor } from "./words";
 
 /** The shelves that are out, each with its verdict. `clear` means there is nothing to say before the bell. */
 export function lookOver(front: Front, dots: Record<string, any>, today?: number) {
@@ -18,13 +19,15 @@ export function lookOver(front: Front, dots: Record<string, any>, today?: number
   return { verdicts, worries: verdicts.filter((x) => x.v.tone === "warn").length, clear: verdicts.every((x) => x.v.tone === "good") };
 }
 
-export function Preflight({ open, front, busy, onClose, onGo, onFixed }: {
+export function Preflight({ open, front, busy, onClose, onGo, onFixed, wars }: {
   open: boolean; front: Front; busy?: boolean; onClose: () => void; onGo: () => void; onFixed: () => Promise<unknown> | void;
+  /** the player's house while the Market Wars run */
+  wars?: ShopWars | null;
 }) {
   const [fixing, setFixing] = useState<string | null>(null);
   const [mended, setMended] = useState<Record<string, boolean>>({});
   const mem = useShopMemory();
-  const walkIns = Math.min(18, 10 + front.perks.walk_ins);
+  const walkIns = seatsFor(front.perks, front.stage5);
   const { verdicts, worries } = lookOver(front, mem.dots, game().state?.world.day);   // settled rows are never "warn"
 
   const fix = async (s: Shelf, v: Verdict, at: Element) => {
@@ -52,6 +55,12 @@ export function Preflight({ open, front, busy, onClose, onGo, onFixed }: {
                   icon={<img src="/assets/ui/bell.png" alt="" />}>{worries ? "Open anyway" : "Ring the bell"}</Btn>
            )}>
       <div className="a2-pre">
+        {wars && (
+          <p className="a2-pre__wars" style={{ "--house": wars.tint } as React.CSSProperties}>
+            <img src={`/assets/rank/house_${wars.key}.webp`} alt="" draggable={false} />
+            <span><b>Every star in this rush counts for House {wars.short}.</b> {wars.short} is {standingLine(wars)}.{wars.bells && !wars.bells.met ? ` ${wars.bells.title} needs ${fmt(Math.max(0, wars.bells.target - wars.bells.progress))} more.` : ""}</span>
+          </p>
+        )}
         {verdicts.map(({ s, v: raw }) => {
           // Once a shelf has taken a fix, a softer second opinion is not a reason to fix it again (no ping-pong between tags).
           const settled = mended[s.good_id] && raw.tone !== "warn";

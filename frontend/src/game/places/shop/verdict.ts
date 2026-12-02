@@ -17,7 +17,7 @@
    The server still decides every sale. */
 import type { GoodDots } from "./memory";
 import type { Front, HistoryDay, Pays, Rival, Shelf } from "./types";
-import { count, fmt, goodName, snap, stepFor, unit } from "./words";
+import { count, fmt, goodName, seatsFor, snap, stepFor, unit } from "./words";
 
 export type Tone = "good" | "warn" | "note";
 export interface Fix { label: string; price?: number; qty?: number }
@@ -35,6 +35,8 @@ export interface Verdict {
 export interface TagFacts {
   good: string; price: number; going: number; rivals: Rival[];
   qty?: number; held?: number; history?: HistoryDay[]; dots?: GoodDots | null; today?: number;
+  /** about how many walk-ins will want this good in one rush (the street, shared between the shelves that are out) */
+  wanting?: number;
 }
 
 /* What the town says a walk-in will pay (GET /shop/pays): the tag about six walk-ins in ten can meet. */
@@ -45,6 +47,14 @@ export function noteSensible(pays: Pays | null) {
   for (const g of pays?.goods ?? []) if (g.suggest > 0) SENSIBLE.set(g.good_id, { suggest: g.suggest, pct: g.can_pay_pct || 60, market: g.market_one });
 }
 export const sensibleFor = (good: string) => SENSIBLE.get(good) ?? null;
+/* The town's ONE recommended tag per shelf (GET /shop/front `shelves[].suggest`), worked out by the town for the units on
+   that shelf. When the town sends it, it is the recommendation everywhere: the tag sheet, the look-over and the rush. */
+const SUGGEST = new Map<string, { tag: number; pct: number; qty: number; line: string }>();
+export function noteSuggest(front: Pick<Front, "shelves" | "stockable"> | null) {
+  SUGGEST.clear();
+  for (const s of [...(front?.stockable ?? []), ...(front?.shelves ?? [])]) if (s.suggest && s.suggest.tag > 0) SUGGEST.set(s.good_id, { tag: s.suggest.tag, pct: s.suggest.can_pay_pct || 60, qty: s.suggest.qty, line: s.suggest.line });
+}
+export const suggestFor = (good: string) => SUGGEST.get(good) ?? null;
 const inTen = (pct: number) => Math.max(1, Math.min(9, Math.round(pct / 10)));
 
 /** How much of a crowd that could pay is counted on to turn up again: a new day is a new draw. */
@@ -75,6 +85,8 @@ export interface Rec {
 export function recommend(f: Pick<TagFacts, "good" | "going" | "qty" | "dots" | "today">): Rec | null {
   const { good, going } = f, stock = f.qty && f.qty > 0 ? f.qty : 0;
   const floor = going > 0 ? snap(going, stepFor(going)) : 0;
+  const town = SUGGEST.get(good);
+  if (town) return { price: town.tag, basis: "town" };
   const crowd = crowdToday(f.dots, going, f.today);
   if (crowd) {
     let best = { p: 0, rev: 0 };
@@ -144,7 +156,15 @@ export function tagVerdict(f: TagFacts): Verdict {
   }
 
   if (rec.basis === "town") {
-    const s = SENSIBLE.get(good)!, n = inTen(s.pct), step = stepFor(rec.price);
+    const sug = SUGGEST.get(good);
+    const s = sug ? { suggest: sug.tag, pct: sug.pct, market: SENSIBLE.get(good)?.market ?? 0 } : SENSIBLE.get(good)!, n = inTen(s.pct), step = stepFor(rec.price);
+    // a short shelf beside a busy door: the few there are will go to whoever pays most, so there is room to ask more
+    const wanting = f.wanting ?? 0, scarce = !sug && stock > 0 && wanting >= 4 && stock <= wanting * 0.6;
+    if (scarce && price <= rec.price * 1.06) {
+      const up = snap(rec.price * 1.25, stepFor(rec.price * 1.25));
+      return { tone: "note", short: `Only ${stock} for about ${wanting} wanting: room to ask more`, fix: { label: `Try ${fmt(up)}`, price: up },
+        line: `Only ${out} for about ${wanting} who will want ${name}. With so few to sell you only need the keenest, so there is room to ask more than the ${fmt(rec.price)} most can pay.` };
+    }
     if (near(price, rec.price)) {
       return { tone: "good", short: `about ${n} in 10 walk-ins can pay this`, aside: rivalAside, fix: moreOut,
         line: `About ${n} in 10 walk-ins can pay this${s.market > 0 && price > s.market ? `, and it beats the ${fmt(s.market)} the Market pays` : ""}. Some will pay a good deal more: watch their hands, and ask.` };
@@ -184,5 +204,7 @@ export function tagVerdict(f: TagFacts): Verdict {
 /** The verdict on a shelf as it stands. */
 export function shelfVerdict(front: Front, s: Shelf, dots?: GoodDots | null, today?: number): Verdict {
   const held = front.stockable.find((p) => p.good_id === s.good_id)?.held ?? 0;
-  return tagVerdict({ good: s.good_id, price: s.price, going: s.going, rivals: s.rivals, qty: s.qty, held, history: front.history[s.good_id] ?? [], dots, today });
+  const out = Math.max(1, front.shelves.filter((x) => x.qty > 0).length);
+  const wanting = Math.round(seatsFor(front.perks, front.stage5) / out);
+  return tagVerdict({ good: s.good_id, price: s.price, going: s.going, rivals: s.rivals, qty: s.qty, held, history: front.history[s.good_id] ?? [], dots, today, wanting });
 }
