@@ -113,7 +113,7 @@ export function normCustomer(c: any): Customer | null {
   return {
     i: num(c.i), name: str(c.name, "A customer"), portrait: c.portrait ?? null, type, type_label: str(c.type_label, TYPE_LABEL[type]),
     good_id: str(c.good_id ?? c.good), qty: Math.max(1, num(c.qty, 1)), patience_s: Math.max(3, num(c.patience_s, 8)), tag: num(c.tag), opening: normOpening(c.opening),
-    tells: normTells(c.tells), returning: !!c.returning, coach: c.coach ? str(c.coach) : null, coach_action: c.coach_action ? str(c.coach_action) : null, actions: Array.isArray(c.actions) ? c.actions.map(String) : null,
+    tells: normTells(c.tells), returning: !!c.returning, coach: c.coach ? str(c.coach) : null, coach_action: c.coach_action ? str(c.coach_action) : null, actions: Array.isArray(c.actions) ? c.actions.map(String) : null, hold_clock: !!c.hold_clock,
     regular: c.regular && typeof c.regular === "object" ? { visits: num(c.regular.visits), standing: standing(c.regular.standing), note: c.regular.note ? str(c.regular.note) : null } : null,
   };
 }
@@ -176,7 +176,7 @@ export function normReveal(r: any): Reveal {
       };
     }),
     curves,
-    question: q && arr(q.choices).length ? { id: String(q.id ?? ""), lo_id: q.lo_id ?? null, prompt: str(q.prompt), choices: arr(q.choices).map((c) => str(typeof c === "object" && c ? c.text ?? c.label : c)), context: typeof q.context === "string" ? q.context : null } : null,
+    question: q && arr(q.choices).length ? { id: String(q.id ?? ""), lo_id: q.lo_id ?? null, prompt: str(q.prompt), choices: arr(q.choices).map((c) => str(typeof c === "object" && c ? c.text ?? c.label : c)), context: typeof q.context === "string" ? q.context : null, shape: q.shape ? str(q.shape) : null, same_qty: q.context && typeof q.context === "object" && q.context.units_a != null && q.context.units_a === q.context.units_b } : null,
     answered: r?.answered && typeof r.answered === "object" ? {
       choice: num(r.answered.choice, -1), correct: !!r.answered.correct, correct_index: r.answered.correct_index != null ? num(r.answered.correct_index) : null,
       explanation: r.answered.explanation ? str(r.answered.explanation) : null, why_wrong: r.answered.why_wrong ? str(r.answered.why_wrong) : null,
@@ -243,6 +243,8 @@ export function normKit(k: any): Kit {
     fronts: arr(k?.fronts).map((f) => ({ id: frontId(f?.id), name: f?.name, price: num(f?.price), rank: rankName(f?.rank), owned: !!f?.owned, current: f?.current ?? f?.id === k?.front, locked: f?.locked ? str(f.locked) : null, perk_text: f?.perk_text ?? f?.blurb ?? null, rent: f?.rent != null ? num(f.rent) : null, blurb: f?.blurb ?? null })),
     perks: k?.perks ? normPerks(k.perks) : undefined,
     rent: k?.rent != null ? num(k.rent) : null,
+    perk_caps: k?.perk_caps && typeof k.perk_caps === "object" ? Object.fromEntries(Object.entries(k.perk_caps).map(([a, b]) => [a, num(b)])) : null,
+    perk_now: k?.perks && typeof k.perks === "object" ? Object.fromEntries(Object.entries(k.perks).filter(([, b]) => typeof b === "number").map(([a, b]) => [a, b as number])) : null,
   };
 }
 
@@ -250,6 +252,8 @@ function normShops(v: any): RowShop[] {
   return arr(v?.shops ?? v).map((s) => ({
     player_id: String(s?.player_id ?? s?.id ?? ""), name: str(s?.name ?? s?.merchant, "A classmate"), shop_name: str(s?.shop_name, `${str(s?.name, "A")}'s shop`),
     portrait: s?.portrait ?? null, rank: rankName(s?.rank), house: typeof s?.house === "string" ? s.house : s?.house?.name ?? null,
+    houseKey: s?.house && typeof s.house === "object" && s.house.key ? str(s.house.key) : null, houseShort: s?.house && typeof s.house === "object" ? str(s.house.short ?? s.house.name) || null : null,
+    houseColor: s?.house && typeof s.house === "object" && s.house.color ? str(s.house.color) : null,
     front: frontId(s?.front), equipped: arr<string>(s?.equipped).map(String), shelves: normRushShelves(s?.shelves), open: s?.open !== false, you: !!(s?.me ?? s?.you),
     limits: s?.limits && typeof s.limits === "object" ? {
       left_today: num(s.limits.left_today), per_day: num(s.limits.per_day, 8),
@@ -275,6 +279,11 @@ export const isStale = (e: unknown) => {
 };
 
 function liveShop(wid: string): ShopApi {
+  // before the town has said which world this is (a first paint, a hot reload) nothing is asked of the server
+  if (!wid) {
+    const wait = () => Promise.reject(new Error("The town is still waking up. Try again in a moment."));
+    return new Proxy({ mock: false } as ShopApi, { get: (t, k) => (k === "mock" ? false : k === "pays" || k === "cheers" ? () => Promise.resolve(null) : wait) });
+  }
   const base = `/worlds/${wid}`;
   /* Whether this town speaks the stage 4 shop (bell tokens, rent, /shop/pays, cheers). The shop payload itself says so, which
      saves an older server two requests it could only answer with a 404 every time the shop opens. */

@@ -4,7 +4,7 @@
    shopkeeper thanks you by name. */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fx, haptic, sfx } from "../../../juice";
-import { Btn, Coin, cx, Empty, GoodIcon, Icon, IconBtn, Loading, Portrait, PriceTag, Sheet } from "../../../ui";
+import { Art, Btn, Coin, cx, Empty, GoodIcon, Icon, IconBtn, Loading, Portrait, PriceTag, Seg, Sheet } from "../../../ui";
 import { api } from "../../../api";
 import { portraitUrl } from "../../model";
 import { game, useGame } from "../../store";
@@ -107,6 +107,9 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
   const [open, setOpen] = useState<{ id: string; good?: string } | null>(null);
   const [thanks, setThanks] = useState<{ key: number; line: string } | null>(null);
   const [at, setAt] = useState(0);
+  /** during the Market Wars the Row wears its houses: all of it, your own house, or the rivals */
+  const [side, setSide] = useState<"all" | "mine" | "rivals">("all");
+  const wars = useGame((s) => s.signals?.wars ?? null);
   const [going, setGoing] = useState<Record<string, number>>({});
   const [kitNames, setKitNames] = useState<Record<string, Piece>>({});
   /** stamps on the Row: public counts, and the one stamp a day this merchant may leave (null on a server without them) */
@@ -155,6 +158,12 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
   const sel = shops?.find((s) => s.player_id === open?.id) ?? null;
   const others = shops?.filter((s) => !s.you) ?? [];
   const mine = shops?.find((s) => s.you) ?? null;
+  // the Wars: pennants on every lot while the race is on, and the winners' banner once it is settled
+  const warsOn = (wars?.status === "active" || wars?.status === "over") && !!shops?.some((s) => s.houseKey);
+  const myHouse = mine?.houseKey ?? null;
+  const champs = new Set((wars?.status === "over" ? wars.final?.champions ?? (wars.final?.champion ? [wars.final.champion] : []) : []).map((h) => h.key).filter(Boolean) as string[]);
+  const mate = (s: RowShop) => !!myHouse && s.houseKey === myHouse && !s.you;
+  const lots = !shops ? [] : !warsOn || side === "all" ? shops : shops.filter((s) => s.you || (side === "mine" ? mate(s) : !mate(s)));
   const openCount = others.filter((s) => s.open).length;
 
   /* the cheapest shelf on the Row for each good a classmate has out */
@@ -260,14 +269,27 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
         : !shops ? <div className="a2-row2__wait"><Loading label="Walking down the Row" /></div>
           : (
             <>
+              {warsOn && myHouse && (
+                <div className="a2-row2__sides">
+                  <Seg value={side} onChange={(v) => { setSide(v as typeof side); strip.current?.scrollTo({ left: 0 }); }}
+                       options={[{ id: "all", label: "The whole Row" }, { id: "mine", label: `House ${mine?.houseShort ?? ""}`.trim(), count: shops.filter(mate).length }, { id: "rivals", label: "Rival houses" }]} />
+                </div>
+              )}
               <Street className="a2-row2__street">
                 <div className="a2-row2__strip" ref={strip}>
-                  {shops.map((s, i) => {
+                  {lots.map((s, i) => {
                     const out = s.shelves.filter((x) => x.qty > 0);
                     return (
                       <div className={cx("a2-lot", s.you && "is-you", s.open ? "is-open" : "is-shut")} key={s.player_id} style={{ ["--i" as any]: Math.min(i, 8) }}>
                         <div className="a2-lot__front">
                           {best?.player_id === s.player_id && <span className="a2-lot__rosette" aria-label={lead ? "Leading window on the Row today" : "Best dressed on the Row"}><img src="/assets/ui/ribbon.png" alt="" /></span>}
+                          {warsOn && s.houseKey && (
+                            <span className={cx("a2-lot__house", (s.you || mate(s)) && "is-mine", champs.has(s.houseKey) && "is-champ")} style={{ ["--house" as any]: s.houseColor ?? "#8A6A48" }}
+                                  aria-label={`House ${s.houseShort ?? s.house ?? ""}${champs.has(s.houseKey) ? ", champions of the Market Wars" : s.you ? ", your house" : mate(s) ? ", your housemate" : ""}`}>
+                              <Art src={`/assets/rank/house_${s.houseKey}.webp`} fallback={<i />} />
+                              {champs.has(s.houseKey) && <img className="a2-lot__champ" src="/assets/ui/icon_banner_wars.png" alt="" draggable={false} />}
+                            </span>
+                          )}
                           {stampsOf(s).today > 0 && <span className="a2-lot__stamps" aria-label={`${stampsOf(s).today} stamps today`}><img src="/assets/ui/stamp_lantern.png" alt="" /><b className="a2-num">{stampsOf(s).today}</b></span>}
                           <Shopfront front={s.front} pieces={s.equipped} name={s.shop_name} still lit={s.open}
                                      goods={out.map((x) => x.good_id)} label={s.you ? "Back to your own shop" : `Step into ${s.shop_name}`}
@@ -278,6 +300,7 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
                           <small>
                             <Portrait name={s.name} src={portraitUrl(s.portrait)} size={22} />
                             <span>{s.you ? "Home" : firstName(s.name)}</span>
+                            {warsOn && s.houseShort && !s.you && <i className={cx("a2-lot__side", mate(s) && "is-mate")}>{mate(s) ? "housemate" : s.houseShort}</i>}
                             <em><img src="/assets/shopkit/lantern.webp" alt="" />{s.open ? "Open now" : "Shut"}</em>
                           </small>
                         </button>
@@ -353,13 +376,19 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
               <Street className="a2-peek__street">
                 <div className="a2-peek__lot"><Shopfront front={sel.front} pieces={sel.equipped} name={sel.shop_name} lit={sel.open} goods={sel.shelves.filter((x) => x.qty > 0).map((x) => x.good_id)} /></div>
               </Street>
+              {warsOn && sel.houseKey && (
+                <span className={cx("a2-peek__house", mate(sel) && "is-mate")} style={{ ["--house" as any]: sel.houseColor ?? "#8A6A48" }}>
+                  <Art src={`/assets/rank/house_${sel.houseKey}.webp`} fallback={<i />} />
+                  <span><b>House {sel.houseShort}</b>{champs.has(sel.houseKey) ? "Champions of the Market Wars" : mate(sel) ? "Your house in the Wars" : "A rival house in the Wars"}</span>
+                </span>
+              )}
               {best?.player_id === sel.player_id && <span className="a2-peek__best"><img src="/assets/ui/ribbon.png" alt="" />{lead ? "Leading window today" : "Best dressed on the Row"}</span>}
               {inked && <img className="a2-peek__ink" key={inked.key} src={stampArt(inked.stamp)} alt="" draggable={false} />}
             </div>
             {cheers && (
               <div className="a2-cheer" aria-label="Leave a stamp">
                 <div className="a2-cheer__head">
-                  <span className="a2-shoplabel">{gave?.to === sel.player_id ? "Your stamp is on this window" : canStamp ? "Leave a stamp" : "Today's stamp is given"}</span>
+                  <span className="a2-shoplabel">{gave?.to === sel.player_id ? "Your stamp is on this window" : canStamp ? (warsOn && mate(sel) ? "Cheer on your housemate" : "Leave a stamp") : "Today's stamp is given"}</span>
                   <span className="a2-small"><b className="a2-num">{stampsOf(sel).today}</b> today, <b className="a2-num">{stampsOf(sel).week}</b> this week</span>
                 </div>
                 {canStamp ? (

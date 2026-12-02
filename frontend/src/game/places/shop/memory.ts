@@ -13,6 +13,8 @@ export interface GoodDots {
   tag: number;
   /** every customer who wanted this good: what they would pay a unit, and how many they wanted */
   crowd: [budget: number, qty: number][];
+  /** what the Market was paying when that crowd came by, so the purses can be moved with the Market since */
+  going?: number | null;
 }
 
 export interface FolkNote {
@@ -24,14 +26,26 @@ export interface FolkNote {
   lastDay: number;
   /** per good: the least and most this face has been ready to pay, and how often they came for it */
   goods: Record<string, { lo: number; hi: number; n: number }>;
+  /** the last time they were at the counter: what for, and whether they left with it */
+  last?: { good: string; bought: boolean; two?: boolean } | null;
 }
 
 /** Pip's question after a rush, as it was marked: kept so the till book can show it again. */
 export interface KeptAnswer { choice: number; correct: boolean; explanation: string; correct_index: number | null }
 
-interface Memory { dots: Record<string, GoodDots>; folk: Record<string, FolkNote>; seen: string[]; answers: Record<string, KeptAnswer> }
+/** What the shop looked like, and how it went, the last time the bell rang: so the street can notice what changed. */
+export interface LastRush { kit: string[]; front: string; soldOut: boolean; rushes: number }
 
-const blank = (): Memory => ({ dots: {}, folk: {}, seen: [], answers: {} });
+interface Memory {
+  dots: Record<string, GoodDots>; folk: Record<string, FolkNote>; seen: string[]; answers: Record<string, KeptAnswer>;
+  last?: LastRush | null;
+  /** the shapes of Pip's last few rush questions, newest last (so the same shape is not put twice in a week of rushes) */
+  asked?: { sid: string; shape: string; day: number }[];
+  /** rushes whose question this device chose not to put (a repeat, or one that does not hold up) */
+  skipped?: string[];
+}
+
+const blank = (): Memory => ({ dots: {}, folk: {}, seen: [], answers: {}, last: null, asked: [], skipped: [] });
 let cache: { key: string; mem: Memory } | null = null;
 const listeners = new Set<() => void>();
 
@@ -46,7 +60,7 @@ function read(): Memory {
   let mem = blank();
   try {
     const raw = localStorage.getItem(key);
-    if (raw) { const o = JSON.parse(raw); if (o && typeof o === "object") mem = { dots: o.dots ?? {}, folk: o.folk ?? {}, seen: Array.isArray(o.seen) ? o.seen : [], answers: o.answers && typeof o.answers === "object" ? o.answers : {} }; }
+    if (raw) { const o = JSON.parse(raw); if (o && typeof o === "object") mem = { dots: o.dots ?? {}, folk: o.folk ?? {}, seen: Array.isArray(o.seen) ? o.seen : [], answers: o.answers && typeof o.answers === "object" ? o.answers : {}, last: o.last ?? null, asked: Array.isArray(o.asked) ? o.asked : [], skipped: Array.isArray(o.skipped) ? o.skipped : [] }; }
   } catch { /* a private window: remember for this visit only */ }
   cache = { key, mem };
   return mem;
@@ -63,10 +77,10 @@ export function remember(sessionId: string, r: Reveal, day: number) {
   if (!sessionId || !r.customers.length) return;
   const old = read();
   if (old.seen.includes(sessionId)) return;
-  const mem: Memory = { dots: { ...old.dots }, folk: { ...old.folk }, seen: [...old.seen.slice(-30), sessionId], answers: old.answers };
+  const mem: Memory = { ...old, dots: { ...old.dots }, folk: { ...old.folk }, seen: [...old.seen.slice(-30), sessionId], answers: old.answers };
   for (const g of Object.keys(r.curves)) {
     const crowd = r.customers.filter((c) => c.good_id === g && c.budget > 0).map((c): [number, number] => [c.budget, Math.max(1, c.qty)]);
-    if (crowd.length) mem.dots[g] = { day, tag: r.curves[g].your_tag, crowd: crowd.sort((a, b) => b[0] - a[0]) };
+    if (crowd.length) mem.dots[g] = { day, tag: r.curves[g].your_tag, crowd: crowd.sort((a, b) => b[0] - a[0]), going: r.curves[g].going ?? null };
   }
   for (const c of r.customers) {
     if (!c.name || c.budget <= 0) continue;
@@ -77,6 +91,7 @@ export function remember(sessionId: string, r: Reveal, day: number) {
     mem.folk[c.name] = {
       name: c.name, portrait: c.portrait ?? was?.portrait ?? null, type: c.type, visits: (was?.visits ?? 0) + 1,
       bought: (was?.bought ?? 0) + (c.outcome === "bought" ? 1 : 0), lastDay: day, goods,
+      last: c.outcome === "bare" ? was?.last ?? null : { good: c.good_id, bought: c.outcome === "bought", two: c.upsell === "took" },
     };
   }
   write(mem);
@@ -90,6 +105,32 @@ export function rememberAnswer(sessionId: string, a: KeptAnswer) {
   write({ ...old, answers: { ...Object.fromEntries(keys.map((k) => [k, old.answers[k]])), [sessionId]: a } });
 }
 export const answerFor = (sessionId: string): KeptAnswer | null => read().answers[sessionId] ?? null;
+
+/** What the shop was wearing when the bell last rang (null before the first rush on this device). */
+export const lastRush = (): LastRush | null => read().last ?? null;
+/** Note the shop as it stands at an opening bell, and (at the closing one) whether every shelf went bare. */
+export function noteRush(patch: Partial<LastRush>) {
+  const old = read();
+  write({ ...old, last: { kit: [], front: "front_base", soldOut: false, rushes: 0, ...(old.last ?? {}), ...patch } });
+}
+
+/** Pip's question for a rush is being put: remember its shape. */
+export function noteAsked(sid: string, shape: string, day: number) {
+  const old = read();
+  if (!sid || (old.asked ?? []).some((a) => a.sid === sid)) return;
+  write({ ...old, asked: [...(old.asked ?? []).slice(-7), { sid, shape, day }] });
+}
+/** The shapes put in the last `n` rushes before this one, and how many were put today. */
+export function askedLately(sid: string, n = 5): { shapes: string[]; today: (day: number) => number } {
+  const rows = (read().asked ?? []).filter((a) => a.sid !== sid);
+  return { shapes: rows.slice(-n).map((a) => a.shape), today: (day) => rows.filter((a) => a.day === day).length };
+}
+export function noteSkipped(sid: string) {
+  const old = read();
+  if (!sid || (old.skipped ?? []).includes(sid)) return;
+  write({ ...old, skipped: [...(old.skipped ?? []).slice(-11), sid] });
+}
+export const wasSkipped = (sid: string | null | undefined) => !!sid && (read().skipped ?? []).includes(sid);
 
 export const dotsFor = (good: string): GoodDots | null => read().dots[good] ?? null;
 export const hasSeen = (sessionId: string) => read().seen.includes(sessionId);

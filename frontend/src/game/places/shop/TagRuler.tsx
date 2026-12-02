@@ -110,7 +110,8 @@ export function TagRuler({ ctx, value, onChange, lo, hi, step }: {
   const tried = nearestTried(dots, value);
   const exact = tried && Math.abs(tried.price - value) < step;
   const n = tried ? tried.sold + tried.walked : 0;
-  const when = tried && ctx.today != null ? (ctx.today - tried.day <= 1 ? "yesterday" : `${ctx.today - tried.day} days ago`) : "";
+  // a day has to pass before it is "yesterday": a rush rung an hour ago is "today"
+  const when = tried && ctx.today != null ? (ctx.today - tried.day <= 0 ? "today" : ctx.today - tried.day === 1 ? "yesterday" : `${ctx.today - tried.day} days ago`) : "";
   return (
     <div className="a2-tagruler">
       <div className="a2-tagruler__rail" ref={track} {...drag} role="slider" tabIndex={0}
@@ -164,7 +165,7 @@ export function TagRuler({ ctx, value, onChange, lo, hi, step }: {
           <span className="a2-tagruler__piptext">No days on record yet. Your first rush will draw the dots.</span>
         ) : null}
         {!!ctx.crowd?.length && (
-          <span className="a2-tagruler__piptext a2-tagruler__crowdkey"><i className="a2-tagruler__crowd is-in" />Each tick is someone from your last rush. <b>{ctx.crowd.filter((b) => b >= value).length} of {ctx.crowd.length}</b> would pay this.</span>
+          <span className="a2-tagruler__piptext a2-tagruler__crowdkey"><i className="a2-tagruler__crowd is-in" />Each tick is someone from your last rush. Tomorrow's street is a new draw.</span>
         )}
       </div>
     </div>

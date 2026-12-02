@@ -31,11 +31,13 @@ export const PLACEMENTS: Record<string, Placement> = {
   peacock: P("strut", 11, 0.05, 0.995, 0.3, [1, 1], true),
   fountain: P("yard", 9, -0.1, 1.0, 0.3, [1, 1], true),
   fountain_small: P("yard", 9, -0.1, 1.0, 0.3, [1, 1], true),
+  // the Market Wars banner hangs off the upper-left corner, mirroring the sign on the right
+  banner_wars: P("banner", 8, -0.04, 0.285, 0.23, [303, 512]),
 };
 
 /* Pieces first painted as small icons (assets/cosmetics) that now have a proper painting in the kit: the kit's
    painting and kit.json's placement win over whatever the server remembers. */
-const REPAINTED: Record<string, string> = { peacock: "/assets/shopkit/peacock.webp", fountain_small: "/assets/shopkit/fountain.webp", fountain: "/assets/shopkit/fountain.webp" };
+const REPAINTED: Record<string, string> = { banner_wars: "/assets/shopkit/banner_wars.webp", peacock: "/assets/shopkit/peacock.webp", fountain_small: "/assets/shopkit/fountain.webp", fountain: "/assets/shopkit/fountain.webp" };
 const baseOf = (asset?: string | null) => asset?.split("/").pop()?.replace(/\.(png|webp)$/, "") ?? "";
 
 /* What the server's kit says about each piece id (its painting, its spot),
@@ -74,6 +76,12 @@ export function placementOf(id: string, asset?: string | null): Placement | null
   if (PLACEMENTS[id]) return PLACEMENTS[id];
   const base = asset?.split("/").pop()?.replace(/\.(png|webp)$/, "");
   return (base && PLACEMENTS[base]) || null;
+}
+
+/** A kit painting that is not where it should be yet may still be waiting in the staging folder: try there once. */
+export function kitArtFallback(e: { currentTarget: HTMLImageElement }) {
+  const img = e.currentTarget, m = /\/assets\/shopkit\/([a-z_]+\.webp)$/.exec(img.getAttribute("src") ?? "");
+  if (m && !img.dataset.fell) { img.dataset.fell = "1"; img.src = `/assets/shopkit/pending/${m[1]}`; }
 }
 
 export const frontArt = (front: string) => `/assets/shopkit/${/^front_(base|fine|grand)$/.test(front) ? front : "front_base"}.webp`;

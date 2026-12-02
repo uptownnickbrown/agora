@@ -94,7 +94,7 @@ export interface Front {
 
 export type CustomerType = "regular" | "thrifty" | "flush" | "shopper" | "caravan";
 export type OpeningKind = "buy" | "offer" | "rival" | "walk";
-export type RushAction = "ring" | "push" | "upsell" | "take" | "halfway" | "firm" | "match" | "next";
+export type RushAction = "ring" | "push" | "upsell" | "take" | "halfway" | "firm" | "match" | "next" | /** a too-dear customer, answered with a lower price (only when the server lists it) */ "lower";
 export type Mood = "steal" | "happy" | "grumble" | "walk";
 
 export interface Opening {
@@ -137,6 +137,8 @@ export interface Customer {
   coach_action?: string | null;
   /** the legal actions, when the server lists them */
   actions?: string[] | null;
+  /** the server is holding the rush clock until this customer is answered (a coached customer on the grand opening) */
+  hold_clock?: boolean;
 }
 
 export interface RushShelf { good_id: string; price: number; qty: number }
@@ -235,6 +237,10 @@ export interface Question {
   prompt: string;
   choices: string[];
   context?: string | null;
+  /** which kind of question it is ("revenue_test", "willingness_to_pay"...) */
+  shape?: string | null;
+  /** a "which tag earns more" whose two tags sell the same number: no trade-off to ask about */
+  same_qty?: boolean;
 }
 
 export interface Reveal {
@@ -329,6 +335,9 @@ export interface Kit {
   perks?: Perks;
   /** tonight's rent for the front in use */
   rent?: number | null;
+  /** the most of each perk a shop can use, and what this shop has of each (by the server's own perk names) */
+  perk_caps?: Record<string, number> | null;
+  perk_now?: Record<string, number> | null;
 }
 
 /* ───────── shop row ───────── */
@@ -340,6 +349,8 @@ export interface RowShop {
   portrait?: string | null;
   rank?: string | null;
   house?: string | null;
+  /** the house's key ("quill"), short name and colour, when the town sends them */
+  houseKey?: string | null; houseShort?: string | null; houseColor?: string | null;
   front: FrontId;
   equipped: string[];
   shelves: { good_id: string; price: number; qty: number }[];

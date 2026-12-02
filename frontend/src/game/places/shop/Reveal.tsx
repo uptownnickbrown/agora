@@ -13,15 +13,15 @@ import "../../pip/pip.css";
 import { game } from "../../store";
 import { shopApi } from "./api";
 import { BellRow } from "./Bells";
-import { answerFor, KeptAnswer, rememberAnswer } from "./memory";
+import { answerFor, askedLately, KeptAnswer, lastRush, noteAsked, noteSkipped, rememberAnswer, wasSkipped } from "./memory";
 import { Bars } from "./Pays";
 import { PracticeDoor } from "./PracticeDoor";
-import type { Answer, Curve, Regular, Reveal as RevealData, RevealCustomer, RushStatus } from "./types";
+import type { Answer, Curve, Question, Regular, Reveal as RevealData, RevealCustomer, RushStatus } from "./types";
 import { folkName, fmt, goodName, tidyPrompt } from "./words";
 
 const W = 340, H = 196, PAD = { l: 30, r: 10, t: 16, b: 22 };
 
-function Chart({ curve, people, good }: { curve: Curve; people: RevealCustomer[]; good: string }) {
+function Chart({ curve, people, good, moved }: { curve: Curve; people: RevealCustomer[]; good: string; /** the tag was changed while the shop was open */ moved?: boolean }) {
   const pts = useMemo(() => [...people].sort((a, b) => b.budget - a.budget), [people]);
   const [pick, setPick] = useState<number | null>(null);
   useEffect(() => setPick(null), [good]);
@@ -34,8 +34,12 @@ function Chart({ curve, people, good }: { curve: Curve; people: RevealCustomer[]
   const floor = Math.min(...pts.map((p) => p.budget), curve.your_tag, curve.sweet_spot.price) * 0.72;
   const x = (i: number) => PAD.l + ((i + 0.5) / n) * (W - PAD.l - PAD.r);
   const y = (v: number) => H - PAD.b - ((v - floor) / (top - floor)) * (H - PAD.t - PAD.b);
-  const sweet = curve.sweet_spot.price, tag = curve.your_tag;
-  const apart = Math.abs(y(sweet) - y(tag)) > 13;
+  // two purses are not a pattern: the "best steady tag" is only drawn from three dots up
+  const sweet = pts.length >= 3 ? curve.sweet_spot.price : 0, tag = curve.your_tag;
+  const apart = Math.abs(y(sweet) - y(tag)) > 15;
+  // each label sits clear of its own line (never on it): above by default, below only when the other line or the top edge is in the way
+  const tagBelow = (!apart && sweet > tag) || y(tag) < PAD.t + 16;
+  const sweetBelow = (!apart && sweet < tag) || y(sweet) < PAD.t + 16;
   const sel = pick != null ? pts[pick] : null;
   const span = top - floor;
   const unitStep = [1, 2, 5, 10, 20, 50, 100, 200, 500].find((u) => span / u <= 4.5) ?? 1000;
@@ -54,12 +58,12 @@ function Chart({ curve, people, good }: { curve: Curve; people: RevealCustomer[]
         {sweet > 0 && sweet !== tag && (
           <g className="a2-reveal__sweet">
             <line x1={PAD.l} x2={W - PAD.r} y1={y(sweet)} y2={y(sweet)} />
-            <text x={W - PAD.r - 2} y={y(sweet) + (apart || sweet > tag ? -5 : 12)} textAnchor="end">sweet spot {sweet}</text>
+            <text x={W - PAD.r - 2} y={y(sweet) + (sweetBelow ? 15 : -6)} textAnchor="end">sweet spot {sweet}</text>
           </g>
         )}
         <g className="a2-reveal__tagline">
           <line x1={PAD.l} x2={W - PAD.r} y1={y(tag)} y2={y(tag)} />
-          <text x={PAD.l + 3} y={y(tag) + (sweet > tag || !apart ? 12 : -5)}>{sweet === tag ? `your tag ${tag}, right on the sweet spot` : `your tag ${tag}`}</text>
+          <text x={PAD.l + 3} y={y(tag) + (tagBelow ? 15 : -6)}>{sweet === tag ? `${moved ? "your last tag" : "your tag"} ${tag}: the sweet spot` : `${moved ? "your last tag" : "your tag"} ${tag}`}</text>
         </g>
         {pts.map((p, i) => {
           const over = p.budget > top;
@@ -103,7 +107,9 @@ function Chart({ curve, people, good }: { curve: Curve; people: RevealCustomer[]
 function pipLine(curve: Curve | undefined, good: string, data: RevealData): string {
   if (!curve || !curve.budgets.length) return "A quiet one. Stock a little more and they will come.";
   const { sweet_spot: s, your_tag: t, your_revenue: mine } = curve;
-  if (data.grand_opening) return "A fine first day. Each dot is what one of them would have paid. Nobody tells you that while the doors are open, so you read their hands instead.";
+  if (curve.budgets.length < 3 && !data.grand_opening && data.units > 0) return `Only ${curve.budgets.length === 1 ? "one person" : "two people"} came for ${goodName(good).toLowerCase()}, which is not a pattern yet. A fuller shelf and a busier shop draw more dots.`;
+  if (data.units === 0) return "Nobody bought this time. Look at where the dots sit against your tag: every dot under the line is someone the tag turned away.";
+  if (data.grand_opening) return "Each dot is what one of them would have paid. Nobody tells you that while the doors are open, so you read their hands instead.";
   if (curve.beat_single_tag) return `No single tag would have taken ${fmt(mine)} from this crowd. You charged them one at a time, each closer to what they would pay. That is the whole trick of a counter.`;
   const p = data.pushes;
   if (p && p.tried === 0 && (data.surplus_left ?? 0) > mine * 0.12) return `Everyone paid the tag, and ${fmt(data.surplus_left ?? 0)} coppers went home in their purses. The tall stems are the ones who would have paid a little more if asked.`;
@@ -122,6 +128,37 @@ function masteryView(m: Answer["mastery"]): { before: number | null; after: numb
   return null;
 }
 
+/** The shape of a rush question, from its id ("rq:<shape>:<session>"). */
+const shapeOf = (q: Question) => q.shape ?? (/^rq:([a-z_]+):/.exec(q.id)?.[1] ?? "other");
+
+/** Whether Pip's question for this rush should be put at all. The server writes it; this side declines the ones a student
+    should not be marked on: a first-ever question in textbook terms, the same shape again within a few rushes, or a
+    "which tag earns more" built from two tags that sell the same number. */
+function askable(data: RevealData, sid: string, practice: boolean): { q: Question | null; skip: string | null } {
+  const q = practice ? null : data.question;
+  if (!q) return { q: null, skip: null };
+  if (data.answered) return { q, skip: null };
+  if (wasSkipped(sid)) return { q: null, skip: "before" };
+  const shape = shapeOf(q);
+  // the grand opening is for the counter; Pip's first question waits for the encore, where it is about a choice just made
+  if (data.grand_opening) return { q: null, skip: "grand" };
+  if (shape === "revenue_test" && q.same_qty) return { q: null, skip: "no_trade_off" };
+  if (askedLately(sid, 5).shapes.includes(shape)) return { q: null, skip: "repeat" };
+  return { q, skip: null };
+}
+
+/** How the takings for one good are put: "at 9" only when that is true of the sales. */
+function tookLine(curve: Curve, people: RevealCustomer[]): { at: number | null; mostly: boolean; moved: boolean } {
+  const paid = people.filter((c) => c.outcome === "bought" && c.paid != null).map((c) => c.paid as number);
+  if (!paid.length) return { at: null, mostly: false, moved: false };
+  const tally = new Map<number, number>();
+  for (const v of paid) tally.set(v, (tally.get(v) ?? 0) + 1);
+  const [top, n] = [...tally.entries()].sort((a, b) => b[1] - a[1])[0];
+  // plain sales (no ask, no pair, no haggle) at a price other than the last tag mean the tag itself moved
+  const moved = people.some((c) => c.outcome === "bought" && !c.push && !c.upsell && c.paid != null && c.paid > curve.your_tag);
+  return n === paid.length ? { at: top, mostly: false, moved } : n / paid.length >= 0.6 ? { at: top, mostly: true, moved } : { at: null, mostly: false, moved };
+}
+
 /** "grain", "grain and bread", "grain, bread and fish" */
 const listOf = (goods: string[]) => {
   const names = goods.map((g) => goodName(g).toLowerCase());
@@ -131,7 +168,7 @@ const listOf = (goods: string[]) => {
 const FEELS: Record<string, string> = { fond: "is an old friend now", warm: "will be back", wary: "is wary of you", new: "has met your shop" };
 
 /** How the rush was played: the asks, the pairs, and what stayed in their purses. */
-function Played({ data }: { data: RevealData }) {
+function Played({ data, quiet }: { data: RevealData; /** the purses line is said in full just below */ quiet?: boolean }) {
   const p = data.pushes, u = data.upsells, left = data.surplus_left;
   if (!p && !u && left == null) return null;
   const bits: React.ReactNode[] = [];
@@ -140,7 +177,7 @@ function Played({ data }: { data: RevealData }) {
     if (p.walked > 0) bits.push(<span key="w" className="a2-played__chip is-bad"><b className="a2-num">{p.walked}</b> walked over an ask</span>);
   }
   if (u && u.tried > 0) bits.push(<span key="u" className={cx("a2-played__chip", u.took > 0 && "is-good")}><b className="a2-num">{u.took} of {u.tried}</b> took the pair</span>);
-  if (left != null && left > 0) bits.push(<span key="s" className="a2-played__chip"><b className="a2-num">{fmt(left)}</b> stayed in their purses</span>);
+  if (left != null && left > 0 && !quiet) bits.push(<span key="s" className="a2-played__chip"><b className="a2-num">{fmt(left)}</b> stayed in their purses</span>);
   if (!bits.length) return null;
   return <div className="a2-played" aria-label="How you played it">{bits}</div>;
 }
@@ -210,7 +247,19 @@ export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags,
 
   const curve = data.curves[good];
   const people = data.customers.filter((c) => c.good_id === good);
-  const q = practice ? null : data.question;
+  const today = game().state?.world.day ?? 0;
+  // decided once per visit: which question (if any) Pip puts
+  const ask = useMemo(() => askable(data, sessionId, !!practice), [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (practice || !data.question) return;
+    if (ask.q && !data.answered) noteAsked(sessionId, shapeOf(ask.q), today);
+    else if (ask.skip && ask.skip !== "before") noteSkipped(sessionId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId]);
+  const q = ask.q;
+  const took = curve ? tookLine(curve, people) : null;
+  // the dry run is a second-day discovery: the first days are for the real counter
+  const seasoned = (lastRush()?.rushes ?? 0) >= 3;
   const noShow = (shelved ?? []).filter((g) => !data.curves[g]);
   const real = practice?.real;
   const delta = real ? data.revenue - real.revenue : 0;
@@ -252,6 +301,10 @@ export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags,
   const again = more && r!.available && next!.stocked && onAgain ? (r!.needs_token ? "token" : "free") : null;
   const restock = more && !next!.stocked && ((r!.free_left ?? 0) > 0 || !!r!.tokens?.can_use) && onStock;
   const m = practice ? null : data.market;
+  const left = data.surplus_left ?? 0;
+  // a slim edge over the Market is not the headline: the coppers that stayed in their purses are (and always on a first day)
+  const lead = !practice && (data.units === 0 ? data.walked > 0 : left > 0 && (data.grand_opening || (!!m && (m.edge_pct ?? 0) < 10 && left > m.took - m.would_pay)));
+  const one = !!data.grand_opening && !practice;
 
   return (
     <div className={cx("a2-reveal a2-parchment", practice && "a2-reveal--dry")}>
@@ -275,7 +328,8 @@ export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags,
           <div className={cx("a2-reveal__stars", stage >= 1 && "is-on")} ref={starsRef} aria-label={`${data.stars} stars`}>
             {data.stars > 0
               ? Array.from({ length: Math.min(data.stars, 7) }, (_, i) => <img key={i} src="/assets/ui/icon_star.png" alt="" style={{ animationDelay: `${i * 0.09}s` }} />)
-              : <span className="a2-small">No stars this time. Three sales in a row earns the first.</span>}
+              : data.grand_opening && !practice ? null : <span className="a2-small">No stars this time. Three sales in a row earns the first.</span>}
+            {data.grand_opening && !practice && <span className="a2-reveal__ribbon"><img src="/assets/ui/ribbon.png" alt="" draggable={false} />First day</span>}
           </div>
           <div className={cx("a2-reveal__facts", stage >= 1 && "is-on")}>
             <span><b>{data.units}</b> sold</span>
@@ -284,8 +338,14 @@ export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags,
             {data.tips > 0 && <span>tips <b>+{data.tips}</b></span>}
             {data.renown > 0 && <span className="a2-reveal__fact--gold"><b>+{data.renown}</b> renown</span>}
           </div>
-          <div className={cx("a2-reveal__played", stage >= 1 && "is-on")}><Played data={data} /></div>
-          {m && (
+          <div className={cx("a2-reveal__played", stage >= 1 && "is-on")}><Played data={data} quiet={lead} /></div>
+          {lead && (
+            <p className={cx("a2-reveal__lead", stage >= 1 && "is-on")}>
+              {data.units === 0 ? <><b>Nobody bought.</b> The dots below show what each of them would have paid. Your tag sat above nearly all of them.</>
+                : <><b>{fmt(left)} {left === 1 ? "copper" : "coppers"} walked out in their purses.</b> {again ? "Want them? The tall dots below are the ones who would have paid more." : "The tall dots below are the ones who would have paid more if asked."}</>}
+            </p>
+          )}
+          {m && !lead && (
             <div className={cx("a2-reveal__market", stage >= 1 && "is-on", (m.edge_pct ?? 0) > 0 ? "is-up" : (m.edge_pct ?? 0) < 0 ? "is-down" : "")}>
               <Bars counter={m.took} market={m.would_pay} counterLabel="Over your counter" marketLabel="Same goods at the Market" />
               <p>
@@ -301,7 +361,7 @@ export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags,
               <span><b>A bell token for your rope.</b> A new rank rings one in. It opens the shop for one more rush.</span>
             </div>
           )}
-          {practice && <p className={cx("a2-reveal__drynote", stage >= 1 && "is-on")}>Nothing went in the till and nothing left the shelf. Tomorrow brings new faces; what you learned about the tag comes with you.</p>}
+          {practice && <p className={cx("a2-reveal__drynote", stage >= 1 && "is-on")}>Nothing went in the till and nothing left the shelf. These were the same faces: tomorrow's street is a new draw, so the richest few may not come back.</p>}
         </header>
 
         <section className={cx("a2-reveal__card", stage >= 2 && "is-on")}>
@@ -326,11 +386,11 @@ export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags,
                 </div>
               )
           )}
-          {curve && stage >= 2 && <Chart key={good} curve={curve} people={people} good={good} />}
+          {curve && stage >= 2 && <Chart key={good} curve={curve} people={people} good={good} moved={took?.moved} />}
           {curve && (
             <div className="a2-reveal__sum">
-              <span>You took <b>{fmt(curve.your_revenue)}</b> at <b>{curve.your_tag}</b></span>
-              {curve.sweet_spot.revenue > curve.your_revenue && (
+              <span>You took <b>{fmt(curve.your_revenue)}</b>{took?.at != null && <>{took.mostly ? ", mostly at " : " at "}<b>{took.at}</b></>}</span>
+              {curve.sweet_spot.revenue > curve.your_revenue && people.length >= 3 && (
                 <span className="a2-reveal__sum--sweet">A steady <b>{curve.sweet_spot.price}</b> takes <b>{fmt(curve.sweet_spot.revenue)}</b></span>
               )}
             </div>
@@ -346,7 +406,7 @@ export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags,
           )}
         </section>
 
-        <section className={cx("a2-reveal__pip", stage >= 3 && "is-on")}>
+        <section className={cx("a2-reveal__pip", stage >= 3 && "is-on", one && "a2-reveal__pip--brief")}>
           <img className="a2-reveal__pipimg" src={justNow || kept ? "/assets/pip/pip_ledger.png" : "/assets/pip/pip_talking.png"} alt="Professor Pip"
                onError={(e) => { (e.currentTarget as HTMLImageElement).src = "/assets/pip/pip_idle.png"; }} />
           <div className="a2-reveal__bubble">
@@ -355,7 +415,7 @@ export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags,
         </section>
 
 
-        {onPractice && goods.length > 0 && (
+        {onPractice && goods.length > 0 && (practice || (seasoned && again !== "free" && !restock)) && (
           <PracticeDoor key={practice ? "again" : "first"} reveal={real ?? data} tags={practice?.tags ?? tags ?? {}} going={going ?? {}} again={!!practice}
                         onGo={onPractice} className={cx("a2-reveal__door", stage >= 3 && "is-on")} />
         )}
@@ -393,9 +453,9 @@ export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags,
           </section>
         )}
 
-        {!practice && data.regulars && data.regulars.length > 0 && <div className={cx("a2-reveal__street", stage >= 3 && "is-on")}><Street people={data.regulars} /></div>}
+        {!practice && !one && data.regulars && data.regulars.length > 0 && <div className={cx("a2-reveal__street", stage >= 3 && "is-on")}><Street people={data.regulars} /></div>}
 
-        {(again || restock) && (
+        {(again || restock) && !one && (
           <div className={cx("a2-reveal__again", stage >= 3 && "is-on")}>
             <img src="/assets/ui/bell.png" alt="" draggable={false} />
             <p>
@@ -407,13 +467,15 @@ export function Reveal({ data, sessionId, onHome, onDress, shelved, going, tags,
           </div>
         )}
         <div className={cx("a2-reveal__foot", stage >= 3 && "is-on", (again || restock) && "has-again")}>
-          {again || restock ? (
+          {practice ? (
+            <Btn variant="gold" block onClick={onHome}>Back to the real till</Btn>
+          ) : again || restock ? (
             <>
-              <Btn variant="paper" onClick={onHome}>{pending ? "Answer later" : "Back to the shop"}</Btn>
+              <Btn variant="paper" onClick={onHome}>{pending ? "Answer later" : one ? "Later" : "Back to the shop"}</Btn>
               {restock ? <Btn variant="gold" block shine={!pending} onClick={onStock as () => void}>Restock the shelves</Btn>
                 : <Btn variant="gold" block shine={!pending} busy={next?.busy} sound={false} onClick={() => { sfx.play("bell"); haptic("press"); onAgain!(); }}
                        icon={again === "token" ? <BellRow held={1} cap={1} size={28} spend /> : <img src="/assets/ui/bell.png" alt="" style={{ width: 30, height: 30 }} />}>
-                  {again === "token" ? "Ring a bell token" : "Ring it again"}
+                  {again === "token" ? "Ring a bell token" : one ? "Ring it again, on the house" : "Ring it again"}
                 </Btn>}
             </>
           ) : (

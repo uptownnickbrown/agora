@@ -70,12 +70,12 @@ export function Preflight({ open, front, busy, onClose, onGo, onFixed }: {
               <i className="a2-pre__mark" aria-hidden>{v.tone === "good" ? <Icon.check /> : "!"}</i>
               <span>{v.line}</span>
             </p>
+            {v.aside && <p className="a2-small a2-pre__aside">{v.aside}</p>}
             {v.fix && (
               <button type="button" className="a2-pre__fix" disabled={fixing != null}
                       onClick={(e) => fix(s, v, e.currentTarget)}>
                 {v.fix.price != null && <Coin size={18} />}
                 <span>{v.fix.label}</span>
-                {v.fix.price != null && v.fix.label.startsWith("Match the") && <b className="a2-num">{fmt(v.fix.price)}</b>}
               </button>
             )}
           </div>

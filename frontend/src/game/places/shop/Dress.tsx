@@ -4,13 +4,13 @@
    next thing to save for. A finer front wipes across the old one. */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fx, haptic, sfx } from "../../../juice";
-import { Btn, Coin, cx, Icon, IconBtn, Loading, Sheet } from "../../../ui";
+import { Btn, Coin, cx, Icon, IconBtn, Loading, Sheet, useIsDesktop } from "../../../ui";
 import { honourForPiece } from "../../hud/honours";
 import { rankOf } from "../../model";
 import { game, useGame } from "../../store";
 import { errorLine, shopApi } from "./api";
 import { collection, farGoal, ladder, nextGoal, Rung } from "./goal";
-import { frontArt, pieceArt } from "./kit";
+import { frontArt, kitArtFallback, pieceArt } from "./kit";
 import { Plot, Shopfront, Street } from "./Shopfront";
 import type { Front, FrontId, FrontTier, Kit, Perks, Piece } from "./types";
 import { fmt, FRONT_NAME, PERK_KEY, perkChips, perkLine, WALK_IN_CAP } from "./words";
@@ -31,7 +31,7 @@ function PieceCard({ p, on, onPick }: { p: Piece; on: boolean; onPick: () => voi
   const earned = !!p.earned_by;
   return (
     <button type="button" className={cx("a2-kit__card", `a2-kit__card--${state}`, on && "is-on", earned && "is-earned")} onClick={onPick} aria-pressed={on}>
-      <span className="a2-kit__art"><img src={pieceArt(p.id, p.asset)} alt="" draggable={false} />{earned && p.owned && <img className="a2-kit__seal" src="/assets/ui/seal_gold.png" alt="Earned" draggable={false} />}</span>
+      <span className="a2-kit__art"><img src={pieceArt(p.id, p.asset)} alt="" draggable={false} onError={kitArtFallback} />{earned && p.owned && <img className="a2-kit__seal" src="/assets/ui/seal_gold.png" alt="Earned" draggable={false} />}</span>
       <span className="a2-kit__words">
         <b>{p.name}</b>
         <small>{perkLine(p.perk, p.perk_text)}</small>
@@ -47,7 +47,7 @@ function PieceCard({ p, on, onPick }: { p: Piece; on: boolean; onPick: () => voi
 }
 
 /** One rung of the price ladder: what it is, what it does, what it costs, and how far the purse is from it. */
-function RungRow({ r, on, onPick, rushes }: { r: Rung; on: boolean; onPick: () => void; /** what one rush took lately, to say how far away a rung is */ rushes?: number }) {
+function RungRow({ r, on, onPick, rushes, capped }: { r: Rung; on: boolean; onPick: () => void; /** what one rush took lately, to say how far away a rung is */ rushes?: number; /** the shop already has all of this perk it can use */ capped?: boolean }) {
   const away = !r.reach && !r.locked && rushes && rushes > 0 ? Math.ceil(r.togo / rushes) : 0;
   return (
     <button type="button" className={cx("a2-krung", r.reach && "is-reach", r.locked && "is-locked", r.kind === "front" && "a2-krung--front", on && "is-on")} onClick={onPick} aria-pressed={on}>
@@ -56,6 +56,7 @@ function RungRow({ r, on, onPick, rushes }: { r: Rung; on: boolean; onPick: () =
         <b>{r.name}</b>
         <small>{r.line}{WHERE[r.where] ? <em>{WHERE[r.where]!.tag}</em> : r.where === "building" ? <em>The building</em> : null}</small>
         {r.locked && <span className="a2-krung__lock"><Icon.lock /> {r.locked}</span>}
+        {capped && !r.locked && <span className="a2-krung__lock a2-krung__lock--cap">Your shop already has all of this it can use</span>}
       </span>
       <span className="a2-krung__price">
         <b className="a2-num"><Coin size={16} />{fmt(r.price)}</b>
@@ -79,6 +80,23 @@ function previewPerks(base: Perks, add: Piece | null, drop: Piece | null | undef
   return p;
 }
 
+/** The spots and walk-ins a front adds over the humble one, read from the town's own words for it. */
+function frontAdds(text?: string | null): { spots: number; walk: number } {
+  const t = text ?? "";
+  return { spots: Number(/\+(\d+) dressing slot/.exec(t)?.[1] ?? 0), walk: Number(/\+(\d+) walk-in/.exec(t)?.[1] ?? 0) };
+}
+const more = (n: number, one: string, many: string) => `${n === 1 ? "one" : n === 2 ? "two" : n} more ${n === 1 ? one : many}`;
+/** What moving from one front to another changes, in a sentence ("One more spot to dress and one more walk-in than your Fine Front."). */
+function frontDelta(to: FrontTier, from: FrontTier | null | undefined): string | null {
+  const a = frontAdds(to.perk_text), b = frontAdds(from?.perk_text);
+  const spots = a.spots - b.spots, walk = a.walk - b.walk;
+  if (spots <= 0 && walk <= 0) return null;
+  const bits = [spots > 0 ? more(spots, "spot to dress", "spots to dress") : null, walk > 0 ? more(walk, "walk-in each rush", "walk-ins each rush") : null].filter(Boolean) as string[];
+  const line = bits.join(" and ");
+  return `${line.charAt(0).toUpperCase()}${line.slice(1)}${from && from.id !== "front_base" ? ` than your ${from.name ?? FRONT_NAME[from.id]}` : ""}.`;
+}
+const NEIGHBOURS = ["Mother Brioche has already been over to look, and to say she is not jealous.", "Master Aldous stopped in the street, looked up, and nodded. From him that is applause.", "Little Pim has told the whole Row. Twice.", "Finch is already working it into a song."];
+
 export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () => void; onChanged: () => void }) {
   const [kit, setKit] = useState<Kit | null>(null);
   const [pick, setPick] = useState<string | null>(null);
@@ -91,6 +109,18 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
   const [swap, setSwap] = useState<{ id: string; drop: string | null } | null>(null);
   const coins = useGame((s) => s.state?.player.coins ?? 0);
   const rank = rankOf(useGame((s) => s.state));
+  const desktop = useIsDesktop();
+  const project = useGame((s) => s.signals?.project ?? null);
+  // a full collection still has somewhere to put a copper that everyone can see: the town's own fund, while it is open
+  const fund = project?.exists && project.state === "open" && project.remaining > 0 && project.me?.can_give !== false ? project : null;
+  /** phones: once the catalogue is being read the shopfront shrinks to a strip (it grows back for a try-on) */
+  const [compact, setCompact] = useState(false);
+  /** phones: the ladder opens on the rungs either side of the purse; the rest unfold */
+  const [unfold, setUnfold] = useState<{ up: boolean; down: boolean }>({ up: false, down: false });
+  const onDeckScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const y = e.currentTarget.scrollTop;
+    setCompact((c) => (c ? y > 8 : y > 44));
+  };
   const stage = useRef<HTMLDivElement>(null);
   const hooks = useRef<HTMLDivElement>(null);
 
@@ -219,17 +249,36 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
   });
 
   const takeFront = (f: FrontTier) => {
-    const was = liveFront;
+    const was = liveFront, wasTier = kit?.fronts.find((x) => x.id === was) ?? null;
+    const before = { spots: slots.open, walk: Math.min(WALK_IN_CAP, 10 + perks.walk_ins) };
     return run(async () => {
       await shopApi().setFront(f.id);
       if (!f.owned && f.price) fx.floatText({ at: "purse", text: `-${fmt(f.price)}`, tone: "loss", dy: 34 });
     }, () => {
       if (f.id !== was) setWipe({ from: was, key: Date.now() });
+      setTryFront(null);
       if (!f.owned) {
         sfx.play("fanfare"); haptic("success");
         window.setTimeout(() => { fx.confetti(); fx.floatText({ at: stage.current, text: `${f.name ?? FRONT_NAME[f.id]} is yours`, tone: "star" }); sfx.play("star"); }, 900);
-      } else sfx.play("stamp");
-      setTryFront(null); after();
+        // a new building is a moment of its own: the old front wipes away, then a card says what really changed (read back from the town)
+        load().then((k) => {
+          onChanged(); void game().refresh(); void game().refreshSignals(true);
+          const name = f.name ?? FRONT_NAME[f.id];
+          const spots = k ? k.slots.open : before.spots, walk = k?.perks ? Math.min(WALK_IN_CAP, 10 + k.perks.walk_ins) : before.walk;
+          const facts = [
+            spots > before.spots ? `Spots to dress: ${before.spots}, now ${spots}.` : null,
+            walk > before.walk ? `Walk-ins each rush: ${before.walk}, now ${walk}.` : null,
+            f.rent != null ? `Rent is ${fmt(f.rent)} a night${wasTier?.rent != null && wasTier.rent !== f.rent ? `, up from ${fmt(wasTier.rent)}` : ""}.` : null,
+          ].filter(Boolean).join(" ");
+          window.setTimeout(() => game().pushMoment({
+            kind: "card", key: `front-${f.id}`, eyebrow: "The whole street looks up", title: `The ${name.replace(/^The /, "")} is yours`,
+            body: `${facts} Your classmates will see it on Shop Row. ${NEIGHBOURS[(name.length + spots) % NEIGHBOURS.length]}`, art: frontArt(f.id), cta: spots > slots.used ? "Dress the new spot" : "Splendid",
+          } as any), 1700);
+        });
+        return;
+      }
+      sfx.play("stamp");
+      after();
     });
   };
 
@@ -245,7 +294,7 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
   const locked = Math.max(0, Math.min(2, 10 - rings));
 
   return (
-    <div className="a2-dress">
+    <div className={cx("a2-dress", compact && !sel && !tier && "is-compact")}>
       <div className="a2-dress__stage" ref={stage}>
         <Street tall>
           <Plot>
@@ -271,7 +320,7 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
         </div>
       </div>
 
-      <div className="a2-dress__deck a2-parchment" data-perch-avoid>
+      <div className="a2-dress__deck a2-parchment" data-perch-avoid onScroll={onDeckScroll}>
         <div className="a2-dress__inner">
           <div className="a2-hooks" ref={hooks} aria-label={`${slots.used} of ${slots.open} spots dressed`}>
             <div className="a2-hooks__row">
@@ -311,12 +360,13 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
           {!kit ? <Loading label="Opening the kit chest" /> : (
             <>
               {goal && goal.kind === "done" && (
-                <button type="button" className="a2-goal a2-goal--done" onClick={() => game().go("workshop")}>
-                  <span className="a2-goal__art"><img src="/assets/ui/icon_trophy.png" alt="" draggable={false} /></span>
+                <button type="button" className="a2-goal a2-goal--done" onClick={() => (fund ? game().go("guild", { params: { room: "lighthouse" } }) : game().go("workshop"))}>
+                  <span className="a2-goal__art"><img src={fund ? "/assets/ui/lighthouse_building.png" : "/assets/ui/icon_trophy.png"} alt="" draggable={false} onError={(e) => { (e.currentTarget as HTMLImageElement).src = "/assets/ui/icon_trophy.png"; }} /></span>
                   <span className="a2-goal__words">
                     <small>Collection complete</small>
                     <b>Every piece and every front is yours</b>
-                    <em>The kit maker has nothing left to sell you. Coppers still buy hands and bigger works at the Workshop.</em>
+                    <em>{fund ? `The kit maker has nothing left to sell you. The ${fund.name.replace(/^The\s+/i, "").toLowerCase()} fund still needs ${fmt(fund.remaining)} coppers, and every giver's name goes on the wall for the whole class to read.`
+                      : "The kit maker has nothing left to sell you. Coppers still buy hands and bigger works at the Workshop."}</em>
                   </span>
                 </button>
               )}
@@ -395,6 +445,55 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                 </div>
               )}
 
+              {rungs.length > 0 && (() => {
+                // phones open on the purse: the last two rungs within it and the next three past it
+                const lo = desktop || unfold.up ? 0 : Math.max(0, below - 2), hi = desktop || unfold.down ? rungs.length : Math.min(rungs.length, Math.max(below, 0) + 3);
+                const cappedId = (r: Rung) => {
+                  if (r.kind !== "piece" || !kit.perk_caps || !kit.perk_now) return false;
+                  const p = pieces.find((x) => x.id === r.id), k = p?.perk?.kind;
+                  if (!p || !k || kit.perk_caps[k] == null) return false;
+                  // a piece that takes the place of one already out gives its perk back first
+                  const swapsOut = out.find((e) => e.slot === p.slot && e.perk?.kind === k)?.perk?.value ?? 0;
+                  return (kit.perk_now[k] ?? 0) - swapsOut >= kit.perk_caps[k];
+                };
+                return (
+                  <>
+                    <div className="a2-dress__sect">
+                      <h2 className="a2-h">The kit maker's ladder</h2>
+                      <span className="a2-small">{below > 0 ? `${below} within your purse, ${rungs.length - below} to save for` : `${rungs.length} to save for. Tap one to try it on.`}</span>
+                    </div>
+                    <div className="a2-kladder">
+                      {lo > 0 && (
+                        <button type="button" className="a2-kladder__more" onClick={() => { sfx.play("page"); setUnfold((u) => ({ ...u, up: true })); }}>
+                          <Icon.up /> {lo} cheaper {lo === 1 ? "piece" : "pieces"} you can afford
+                        </button>
+                      )}
+                      {rungs.slice(lo, hi).map((r, j) => {
+                        const i = lo + j;
+                        return (
+                          <React.Fragment key={`${r.kind}${r.id}`}>
+                            {i === below && (
+                              <div className="a2-kladder__purse" role="separator" aria-label={`Your purse: ${coins} coppers`}>
+                                <i /><span><Coin size={16} /> Your purse <b className="a2-num">{fmt(coins)}</b></span><i />
+                              </div>
+                            )}
+                            <RungRow r={r} rushes={lastRush} capped={cappedId(r)} on={r.kind === "piece" ? pick === r.id : tryFront === r.id} onPick={() => pickRung(r)} />
+                          </React.Fragment>
+                        );
+                      })}
+                      {below === rungs.length && (
+                        <div className="a2-kladder__purse" role="separator"><i /><span><Coin size={16} /> Your purse <b className="a2-num">{fmt(coins)}</b></span><i /></div>
+                      )}
+                      {hi < rungs.length && (
+                        <button type="button" className="a2-kladder__more" onClick={() => { sfx.play("page"); setUnfold((u) => ({ ...u, down: true })); }}>
+                          <Icon.down /> {rungs.length - hi} more to save for, up to {fmt(rungs[rungs.length - 1].price)}
+                        </button>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
+
               {groups.map((g) => (
                 <React.Fragment key={g.key}>
                   <div className="a2-dress__sect">
@@ -407,30 +506,6 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                 </React.Fragment>
               ))}
 
-              {rungs.length > 0 && (
-                <>
-                  <div className="a2-dress__sect">
-                    <h2 className="a2-h">The kit maker's ladder</h2>
-                    <span className="a2-small">{below > 0 ? `${below} within your purse, ${rungs.length - below} to save for` : `${rungs.length} to save for. Tap one to try it on.`}</span>
-                  </div>
-                  <div className="a2-kladder">
-                    {rungs.map((r, i) => (
-                      <React.Fragment key={`${r.kind}${r.id}`}>
-                        {i === below && (
-                          <div className="a2-kladder__purse" role="separator" aria-label={`Your purse: ${coins} coppers`}>
-                            <i /><span><Coin size={16} /> Your purse <b className="a2-num">{fmt(coins)}</b></span><i />
-                          </div>
-                        )}
-                        <RungRow r={r} rushes={lastRush} on={r.kind === "piece" ? pick === r.id : tryFront === r.id} onPick={() => pickRung(r)} />
-                      </React.Fragment>
-                    ))}
-                    {below === rungs.length && (
-                      <div className="a2-kladder__purse" role="separator"><i /><span><Coin size={16} /> Your purse <b className="a2-num">{fmt(coins)}</b></span><i /></div>
-                    )}
-                  </div>
-                </>
-              )}
-
               {earned.length > 0 && (
                 <>
                   <div className="a2-dress__sect">
@@ -442,7 +517,7 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                       const feat = honourForPiece(p.id);
                       return p.owned ? <PieceCard key={p.id} p={p} on={pick === p.id} onPick={() => tryOn(p)} /> : (
                         <button type="button" key={p.id} className={cx("a2-kit__card a2-kit__card--locked is-earned", pick === p.id && "is-on")} onClick={() => tryOn(p)} aria-pressed={pick === p.id}>
-                          <span className="a2-kit__art"><img src={pieceArt(p.id, p.asset)} alt="" draggable={false} /></span>
+                          <span className="a2-kit__art"><img src={pieceArt(p.id, p.asset)} alt="" draggable={false} onError={kitArtFallback} /></span>
                           <span className="a2-kit__words">
                             <b>{p.name}</b>
                             <small>{perkLine(p.perk, p.perk_text)}</small>
@@ -513,7 +588,7 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                 <div className="a2-grow">
                   <b>{tier.name ?? FRONT_NAME[tier.id]}</b>
                   <span className="a2-small">
-                    {tier.owned ? "Already yours. Move back in whenever you like." : `${tier.perk_text ? `${tier.perk_text.charAt(0).toUpperCase()}${tier.perk_text.slice(1)}. ` : ""}Everything you have hung moves across with you.`}
+                    {tier.owned ? "Already yours. Move back in whenever you like." : `${frontDelta(tier, kit?.fronts.find((x) => x.id === liveFront)) ?? (tier.perk_text ? `${tier.perk_text.charAt(0).toUpperCase()}${tier.perk_text.slice(1)}.` : "")} Everything you have hung moves across with you.`}
                     {tier.rent != null && rent != null && tier.rent !== rent && !tier.current ? <strong> Rent goes from {fmt(rent)} to {fmt(tier.rent)} a night.</strong> : null}
                     {tier.locked && !tier.owned ? ` ${tier.locked}.` : ""}
                   </span>

@@ -6,9 +6,9 @@ import { fx, haptic, sfx } from "../../../juice";
 import { Btn, Coin, cx, Empty, GoodIcon, Icon, PriceTag, Sheet } from "../../../ui";
 import { game } from "../../store";
 import { errorLine, shopApi } from "./api";
-import { bestFor, useShopMemory } from "./memory";
+import { useShopMemory } from "./memory";
 import { tagRange, TagRuler, TagStepper, useHold } from "./TagRuler";
-import { sensibleFor, tagVerdict } from "./verdict";
+import { crowdToday, recommend, tagVerdict } from "./verdict";
 import type { Front, Shelf } from "./types";
 import { count, goodIcon, goodName, snap, stepFor, unit } from "./words";
 
@@ -59,10 +59,43 @@ function QtyControl({ good, value, max, onChange }: { good: string; value: numbe
         <button type="button" className="a2-tagstep__knob" aria-label="Put one more on the shelf" disabled={value >= max} {...more}><Icon.plus /></button>
       </div>
       <div className="a2-qty__quick">
-        <span className="a2-small">{max - value} left in your pack</span>
+        <span className="a2-small">{max - value > 0 ? `${max - value} left in your pack` : "That is all of it: your pack is empty"}</span>
         <span className="a2-spacer" />
         {value > 0 && <button type="button" className="a2-linkbtn" onClick={() => set(0)}>Clear the shelf</button>}
         {value < max && <button type="button" className="a2-linkbtn a2-linkbtn--strong" onClick={() => set(max)}>Put out all {max}</button>}
+      </div>
+    </div>
+  );
+}
+
+/** A good with none on the shelf and none in the pack: say so, and point at the two places more comes from. */
+function NoneLeft({ line, onBack }: { line: Line; onBack: () => void }) {
+  const name = goodName(line.good_id).toLowerCase();
+  const y = line.shelf?.yesterday;
+  return (
+    <div className="a2-stock a2-stock--none">
+      <div className="a2-stock__none">
+        <Pile good={line.good_id} n={0} size={34} />
+        <p><b>No {name} left.</b> The shelf is bare and so is your pack{y && y.sold > 0 ? `: the last ${y.sold} sold at ${y.price}` : ""}. More comes from two places.</p>
+      </div>
+      <button type="button" className="a2-stockrow a2-stock__way" onClick={() => { sfx.play("whoosh"); onBack(); game().go("market", { params: { good: line.good_id, side: "buy" } }); }}>
+        <img src="/assets/ui/icon_basket.png" alt="" width={44} height={44} draggable={false} />
+        <span className="a2-grow">
+          <b>Buy {name} at the Market</b>
+          <small>{line.going > 0 ? <>Going for about <Coin size={13} /> {line.going}. Walk-ins pay more than that at your counter.</> : "See what the stalls are asking today."}</small>
+        </span>
+        <Icon.chevron />
+      </button>
+      <button type="button" className="a2-stockrow a2-stock__way" onClick={() => { sfx.play("whoosh"); onBack(); game().go("workshop"); }}>
+        <img src="/assets/ui/effort_token.png" alt="" width={44} height={44} draggable={false} />
+        <span className="a2-grow">
+          <b>Make more at the Workshop</b>
+          <small>Your effort turns into goods there. The bench shows what pays best today.</small>
+        </span>
+        <Icon.chevron />
+      </button>
+      <div className="a2-stock__foot">
+        <Btn variant="paper" block onClick={onBack}>Back</Btn>
       </div>
     </div>
   );
@@ -72,25 +105,28 @@ function Editor({ line, front, onDone }: { line: Line; front: Front; onDone: (sa
   const history = front.history[line.good_id] ?? [];
   const today = game().state?.world.day;
   const mem = useShopMemory();
-  const seenDots = mem.dots[line.good_id] ?? null;
-  // a crowd from more than two days back says little about today's street
-  const dots = seenDots && (today == null || today - seenDots.day <= 2) ? seenDots : null;
+  const dots = mem.dots[line.good_id] ?? null;
   const max = line.onShelf + line.held;
+  const startQty = line.onShelf > 0 ? line.onShelf : Math.min(max, Math.max(1, line.held));
+  const [qty, setQty] = useState(startQty);
+  // the one recommended tag for this many units (shop/verdict.ts): the sheet, the look-over and the shelf row all read it
+  const rec = recommend({ good: line.good_id, going: line.going, qty, dots, today });
+  const crowd = crowdToday(dots, line.going, today);
   const range = useMemo(
-    () => tagRange(line.going, [line.price ?? 0, sensibleFor(line.good_id)?.suggest ?? 0, ...(line.shelf?.rivals ?? []).map((r) => r.price), ...history.map((h) => h.price), ...(dots ? [bestFor(dots.crowd, max).price] : [])]),
+    () => tagRange(line.going, [line.price ?? 0, recommend({ good: line.good_id, going: line.going, qty: startQty, dots, today })?.price ?? 0, rec?.bold ?? 0, ...(line.shelf?.rivals ?? []).map((r) => r.price), ...history.map((h) => h.price)]),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [line.good_id],
   );
-  // a new shelf starts at the tag most walk-ins can pay when the town says what that is, else at the going price
-  const town = sensibleFor(line.good_id);
-  const start = line.price ?? (town ? snap(town.suggest, stepFor(town.suggest)) : snap(line.going || 10, stepFor(line.going || 10)));
+  // a new shelf starts at the recommended tag, else at the going price
+  const start = line.price ?? rec?.price ?? snap(line.going || 10, stepFor(line.going || 10));
   const [price, setPrice] = useState(start);
-  const [qty, setQty] = useState(line.onShelf > 0 ? line.onShelf : Math.min(max, Math.max(1, line.held)));
   const [busy, setBusy] = useState(false);
   const foot = useRef<HTMLDivElement>(null);
-  const ctx = { good: line.good_id, going: line.going, rivals: line.shelf?.rivals ?? [], history, today, crowd: dots?.crowd.map(([b]) => b), suggest: town?.suggest ?? null };
+  const ctx = { good: line.good_id, going: line.going, rivals: line.shelf?.rivals ?? [], history, today, crowd: crowd?.map(([b]) => b), suggest: rec?.basis === "town" ? rec.price : null };
   const hint = tagVerdict({ good: line.good_id, price, going: line.going, rivals: ctx.rivals, qty, history, dots, today });
-  const fixTo = hint.fix?.price != null ? Math.max(range.lo, Math.min(range.hi, snap(hint.fix.price, range.step))) : null;
+  // the chip moves the tag or the pile, never both, and never to a tag the stepper cannot reach
+  const fixTo = hint.fix?.price != null && hint.fix.price >= range.lo && hint.fix.price <= range.hi ? hint.fix.price : null;
+  const fixQty = hint.fix?.qty != null && hint.fix.qty <= max ? hint.fix.qty : null;
   const changed = price !== line.price || qty !== line.onShelf;
   const y = line.shelf?.yesterday;
 
@@ -109,6 +145,8 @@ function Editor({ line, front, onDone }: { line: Line; front: Front; onDone: (sa
     }
   };
 
+  if (max <= 0) return <NoneLeft line={line} onBack={() => onDone(false)} />;
+
   return (
     <div className="a2-stock">
       <QtyControl good={line.good_id} value={qty} max={max} onChange={setQty} />
@@ -121,13 +159,15 @@ function Editor({ line, front, onDone }: { line: Line; front: Front; onDone: (sa
         <TagRuler ctx={ctx} value={price} onChange={setPrice} {...range} />
         <div className={cx("a2-stock__hint", `a2-stock__hint--${hint.tone}`)} key={hint.line}>
           <p>{hint.line}</p>
-          {fixTo != null && fixTo !== price && (
+          {fixTo != null && fixTo !== price ? (
             <button type="button" className="a2-stock__fix" onClick={() => { sfx.play("stamp"); haptic("tick"); setPrice(fixTo); }}>
-              <Coin size={16} />{hint.fix!.label.startsWith("Match the") ? `Match ${fixTo}` : hint.fix!.label.replace(/[\d,]+$/, String(fixTo))}
+              <Coin size={16} />{hint.fix!.label}
             </button>
-          )}
+          ) : fixQty != null && fixQty !== qty ? (
+            <button type="button" className="a2-stock__fix" onClick={() => { sfx.play("plop"); haptic("tick"); setQty(fixQty); }}>{hint.fix!.label}</button>
+          ) : null}
         </div>
-        {hint.aside && <p className="a2-small a2-stock__aside">At the Market: {hint.aside.charAt(0).toLowerCase()}{hint.aside.slice(1)}</p>}
+        {hint.aside && <p className="a2-small a2-stock__aside">{hint.aside}</p>}
         {y && <p className="a2-small a2-stock__y">Yesterday at <b>{y.price}</b>: {y.sold} sold{y.walked ? `, ${y.walked} walked away` : ""}.</p>}
       </div>
       <div className="a2-stock__foot" ref={foot}>

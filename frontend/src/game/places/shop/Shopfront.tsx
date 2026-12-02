@@ -8,7 +8,7 @@
    flickers, the cat blinks, the vane turns and the chimney smokes. */
 import React from "react";
 import { Art, cx } from "../../../ui";
-import { frontArt, pieceArt, placementOf } from "./kit";
+import { frontArt, pieceArt, placementOf, kitArtFallback } from "./kit";
 import { goodIcon } from "./words";
 
 export interface FrontPiece { id: string; asset?: string | null }
@@ -77,7 +77,7 @@ export function Shopfront({ front, pieces, name, goods, fresh, ghost, className,
           <span key={p.id} style={style} data-piece={p.id}
                 className={cx("a2-front__piece", `a2-front__piece--${pl.spot}`, fresh === p.id && "is-fresh", ghost === p.id && "is-ghost")}>
             <span className="a2-front__life">
-              <img src={art} alt="" draggable={false} />
+              <img src={art} alt="" draggable={false} onError={kitArtFallback} />
               {pl.spot === "doorside" && <i className="a2-front__glow" />}
               {/\/cat\.webp$/.test(art) && <i className="a2-front__lids" />}
               {sign?.id === p.id && mono && <b className={cx("a2-front__mono", /sign_gilt/.test(art) && "a2-front__mono--gilt")}>{mono}</b>}

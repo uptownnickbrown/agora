@@ -1,8 +1,21 @@
-/* One verdict on a price tag, for every screen that has an opinion about it:
-   the tag sheet, the look-over before the bell and the shelf rows on the shop
-   home. One set of thresholds, one sentence per case, so two screens can
-   never disagree about the same tag. The server still decides every sale. */
-import { bestFor, GoodDots, wouldPay } from "./memory";
+/* One opinion about a price tag, for every screen that has one: the tag sheet,
+   the look-over before the bell, the shelf rows on the shop home and the
+   practice door on the reveal. There is ONE recommended tag per shelf
+   (`recommend`), worked out for the units actually on the shelf, and every
+   sentence is a verdict on how the tag in hand sits against it. So two
+   screens can never disagree, a shelf never shows two chips, and tapping the
+   chip always lands on a tag the same function calls good.
+
+   Where the recommendation comes from, best source first:
+   1. the player's own last crowd (the dots the reveal drew), moved by however
+      far the Market has moved since, and read with caution: tomorrow's street
+      is a new draw, so only about six in ten of the purses that could pay are
+      counted on. With few units out that naturally aims higher (three loaves
+      only need three buyers); with a full shelf it aims at the crowd.
+   2. the town's own "most walk-ins can pay this" tag (GET /shop/pays);
+   3. the Market's going price.
+   The server still decides every sale. */
+import type { GoodDots } from "./memory";
 import type { Front, HistoryDay, Pays, Rival, Shelf } from "./types";
 import { count, fmt, goodName, snap, stepFor, unit } from "./words";
 
@@ -15,7 +28,7 @@ export interface Verdict {
   /** a few words for a shelf row */
   short: string;
   fix?: Fix;
-  /** the Market comparison, kept as a second line when the advice came from the player's own crowd */
+  /** a second, smaller line: something true that is not a reason to move the tag (a cheaper classmate, the bolder price) */
   aside?: string | null;
 }
 
@@ -24,16 +37,7 @@ export interface TagFacts {
   qty?: number; held?: number; history?: HistoryDay[]; dots?: GoodDots | null; today?: number;
 }
 
-/* The thresholds, as a share of the going price. A walk-in's purse sits a little above the going price, penny-pinchers a little under:
-   a tenth over starts to lose the bargain hunters, a fifth over loses most of the street. */
-export const OVER_TOUCH = 1.095;
-export const OVER_WELL = 1.18;
-export const OVER_DOUBLE = 1.75;
-export const UNDER_WELL = 0.86;
-
-/* What the town says a walk-in will pay (GET /shop/pays): the tag about six walk-ins in ten can meet. When the town has said so,
-   it is the yardstick, because walk-ins pay a clear premium over the Market and a tag at the going price leaves it on the counter.
-   On a server that does not say, the Market's going price is the yardstick as before. */
+/* What the town says a walk-in will pay (GET /shop/pays): the tag about six walk-ins in ten can meet. */
 const SENSIBLE = new Map<string, { suggest: number; pct: number; market: number }>();
 /** Remember the town's sensible tags (the shop home calls this whenever it reads them). */
 export function noteSensible(pays: Pays | null) {
@@ -43,111 +47,138 @@ export function noteSensible(pays: Pays | null) {
 export const sensibleFor = (good: string) => SENSIBLE.get(good) ?? null;
 const inTen = (pct: number) => Math.max(1, Math.min(9, Math.round(pct / 10)));
 
-/** How a tag sits against what walk-ins pay. */
-function walkInVerdict(good: string, price: number, going: number): Verdict | null {
-  const s = SENSIBLE.get(good);
-  if (!s) return null;
-  const to = snap(s.suggest, stepFor(s.suggest)), r = price / s.suggest, name = goodName(good).toLowerCase(), n = inTen(s.pct);
-  const fix: Fix = { label: `Try ${fmt(to)}`, price: to };
-  if (going > 0 && price / going >= OVER_DOUBLE) return { tone: "warn", line: `Your ${name} tag is far over what walk-ins pay. About ${n} in 10 can pay ${fmt(to)}; hardly anyone can pay this.`, short: `Far over what walk-ins pay (about ${fmt(to)})`, fix };
-  if (r >= 1.14) return { tone: "warn", line: `Well over what most walk-ins can pay. About ${n} in 10 can pay ${fmt(to)}; fewer than that will pay this.`, short: `Well over what walk-ins pay (about ${fmt(to)})`, fix };
-  if (r > 1.045) return { tone: "good", line: `A touch over what most walk-ins can pay (about ${fmt(to)}). Fewer will buy, and each pays more.`, short: `a touch over the ${fmt(to)} most can pay` };
-  if (r >= 0.955) return { tone: "good", line: `About ${n} in 10 walk-ins can pay this${s.market > 0 && price > s.market ? `, and it beats the ${fmt(s.market)} the Market pays` : ""}. A sensible tag.`, short: `about ${n} in 10 walk-ins can pay this` };
-  if (going > 0 && price <= going) return { tone: "note", line: `No more than the Market pays. Walk-ins pay for having it here and now: about ${n} in 10 can pay ${fmt(to)}.`, short: `Walk-ins would pay about ${fmt(to)}`, fix };
-  return { tone: "note", line: `Under what most walk-ins can pay. About ${n} in 10 can pay ${fmt(to)}, so there is room to ask more.`, short: `Room to ask more: about ${fmt(to)}`, fix };
+/** How much of a crowd that could pay is counted on to turn up again: a new day is a new draw. */
+const SHOW_UP = 0.6;
+/** A crowd is worth reading from five faces up, and for two days. */
+const fresh = (d: GoodDots | null | undefined, today?: number): d is GoodDots => !!d && d.crowd.length >= 5 && (today == null || today - d.day <= 2);
+
+/** The last crowd for a good as it would stand on today's street: every purse moved by however far the Market has moved since. */
+export function crowdToday(d: GoodDots | null | undefined, going: number, today?: number): [number, number][] | null {
+  if (!fresh(d, today)) return null;
+  const f = d.going && d.going > 0 && going > 0 ? Math.max(0.6, Math.min(1.6, going / d.going)) : 1;
+  return d.crowd.map(([b, q]): [number, number] => [Math.max(1, Math.round(b * f)), q]).sort((a, b) => b[0] - a[0]);
+}
+const unitsAt = (crowd: [number, number][], p: number) => crowd.reduce((n, [b, q]) => n + (b >= p ? q : 0), 0);
+const facesAt = (crowd: [number, number][], p: number) => crowd.filter(([b]) => b >= p).length;
+
+export interface Rec {
+  price: number;
+  /** where it came from */
+  basis: "crowd" | "town" | "market";
+  /** crowd only: the last crowd on today's street */
+  crowd?: [number, number][];
+  /** crowd only: the dearer tag that sells out only if the richest few all come back (null when it is no dearer) */
+  bold?: number | null;
 }
 
-/** How a tag sits against the Market alone. */
-function marketVerdict(good: string, price: number, going: number): Verdict | null {
-  const town = walkInVerdict(good, price, going);
-  if (town) return town;
-  if (!(going > 0)) return null;
-  const g = snap(going, stepFor(going)), r = price / going, name = goodName(good).toLowerCase();
-  const match: Fix = { label: "Match the going price", price: g };
-  if (r >= OVER_DOUBLE) {
-    const how = r >= 2.15 ? "more than double" : "nearly double";
-    return { tone: "warn", line: `Your ${name} tag is ${how} what the Market pays. Most folks will walk.`, short: `${how.charAt(0).toUpperCase()}${how.slice(1)} the going price of ${fmt(g)}`, fix: match };
+/** THE recommended tag for a shelf holding `qty` units (0: not known yet). The same answer whatever tag is on it now. */
+export function recommend(f: Pick<TagFacts, "good" | "going" | "qty" | "dots" | "today">): Rec | null {
+  const { good, going } = f, stock = f.qty && f.qty > 0 ? f.qty : 0;
+  const floor = going > 0 ? snap(going, stepFor(going)) : 0;
+  const crowd = crowdToday(f.dots, going, f.today);
+  if (crowd) {
+    let best = { p: 0, rev: 0 };
+    for (const [p] of crowd) {
+      const sell = Math.min(stock || Infinity, unitsAt(crowd, p) * SHOW_UP);
+      // a tie goes to the lower tag: the same money from more sales
+      if (p * sell > best.rev * 1.001) best = { p, rev: p * sell };
+    }
+    if (best.p > 0) {
+      const step = stepFor(best.p);
+      const price = Math.max(floor, snap(best.p, step));
+      // the tag exactly `stock` units of that crowd could pay: everything has to go right for it
+      let bold: number | null = null;
+      if (stock > 0) {
+        let n = 0;
+        for (const [b, q] of crowd) { n += q; if (n >= stock) { bold = snap(b, stepFor(b)); break; } }
+        if (bold != null && bold < price * 1.08) bold = null;
+      }
+      return { price, basis: "crowd", crowd, bold };
+    }
   }
-  if (r >= OVER_WELL) return { tone: "warn", line: `Well over the going price of ${fmt(g)}. Only the keenest will pay it.`, short: `Well over the going price of ${fmt(g)}`, fix: match };
-  if (r >= OVER_TOUCH) return { tone: "note", line: `A touch over the going price of ${fmt(g)}. Bargain hunters will balk.`, short: `A touch over the going price of ${fmt(g)}`, fix: { label: `Match ${fmt(g)}`, price: g } };
-  if (r <= UNDER_WELL) return { tone: "note", line: `Well under the going price of ${fmt(g)}. They will love you, and you will feel it in the till.`, short: `Well under the going price of ${fmt(g)}`, fix: { label: `Raise to ${fmt(g)}`, price: g } };
-  if (price > g) return { tone: "good", line: `A little over the going price of ${fmt(g)}. Fewer will pay, each pays more.`, short: `going for about ${fmt(g)}` };
-  if (price < g) return { tone: "good", line: `A little under the going price of ${fmt(g)}. More will pay, each pays less.`, short: `going for about ${fmt(g)}` };
-  return { tone: "good", line: `Right on the going price of ${fmt(g)}. A safe place to start.`, short: `right on the going price` };
+  const s = SENSIBLE.get(good);
+  if (s) return { price: Math.max(floor, snap(s.suggest, stepFor(s.suggest))), basis: "town" };
+  return floor > 0 ? { price: floor, basis: "market" } : null;
 }
+
+/** Tags this close to the recommendation are the same advice: one step either way, or 6%. */
+const near = (price: number, rec: number) => Math.abs(price - rec) <= Math.max(stepFor(rec), rec * 0.06);
 
 /** The verdict on one tag. */
 export function tagVerdict(f: TagFacts): Verdict {
   const { good, price, going, rivals } = f;
-  const name = goodName(good).toLowerCase();
-  const market = marketVerdict(good, price, going);
+  const name = goodName(good).toLowerCase(), stock = f.qty && f.qty > 0 ? f.qty : 0;
+  const rec = recommend(f);
   const cheapest = rivals[0];
+  // a cheaper classmate is worth knowing about and is never, by itself, a reason to cut the tag: only the shoppers-around ask
+  const rivalAside = cheapest && cheapest.price < price ? `${cheapest.name} sells ${name} at ${fmt(cheapest.price)}. Anyone shopping around will ask you to match it; most walk-ins will not have looked.` : null;
+  const moreOut: Fix | undefined = f.qty != null && f.held != null && f.qty > 0 && f.qty <= 3 && f.held > 0 ? { label: `Put all ${f.qty + f.held} out`, qty: f.qty + f.held } : undefined;
+  if (!rec) return { tone: "good", line: `Tagged and ready, priced per ${unit(good)}.`, short: "sold by the tag", aside: rivalAside };
+  const fix: Fix = { label: `Try ${fmt(rec.price)}`, price: rec.price };
+  const out = stock > 0 ? `${count(good, stock)} out` : "";
 
-  // 1. your own crowd, when a recent rush drew it: what THEY would have paid beats what the Market pays
-  const d = f.dots;
-  if (d && d.crowd.length >= 4 && (f.today == null || f.today - d.day <= 2)) {
-    const n = d.crowd.length, stock = f.qty && f.qty > 0 ? f.qty : 0;
-    const best = bestFor(d.crowd, stock), k = wouldPay(d.crowd, price);
-    const aside = market ? market.line : null;
-    const out = stock > 0 ? `you have ${count(good, stock)} out` : "";
-    if (best.price > 0 && price < best.price * 0.92 && best.revenue > price * Math.min(stock || Infinity, d.crowd.filter(([b]) => b >= price).reduce((s, [, q]) => s + q, 0)) * 1.05) {
+  if (rec.basis === "crowd" && rec.crowd) {
+    const c = rec.crowd, n = c.length, k = facesAt(c, price), kRec = facesAt(c, rec.price);
+    const boldLine = rec.bold ? `${fmt(rec.bold)} only sells out if the richest ${stock === 1 ? "one comes" : `${stock} all come`} back.` : null;
+    if (near(price, rec.price)) {
+      const sells = stock > 0 && unitsAt(c, price) * SHOW_UP >= stock;
       return {
-        tone: "note", aside, short: `Could ask ${fmt(best.price)}: ${best.buyers} of your last ${n} would pay it`,
-        line: `${n} wanted ${name} at your last rush${out ? ` and ${out}` : ""}. ${best.buyers} of them would have paid ${fmt(best.price)}: you can go higher.`,
-        fix: { label: `Try ${fmt(best.price)}`, price: best.price },
+        tone: "good", short: `${k} of your last ${n} could pay this`,
+        line: `${k} of the ${n} who wanted ${name} at your last rush could pay ${fmt(price)}.${sells ? ` With ${out}, that should sell through.` : ""}`,
+        aside: boldLine ?? rivalAside, fix: moreOut,
       };
     }
-    if (best.price > 0 && price > best.price * 1.08 && k < n / 2) {
+    if (price > rec.price) {
       return {
-        tone: k === 0 ? "warn" : "note", aside, short: k === 0 ? `None of your last ${n} would pay this` : `Only ${k} of your last ${n} would pay this`,
-        line: k === 0 ? `Nobody at your last rush would have paid ${fmt(price)} for ${name}. The best steady tag was ${fmt(best.price)}.`
-          : `Only ${k} of the ${n} who wanted ${name} at your last rush would have paid ${fmt(price)}. The best steady tag was ${fmt(best.price)}.`,
-        fix: { label: `Try ${fmt(best.price)}`, price: best.price },
+        tone: k === 0 ? "warn" : "note", short: k === 0 ? `None of your last ${n} could pay this` : `Only ${k} of your last ${n} could pay this`,
+        line: k === 0 ? `Nobody who wanted ${name} at your last rush could pay ${fmt(price)}. ${kRec} of the ${n} could pay ${fmt(rec.price)}.`
+          : `${k} of your last ${n} could pay ${fmt(price)}${stock > 0 ? `, and you have ${out}` : ""}: it sells only if ${k === 1 ? "that one comes" : "they all come"} back. ${fmt(rec.price)} is the safer tag: ${kRec} could pay it.`,
+        fix, aside: rivalAside,
       };
     }
-    if (k > 0 && !(market && market.tone === "warn" && k < n / 2)) {
-      const close = best.price > 0 && Math.abs(price - best.price) <= best.price * 0.08;
-      return { tone: "good", aside, short: `${k} of your last ${n} would pay this`, line: `${k} of the ${n} who wanted ${name} at your last rush would have paid ${fmt(price)}.${close ? " That is close to the best that crowd had in it." : ""}` };
+    return {
+      tone: "note", short: `Could ask ${fmt(rec.price)}: ${kRec} of your last ${n} could pay it`,
+      line: `${kRec} of the ${n} who wanted ${name} at your last rush could pay ${fmt(rec.price)}${stock > 0 ? `, and you have ${out}` : ""}. There is room to ask more.`,
+      fix, aside: boldLine,
+    };
+  }
+
+  if (rec.basis === "town") {
+    const s = SENSIBLE.get(good)!, n = inTen(s.pct), step = stepFor(rec.price);
+    if (near(price, rec.price)) {
+      return { tone: "good", short: `about ${n} in 10 walk-ins can pay this`, aside: rivalAside, fix: moreOut,
+        line: `About ${n} in 10 walk-ins can pay this${s.market > 0 && price > s.market ? `, and it beats the ${fmt(s.market)} the Market pays` : ""}. Some will pay a good deal more: watch their hands, and ask.` };
     }
-  }
-
-  // 2. far over the Market, unless this shop's own recent days say its crowd pays it (the ruler shows "23 of 31 paid
-  //    this much yesterday" right under the warning, so the warning must not contradict it)
-  if (market && market.tone === "warn") {
-    const proof = (f.history ?? []).filter((h) => h.price >= price && h.sold >= 5 && h.sold / (h.sold + h.walked) >= 0.6
-      && (f.today == null || f.today - h.day <= 2)).sort((a, b) => b.day - a.day)[0];
-    if (proof && !(going > 0 && price / going >= OVER_DOUBLE)) {
-      return { tone: "good", aside: null, short: `${proof.sold} of ${proof.sold + proof.walked} paid ${fmt(proof.price)} lately`,
-        line: `Over what most walk-ins in town pay, but your own crowd pays it: ${proof.sold} of ${proof.sold + proof.walked} paid ${fmt(proof.price)} ${f.today != null && f.today - proof.day === 1 ? "yesterday" : "lately"}.` };
+    if (price > rec.price) {
+      // a few units only need a few buyers: with a nearly bare shelf a dearer tag can still sell through
+      if (stock > 0 && stock <= 4 && price / rec.price < 1.32 && price > rec.price + step) {
+        return { tone: "good", short: `over the ${fmt(rec.price)} most can pay, with only ${stock} to sell`, aside: rivalAside,
+          line: `Over what most walk-ins can pay (about ${fmt(rec.price)}). With only ${out} you need just ${stock === 1 ? "one buyer" : `${stock} buyers`}, so a dearer tag can still sell through.` };
+      }
+      // one more step (or up to a seventh) over is a trade, not a mistake
+      if (price <= rec.price + step || price / rec.price < 1.16) {
+        return { tone: "good", short: `a touch over the ${fmt(rec.price)} most can pay`, aside: rivalAside,
+          line: `A touch over what most walk-ins can pay (about ${fmt(rec.price)}). Fewer will buy, and each pays more.` };
+      }
+      const far = going > 0 && price / going >= 1.75;
+      return { tone: far ? "warn" : "note", short: `${far ? "Far" : "Well"} over what walk-ins pay (about ${fmt(rec.price)})`, fix, aside: rivalAside,
+        line: `${far ? "Far" : "Well"} over what most walk-ins can pay. About ${n} in 10 can pay ${fmt(rec.price)}; ${far ? "hardly anyone" : "fewer than that"} can pay ${fmt(price)}.` };
     }
-    return market;
+    return { tone: "note", short: `Room to ask more: about ${fmt(rec.price)}`, fix,
+      line: going > 0 && price <= going ? `No more than the Market pays. Walk-ins pay for having it here and now: about ${n} in 10 can pay ${fmt(rec.price)}.`
+        : `Under what most walk-ins can pay. About ${n} in 10 can pay ${fmt(rec.price)}, so there is room to ask more.` };
   }
 
-  // 3. a classmate is cheaper
-  if (cheapest && cheapest.price < price) {
-    return { tone: "note", line: `${cheapest.name} sells ${name} at ${fmt(cheapest.price)}. Anyone shopping around will say so.`, short: `${cheapest.name} sells at ${fmt(cheapest.price)}`, fix: { label: `Match ${fmt(cheapest.price)}`, price: cheapest.price } };
-  }
-
-  // 4. a day on record that did better at a higher tag
-  const tried = (f.history ?? []).filter((h) => h.sold + h.walked > 0);
-  const near = tried.filter((h) => Math.abs(h.price - price) <= stepFor(going || price)).sort((a, b) => b.day - a.day)[0];
-  const higher = tried.filter((h) => h.price > price).sort((a, b) => b.sold * b.price - a.sold * a.price)[0];
-  // (never a tag this same verdict would then call well over: two fixes must not send the player back and forth)
-  const higherOk = higher && marketVerdict(good, higher.price, going)?.tone !== "warn";
-  if (near && higher && higherOk && higher.sold * higher.price > near.sold * near.price * 1.05 && !(market && market.tone === "note" && price > going)) {
-    return { tone: "note", line: `You took more on the day you asked ${fmt(higher.price)}: ${higher.sold} paid it.`, short: `You took more at ${fmt(higher.price)}`, fix: { label: `Try ${fmt(higher.price)}`, price: higher.price } };
-  }
-
-  // 5. a touch over, or well under
-  if (market && market.tone === "note") return market;
-
-  // 6. nearly bare with more in the pack
-  if (f.qty != null && f.held != null && f.qty > 0 && f.qty <= 3 && f.held > 0) {
-    return { tone: "note", line: `Only ${count(good, f.qty)} out. You are carrying ${f.held} more.`, short: `Only ${f.qty} out, ${f.held} more in your pack`, fix: { label: `Put all ${f.qty + f.held} out`, qty: f.qty + f.held } };
-  }
-
-  if (cheapest && price < cheapest.price && market) return { tone: "good", line: `Cheapest on the Row, and ${market.line.charAt(0).toLowerCase()}${market.line.slice(1)}`, short: "cheapest on the Row" };
-  return market ?? { tone: "good", line: `Tagged and ready, priced per ${unit(good)}.`, short: "sold by the tag" };
+  // the Market's going price is all there is to go on
+  const g = rec.price, r = price / g;
+  if (r >= 1.75) return { tone: "warn", short: `${r >= 2.15 ? "More than double" : "Nearly double"} the going price of ${fmt(g)}`, fix: { label: `Try ${fmt(g)}`, price: g }, aside: rivalAside,
+    line: `Your ${name} tag is ${r >= 2.15 ? "more than double" : "nearly double"} what the Market pays. Most folks will walk.` };
+  if (r >= 1.3) return { tone: "note", short: `Well over the going price of ${fmt(g)}`, fix: { label: `Try ${fmt(snap(g * 1.15, stepFor(g)))}`, price: snap(g * 1.15, stepFor(g)) }, aside: rivalAside,
+    line: `Well over the going price of ${fmt(g)}. Only the keenest will pay it.` };
+  if (r <= 0.86) return { tone: "note", short: `Well under the going price of ${fmt(g)}`, fix: { label: `Try ${fmt(g)}`, price: g },
+    line: `Well under the going price of ${fmt(g)}. They will love you, and you will feel it in the till.` };
+  return { tone: "good", short: price === g ? "right on the going price" : `going for about ${fmt(g)}`, aside: rivalAside, fix: moreOut,
+    line: price > g ? `A little over the going price of ${fmt(g)}. Fewer will pay, each pays more.` : price < g ? `A little under the going price of ${fmt(g)}. More will pay, each pays less.` : `Right on the going price of ${fmt(g)}. A safe place to start.` };
 }
 
 /** The verdict on a shelf as it stands. */

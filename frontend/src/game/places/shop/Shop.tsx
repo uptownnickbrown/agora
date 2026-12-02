@@ -12,7 +12,7 @@ import { errorLine, shopApi } from "./api";
 import { BellRope, BellRow, BellSheet } from "./Bells";
 import { Dress } from "./Dress";
 import { Goal, nextGoal } from "./goal";
-import { GoodDots, remember, useShopMemory } from "./memory";
+import { GoodDots, lastRush, noteRush, remember, useShopMemory, wasSkipped } from "./memory";
 import { PaysCard } from "./Pays";
 import { practiceRush, RushDriver } from "./practice";
 import { PracticeDoor } from "./PracticeDoor";
@@ -24,7 +24,8 @@ import { Rush } from "./Rush";
 import { Plot, Shopfront, Street } from "./Shopfront";
 import { Pile, StockSheet } from "./Stock";
 import type { Front, HistoryDay, Kit, Pays, Reveal as RevealData, Rival, RushShelf, RushStart, Shelf } from "./types";
-import { noteSensible, shelfVerdict } from "./verdict";
+import { noteSensible, recommend, shelfVerdict } from "./verdict";
+import { Noticed, pieceWord } from "./voice";
 import { count, fmt, goodName, perkChips } from "./words";
 import "./shop.css";
 
@@ -144,7 +145,12 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
   /** the shop payload has been re-read since the last rush closed, so what it says about the next rush can be trusted */
   const [settled, setSettled] = useState(true);
   const [failed, setFailed] = useState<{ line: string; old: boolean } | null>(null);
+  // `?view=dress` is an older spelling of `?room=dress` that links still carry
+  const viewParam = useGame((s) => (s.place === "shop" ? s.params?.view : undefined));
+  if (!initial && (viewParam === "dress" || viewParam === "row" || viewParam === "stock")) initial = viewParam;
   const [view, setView] = useState<ShopView>(initial && initial !== "stock" && initial !== "rush" && initial !== "reveal" ? initial : "home");
+  /** what the street might remark on in the rush being run */
+  const noticed = useRef<Noticed | null>(null);
   const [stock, setStock] = useState<{ open: boolean; focus: string | null }>({ open: initial === "stock", focus: null });
   // A link to another room that arrives while the shop is already open (Shop Row from an errand, Dress from a toast).
   const mounted = useRef(false);
@@ -211,6 +217,16 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
       // the free rushes come first; past them the bell rope is rung (the button said so before it was pressed)
       const s = await shopApi().rushStart(front?.rush.needs_token && !front.rush.open_session_id ? { use_token: true } : undefined);
       shelved.current = s.resumed ? undefined : s.shelves.filter((x) => x.qty > 0).map((x) => x.good_id);
+      if (!s.resumed && front) {
+        // what has changed since the bell last rang, for the one remark a rush that shows the town was looking
+        const was = lastRush(), kitNow = front.equipped;
+        const fresh = was ? kitNow.filter((id) => !was.kit.includes(id)).map(pieceWord).find(Boolean) ?? null : null;
+        const order = ["front_base", "front_fine", "front_grand"];
+        const earlier: NonNullable<Noticed["earlier"]> = {};
+        for (const f of Object.values(mem.folk)) if (f.last && today != null && f.lastDay === today) earlier[f.name] = f.last;
+        noticed.current = { shop: front.owner.shop_name, fresh, newFront: !!was && order.indexOf(front.front) > order.indexOf(was.front), soldOut: !!was?.soldOut, rushes: (was?.rushes ?? 0) + 1, earlier };
+        noteRush({ kit: kitNow, front: front.front, rushes: (was?.rushes ?? 0) + 1, soldOut: false });
+      }
       setPre(false);
       setPractice(null);
       setStart(s);
@@ -220,7 +236,8 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
       game().notify({ message: errorLine(e, "The shop would not open. Try again."), tone: "error", sound: false });
       load();
     } finally { setOpening(false); }
-  }, [opening, load, front?.rush.needs_token, front?.rush.open_session_id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opening, load, front]);
 
   const keep = useCallback((sid: string, data: RevealData) => { if (sid && sid !== "mock") remember(sid, data, game().state?.world.day ?? 0); }, []);
 
@@ -294,14 +311,18 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
     const rivals: Record<string, Rival[]> = {}, going: Record<string, number> = {};
     for (const s of front.shelves) { rivals[s.good_id] = s.rivals; going[s.good_id] = s.going; }
     const pr = practice;
+    const recs: Record<string, number> = {};
+    for (const sh of start.shelves) { const r = recommend({ good: sh.good_id, going: going[sh.good_id] ?? 0, qty: sh.qty, dots: mem.dots[sh.good_id] ?? null, today }); if (r) recs[sh.good_id] = r.price; }
     return (
-      <Rush key={start.session_id} start={start} equipped={equipped} rivals={rivals} going={going} driver={pr?.driver} practice={!!pr}
+      <Rush key={start.session_id} start={start} equipped={equipped} rivals={rivals} going={going} driver={pr?.driver} practice={!!pr} noticed={noticed.current} recs={recs}
             onDone={(data, sid) => {
               setStart(null);
               if (pr) { setReveal({ data, sid, practice: pr }); setView("reveal"); return; }
               keep(sid, data);
               setSettled(false);
-              setReveal({ data, sid, shelved: shelved.current }); setView("reveal"); load().then(() => setSettled(true)); loadKit(); loadPays(); void game().refresh(); void game().refreshSignals(true);
+              setReveal({ data, sid, shelved: shelved.current }); setView("reveal");
+              load().then((f) => { setSettled(true); if (f) noteRush({ soldOut: f.shelves.length > 0 && f.shelves.every((x) => x.qty <= 0) }); });
+              loadKit(); loadPays(); void game().refresh(); void game().refreshSignals(true);
             }}
             onLeave={() => { setView("home"); setStart(null); setPractice(null); load(); }} />
     );
@@ -311,11 +332,15 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
     return (
       <Reveal key={`${reveal.sid}${pr ? round.current : ""}`} data={reveal.data} sessionId={reveal.sid} shelved={reveal.shelved} going={goingNow}
               practice={pr ? { real: pr.real, tags: pr.tags } : undefined}
-              tags={pr ? pr.tags : tagsNow}
+              tags={pr ? pr.tags : Object.fromEntries(Object.keys(reveal.data.curves).map((g) => [g, reveal.data.curves[g].your_tag]))}
               onPractice={(tags) => goAgain(pr ? pr.real : reveal.data, pr ? pr.realSid : reveal.sid, tags)}
               next={pr || !settled ? undefined : { rush: front.rush, stocked: front.shelves.some((x) => x.qty > 0), busy: opening }}
               onAgain={pr ? undefined : openShop} onStock={() => { setView("home"); setPractice(null); load(); setStock({ open: true, focus: null }); }}
-              onHome={() => { setView("home"); setPractice(null); load(); }} onDress={() => { setView("dress"); setPractice(null); load(); }} />
+              onHome={() => {
+                // a dry run hands back to the real till it came from, with the day's next rush still on offer there
+                if (pr) { setPractice(null); setReveal({ data: pr.real, sid: pr.realSid, shelved: shelved.current }); return; }
+                setView("home"); setPractice(null); load();
+              }} onDress={() => { setView("dress"); setPractice(null); load(); }} />
     );
   }
   if (view === "dress") {
@@ -354,6 +379,7 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
   const firstEver = !rush.last && rush.used_today === 0 && Object.values(front.history).every((h) => h.length === 0);
   const spent = !rush.open_session_id && !canOpen && !(bare && (freeLeft > 0 || !!tokens?.can_use));
   const canPractice = spent && !!rush.last?.session_id && (rush.last.units + (rush.last.walked ?? 0)) > 0;
+  const toAnswer = rush.last?.answered === false && !rush.last.grand_opening && !wasSkipped(rush.last.session_id);
   const secsLeft = openLeft ? Math.max(0, Math.ceil((openLeft.until - Date.now()) / 1000)) : null;
   const ringBell = (e: React.MouseEvent) => {
     sfx.play(onToken ? "bell" : "press"); haptic("press"); fx.burst({ at: e, kind: "spark", n: onToken ? 16 : 10, dist: 60 });
@@ -410,11 +436,11 @@ export function Shop({ initial, preflight }: { initial?: ShopView; /** open on t
           </header>
 
           {rush.last && (
-            <button type="button" className={cx("a2-till", rush.last.answered === false && "is-ask")} onClick={() => rush.last?.session_id && showTill(rush.last.session_id)}
+            <button type="button" className={cx("a2-till", toAnswer && "is-ask")} onClick={() => rush.last?.session_id && showTill(rush.last.session_id)}
                     disabled={!rush.last.session_id}>
-              <img src={rush.last.answered === false ? "/assets/pip/pip_talking.png" : "/assets/ui/bell.png"} alt="" />
+              <img src={toAnswer ? "/assets/pip/pip_talking.png" : "/assets/ui/bell.png"} alt="" />
               <span className="a2-grow">
-                <b>{rush.last.answered === false ? "Pip has a question about your rush" : "Today's rush"}</b>
+                <b>{toAnswer ? "Pip has a question about your rush" : "Today's rush"}</b>
                 <small>{recapLine({ revenue: rush.last.revenue, units: rush.last.units, walked: rush.last.walked ?? 0, stars: rush.last.stars })}{rush.last.edge_pct != null && rush.last.edge_pct > 0 ? `. ${rush.last.edge_pct}% over the Market.` : ""}</small>
               </span>
               {rush.last.session_id && <Icon.chevron />}
