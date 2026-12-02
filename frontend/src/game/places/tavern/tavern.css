@@ -85,3 +85,11 @@
 .a2-tv-cls__key span { display: inline-flex; align-items: center; gap: 5px; }
 .a2-tv-cls__key i { width: 13px; height: 13px; border-radius: 4px; }
 @media (prefers-reduced-motion: reduce) { .a2-tv-cls__tiles i { animation: none; } }
+
+/* the class so far, before your first guess: one square a classmate */
+.a2-tv-slate { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 12px; background: rgba(94, 70, 48, .09); font: 500 14px/1.35 var(--f-ui); color: var(--ink2); }
+.a2-tv-slate b { color: var(--ink-strong); }
+.a2-tv-slate__sq { flex: none; display: grid; grid-template-columns: repeat(6, 9px); gap: 3px; }
+.a2-tv-slate__sq i { width: 9px; height: 9px; border-radius: 2px; background: rgba(94, 70, 48, .2); }
+.a2-tv-slate__sq i.is-won { background: var(--gold-d); }
+.a2-tv-slate__sq i.is-lost { background: var(--terra); }

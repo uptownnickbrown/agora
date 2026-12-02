@@ -24,6 +24,12 @@ export interface RingMockOpts extends MockOpts {
   noRivals?: boolean;
   /** refuse the first grab as a stale screen */
   stale?: boolean;
+  /** Stage 5: a cart sized to the ringer's rush (about 640 coppers of cloth), with townsfolk who can empty it */
+  stake?: boolean;
+  rare?: boolean;
+  /** the weekly prize cart: none | soon | open | won | lost | gone; `prizeRun` puts it on the clock when the page opens */
+  prize?: "none" | "soon" | "open" | "won" | "lost" | "gone";
+  prizeRun?: boolean;
 }
 
 type W = { name: string; kind: string; portrait: string; id?: string };
@@ -77,7 +83,18 @@ export function makeRingMock(o: RingMockOpts = {}): Source {
         takers: [], k: 0, started: Date.now(), frozen: null, done: null, mine: { qty: 0, coins: 0 },
       };
     }
-    const gd = good ?? "fish";
+    const gd = good ?? (o.rare ? "medicine" : o.stake ? "cloth" : "fish");
+    if (o.stake || o.rare) {
+      const going = o.rare ? 210 : 66, goodName = o.rare ? "Medicine" : "Cloth";
+      const units = o.units ?? (o.rare ? 4 : 10), step = Math.max(1, Math.round(going / 40)), open = going + step * 6;
+      const stepMs = Math.round(1100 * speed), limitK = 17;
+      return {
+        id, kind, day: day(), bell, good: gd === "fish" ? "cloth" : gd, goodName, host: bell % 2 ? TAM : VEX, units, left: units, going,
+        open, end: open - step * 22, step, stepMs, limitK, lastCallMs: 2000, best: going + step,
+        rivals: !crowd ? [] : [rv(F("Master Tock", "clockmaker"), open - step * 9, Math.ceil(units * 0.6)), rv(F("Auntie Clover", "beekeeper"), open - step * 13, Math.ceil(units * 0.6)), rv(P("Sam K.", "a09"), open - step * 15, 2)],
+        takers: [], k: 0, started: Date.now(), frozen: null, done: null, mine: { qty: 0, coins: 0 },
+      };
+    }
     const table: Record<string, [string, number]> = { fish: ["Fish", 48], cloth: ["Cloth", 66], flour: ["Flour", 150], bread: ["Bread", 296], herbs: ["Herbs", 25], grain: ["Grain", 44], wood: ["Wood", 14], wool: ["Wool", 18] };
     const [goodName, going] = table[gd] ?? [gd.charAt(0).toUpperCase() + gd.slice(1), 60];
     const step = Math.max(1, Math.round(going / 48)), open = going + step * 5;
@@ -110,12 +127,22 @@ export function makeRingMock(o: RingMockOpts = {}): Source {
       const stars = margin <= c.step ? 3 : margin <= c.step * 3 ? 2 : 1;
       rv = { reason, verdict: ["", "early", "judged", "steel"][stars], limit, stars, renown: [0, 2, 4, 7][stars], rank_up: null, last_price: p, ref, margin,
              could_have: ref.kind === "rival" ? ref.price + (buy ? c.step : -c.step) : ref.price, next_rival: next ? { who: next.who, price: next.price } : null, unsold: c.left,
-             saved: mineRows.reduce((s, t) => s + (t.saved ?? 0), 0) };
+             saved: mineRows.reduce((s, t) => s + (t.saved ?? 0), 0), nerve: stars, verdict_line: null,
+             rivals: c.takers.filter((t) => !t.mine).length + (next ? 1 : 0), beat_rival: ref.kind === "rival" };
+      // No saving against the Market: no stars, and the reason in a sentence (as ring.py says it).
+      if (rv.saved <= 0) {
+        rv.stars = 0; rv.renown = 0; rv.beat_rival = false;
+        rv.verdict = rv.saved < 0 ? (buy ? "over_market" : "under_market") : "at_market";
+        rv.verdict_line = rv.saved < 0
+          ? (buy ? `The Market would have sold you the same ${c.goodName.toLowerCase()} for ${-rv.saved} less. A cart is only a bargain under the Market's price.` : `The Market would have paid you ${-rv.saved} more for the same ${c.goodName.toLowerCase()}. A caller is only worth it over the Market's price.`)
+          : (buy ? `You paid just what the Market was asking for ${c.goodName.toLowerCase()}. No saving, no stars.` : `You took just what the Market was paying for ${c.goodName.toLowerCase()}. No gain, no stars.`);
+      }
       c.mine = { qty: mineRows.reduce((s, t) => s + t.qty, 0), coins: mineRows.reduce((s, t) => s + t.qty * t.price, 0) };
     } else {
       const lastT = c.takers[c.takers.length - 1];
       rv = { reason, verdict: c.left === 0 ? "snatched" : "nobody", limit, stars: 0, renown: 0, rank_up: null, last_price: null, ref: null, margin: null,
-             could_have: c.left === 0 && lastT ? lastT.price - dir(c) * c.step : limit, next_rival: next ? { who: next.who, price: next.price } : null, unsold: c.left, saved: null };
+             could_have: c.left === 0 && lastT ? lastT.price - dir(c) * c.step : limit, next_rival: next ? { who: next.who, price: next.price } : null, unsold: c.left, saved: null,
+             nerve: 0, verdict_line: null, rivals: c.takers.length + (next ? 1 : 0), beat_rival: false };
     }
     c.done = rv;
     recent.unshift(view(c));
@@ -131,9 +158,10 @@ export function makeRingMock(o: RingMockOpts = {}): Source {
       c.k++;
       const price = priceAt(c, c.k);
       for (const r of c.rivals) {
-        while (r.got < r.wants && c.left > 0 && reached(c, r, price)) {
-          r.got++; c.left--;
-          c.takers.push({ step: c.k, t_ms: c.k * c.stepMs, price, qty: 1, who: r.who, mine: false });
+        if (r.got < r.wants && c.left > 0 && reached(c, r, price)) {
+          const q = Math.min(r.wants - r.got, c.left);
+          r.got += q; c.left -= q;
+          c.takers.push({ step: c.k, t_ms: c.k * c.stepMs, price, qty: q, who: r.who, mine: false });
         }
       }
     }
@@ -143,9 +171,12 @@ export function makeRingMock(o: RingMockOpts = {}): Source {
 
   function view(c: Sim): any {
     const e = elapsed(c), buy = c.kind === "buy";
-    const head = { id: c.id, kind: c.kind, day: c.day, bell: c.bell, good_id: c.good, good_name: c.goodName, host: c.host, units: c.units, left: c.left, going: c.going };
+    const staked = !!(o.stake || o.rare);
+    const head = { id: c.id, kind: c.kind, day: c.day, bell: c.bell, good_id: c.good, good_name: c.goodName, host: c.host, units: c.units, left: c.left, going: c.going,
+                   ...(staked ? { stake: { value: c.units * c.going, avg_rush: 2140, share_pct: Math.round((100 * c.units * c.going) / 2140), floor: 300, line: `A cart worth about ${c.units * c.going} coppers: a third of one of your rushes.` }, rare: !!o.rare } : {}),
+                   rivals_total: c.rivals.length };
     const clock = { now_ms: Date.now(), started_ms: c.started, elapsed_ms: Math.round(e), dir: dir(c), open: c.open, end: c.end, step: c.step, step_ms: c.stepMs,
-                    dial_steps: Math.round(Math.abs(c.end - c.open) / c.step), last_call_ms: c.lastCallMs, behind: 0 };
+                    dial_steps: Math.round(Math.abs(c.end - c.open) / c.step), last_call_ms: c.lastCallMs, behind: 0, total_ms: c.limitK * c.stepMs };
     if (c.done) {
       return { ...head, status: "done", phase: "done", price: null, clock: { ...clock, k: null, next_step_in_ms: null, last_call_left_ms: null },
                takers: copy(c.takers), mine: { ...c.mine }, rivals: [], host_tell: null, can: null, market: null, reveal: copy(c.done) };
@@ -185,7 +216,7 @@ export function makeRingMock(o: RingMockOpts = {}): Source {
     else { const can = held[c.good] ?? 0; if (can <= 0) bad(`You have no ${c.goodName.toLowerCase()} to sell. Callers buy what is in your pack.`); qty = Math.min(qty, can); held[c.good] = can - qty; }
     const saved = c.best == null ? null : (buy ? c.best - price : price - c.best) * qty;
     c.left -= qty; c.mine.qty += qty; c.mine.coins += qty * price;
-    c.takers.push({ step: c.k, t_ms: Math.round(elapsed(c)), price, qty, who: ME, mine: true, market: c.best, saved });
+    c.takers.push({ step: c.k, t_ms: Math.round(elapsed(c)), price, qty, who: ME, mine: true, market: c.best == null ? null : c.best * qty, saved });   // the Market's figure for the SAME units (a total)
     pay(buy ? -qty * price : qty * price);
     if (c.left === 0) settle(c, "sold_out");
     return { ok: true, reason: null, price, asked: isFinite(asked) ? asked : price, qty, coins_delta: buy ? -qty * price : qty * price, saved, cart: view(c) };
@@ -197,7 +228,7 @@ export function makeRingMock(o: RingMockOpts = {}): Source {
   if (o.scene !== "fresh" && o.scene !== "none") {
     const a = deal("buy", "fish", 1, true); a.day = day(); a.started -= 60000; a.frozen = 60000;
     a.k = 5; a.takers.push({ step: 4, t_ms: 5000, price: priceAt(a, 4), qty: 1, who: a.rivals[0].who, mine: false }); a.rivals[0].got = 1; a.left--;
-    a.takers.push({ step: 5, t_ms: 6400, price: priceAt(a, 5), qty: 2, who: ME, mine: true, market: a.best, saved: (a.best! - priceAt(a, 5)) * 2 }); a.left -= 2;
+    a.takers.push({ step: 5, t_ms: 6400, price: priceAt(a, 5), qty: 2, who: ME, mine: true, market: a.best! * 2, saved: (a.best! - priceAt(a, 5)) * 2 }); a.left -= 2;
     a.k = a.limitK; a.rivals[1].got = 2; a.left -= 2;
     a.takers.push({ step: 6, t_ms: 7500, price: priceAt(a, 6), qty: 2, who: a.rivals[1].who, mine: false });
     settle(a, "left"); sims.set(a.id, a);
@@ -231,7 +262,7 @@ export function makeRingMock(o: RingMockOpts = {}): Source {
         const [price, q] = mine.shift()!;
         const qty = Math.min(q, c.left);
         c.left -= qty; c.mine.qty += qty; c.mine.coins += qty * price;
-        c.takers.push({ step: c.k, t_ms: k * c.stepMs + 100, price, qty, who: ME, mine: true, market: c.best, saved: c.best == null ? null : (c.kind === "buy" ? c.best - price : price - c.best) * qty });
+        c.takers.push({ step: c.k, t_ms: k * c.stepMs + 100, price, qty, who: ME, mine: true, market: c.best == null ? null : c.best * qty, saved: c.best == null ? null : (c.kind === "buy" ? c.best - price : price - c.best) * qty });
         if (c.left === 0) settle(c, "sold_out");
       }
     }
@@ -251,12 +282,62 @@ export function makeRingMock(o: RingMockOpts = {}): Source {
     const perDay = 3, left = o.scene === "quiet" ? 0 : Math.max(0, perDay - used);
     return {
       day: day(), open: o.scene !== "quiet", bells: { per_day: perDay, used: Math.min(perDay, used), left, more: { rank: "Trader", at_renown: 700, bells: 4 } },
-      limits: { max_units: 12, one_cart_at_a_time: true, one_direction_per_good: true },
+      limits: { max_units: 60, one_cart_at_a_time: true, one_direction_per_good: true }, prize: prizeFront(),
       cart: cur ? view(cur) : null, recent: recent.slice(0, 6), around, offers: offers(), barred, licence_auctions: [],
     };
   };
 
+  /* the weekly prize cart (STAGE5_API section 5) */
+  const PZ = o.prize ?? "none";
+  const piece = { id: "olive_tree", name: "Olive Tree", grade: 1, grade_name: "Fine", icon: null, layer: "olive_tree", perk_text: "happy customers tip 12%" };
+  const pz = { status: PZ as string, started: 0, frozen: null as number | null, open: 3600, step: 60, stepMs: Math.round(700 * (o.speed && o.speed > 0 ? o.speed : 1)), floor: 2100,
+               rivals: [{ name: "Lord Pettibone", portrait: "folk/nobleman", price: 2820 }, { name: "Master Tock", portrait: "folk/clockmaker", price: 2400 }], result: null as any };
+  const pzElapsed = () => pz.frozen ?? Date.now() - pz.started;
+  const pzPrice = () => Math.max(pz.floor, pz.open - pz.step * Math.floor(pzElapsed() / pz.stepMs));
+  const pzReveal = (paid: number | null) => ({ worth: 3000, saved: paid == null ? null : 3000 - paid, floor: pz.floor, rivals: pz.rivals,
+    verdict: paid == null ? "rival" : paid > 3000 ? "over_worth" : "beat_rival",
+    verdict_line: paid == null ? `Lord Pettibone took it at ${pz.rivals[0].price}. A grab at ${pz.rivals[0].price + pz.step} would have beaten him.` : paid > 3000 ? `You paid ${paid - 3000} over what the kit maker asks for it.` : `You took it ${paid - pz.rivals[0].price} coppers before Lord Pettibone would have.` });
+  function pzAdvance() {
+    if (pz.status !== "running") return;
+    if (pzPrice() <= pz.rivals[0].price) { pz.status = "lost"; pz.result = { won: false, reason: "rival", taken_by: { name: pz.rivals[0].name, price: pz.rivals[0].price }, reveal: pzReveal(null) }; }
+  }
+  function pzView() {
+    pzAdvance();
+    const price = pzPrice(), e = pzElapsed();
+    const total = Math.ceil((pz.open - pz.floor) / pz.step) * pz.stepMs;
+    return { id: "prize-1", status: pz.status === "running" ? "open" : pz.status, kind: "prize", piece, worth: 3000, open_price: pz.open, price_now: price, step: pz.step, step_ms: pz.stepMs,
+      started_ms: Date.now() - e, now_ms: Date.now(), ends_ms: Date.now() - e + total,
+      rivals: pz.rivals.map((r) => { const gap = Math.round((price - r.price) / pz.step); const heat = gap <= 2 ? 2 : gap <= 5 ? 1 : 0; return { name: r.name, portrait: r.portrait, say: heat === 2 ? "now?" : heat === 1 ? "hmm..." : null, heat }; }),
+      rivals_total: 2, can_afford: coins() >= price, coins: coins(), ...(pz.result ?? {}) };
+  }
+  if (o.prizeRun) { pz.status = "running"; pz.started = Date.now() - (o.at ?? 0); if (o.freeze) pz.frozen = o.at ?? 0; }
+  const prizeFront = () => (PZ === "none" && pz.status === "none" ? null : {
+    week: 4, status: pz.status === "running" ? "open" : pz.status, opens_day: PZ === "soon" ? day() + 1 : day() - 1, closes_day: day() + 3, kind: "piece", piece, worth: 3000, open_price: pz.open,
+    line: PZ === "soon" ? "Tomorrow's prize cart: a Fine Olive Tree. The price falls until somebody takes it." : "This week's prize cart: a Fine Olive Tree. The price falls until somebody takes it.",
+    mine: pz.status === "running" || pz.result ? pzView() : null,
+  });
+  async function prizeRoute(method: "GET" | "POST", path: string): Promise<any> {
+    const m = path.match(/^\/ring\/prize(?:\/([^/]+)(?:\/(grab))?)?$/);
+    if (!m) return null;
+    await lag();
+    if (!m[1]) {
+      if (pz.status !== "open") bad(pz.status === "soon" ? "The prize cart rolls in tomorrow." : "You have had your go at this week's prize cart.");
+      pz.status = "running"; pz.started = Date.now();
+      return { v: pzView() };
+    }
+    if (!m[2]) return { v: pzView() };
+    pzAdvance();
+    if (pz.status !== "running") return { v: pz.result ?? { won: false, reason: "over" } };
+    const paid = pzPrice();
+    if (coins() < paid) bad(`The prize is at ${paid} and you hold ${coins()}. Wait for it to drop.`);
+    pay(-paid); pz.status = "won";
+    pz.result = { won: true, paid, coins: coins(), piece, reveal: pzReveal(paid), stars: paid <= pz.rivals[0].price + pz.step * 2 ? 3 : paid <= 3000 ? 2 : 0, renown: paid <= 3000 ? 7 : 0 };
+    return { v: pz.result };
+  }
+
   async function route(method: "GET" | "POST", path: string, body: any): Promise<any> {
+    const pr = await prizeRoute(method, path);
+    if (pr) return pr;
     const m = path.match(/^\/ring(?:\/carts(?:\/([^/]+)(?:\/(tick|grab|sell))?)?)?$/);
     if (!m) return null;
     if (o.scene === "none") bad("Not Found", 404);

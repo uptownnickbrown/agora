@@ -25,6 +25,11 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 type Flash = { id: number; text: string; tone: "ev" | "mine" | "good" | "warn" };
 type Ghost = { key: string; who: Who; price: number; until: number };
 type Slot = { who: Who; mine: boolean; price: number } | null;
+/** How many a tap takes: the whole lot you can reach, about half of it, or one. */
+type Lot = "all" | "half" | "one";
+const lotQty = (lot: Lot, room: number) => (room <= 0 ? 0 : lot === "all" ? room : lot === "half" ? Math.max(1, Math.ceil(room / 2)) : 1);
+/** Past this many units the tray is a pile with a count, not a row of slots. */
+const PILE = 16;
 
 const slotsOf = (c: Cart): Slot[] => {
   const out: Slot[] = [];
@@ -52,6 +57,10 @@ export function CartStage({ initial, bellsLeft, onOver, onNext, onLeavePrice, on
   const [said, setSaid] = useState<Record<string, { text: string; id: number }>>({});
   const [lost, setLost] = useState(false);
   const [queued, setQueued] = useState(0);
+  // A cart is a lot now, not a single: one tap takes everything you can reach unless you choose less.
+  const [lot, setLot] = useState<Lot>(initial.units > 1 ? "all" : "one");
+  const lotRef = useRef<Lot>(lot);
+  lotRef.current = lot;
   const coins = useGame((s) => s.state?.player.coins ?? 0);
   const still = reducedMotion();
 
@@ -300,8 +309,9 @@ export function CartStage({ initial, bellsLeft, onOver, onNext, onLeavePrice, on
       sfx.play("deny"); haptic("error"); fx.shake(act.current);
       return;
     }
-    if (want.current >= room) return;
-    want.current++; setQueued(want.current);
+    const add = Math.min(lotQty(lotRef.current, room), room - want.current);
+    if (add <= 0) return;
+    want.current += add; setQueued(want.current);
     sfx.play("press"); haptic("press");
     const b = act.current;
     if (b) { b.classList.remove("is-hit"); void b.offsetWidth; b.classList.add("is-hit"); }
@@ -364,23 +374,38 @@ export function CartStage({ initial, bellsLeft, onOver, onNext, onLeavePrice, on
   }, [cart, done, buy]);
 
   const hold = done || cart.phase === "settling";
-  const verb = buy ? `Grab ${aUnit(cart.good)}` : `Sell ${aUnit(cart.good)}`;
+  const take = lotQty(lot, room);
+  const verb = take > 1 ? `${buy ? "Grab" : "Sell"} ${count(cart.good, take)}` : buy ? `Grab ${aUnit(cart.good)}` : `Sell ${aUnit(cart.good)}`;
+  const pile = cart.units > PILE;
+  const mineQty = cart.mine.qty, rivalQty = Math.max(0, cart.units - cart.left - mineQty);
+  const rivalsN = cart.rivalsTotal ?? (bench.length || null);
+  // What is at stake, in the cart's own first line: "10 bolts, about 660 coppers: a third of one of your rushes."
+  const stakeLine = cart.stake ? `${cap(count(cart.good, cart.units))}, about ${cart.stake.value.toLocaleString()} coppers${cart.stake.sharePct ? `: ${shareWords(cart.stake.sharePct)} of one of your rushes` : ""}.` : null;
+  const hasLot = !done && room > 1 && !hold;
 
   return (
-    <div ref={stage} className={cx("a2-rc", `a2-rc--${cart.kind}`, `is-${cart.phase}`, done && words?.bad && "is-bad", cart.hostTell === "near_limit" && "is-near", lost && "is-lost")} data-perch-hush={done ? undefined : ""} data-cart={cart.id} data-phase={cart.phase}>
+    <div ref={stage} className={cx("a2-rc", hasLot && "has-lot", `a2-rc--${cart.kind}`, `is-${cart.phase}`, done && words?.bad && "is-bad", cart.hostTell === "near_limit" && "is-near", lost && "is-lost")} data-perch-hush={done ? undefined : ""} data-cart={cart.id} data-phase={cart.phase}>
       <div className="a2-rc__head">
         <span ref={hostEl} className="a2-rc__host"><Face who={cart.host} size={54} /></span>
         <div className="a2-rc__title">
-          <h2>{cartTitle(cart)}</h2>
-          <p className={cx(host.warn && !done && "is-warn")} aria-live="polite">{done ? (buy ? `${nick(cart.host.name)} has rolled on.` : `${nick(cart.host.name)} has moved on.`) : lost ? "Lost the thread for a moment. Listening again." : host.text}</p>
+          <h2>{cartTitle(cart)}{cart.rare && <span className="a2-rc-rare"><img src="/assets/fx/star.webp" alt="" />Rare</span>}</h2>
+          <p className={cx(host.warn && !done && "is-warn", stakeLine && !host.warn && !done && !lost && "is-stake")} aria-live="polite">{done ? (buy ? `${nick(cart.host.name)} has rolled on.` : `${nick(cart.host.name)} has moved on.`) : lost ? "Lost the thread for a moment. Listening again." : host.warn ? host.text : stakeLine ?? host.text}</p>
         </div>
-        {refP && <div className="a2-rc__going"><small>{refP.kind === "stall" ? "cheapest stall" : refP.kind === "buyer" ? "Market pays" : "usually"}</small><b><Coin size={18} />{refP.price}</b></div>}
+        {refP && <div className="a2-rc__going"><small>{refP.total != null ? (buy ? "stalls, each" : "buyers, each") : refP.kind === "stall" ? "cheapest stall" : refP.kind === "buyer" ? "Market pays" : "usually"}</small><b><Coin size={18} />{refP.price}</b></div>}
       </div>
 
       <div className="a2-rc__dialwrap">
         <Dial ref={dial} kind={cart.kind} open={cart.clock.open} end={cart.clock.end} step={cart.clock.step} flag={flag} marks={marks} dots={dots}
               className={cx(done && "is-done", cart.phase === "last" && "is-last")}
-              tray={
+              tray={pile ? (
+                <div className="a2-rc-pile" role="img" aria-label={buy ? `${cart.left} of ${count(cart.good, cart.units)} left on the cart` : `${cart.units - cart.left} of ${cart.units} bought so far`}>
+                  <GoodIcon good={cart.good} size={26} />
+                  <span className="a2-rc-pile__bar" ref={(el) => { slotEls.current[0] = el; }}>
+                    <i className="is-mine" style={{ width: `${(mineQty / cart.units) * 100}%` }} /><i className="is-rival" style={{ width: `${(rivalQty / cart.units) * 100}%` }} />
+                  </span>
+                  <span className="a2-rc-pile__n"><b key={cart.left}>{cart.left}</b><small>{buy ? "left" : "wanted"}</small></span>
+                </div>
+              ) : (
                 <div className={cx("a2-rc-tray", cart.units > 8 && "is-two")} style={{ "--n": cart.units > 8 ? Math.ceil(cart.units / 2) : cart.units } as React.CSSProperties}
                      role="img" aria-label={buy ? `${cart.left} of ${count(cart.good, cart.units)} left on the cart` : `${cart.units - cart.left} of ${cart.units} bought so far`}>
                   {slots.map((s, i) => (
@@ -390,7 +415,7 @@ export function CartStage({ initial, bellsLeft, onOver, onNext, onLeavePrice, on
                     </span>
                   ))}
                 </div>
-              }>
+              )}>
           {!done && price != null && (
             <div className="a2-rc-live">
               <div ref={priceEl} className={cx("a2-rc-price", price >= 1000 ? "is-4" : price >= 100 ? "is-3" : undefined)} role="img" aria-label={`The price on the clock is ${price}`}>
@@ -418,7 +443,10 @@ export function CartStage({ initial, bellsLeft, onOver, onNext, onLeavePrice, on
 
       {!done && (
         <div className="a2-rc-bench">
-          <div className="a2-rc-bench__cap">{bench.length ? (buy ? `Also after this ${lower(cart.goodName)}` : `Also selling ${lower(cart.goodName)}`) : buy ? "Nobody else is in the lane. Yet." : "No other sellers in the lane. Yet."}</div>
+          <div className="a2-rc-bench__cap">{bench.length
+            ? (buy ? `${rivalsN && rivalsN > 1 ? `${rivalsN} rivals` : "A rival"} could empty this cart. Watch their faces.`
+              : `${rivalsN && rivalsN > 1 ? `${rivalsN} rivals` : "A rival"} could fill this order. Watch their faces.`)
+            : buy ? "Nobody else is in the lane. Yet." : "No other sellers in the lane. Yet."}</div>
           <div className="a2-rc-bench__row">
             {bench.map((r) => {
               const note = said[r.who.name];
@@ -450,12 +478,18 @@ export function CartStage({ initial, bellsLeft, onOver, onNext, onLeavePrice, on
             ))}
           </div>
           <div className="a2-rc-reveal__chips">
+            {cart.reveal?.rivals === 0 && !cart.reveal.nextRival && <span className="a2-rc-chip">No rival bidders</span>}
             {(cart.reveal?.renown ?? 0) > 0 && <span className="a2-rc-chip is-star"><img src="/assets/fx/star.webp" alt="" />+{cart.reveal!.renown} renown</span>}
             {cart.mine.qty > 0 && cart.reveal?.saved != null && refP && refP.kind !== "usual" && (
               <span className={cx("a2-rc-chip", cart.reveal.saved > 0 && "is-good")}><Coin size={16} />
-                {cart.reveal.saved === 0 ? `Same as ${refP.long} (${refP.price})`
-                  : cart.reveal.saved > 0 ? `${buy ? "Saved" : "Earned"} ${cart.reveal.saved} against ${refP.long} (${refP.price})`
-                    : `${-cart.reveal.saved} ${buy ? "more than" : "less than"} ${refP.long} (${refP.price})`}
+                {(() => {
+                  const sv = cart.reveal!.saved!;
+                  const lots = cart.takers.filter((t) => t.mine).length;
+                  const at = refP.total != null && lots === 1 ? `${refP.total.toLocaleString()} for the same ${refP.qty}` : `about ${refP.price} each`;
+                  return sv === 0 ? `Same as ${refP.long} (${at})`
+                    : sv > 0 ? `${buy ? "Saved" : "Earned"} ${sv.toLocaleString()} against ${refP.long} (${at})`
+                      : `${(-sv).toLocaleString()} ${buy ? "more than" : "less than"} ${refP.long} (${at})`;
+                })()}
               </span>
             )}
           </div>
@@ -471,6 +505,22 @@ export function CartStage({ initial, bellsLeft, onOver, onNext, onLeavePrice, on
       <div className={cx("a2-rc__foot", done && "is-next")}>
         {!done && (
           <>
+            {hasLot && (
+              <div className="a2-rc-lot" role="radiogroup" aria-label={buy ? "How many a tap takes" : "How many a tap sells"}>
+                <span className="a2-rc-lot__cap">{buy ? "One tap takes" : "One tap sells"}</span>
+                {([["one", "1"], ...(room >= 6 ? [["half", String(lotQty("half", room))]] : []), ["all", `All ${room}`]] as [Lot, string][]).map(([id, label]) => (
+                  <button key={id} type="button" role="radio" aria-checked={lot === id} className={cx("a2-rc-lot__b", lot === id && "is-on")} data-lot={id}
+                          onClick={() => { sfx.play("tick"); haptic("tap"); setLot(id); }}>{label}</button>
+                ))}
+              </div>
+            )}
+            <div className="a2-rc__actrow">
+            {hasLot && (
+              <button type="button" className="a2-rc-lotcycle" data-act="lot-cycle" aria-label={`One tap ${buy ? "takes" : "sells"} ${take}. Change how many`}
+                      onClick={() => { sfx.play("tick"); haptic("tap"); setLot(lot === "all" ? "one" : lot === "one" && room >= 6 ? "half" : "all"); }}>
+                <small>a tap</small><b>{take}</b><i aria-hidden="true">{lot === "all" ? "all" : "change"}</i>
+              </button>
+            )}
             <button ref={act} type="button" className={cx("a2-rc-act", buy ? "a2-rc-act--buy" : "a2-rc-act--sell", (whyNot || hold) && "is-off")}
                     onPointerDown={(e) => { if (e.pointerType === "mouse" && e.button === 0) { byMouse.current = true; tap(); } }}
                     onPointerLeave={() => { byMouse.current = false; }}
@@ -479,22 +529,32 @@ export function CartStage({ initial, bellsLeft, onOver, onNext, onLeavePrice, on
               <span className="a2-rc-act__txt">
                 <b>{hold ? (buy ? "The cart is leaving" : "The caller is leaving") : whyNot === "coins" ? "Too dear for your purse" : whyNot === "stock" ? `No ${lower(cart.goodName)} in your pack` : verb}</b>
                 <small>{hold ? "One moment" : whyNot === "coins" ? `You hold ${coins.toLocaleString()}. Wait for it to drop.` : whyNot === "stock" ? "You have sold all you carried."
+                  : take > 1 && price != null ? `${take} at ${price.toLocaleString()} each, ${(take * price).toLocaleString()} in all${cart.mine.qty ? `. ${cart.mine.qty} ${buy ? "yours" : "sold"} already` : ""}`
                   : buy ? `${cart.left} left on the cart${cart.mine.qty ? `, ${cart.mine.qty} yours` : ""}` : `${cap(count(cart.good, cart.left))} still wanted${cart.mine.qty ? `, ${cart.mine.qty} from you` : ""}`}</small>
               </span>
               {price != null && !hold && <span className="a2-rc-act__price"><Coin size={22} /><b key={still ? "p" : price}>{price.toLocaleString()}</b></span>}
               {queued > 0 && <span className="a2-rc-act__q" aria-hidden="true"><i /><i /><i /></span>}
             </button>
+            </div>
             <p className="a2-rc__honest">{buy ? "You pay the clock's price, or less if it just dropped." : "You get the clock's offer, or more if it just climbed."}</p>
           </>
         )}
         {done && (
           <Btn variant="gold" size="lg" block onClick={onNext} data-act="next">
-            {bellsLeft == null ? "Back to the bells" : bellsLeft > 0 ? `Ring another bell (${bellsLeft} left)` : "Back to the Ring"}
+            {bellsLeft == null ? "Back to the Ring" : bellsLeft > 0 ? `Call another cart (${bellsLeft} left)` : "Back to the Ring"}
           </Btn>
         )}
       </div>
     </div>
   );
+}
+
+/** 30 -> "a third", 25 -> "a quarter", 50 -> "half": the stake in words a shopkeeper would use. */
+function shareWords(pct: number): string {
+  if (pct >= 45) return "half";
+  if (pct >= 29) return "a third";
+  if (pct >= 22) return "a quarter";
+  return "a fifth";
 }
 
 /** A finished cart, drawn still: the same reveal, for the recent-carts sheet. */

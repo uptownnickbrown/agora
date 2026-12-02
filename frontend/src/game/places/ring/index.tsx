@@ -22,7 +22,9 @@ import { Licences, LICENCE_WEEK } from "./Licences";
 import { Lobby } from "./Lobby";
 import { PracticeLot } from "./Practice";
 import { AroundRing, LeavePrice, RecentCarts } from "./Recent";
-import type { Cart, CartKind, RingFront } from "./types";
+import type { Cart, CartKind, PrizeRun, RingFront } from "./types";
+import { PrizeStage } from "./Prize";
+import "./prize.css";
 import "./ring.css";
 import "./cart.css";
 import { useWarsPulse } from "../guild/WarsPulse";
@@ -43,12 +45,15 @@ export function Ring() {
   const day = useGame((s) => s.state?.world.day ?? 0);
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [cart, setCart] = useState<Cart | null>(null);
+  const [prizeRun, setPrizeRun] = useState<PrizeRun | null>(null);
   const [pick, setPick] = useState<{ kind: CartKind; good: string | null }>({ kind: "buy", good: null });
   const stage = useRef<HTMLDivElement>(null);
   const seq = useRef(0);
   const live = useRef(true);
   const onStage = useRef<Cart | null>(null);
   onStage.current = cart;
+  const onPrize = useRef<PrizeRun | null>(null);
+  onPrize.current = prizeRun;
 
   const reload = useCallback(async () => {
     const n = ++seq.current;
@@ -56,6 +61,8 @@ export function Ring() {
       const front = await getRing();
       if (!live.current || n !== seq.current) return;
       setLoad(front ? { state: "ready", front } : { state: "none" });
+      // the prize cart, if it is still on the clock, comes straight back too
+      if (front?.prize?.mine && front.prize.mine.status === "open" && !onPrize.current) setPrizeRun(front.prize.mine);
       // a cart that was on the clock when the page was left (or reloaded) comes straight back
       const wid = game().wid;
       if (front?.cart && !onStage.current) { watching.set(wid, front.cart.id); setCart(front.cart); }
@@ -88,12 +95,12 @@ export function Ring() {
   }, [reload]);
 
   const front = load.state === "ready" ? load.front : null;
-  const live_ = !!cart;
+  const live_ = !!cart || !!prizeRun;
   const open = week >= LICENCE_WEEK;
   const next = AUCTION_DAYS.find((d) => d > day) ?? null;
   const days = next == null ? null : next - day;
   const sub = load.state === "none" ? (open ? "Sealed bids for the Crown's licences." : days != null ? `The bell rings ${days === 1 ? "tomorrow" : `in ${days} days`}.` : undefined)
-    : "Ring a bell. Watch the clock. Keep your nerve.";
+    : "Call a cart. Watch the clock. Keep your nerve.";
   const picked = front && pick.good ? front.offers[pick.kind].find((o) => o.good === pick.good) ?? null : null;
 
   return (
@@ -103,7 +110,9 @@ export function Ring() {
       {front && (
         <div className={cx("a2-rg-floor", live_ && "is-live")}>
           <div className="a2-rg-floor__stage" ref={stage}>
-            {cart ? (
+            {prizeRun ? (
+              <PrizeStage key={prizeRun.id} initial={prizeRun} onDone={() => { setPrizeRun(null); reload(); }} />
+            ) : cart ? (
               <CartStage key={cart.id} initial={cart} bellsLeft={front.bells.left}
                          onOver={() => { watching.set(game().wid, null); reload(); }}
                          onNext={() => { setCart(null); reload(); }}
@@ -111,7 +120,8 @@ export function Ring() {
                          onLost={() => { setCart(null); reload(); }} />
             ) : (
               <>
-                <Lobby front={front} onCart={begin} onReload={reload} onPick={(kind, good) => setPick({ kind, good })} onLeavePrice={leavePrice} />
+                <Lobby front={front} onCart={begin} onReload={reload} onPick={(kind, good) => setPick({ kind, good })} onLeavePrice={leavePrice}
+                       onPrize={(run) => { setPrizeRun(run); requestAnimationFrame(() => (stage.current?.closest(".a2-view") as HTMLElement | null)?.scrollTo({ top: 0 })); }} />
                 {(front.bells.left === 0 || !front.open) && <PracticeLot />}
               </>
             )}

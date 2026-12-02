@@ -115,8 +115,17 @@ export interface Project {
   effects: { key: string; value: number; text: string }[];
   merchants: number; fairShare: number;
   givers: Giver[]; giversCount: number; silent: number; others: number;
-  history: { day: number; coins: number; raised: number }[];
+  history: { day: number; coins: number; matched: number; raised: number }[];
   me: { given: number; gifts: number; refunded: number; canGive: boolean; min: number; max: number; fairShareMet: boolean };
+  /** The Guild's last-day match: every gift doubled (pct 100) until its own purse (cap) is spent. */
+  match: { on: boolean; active: boolean; pct: number; cap: number; capLeft: number; matched: number; fromDay: number | null; toDay: number | null; line: string | null };
+  /** The smallest gift that fills the fund right now (less than `remaining` while the match is on). */
+  giftToFinish: number;
+}
+/** What the Guild adds on top of a gift of `gift` right now (the server's own rule, for the preview only). */
+export function matchFor(p: Pick<Project, "match" | "remaining">, gift: number): number {
+  if (!p.match.active || gift <= 0) return 0;
+  return Math.max(0, Math.min(Math.floor((gift * p.match.pct) / 100), p.match.capLeft, p.remaining - gift));
 }
 export function normProject(raw: any): Project {
   const d = raw ?? {};
@@ -126,7 +135,14 @@ export function normProject(raw: any): Project {
   const merchants = num(d.merchants);
   const fair = num(d.fair_share) || (merchants > 0 && target > 0 ? Math.ceil(target / merchants / 10) * 10 : 0);
   const m = d.me ?? {};
+  const mt = d.match && typeof d.match === "object" ? d.match : {};
+  const remaining = d.remaining == null ? Math.max(0, target - raised) : num(d.remaining);
   return {
+    match: {
+      on: !!mt.on, active: !!mt.active && st === "open", pct: num(mt.pct, 100), cap: num(mt.cap), capLeft: num(mt.cap_left), matched: num(mt.matched),
+      fromDay: mt.from_day == null ? null : num(mt.from_day), toDay: mt.to_day == null ? null : num(mt.to_day), line: mt.line ? str(mt.line) : null,
+    },
+    giftToFinish: d.gift_to_finish == null ? remaining : num(d.gift_to_finish),
     exists: !!d.exists && st !== "none", state: st as ProjectState, key: str(d.key, "lighthouse"), name: str(d.name, "The Lighthouse"),
     blurb: str(d.blurb), refundRule: str(d.refund_rule, "If the fund falls short at the deadline, every copper goes home."),
     target, raised, pct: d.pct == null ? (target ? Math.min(100, Math.floor((100 * raised) / target)) : 0) : num(d.pct),
@@ -137,7 +153,7 @@ export function normProject(raw: any): Project {
     merchants, fairShare: fair,
     givers: arr(d.givers).map((g): Giver => ({ ...faceOf(g), coins: num(g.coins), sinceDay: num(g.since_day) })),
     giversCount: num(d.givers_count, arr(d.givers).length), silent: num(d.silent), others: num(d.others),
-    history: arr(d.history).map((h) => ({ day: num(h.day), coins: num(h.coins), raised: num(h.raised) })),
+    history: arr(d.history).map((h) => ({ day: num(h.day), coins: num(h.coins), matched: num(h.matched), raised: num(h.raised) })),
     me: { given: num(m.given), gifts: num(m.gifts), refunded: num(m.refunded), canGive: !!m.can_give, min: num(m.min), max: num(m.max), fairShareMet: !!m.fair_share_met },
   };
 }
@@ -167,7 +183,7 @@ export const getHonours = async () => { const r = await source().maybe("GET", "/
 export async function contribute(coins: number) {
   const r = await source().post("/project/contribute", { coins });
   return {
-    taken: num(r?.taken, coins), funded: !!r?.funded, coins: r?.coins == null ? null : num(r.coins),
+    taken: num(r?.taken, coins), matched: num(r?.matched), funded: !!r?.funded, coins: r?.coins == null ? null : num(r.coins),
     renown: r?.renown ? { gained: num(r.renown.gained), rankUp: r.renown.rank_up ?? null } : null,
     project: r?.project ? normProject(r.project) : null,
   };

@@ -25,7 +25,7 @@ export function Stars({ n, size = 34, play = true, className }: { n: number; siz
 /** The day's bells, as bells: brass ones are still to ring, dull ones are rung. */
 export function BellRow({ bells, size = 46 }: { bells: Bells; size?: number }) {
   const n = Math.max(bells.perDay, bells.used + bells.left, 1);
-  const label = bells.left === 0 ? "No bells left today" : `${bells.left} of ${n} bells left today`;
+  const label = bells.left === 0 ? "No carts left to call today" : `${bells.left} of ${n} carts left to call today`;
   return (
     <span className="a2-rc-bells" role="img" aria-label={label}>
       {Array.from({ length: n }, (_, i) => {

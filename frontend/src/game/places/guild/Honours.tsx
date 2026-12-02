@@ -5,7 +5,9 @@
 import React, { useMemo, useState } from "react";
 import { Empty, Meter, Paper, Seg, Tag, cx } from "../../../ui";
 import { fx, haptic, sfx } from "../../../juice";
-import type { Honour, HonoursCase } from "./finale";
+import type { Honour, HonoursCase, Wars } from "./finale";
+import { useGame } from "../../store";
+import { TitleShelf, titlesOf, type HeldTitle } from "./Titles";
 import { LIGHTHOUSE_ICON } from "./Lighthouse";
 import { Unreachable } from "./Guild";
 
@@ -24,7 +26,16 @@ type Filter = "all" | "earned" | "open";
 /** The count is reached but the Guild only hangs the seal at the close: it is yours, just not presented yet. */
 const ready = (h: Honour) => !h.earned && !!h.progress && h.progress.have >= h.progress.need;
 
-export function HonoursRoom({ data, error, reload }: { data: HonoursCase | null | undefined; error: string | null; reload: () => void }) {
+export function HonoursRoom({ data, error, reload, wars, extraTitles }: {
+  data: HonoursCase | null | undefined; error: string | null; reload: () => void;
+  /** the Market Wars, so a title won there hangs at the head of the case */
+  wars?: Wars | null;
+  /** titles from elsewhere in the Guild (the First Patron) */
+  extraTitles?: HeldTitle[];
+}) {
+  const merchant = useGame((s) => s.state?.player.merchant ?? "You");
+  const shop = useGame((s) => s.state?.player.shop_name ?? "");
+  const titles = useMemo(() => [...(extraTitles ?? []), ...titlesOf(wars, { merchant, shop })], [wars, merchant, shop, extraTitles]);
   const [filter, setFilter] = useState<Filter>("all");
   const [look, setLook] = useState<string | null>(null);
   const sorted = useMemo(() => {
@@ -43,6 +54,9 @@ export function HonoursRoom({ data, error, reload }: { data: HonoursCase | null 
   if (!data) return error ? <Unreachable onRetry={reload} />
     : <Empty art="/assets/ui/icon_trophy.png" title="The honours case is being carved">The Guild is still hanging the shelves. Every honour you earn meanwhile is kept, and it will be here when the case opens.</Empty>;
 
+  // One count everywhere: what is in the case (honours and trophy fish together), whatever the server's own tally covers.
+  const all = data.items.length || data.of;
+  const got = data.items.length ? data.items.filter((h) => h.earned).length : data.earned;
   const shown = sorted.filter((h) => filter === "all" || (filter === "earned" ? h.earned || ready(h) : !h.earned && !ready(h)));
   const soon = data.items.filter(ready).length;
   const honours = data.items.filter((h) => h.kind === "honour");
@@ -54,16 +68,17 @@ export function HonoursRoom({ data, error, reload }: { data: HonoursCase | null 
 
   return (
     <>
+      <TitleShelf titles={titles} />
       <Paper tone="solid" className="a2-ho-head">
         <img src="/assets/ui/icon_trophy.png" alt="" />
         <div className="a2-grow">
           <h3>The honours case</h3>
-          <p className="a2-gh__lede">{data.earned === 0 ? "Nothing on the shelf yet. Every seal below says how to earn it." : data.earned === data.of ? "Every seal is yours. The case has never looked so good." : `${data.earned} of ${data.of} earned. Each one is worth renown when it lands.`}</p>
-          <Meter value={data.earned} max={Math.max(1, data.of)} tone="gold" label={`${data.earned} of ${data.of} honours`} />
+          <p className="a2-gh__lede">{got === 0 ? "Nothing on the shelf yet. Every seal below says how to earn it." : got === all ? "Every seal is yours. The case has never looked so good." : `${got} of ${all} earned. Each one is worth renown when it lands.`}</p>
+          <Meter value={got} max={Math.max(1, all)} tone="gold" label={`${got} of ${all} honours and trophies`} />
           <div className="a2-ho-counts"><span>{honours.filter((h) => h.earned).length} of {honours.length} honours</span><span>{trophies.filter((h) => h.earned).length} of {trophies.length} trophy fish</span></div>
         </div>
       </Paper>
-      <Seg value={filter} onChange={setFilter} options={[{ id: "all", label: "All", count: data.of }, { id: "earned", label: "Earned", count: data.earned + soon }, { id: "open", label: "To find", count: data.of - data.earned - soon }]} />
+      <Seg value={filter} onChange={setFilter} options={[{ id: "all", label: "All", count: all }, { id: "earned", label: "Earned", count: got + soon }, { id: "open", label: "To find", count: Math.max(0, all - got - soon) }]} />
       <ul className="a2-ho-grid">
         {shown.map((h, i) => (
           <li key={h.id}>

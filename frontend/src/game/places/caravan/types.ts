@@ -36,6 +36,31 @@ export interface RevealData {
   surplus: { total: number; yours: number; theirs: number; sharePct: number | null; belowMarket: boolean; lost: number };
   verdict: Verdict | null;
   declined: { price: number; vsMarket: number } | null;
+  /** after a deal: coppers a unit the visitor would still have moved (Stage 5) */
+  roomLeft: number | null;
+}
+
+/** The weekly grand order (STAGE5_API section 6): a big lot, real money, a deadline. */
+export interface GrandOrder {
+  id: string; status: "offered" | "accepted" | "filled" | "missed" | "declined"; week: number;
+  visitor: { id: string; name: string; portrait: string | null };
+  good: string; goodName: string; qty: number; unit: number; total: number;
+  marketUnit: number | null; premiumPct: number | null;
+  offeredDay: number | null; deadlineDay: number | null; daysLeft: number | null; closes: string;
+  held: number; canDeliver: boolean; line: string;
+}
+export function normOrder(g: any): GrandOrder | null {
+  if (!g || typeof g !== "object" || !g.status || !(g.good_id || g.good)) return null;
+  const st = oneOf(g.status, ["offered", "accepted", "filled", "missed", "declined"] as const, "offered");
+  const qty = Math.max(1, num(g.qty, 1)), unit = num(g.unit);
+  return {
+    id: str(g.id), status: st, week: num(g.week),
+    visitor: { id: str(g.visitor?.id), name: str(g.visitor?.name, "A caravan master"), portrait: g.visitor?.portrait ? str(g.visitor.portrait) : null },
+    good: str(g.good_id ?? g.good), goodName: str(g.name ?? g.good_name, str(g.good_id ?? g.good)), qty, unit, total: num(g.total, qty * unit),
+    marketUnit: numOr(g.market_unit), premiumPct: numOr(g.premium_pct),
+    offeredDay: numOr(g.offered_day), deadlineDay: numOr(g.deadline_day), daysLeft: numOr(g.days_left), closes: str(g.closes),
+    held: num(g.held), canDeliver: !!g.can_deliver, line: str(g.line),
+  };
 }
 
 export interface Parley {
@@ -56,6 +81,10 @@ export interface Parley {
   reveal: RevealData | null;
   visitors: { seen: number; limit: number; more: boolean };
   event: ParleyEvent | null;
+  /** what this lot is worth to the merchant (Stage 5: a share of their own rush) */
+  stake: { value: number; sharePct: number | null } | null;
+  /** not seated yet: the GET only previewed who is waiting */
+  waiting: boolean;
 }
 
 const num = (v: unknown, d = 0): number => (typeof v === "number" && isFinite(v) ? v : typeof v === "string" && v.trim() !== "" && isFinite(+v) ? +v : d);
@@ -83,6 +112,7 @@ function normReveal(r: any, qty: number): RevealData | null {
     },
     verdict: r.verdict == null ? null : oneOf(r.verdict, ["silver_tongue", "fair", "soft", "below_market"] as const, "fair"),
     declined: r.offer_declined && typeof r.offer_declined === "object" ? { price: num(r.offer_declined.price), vsMarket: num(r.offer_declined.vs_market) } : null,
+    roomLeft: numOr(r.room_left),
   };
 }
 
@@ -129,5 +159,7 @@ export function normParley(d: any): Parley | null {
     reveal: state === "open" ? null : normReveal(d.reveal, qty),
     visitors: { seen: num(d.visitors?.seen, 1), limit: num(d.visitors?.limit, 1), more: !!d.visitors?.more },
     event: d.event == null ? null : oneOf(d.event, EVENTS, "countered"),
+    stake: d.stake && typeof d.stake === "object" && num(d.stake.value) > 0 ? { value: num(d.stake.value), sharePct: numOr(d.stake.share_pct) } : null,
+    waiting: !!d.waiting,
   };
 }

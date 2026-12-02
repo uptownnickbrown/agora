@@ -35,7 +35,7 @@ export interface VerdictWords { head: string; text: string; sum: string; bad: bo
 
 /** The reveal in words. `me` is how the ringer's own row is named in takers. */
 export function verdictWords(c: Cart): VerdictWords {
-  const r: Reveal = c.reveal ?? { reason: "left", verdict: "nobody", limit: null, stars: 0, renown: 0, rankUp: null, lastPrice: null, ref: null, margin: null, couldHave: null, nextRival: null, unsold: c.left, saved: null };
+  const r: Reveal = c.reveal ?? { reason: "left", verdict: "nobody", limit: null, stars: 0, renown: 0, rankUp: null, lastPrice: null, ref: null, margin: null, couldHave: null, nextRival: null, unsold: c.left, saved: null, verdictLine: null, rivals: null, nerve: null, beatRival: null };
   const buy = c.kind === "buy", H = c.host.name, g = c.good;
   const n = c.mine.qty, p = r.lastPrice ?? (n ? Math.round(c.mine.coins / n) : null);
   const refWho: Who | null = r.ref?.who ?? null;
@@ -43,12 +43,24 @@ export function verdictWords(c: Cart): VerdictWords {
   const sum = n === 0 ? (buy ? "empty-handed" : "no sale") : n === 1 ? `${buy ? "paid" : "got"} ${p}` : `${count(g, n)} for ${c.mine.coins.toLocaleString()}`;
 
   if (n > 0 && p != null) {
-    const head = buy ? ["Jumped early", "Jumped early", "Nicely judged", "Nerves of steel"][r.stars] : ["Sold in a hurry", "Sold in a hurry", "Nicely judged", "Nerves of steel"][r.stars];
     const lead = buy ? `You paid ${p}.` : `You got ${p}.`;
+    // The Market did as well or better: no stars, and the server says why.
+    if (r.verdict === "over_market" || r.verdict === "under_market" || r.verdict === "at_market") {
+      const head = r.verdict === "at_market" ? "No better than the Market" : buy ? "Dearer than the Market" : "The Market paid more";
+      return { head, text: r.verdictLine ? `${lead} ${r.verdictLine}` : lead, sum, bad: true };
+    }
+    // Stars for beating the Market with nobody else in it are praised as that, never as nerve against a rival.
+    const alone = r.stars > 0 && (r.beatRival === false || (r.beatRival == null && r.rivals === 0));
+    if (alone) {
+      const by = r.saved != null && r.saved > 0 ? ` That is ${r.saved.toLocaleString()} better than the Market for the lot.` : "";
+      const more = r.limit != null && r.limit !== p ? (buy ? ` ${H} would have gone down to ${r.limit}.` : ` ${H} would have climbed to ${r.limit}.`) : "";
+      return { head: buy ? "Under the Market" : "Over the Market", text: `${lead}${by} No rival was close this time.${more}`, sum, bad: false };
+    }
+    const head = buy ? ["Jumped early", "Jumped early", "Nicely judged", "Nerves of steel"][r.stars] : ["Sold in a hurry", "Sold in a hurry", "Nicely judged", "Nerves of steel"][r.stars];
     let text: string;
     if (r.stars >= 3) {
       text = rival && r.ref ? (buy ? `${lead} ${rival} was reaching for it at ${r.ref.price}.` : `${lead} ${rival} was about to sell at ${r.ref.price}.`)
-        : buy ? `${lead} That is a whisker above ${poss(H)} lowest. Nobody did better.` : `${lead} That is right up at ${poss(H)} limit. Nobody did better.`;
+        : buy ? `${lead} That is a whisker above ${poss(H)} lowest.` : `${lead} That is right up at ${poss(H)} limit.`;
     } else if (r.stars === 2) {
       text = rival && r.ref ? (buy ? `${lead} ${rival} would have jumped at ${r.ref.price}.` : `${lead} ${rival} would have sold at ${r.ref.price}.`)
         : r.limit != null ? (buy ? `${lead} ${H} would have gone down to ${r.limit}.` : `${lead} ${H} would have climbed to ${r.limit}.`) : lead;
@@ -76,8 +88,9 @@ export function verdictWords(c: Cart): VerdictWords {
   if (others.length) {
     const qty = others.reduce((a, t) => a + t.qty, 0);
     const names = [...new Set(others.map((t) => first(t.who.name)))];
-    const lo = others.reduce((a, t) => (buy ? Math.min(a, t.price) : Math.max(a, t.price)), others[0].price);
-    const text = `${names.length === 1 ? names[0] : "Others"} ${buy ? "bought" : "sold"} ${count(g, qty)} at ${lo}, and ${H} ${buy ? `rolled on with ${count(g, r.unsold || c.left)} unsold` : "moved on"}.${r.limit != null ? ` ${cap(poss(H))} ${buy ? "lowest" : "highest"} was ${r.limit}.` : ""}`;
+    const lo = Math.min(...others.map((t) => t.price)), hi = Math.max(...others.map((t) => t.price));
+    const at = lo === hi ? `at ${lo}` : buy ? `between ${hi} and ${lo}` : `between ${lo} and ${hi}`;
+    const text = `${names.length === 1 ? names[0] : "Others"} ${buy ? "bought" : "sold"} ${count(g, qty)} ${at}, and ${H} ${buy ? `rolled on with ${count(g, r.unsold || c.left)} unsold` : "moved on"}.${r.limit != null ? ` ${cap(poss(H))} ${buy ? "lowest" : "highest"} was ${r.limit}.` : ""}`;
     return { head: "You held back", text, sum, bad: true };
   }
 
@@ -110,7 +123,9 @@ export function hostLine(c: Cart): { text: string; warn: boolean } {
 export const WHY: Record<string, string> = { need: "you use it", food: "good eating", pack: "in your pack" };
 
 /* ───────── one reference price, named ───────── */
-export interface RefPrice { price: number; kind: "stall" | "buyer" | "usual"; short: string; long: string }
+export interface RefPrice { price: number; kind: "stall" | "buyer" | "usual"; short: string; long: string;
+  /** for a lot of several units: what the Market would have charged (or paid) for the same units, and how many */
+  total?: number; qty?: number }
 /** The one price a cart is measured against, and what it is called. While the cart runs that is the Market
     right now (the cheapest stall's ask for a buy cart, the best Market buyer for a sell call); after it, what the
     Market would have done at the moment you dealt. With no Market to compare, the usual price the bell rang at. */
@@ -118,6 +133,13 @@ export function refOf(c: Cart, done: boolean): RefPrice | null {
   const buy = c.kind === "buy";
   const mine = [...c.takers].reverse().find((t) => t.mine && t.market != null);
   const live = c.market?.best ?? null;
+  // A taker row's `market` is the Market's figure for the SAME units: for a lot of several it is a total, so the
+  // price to draw is that total a unit, and the comparison is named for the stalls (or buyers) together.
+  if (done && mine && mine.qty > 1 && mine.market != null) {
+    const each = Math.round(mine.market / mine.qty);
+    return buy ? { price: each, kind: "stall", short: `stalls ${each}`, long: "the Market's stalls", total: mine.market, qty: mine.qty }
+      : { price: each, kind: "buyer", short: `buyers ${each}`, long: "the Market's buyers", total: mine.market, qty: mine.qty };
+  }
   const p = done ? (mine?.market ?? null) : live;
   if (p != null) return buy
     ? { price: p, kind: "stall", short: `stalls ${p}`, long: "the cheapest stall" }

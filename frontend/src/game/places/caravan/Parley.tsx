@@ -253,9 +253,10 @@ function Table({ v, setV, arrived }: { v: ParleyT; setV: (x: ParleyT) => void; a
 
         <div className="a2-cvp-plate">
           <b>{name}{title && <small> {title}</small>}</b>
-          <span><GoodIcon good={v.good} size={22} />{buying ? "buying" : "selling"} {v.qty} {v.goodName.toLowerCase()}</span>
+          <span><GoodIcon good={v.good} size={22} />{buying ? "buying" : "selling"} {v.qty} {v.goodName.toLowerCase()}{v.stake ? <em className="a2-cvp-plate__stake">about {v.stake.value.toLocaleString()}</em> : null}</span>
         </div>
         {v.memory && <span className="a2-cvp-memo">{MEMORY_TAG[v.memory.kind] ?? "Remembers you"}</span>}
+        {v.waiting && !v.memory && !done && v.exchanges === 0 && <span className="a2-cvp-memo">Waiting for a word with you</span>}
         {v.condition && !done && <span className={cx("a2-cvp-memo is-cond", v.condition.lean === "cheap" && "is-cheap")}>{conditionChip(v)}</span>}
 
         <div className="a2-cvp-says" aria-live="polite">
@@ -369,7 +370,7 @@ function Table({ v, setV, arrived }: { v: ParleyT; setV: (x: ParleyT) => void; a
               {v.condition && <p className="a2-cvp-about__cond"><img src="/assets/ui/icon_scale.png" alt="" />{v.condition.note}</p>}
               {v.persona.blurb && <p><b>{name}.</b> {v.persona.blurb} {sheet.toyWarn}</p>}
               {offersSoFar.length > 1 && <p>{name}'s offers so far: {offersSoFar.join(", ")}.</p>}
-              {v.going != null && <p>{buying ? `The Market pays about ${v.going} for ${v.goodName.toLowerCase()} today. You hold ${held}.` : `The Market sells ${v.goodName.toLowerCase()} for about ${v.going} today.`}</p>}
+              {v.going != null && <p>{buying ? `The Market pays about ${v.going} for ${v.goodName.toLowerCase()} today. You hold ${held}.` : `The Market sells ${v.goodName.toLowerCase()} for about ${v.going} today.`}{v.stake ? ` This lot is worth about ${v.stake.value.toLocaleString()} coppers${v.stake.sharePct ? `, ${v.stake.sharePct >= 45 ? "half" : v.stake.sharePct >= 29 ? "a third" : v.stake.sharePct >= 22 ? "a quarter" : "a fifth"} of one of your rushes` : ""}.` : ""}</p>}
             </div>
           </div>
         )}

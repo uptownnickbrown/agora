@@ -72,7 +72,7 @@ export function LeavePrice({ kind, good, goodName, onGo }: { kind: CartKind; goo
       <div className="a2-rr-leave__top">
         <img src="/assets/ui/tag.png" alt="" width={46} height={55} />
         <div>
-          <b>Can't be here for every bell?</b>
+          <b>Can't be here for every cart?</b>
           <p>{kind === "buy"
             ? "Leave your price on a wanted sign in the Market. When a classmate's cart drops to it, you get your goods, even while you sit in class."
             : "Leave your goods on a stall in the Market at your price. When a classmate's caller climbs to it, you are paid, even while you sit in class."}</p>

@@ -5,11 +5,11 @@
    shop gets if it is funded (givers or not), a gift control that previews
    your coppers on the painting before you commit, and the givers by name. */
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Btn, Chip, Paper, Portrait, Stepper, Tag, cx } from "../../../ui";
+import { Art, Btn, Chip, Meter, Paper, Portrait, Stepper, Tag, cx } from "../../../ui";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../../juice";
 import { portraitUrl } from "../../model";
 import { game, useGame } from "../../store";
-import { contribute, type Project } from "./finale";
+import { contribute, matchFor, type Project } from "./finale";
 import { Gate } from "./parts";
 import { say } from "./source";
 import paintingUrl from "./art/lighthouse.webp";
@@ -61,15 +61,20 @@ function Fund({ p, setProject, reload }: { p: Project; setProject: (p: Project) 
 
   // A purse too light to give still sees the control (with a kind note), never a "closed" card.
   const open = p.state === "open" && (p.me.canGive || (p.daysLeft > 0 && coins < Math.max(1, p.me.min || 10)));
-  const max = Math.max(0, Math.min(p.me.max || Math.min(coins, p.remaining), p.remaining));
+  // While the Guild is matching, the gift that fills the fund is smaller than what is missing: never ask for more than that.
+  const finish = Math.max(0, Math.min(p.giftToFinish || p.remaining, p.remaining));
+  const max = Math.max(0, Math.min(p.me.max || Math.min(coins, finish), finish));
   const min = Math.max(1, Math.min(p.me.min || 10, max || 10));
   const fairLeft = Math.max(0, p.fairShare - p.me.given);
   const suggest = () => Math.max(min, Math.min(max, fairLeft > 0 ? roundTo(fairLeft, 10) : min));
   const [gift, setGift] = useState(suggest);
   useEffect(() => { setGift((g) => Math.max(min, Math.min(max, g))); }, [min, max]);
 
+  const add = open ? matchFor(p, gift) : 0;          // what the Guild puts in beside this gift
+  const lands = gift + add;
+  const giveRef = useRef<HTMLDivElement>(null);
   const pct = p.target ? p.raised / p.target : 0;
-  const afterPct = p.target ? Math.min(1, (p.raised + (open ? gift : 0)) / p.target) : 0;
+  const afterPct = p.target ? Math.min(1, (p.raised + (open ? lands : 0)) / p.target) : 0;
   const lit = p.state === "lit";
   const full = p.state === "funded" || lit;
 
@@ -96,6 +101,7 @@ function Fund({ p, setProject, reload }: { p: Project; setProject: (p: Project) 
           sfx.play(out.funded ? "fanfare" : "chime"); haptic("success");
           window.setTimeout(() => {
             fx.floatText({ at: lineRef.current ?? paintRef.current, text: `+${out.taken.toLocaleString()} for the lamp`, tone: "gain", coin: true });
+            if (out.matched > 0) window.setTimeout(() => { sfx.play("coins"); fx.floatText({ at: lineRef.current ?? paintRef.current, text: `+${out.matched.toLocaleString()} from the Guild`, tone: "star", coin: true, dy: -38 }); }, reducedMotion() ? 0 : 380);
             if (out.renown?.gained) window.setTimeout(() => fx.floatText({ at: paintRef.current ?? from, text: `+${out.renown!.gained} renown`, tone: "star", dy: -70 }), reducedMotion() ? 0 : 650);
             if (out.funded) { fx.confetti(); setFlash("funded"); }
             else { fx.burst({ at: lineRef.current ?? paintRef.current, n: 14, kind: "spark" }); setFlash("gave"); }
@@ -111,6 +117,19 @@ function Fund({ p, setProject, reload }: { p: Project; setProject: (p: Project) 
 
   return (
     <div className="a2-lh">
+      {open && p.match.active && (
+        <button type="button" className="a2-lh-match" onClick={() => { sfx.play("page"); giveRef.current?.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "center" }); }}>
+          <img src="/assets/folk/guildmaster.webp" alt="" draggable={false} />
+          <span className="a2-grow">
+            <b>Last day. The Guild {p.match.pct === 100 ? "doubles every copper you give" : `adds ${p.match.pct} to every hundred you give`}.</b>
+            <span>{p.match.capLeft.toLocaleString()} of the Guild's {p.match.cap.toLocaleString()} still to hand out. A gift of <em>{finish.toLocaleString()}</em> would finish the lamp.</span>
+            <Meter value={p.match.capLeft} max={Math.max(1, p.match.cap)} tone="gold" label={`${p.match.capLeft} of ${p.match.cap} coppers of match left`} />
+          </span>
+        </button>
+      )}
+      {open && !p.match.active && p.match.on && p.match.line && p.daysLeft > 1 && (
+        <p className="a2-lh-matchsoon"><img src="/assets/ui/coin.png" alt="" />{p.match.line}</p>
+      )}
       <div className="a2-lh__grid">
         <Paper tone="solid" pad="flush" className={cx("a2-lh-paint", full && "is-full", lit && "is-lit", p.state === "failed" && "is-failed")}>
           <div className="a2-lh-paint__frame" ref={paintRef} style={{ "--line": `${lineAt(full ? 1.2 : pct)}%`, "--after": `${lineAt(afterPct)}%`, "--lx": `${LAMP.x * 100}%`, "--ly": `${LAMP.y * 100}%` } as React.CSSProperties}>
@@ -124,7 +143,7 @@ function Fund({ p, setProject, reload }: { p: Project; setProject: (p: Project) 
             <span className="a2-lh-paint__plate">{full ? (lit ? "Lit" : "Funded") : p.state === "failed" ? "Closed short" : "Raised so far"}</span>
           </div>
           <div className="a2-lh-paint__nums">
-            <div><RollNumber value={p.raised} /><small>of {p.target.toLocaleString()} coppers</small></div>
+            <div><RollNumber value={p.raised} /><small>of {p.target.toLocaleString()} coppers{p.match.matched > 0 ? `, ${p.match.matched.toLocaleString()} of it the Guild's match` : ""}</small></div>
             {p.state === "open" && <div className="a2-lh-days"><b>{p.daysLeft}</b><small>{p.daysLeft === 1 ? "day left" : "days left"}</small></div>}
           </div>
           <Days p={p} />
@@ -141,8 +160,8 @@ function Fund({ p, setProject, reload }: { p: Project; setProject: (p: Project) 
           </Paper>
 
           {open ? (
-            <Paper tone="solid" className="a2-lh-give">
-              <div className="a2-lh-give__head">
+            <Paper tone="solid" className={cx("a2-lh-give", p.match.active && "is-match")}>
+              <div className="a2-lh-give__head" ref={giveRef}>
                 <h3>Put in some coppers</h3>
                 <span className="a2-small">You hold {coins.toLocaleString()}</span>
               </div>
@@ -154,12 +173,20 @@ function Fund({ p, setProject, reload }: { p: Project; setProject: (p: Project) 
                   <div className="a2-lh-chips">
                     <Chip on={gift === min} onClick={() => setGift(min)}>Just {min}</Chip>
                     {fairLeft > 0 && roundTo(fairLeft, 10) <= max && roundTo(fairLeft, 10) > min && <Chip on={gift === roundTo(fairLeft, 10)} onClick={() => setGift(roundTo(fairLeft, 10))}>A fair share {roundTo(fairLeft, 10)}</Chip>}
-                    {p.remaining <= max && p.remaining > min && <Chip on={gift === p.remaining} onClick={() => setGift(p.remaining)}>Finish it {p.remaining.toLocaleString()}</Chip>}
+                    {finish <= max && finish > min && <Chip on={gift === finish} onClick={() => setGift(finish)}>Finish it {finish.toLocaleString()}</Chip>}
                   </div>
+                  {add > 0 && (
+                    <div className="a2-lh-eq" role="img" aria-label={`Your ${gift} and the Guild's ${add} put ${lands} into the lamp`}>
+                      <span><b>{gift.toLocaleString()}</b><small>from you</small></span><i aria-hidden="true">+</i>
+                      <span className="is-guild"><b>{add.toLocaleString()}</b><small>from the Guild</small></span><i aria-hidden="true">=</i>
+                      <span className="is-sum"><b key={lands}>{lands.toLocaleString()}</b><small>into the lamp</small></span>
+                    </div>
+                  )}
                   <p className="a2-lh-give__preview">
-                    {gift >= p.remaining ? <>That fills the fund. <b>The lamp gets built.</b></> : <>That takes it to <b>{Math.floor(afterPct * 100)}%</b>, with {(p.remaining - gift).toLocaleString()} still to find.</>}
+                    {lands >= p.remaining ? <>That fills the fund. <b>The lamp gets built.</b></> : <>That takes it to <b>{Math.floor(afterPct * 100)}%</b>, with {(p.remaining - lands).toLocaleString()} still to find.</>}
+                    {p.match.active && add < gift && lands < p.remaining && <> The Guild's purse runs dry at {p.match.capLeft.toLocaleString()}.</>}
                   </p>
-                  <Btn variant="gold" size="lg" block shine={!p.me.given} busy={busy} onClick={give}>Put in {gift.toLocaleString()} coppers</Btn>
+                  <Btn variant="gold" size="lg" block shine={!p.me.given || p.match.active} busy={busy} onClick={give}>Put in {gift.toLocaleString()} coppers</Btn>
                   <p className="a2-small" style={{ margin: "8px 0 0", color: "var(--ink3)" }}>
                     {p.me.given ? `You have given ${p.me.given.toLocaleString()} so far.` : "Your first gift puts your name on the list and earns 5 renown."} {p.refundRule}
                   </p>
@@ -167,8 +194,9 @@ function Fund({ p, setProject, reload }: { p: Project; setProject: (p: Project) 
               )}
             </Paper>
           ) : (
-            <Paper tone={full ? "gold" : "solid"} className="a2-lh-state">
-              {flash === "funded" || p.state === "funded" ? <><h3>The fund is full</h3><p>{p.lightDay ? `The Guild lights the lamp at the close of day ${p.lightDay - 1}.` : "The Guild is building it now."} {p.me.given ? `You gave ${p.me.given.toLocaleString()}.` : ""}</p></>
+            <Paper tone={full ? "gold" : "solid"} className={cx("a2-lh-state", full && "has-art")}>
+              {full && <Art className="a2-lh-state__art" src={lit ? "/assets/ui/lighthouse_lit.png" : "/assets/ui/lighthouse_building.png"} />}
+              {flash === "funded" || p.state === "funded" ? <><h3>The fund is full</h3><p>{p.lightDay ? `The Guild lights the lamp at the close of day ${p.lightDay - 1}.` : "The Guild is building it now."} {p.me.given ? `You gave ${p.me.given.toLocaleString()}.` : ""}{p.match.matched > 0 ? ` The Guild's last-day match added ${p.match.matched.toLocaleString()}.` : ""}</p></>
                 : lit ? <><h3>The lighthouse is lit</h3><p>{p.litDay ? `Since day ${p.litDay}. ` : ""}{p.me.given ? `You helped build it with ${p.me.given.toLocaleString()} coppers.` : "You did not give, and it lights your shop all the same."}</p></>
                   : p.state === "failed" ? <><h3>The fund closed short</h3><p>{p.raised.toLocaleString()} of {p.target.toLocaleString()} by the deadline. Every copper went home{p.me.refunded ? `, including your ${p.me.refunded.toLocaleString()}` : ""}.</p></>
                     : <><h3>The fund is closed</h3><p>{p.refundRule}</p></>}
@@ -191,6 +219,17 @@ function Fund({ p, setProject, reload }: { p: Project; setProject: (p: Project) 
               <div className="a2-gh-person__val">{g.coins.toLocaleString()}<small>coppers</small></div>
             </li>
           ))}
+          {p.match.matched > 0 && (
+            <li className="a2-gh-person is-guild">
+              <Portrait name="The Guild" src="/assets/folk/guildmaster.webp" size={40} />
+              <div className="a2-gh-person__who">
+                <b><span>The Guild's match</span></b>
+                <small><span>Copper for copper on the last day</span></small>
+                <span className="a2-lh-share is-guild"><i style={{ width: `${Math.max(3, (p.match.matched / Math.max(1, p.raised)) * 100)}%` }} /></span>
+              </div>
+              <div className="a2-gh-person__val">{p.match.matched.toLocaleString()}<small>coppers</small></div>
+            </li>
+          )}
           {!p.givers.length && <li className="a2-small" style={{ padding: "8px 0" }}>Nobody has given yet. The first name on the list is still free.</li>}
         </ul>
         {p.silent > 0 && (
@@ -208,17 +247,18 @@ function Fund({ p, setProject, reload }: { p: Project; setProject: (p: Project) 
 function Days({ p }: { p: Project }) {
   const days = useMemo(() => {
     if (!p.deadlineDay || p.deadlineDay < p.announcedDay) return [];
-    const by = new Map(p.history.map((h) => [h.day, h.coins]));
+    const by = new Map(p.history.map((h) => [h.day, h]));
     const out = [];
-    for (let d = p.announcedDay; d <= p.deadlineDay && out.length < 21; d++) out.push({ d, coins: by.get(d) ?? 0 });
+    for (let d = p.announcedDay; d <= p.deadlineDay && out.length < 21; d++) out.push({ d, coins: by.get(d)?.coins ?? 0, matched: by.get(d)?.matched ?? 0 });
     return out;
   }, [p]);
   if (days.length < 2) return null;
-  const top = Math.max(1, ...days.map((x) => x.coins));
+  const top = Math.max(1, ...days.map((x) => x.coins + x.matched));
   return (
     <div className="a2-lh-cal" aria-label={`Gifts by day, deadline day ${p.deadlineDay}`}>
       {days.map((x) => (
-        <span key={x.d} className={cx(x.d === p.today && "is-today", x.d < p.today && "is-past", x.d === p.deadlineDay && "is-end")} title={`Day ${x.d}: ${x.coins} coppers`}>
+        <span key={x.d} className={cx(x.d === p.today && "is-today", x.d < p.today && "is-past", x.d === p.deadlineDay && "is-end")} title={`Day ${x.d}: ${x.coins} coppers${x.matched ? `, and ${x.matched} from the Guild` : ""}`}>
+          {x.matched > 0 && <i className="is-match" style={{ height: Math.max(4, Math.round((x.matched / top) * 34)) }} />}
           <i style={{ height: x.coins ? Math.max(5, Math.round((x.coins / top) * 34)) : 0 }} />
           <small>{x.d === p.deadlineDay ? "End" : x.d === p.today ? "Today" : x.d}</small>
         </span>

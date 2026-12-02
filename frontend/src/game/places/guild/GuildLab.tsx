@@ -7,6 +7,7 @@
    place:    guild | tavern | caravan | ring           week=1..7 (default 4)
    guild:    room=hall|standings|houses|honours|lighthouse|books (old names still land: errands -> the Hall's board, charters -> the books)
              wars=none|soon|active|met|last|over|won   project=none|unborn|open|near|funded|lit|failed|broke   honours=none|few|many
+             patrons=none|empty|some|first|stone (room=patrons)
              renown=N (3000+ is a Magnate, 3500+ has stars)  coins=N  loan=N  errands=none|partial|ready|claimed
              low=1 (you sit outside the top twenty)  long=1 (28-letter names)  day=N
              auction=none|open|bid|results  compacts=1
@@ -55,8 +56,9 @@ export function GuildLabPage() {
       classResult: q.get("classResult") === "1", low: q.get("low") === "1", lag: q.has("lag") ? Number(q.get("lag")) : undefined,
       long: q.get("long") === "1", day: q.has("day") ? Number(q.get("day")) : undefined,
       wars: oneOf(q.get("wars"), ["none", "soon", "active", "met", "last", "over", "won", "tie"] as const, week >= 7 ? "active" : week === 6 ? "soon" : "none"),
-      project: oneOf(q.get("project"), ["none", "unborn", "open", "near", "funded", "lit", "failed", "broke"] as const, week >= 5 ? "open" : "unborn"),
+      project: oneOf(q.get("project"), ["none", "unborn", "open", "near", "funded", "lit", "failed", "broke", "match", "matched"] as const, week >= 5 ? "open" : "unborn"),
       honours: oneOf(q.get("honours"), ["none", "few", "many"] as const, "few"),
+      patrons: oneOf(q.get("patrons"), ["none", "empty", "some", "first", "stone"] as const, "some"),
     };
     if (o.day === undefined && week >= 6) o.day = week >= 7 ? 44 : 41;
     setSource(makeMock(o));
@@ -94,9 +96,16 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "Guild: Lighthouse fund open", q: "place=guild&room=lighthouse&week=6&project=open" },
   { label: "Guild: Lighthouse nearly funded", q: "place=guild&room=lighthouse&week=6&project=near" },
   { label: "Guild: Lighthouse, purse empty", q: "place=guild&room=lighthouse&week=6&project=broke&coins=4" },
+  { label: "Guild: Lighthouse, the last day (the Guild doubles every gift)", q: "place=guild&room=lighthouse&week=6&project=match&coins=900" },
+  { label: "Guild: Lighthouse, finished with the Guild's match", q: "place=guild&room=lighthouse&week=6&project=matched" },
   { label: "Guild: Lighthouse funded", q: "place=guild&room=lighthouse&week=6&project=funded" },
   { label: "Guild: Lighthouse lit", q: "place=guild&room=lighthouse&week=7&project=lit&wars=over" },
   { label: "Guild: Lighthouse fund closed short", q: "place=guild&room=lighthouse&week=7&project=failed" },
+  { label: "Guild: Patrons' Wall, bare brick and a purse that can afford the lamp", q: "place=guild&room=patrons&patrons=empty&coins=1500" },
+  { label: "Guild: Patrons' Wall, saving for the bench", q: "place=guild&room=patrons&patrons=some&coins=2112" },
+  { label: "Guild: Patrons' Wall, one endowment from the title", q: "place=guild&room=patrons&patrons=some&coins=9000&renown=2650" },
+  { label: "Guild: Patrons' Wall, you are First Patron", q: "place=guild&room=patrons&patrons=first&coins=4000" },
+  { label: "Guild: Patrons' Wall, the statue stands and the stone grows", q: "place=guild&room=patrons&patrons=stone&coins=7400&renown=3100" },
   { label: "Guild: Honours, a few earned", q: "place=guild&room=honours" },
   { label: "Guild: Honours, most earned", q: "place=guild&room=honours&honours=many" },
   { label: "Guild: Honours on an older server", q: "place=guild&room=honours&honours=none" },

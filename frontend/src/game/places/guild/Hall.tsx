@@ -18,6 +18,8 @@ import { MAGNATE_AT, STAR_EVERY, STAR_PRIZE, STAR_TITLES, starsOf } from "./word
 import type { Project, Wars } from "./finale";
 import { LIGHTHOUSE_ART } from "./Lighthouse";
 import { tintOf } from "./crests";
+import type { Patrons } from "./patronData";
+import { PatronCard } from "./Patrons";
 
 const R = 52, C = 2 * Math.PI * R;
 
@@ -78,8 +80,8 @@ function useStanding(ranks: Ranks | null) {
 }
 const prizeName = (id: string) => id.split("_").map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
 
-export function Hall({ ranks, boards, errands, focus, reloadErrands, goTo, epilogue, onStory, wars, project }: {
-  ranks: Ranks | null; boards: Boards | null; errands: ErrandsData | null; focus: string | null; wars?: Wars | null; project?: Project | null;
+export function Hall({ ranks, boards, errands, focus, reloadErrands, goTo, epilogue, onStory, wars, project, patrons }: {
+  ranks: Ranks | null; boards: Boards | null; errands: ErrandsData | null; focus: string | null; wars?: Wars | null; project?: Project | null; patrons?: Patrons | null;
   reloadErrands: () => void; goTo: (r: RoomId, sub?: string) => void; epilogue: boolean; onStory: () => void;
 }) {
   const boardRef = useRef<HTMLDivElement>(null);
@@ -97,11 +99,12 @@ export function Hall({ ranks, boards, errands, focus, reloadErrands, goTo, epilo
 
   return (
     <div className={cx("a2-gh-hall", boardFirst && "is-board-first")}>
-      <div className="a2-gh-hall__you"><Medallion st={st} worn={worn} /></div>
+      <div className="a2-gh-hall__you"><Medallion st={st} worn={worn} patrons={patrons ?? null} onPatrons={() => goTo("patrons")} /></div>
       <div ref={boardRef} className="a2-gh-hall__board"><NoticeBoard data={errands} reload={reloadErrands} /></div>
       <div className="a2-gh-hall__more">
         {wars && (wars.status === "active" || wars.status === "over") && <WarsCard wars={wars} goTo={goTo} />}
         {project && project.exists && <ProjectCard p={project} goTo={goTo} />}
+        {patrons && <PatronCard data={patrons} onOpen={() => goTo("patrons")} />}
         <WhereYouStand boards={boards} goTo={goTo} epilogue={epilogue} onStory={onStory} wars={wars ?? null} />
         <Ladder st={st} worn={worn} wear={wear} />
       </div>
@@ -110,9 +113,14 @@ export function Hall({ ranks, boards, errands, focus, reloadErrands, goTo, epilo
 }
 
 /* ───────── your medallion ───────── */
-function Medallion({ st, worn }: { st: ReturnType<typeof useStanding>; worn: number }) {
+function Medallion({ st, worn, patrons, onPatrons }: { st: ReturnType<typeof useStanding>; worn: number; patrons: Patrons | null; onPatrons: () => void }) {
   const { renown, name, id, next, ladder, idx, top, star, progress, shop, nextTitle, nextPrize } = st;
   const nextRung = ladder[idx + 1];
+  const coins = useGame((s) => s.state?.player.coins ?? 0);
+  // Coppers can become renown at the Patrons' Wall: say so where the renown is counted, once it is within reach.
+  const gift = patrons?.me.next ?? null;
+  const need = top ? star.toNext : Math.max(0, (next?.at ?? 0) - renown);
+  const showGift = !!gift && need > 0 && (top || coins >= gift.price * 0.6);
   return (
     <Paper tone="solid" className={cx("a2-gh-you", top && "is-magnate")}>
       <div className="a2-gh-hero">
@@ -147,6 +155,14 @@ function Medallion({ st, worn }: { st: ReturnType<typeof useStanding>; worn: num
             <img src={`/assets/rank/${nextRung.id}.webp`} alt="" />
             <div><b>At {nextRung.name} you open</b><span>{nextRung.perk}</span></div>
           </div>
+        )}
+        {showGift && gift && (
+          <button type="button" className="a2-gh-giftway" onClick={() => { sfx.play("page"); onPatrons(); }}>
+            <img src="/assets/ui/stamp_laurel.png" alt="" />
+            <span className="a2-grow"><b>Coppers can get you there</b>
+              <small>{gift.tier === "stone" ? "Adding to your stone" : `Endowing a ${gift.name.toLowerCase()}`} at the Patrons' Wall ({gift.price.toLocaleString()} coppers) pays +{gift.renown} renown{gift.renown >= need ? `, enough for ${top ? "the star" : next!.name}` : `, ${Math.min(99, Math.round((gift.renown / need) * 100))}% of what is left`}.</small></span>
+            <Icon.chevron size={18} />
+          </button>
         )}
       </div>
     </Paper>
@@ -416,12 +432,12 @@ function WarsCard({ wars, goTo }: { wars: Wars; goTo: (r: RoomId, sub?: string) 
 function ProjectCard({ p, goTo }: { p: Project; goTo: (r: RoomId, sub?: string) => void }) {
   const lit = p.state === "lit";
   return (
-    <button type="button" className={cx("a2-gh-town is-lamp", lit && "is-lit")} onClick={() => { sfx.play("page"); goTo("lighthouse"); }}>
+    <button type="button" className={cx("a2-gh-town is-lamp", lit && "is-lit", p.match.active && "is-match")} onClick={() => { sfx.play("page"); goTo("lighthouse"); }}>
       <img src={LIGHTHOUSE_ART} alt="" className="a2-gh-town__art" />
       <span className="a2-grow">
         <b>{lit ? "The lighthouse is lit" : p.state === "funded" ? "The lighthouse is funded" : p.state === "failed" ? "The lighthouse fund closed" : `${p.name}: ${p.pct}% raised`}</b>
         {p.state === "open"
-          ? <><Meter value={p.pct} max={100} tone="gold" label={`${p.pct}% raised`} /><small>{p.daysLeft === 1 ? "Last day to give." : `${p.daysLeft} days left.`} {p.me.given ? `You gave ${p.me.given.toLocaleString()}.` : "You have not given yet."}</small></>
+          ? <><Meter value={p.pct} max={100} tone="gold" label={`${p.pct}% raised`} /><small>{p.match.active ? <b className="a2-gh-town__hot">Last day. The Guild doubles every copper you give.</b> : <>{p.daysLeft === 1 ? "Last day to give." : `${p.daysLeft} days left.`} {p.me.given ? `You gave ${p.me.given.toLocaleString()}.` : "You have not given yet."}</>}</small></>
           : <small>{lit ? "It shines on every shop in town." : p.state === "funded" ? "The Guild is building it now." : "Every copper went home."}</small>}
       </span>
       <Icon.chevron size={18} />

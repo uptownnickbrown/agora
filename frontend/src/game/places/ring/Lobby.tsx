@@ -9,13 +9,17 @@ import { say } from "../guild/source";
 import { ringBell } from "./data";
 import { BellRow } from "./parts";
 import type { Cart, CartKind, Offer, RingFront } from "./types";
-import { WHY, lower } from "./words";
+import { WHY, lower, useOf } from "./words";
+import { PrizeCard } from "./Prize";
+import type { PrizeRun } from "./types";
 
 const pickKey = (wid: string | null) => `a2_rg_pick_${wid ?? "w"}`;
 const NUM = ["no", "one", "two", "three", "four", "five", "six"];
 const ORD = ["", "first", "second", "third", "fourth", "fifth", "sixth"];
 
-export function Lobby({ front, onCart, onReload, onPick, onLeavePrice }: {
+export function Lobby({ front, onCart, onReload, onPick, onLeavePrice, onPrize }: {
+  /** the weekly prize cart has been called (or is still on the clock) */
+  onPrize?: (run: PrizeRun) => void;
   front: RingFront;
   onCart: (c: Cart) => void;
   onReload: () => void;
@@ -36,7 +40,9 @@ export function Lobby({ front, onCart, onReload, onPick, onLeavePrice }: {
   const offers = front.offers[kind];
   const barred = front.barred[kind];
   const open = offers.filter((o) => !barred.includes(o.good));
-  const good = goods[kind] && open.some((o) => o.good === goods[kind]) ? goods[kind] : open[0]?.good ?? null;
+  // The first pick is something you have a use for: a good your shop works with, or one already in your pack.
+  const likely = kind === "buy" ? open.find((o) => o.why === "need") ?? open.find((o) => o.held > 0) ?? open[0] : [...open].sort((a, b) => b.held * b.going - a.held * a.going)[0];
+  const good = goods[kind] && open.some((o) => o.good === goods[kind]) ? goods[kind] : likely?.good ?? null;
   const offer: Offer | null = open.find((o) => o.good === good) ?? null;
   const left = front.bells.left;
   const n = Math.max(front.bells.perDay, 1);
@@ -63,17 +69,18 @@ export function Lobby({ front, onCart, onReload, onPick, onLeavePrice }: {
 
   const more = front.bells.more;
   const bellsLine = !front.open ? "The Ring is quiet today. Nobody is trading."
-    : left === 0 ? `All ${NUM[n] ?? n} bells rung. They are polished and back at dawn.`
-    : left === n ? `${cap(NUM[n] ?? String(n))} bells a day. Each one calls a cart into the Ring.`
-    : `${cap(NUM[left] ?? String(left))} ${left === 1 ? "bell" : "bells"} left today.`;
+    : left === 0 ? `All ${NUM[n] ?? n} carts called. More roll in at dawn.`
+    : left === n ? `${cap(NUM[n] ?? String(n))} carts a day. Call one and it rolls into the Ring.`
+    : `${cap(NUM[left] ?? String(left))} ${left === 1 ? "cart" : "carts"} left to call today.`;
 
   return (
     <div className="a2-rl">
+      {front.prize && onPrize && <PrizeCard prize={front.prize} onRun={onPrize} />}
       <Paper tone="solid" className="a2-rl__bells">
         <span ref={bell} key={swing} className={cx("a2-rl__bellrow", swing > 0 && busy && "is-ringing")}><BellRow bells={front.bells} /></span>
         <div className="a2-grow">
           <b>{bellsLine}</b>
-          {more && <small>{`A ${ORD[more.bells] ?? "further"} bell comes with the rank of ${more.rank}.`}</small>}
+          {more && <small>{`A ${ORD[more.bells] ?? "further"} cart a day comes with the rank of ${more.rank}.`}</small>}
         </div>
       </Paper>
 
@@ -94,7 +101,7 @@ export function Lobby({ front, onCart, onReload, onPick, onLeavePrice }: {
                     <GoodIcon good={o.good} size={34} />
                     <span className="a2-rl-good__txt">
                       <b><span>{o.name}</span><span className="a2-rl-good__px"><Coin size={15} />{o.going.toLocaleString()}</span></b>
-                      <small>{no ? (kind === "buy" ? "sold at a bell today" : "bought at a bell today") : kind === "sell" ? `you hold ${o.held}` : WHY[o.why] ?? (o.held ? `you hold ${o.held}` : "for trading")}</small>
+                      <small>{no ? (kind === "buy" ? "sold at the Ring today" : "bought at the Ring today") : kind === "sell" ? `you hold ${o.held}` : WHY[o.why] ?? (o.held ? `you hold ${o.held}` : "for trading")}</small>
                     </span>
                   </button>
                 );
@@ -107,15 +114,15 @@ export function Lobby({ front, onCart, onReload, onPick, onLeavePrice }: {
           {offer && (
             <p className="a2-rl__pitch">
               {kind === "buy"
-                ? <>A caravanner rolls in with {lower(offer.name)}. The price opens above the usual <b>{offer.going.toLocaleString()}</b> and drops until somebody grabs.</>
-                : <>A caller comes wanting {lower(offer.name)}. The offer opens under the usual <b>{offer.going.toLocaleString()}</b> and climbs until somebody says yes.</>}
+                ? <>A caravanner rolls in with a cartload of {lower(offer.name)}, sized to a shop like yours. The price opens above the usual <b>{offer.going.toLocaleString()}</b> and drops, and rivals are waiting on their own prices.{useOf(offer.good) ? <span className="a2-rl__use"> {useOf(offer.good)}</span> : null}</>
+                : <>A caller comes wanting {lower(offer.name)}{offer.held ? <> (you hold <b>{offer.held}</b>)</> : null}. The offer opens under the usual <b>{offer.going.toLocaleString()}</b> and climbs until the order is filled. One tap can sell the lot.</>}
             </p>
           )}
           <Btn variant="gold" size="lg" block shine={!busy} busy={busy} disabled={!good} onClick={ring} sound={false} data-act="ring"
                icon={<img src="/assets/ui/bell.png" alt="" width={30} height={30} />}>
-            Ring the bell
+            Call a cart
           </Btn>
-          <p className="a2-rl__fine">One bell, one cart, about fifteen seconds on the clock.</p>
+          <p className="a2-rl__fine">One cart, about twenty seconds on the clock. Wait too long and a rival empties it.</p>
           {offer && onLeavePrice && (
             <button type="button" className="a2-rl__leave" onClick={() => { sfx.play("tap"); onLeavePrice(offer.good, kind); }} data-act="leave-inline">
               <img src="/assets/ui/tag.png" alt="" width={18} height={22} />
@@ -134,6 +141,6 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 function barredLine(kind: CartKind, names: string[]): string {
   const list = names.length === 1 ? lower(names[0]) : `${names.slice(0, -1).map(lower).join(", ")} and ${lower(names[names.length - 1])}`;
   return kind === "sell"
-    ? `You have already rung for ${list} today, and a good only goes one way through the Ring each day. Callers will ask for ${names.length === 1 ? "it" : "them"} again tomorrow.`
-    : `You have already sold ${list} at a bell today, and a good only goes one way through the Ring each day. Carts bring ${names.length === 1 ? "it" : "them"} again tomorrow.`;
+    ? `You have already bought ${list} at the Ring today, and a good only goes one way through the Ring each day. Callers will ask for ${names.length === 1 ? "it" : "them"} again tomorrow.`
+    : `You have already sold ${list} at the Ring today, and a good only goes one way through the Ring each day. Carts bring ${names.length === 1 ? "it" : "them"} again tomorrow.`;
 }

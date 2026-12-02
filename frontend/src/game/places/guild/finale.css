@@ -315,3 +315,59 @@
 .a2-ho-card.is-ready { background: radial-gradient(120% 120% at 0% 0%, #FFF8DC, var(--paper) 70%); border: 1.5px dashed var(--gold-d); box-shadow: none; }
 .a2-ho-ready { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; color: var(--forest) !important; }
 .a2-ho-ready img { width: 18px; height: 18px; object-fit: contain; flex: none; }
+
+/* ───────── the lighthouse: the Guild's last-day match ───────── */
+.a2 .a2-lh-match { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 76px; padding: 10px 14px 10px 8px; border: 0; border-radius: var(--r-lg, 18px); text-align: left; cursor: pointer;
+  background: linear-gradient(135deg, #F8E3A0, #EFC766 55%, #E2AE45); color: var(--ink-strong); box-shadow: 0 4px 0 #B98A2E, var(--shadow-card); animation: a2-lh-matchin .6s var(--spring) both; }
+.a2-lh-match > img { flex: none; width: 62px; height: 70px; object-fit: contain; object-position: bottom; margin-bottom: -10px; filter: drop-shadow(0 2px 2px rgba(60, 40, 10, .3)); }
+.a2-lh-match b { display: block; font: 800 17px/1.2 var(--f-display); color: #3B2A10; }
+.a2-lh-match .a2-grow > span { display: block; margin: 3px 0 7px; font: 600 13.5px/1.35 var(--f-ui); color: #54401C; }
+.a2-lh-match em { font-style: normal; font-weight: 800; color: #3B2A10; }
+.a2-lh-match .a2-meter { background: rgba(84, 60, 20, .22); }
+.a2-lh-match:active { transform: translateY(2px); box-shadow: 0 2px 0 #B98A2E; }
+@keyframes a2-lh-matchin { from { transform: translateY(-8px) scale(.97); opacity: 0; } }
+.a2-lh-matchsoon { display: flex; align-items: center; gap: 8px; margin: 0; padding: 9px 12px; border-radius: 12px; background: rgba(226, 174, 69, .2); font: 600 13.5px/1.35 var(--f-ui); color: var(--ink2); }
+.a2-lh-matchsoon img { flex: none; width: 22px; height: 22px; }
+.a2 .a2-lh-give.is-match { box-shadow: 0 0 0 2px var(--gold), var(--shadow-card); }
+.a2-lh-eq { display: grid; grid-template-columns: 1fr auto 1fr auto 1.15fr; align-items: center; gap: 6px; padding: 10px; border-radius: 14px; background: rgba(226, 174, 69, .16); }
+.a2-lh-eq span { display: flex; flex-direction: column; align-items: center; min-width: 0; }
+.a2-lh-eq b { font: 800 22px/1 var(--f-display); font-variant-numeric: tabular-nums; color: var(--ink-strong); }
+.a2-lh-eq small { margin-top: 4px; font: 700 13px/1.1 var(--f-ui); color: var(--ink2); text-align: center; }
+.a2-lh-eq i { font: 800 18px/1 var(--f-display); font-style: normal; color: var(--ink3); }
+.a2-lh-eq .is-guild b { color: #9A6B12; }
+.a2-lh-eq .is-sum { padding: 8px 6px; border-radius: 12px; background: var(--forest); box-shadow: 0 3px 0 var(--forest-dd); }
+.a2-lh-eq .is-sum b { color: var(--gold-l); font-size: 26px; animation: a2-lh-sumpop .28s var(--spring) both; }
+.a2-lh-eq .is-sum small { color: var(--cream); }
+@keyframes a2-lh-sumpop { from { transform: scale(1.25); } }
+.a2-lh-cal span > i.is-match { background: repeating-linear-gradient(135deg, #F3D683 0 3px, #C89A3A 3px 6px); border-radius: 4px 4px 0 0; box-shadow: none; }
+.a2-lh-cal span > i.is-match + i { border-radius: 0 0 2px 2px; }
+.a2-lh-share.is-guild i { background: repeating-linear-gradient(135deg, #F3D683 0 4px, #C89A3A 4px 8px); }
+.a2-gh-person.is-guild { background: rgba(226, 174, 69, .14); border-radius: 12px; }
+.a2 .a2-lh-state.has-art { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; align-items: center; }
+.a2-lh-state__art { grid-row: 1 / span 2; width: 64px; height: 84px; object-fit: contain; }
+.a2-lh-state.has-art h3 { align-self: end; }
+.a2-lh-state.has-art p { align-self: start; margin-top: 4px; }
+@media (prefers-reduced-motion: reduce) { .a2-lh-match, .a2-lh-eq .is-sum b { animation: none; } }
+.a2-gh-town__hot { color: #8A5A0C; font-weight: 800; }
+.a2 .a2-gh-town.is-match { box-shadow: 0 0 0 2px var(--gold), var(--shadow-card); }
+
+/* ───────── the Wars: what it takes to pass the house ahead ───────── */
+.a2-wr-chase { margin-top: 10px; padding: 10px 12px; border-radius: 14px; background: rgba(94, 70, 48, .08); }
+.a2-wr-chase.is-lead { background: rgba(243, 214, 131, .3); }
+.a2-wr-chase__cap { display: block; font: 800 13px/1.2 var(--f-ui); letter-spacing: .05em; text-transform: uppercase; color: var(--ink2); }
+.a2-wr-chase__bar { position: relative; height: 26px; margin: 7px 0 6px; border-radius: 99px; background: rgba(94, 70, 48, .16); overflow: hidden; }
+.a2-wr-chase__bar i { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: linear-gradient(90deg, var(--gold), var(--gold-d)); min-width: 0; transition: width .8s var(--out); }
+.a2-wr-chase__bar b { position: absolute; inset: 0; display: grid; place-items: center; font: 800 13.5px/1 var(--f-ui); color: var(--ink-strong); }
+.a2-wr-chase p { margin: 0; font: 500 14px/1.4 var(--f-ui); color: var(--ink); }
+.a2-wr-chase p b { color: var(--ink-strong); }
+.a2-wr-chase__top { margin-top: 6px !important; font-size: 13.5px !important; color: var(--ink2) !important; }
+.a2-wr-fin__cup { position: relative; height: 150px; width: auto; filter: drop-shadow(0 6px 6px rgba(60, 40, 20, .35)); animation: a2-wr-raise .9s cubic-bezier(.3, 1.4, .45, 1) both; }
+.a2-wr-fin__art:has(.a2-wr-fin__cup) .a2-wr-fin__shield { width: 84px; }
+.a2 .a2-wr-fin__art:has(.a2-wr-fin__cup) .a2-wr-fin__shield .a2-shield { width: 84px; max-width: 84px; }
+@media (prefers-reduced-motion: reduce) { .a2-wr-fin__cup { animation: none; } .a2-wr-chase__bar i { transition: none; } }
+.a2-gh-giftway { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; margin-top: 8px; padding: 8px 10px; border-radius: 14px; border: 1.5px dashed var(--gold-d); background: rgba(243, 214, 131, .22); text-align: left; cursor: pointer; }
+.a2-gh-giftway img { flex: none; width: 34px; height: 34px; object-fit: contain; }
+.a2-gh-giftway b { display: block; font: 800 14.5px/1.2 var(--f-ui); color: var(--ink-strong); }
+.a2-gh-giftway small { display: block; margin-top: 2px; font: 500 13px/1.35 var(--f-ui); color: var(--ink2); }
+.a2-gh-giftway > svg { flex: none; color: var(--ink3); }
+.a2-gh-giftway:active { transform: translateY(2px); }

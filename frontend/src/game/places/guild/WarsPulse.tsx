@@ -11,7 +11,8 @@
    is computed here that the server did not say.
 
    installWarsPulse() is idempotent; the Guild, Ring, Caravan and Tavern call
-   it, and the shell (or any place) may call it too. <WarsChip/> is a small
+   it, and the shell (or any place) may call it too. pulseNow() reads at once,
+   for a place that has just done something that scores. <WarsChip/> is a small
    house-crest chip a place can show while the Wars run. */
 import React, { useEffect } from "react";
 import { api } from "../../../api";
@@ -51,6 +52,7 @@ let mem: Record<string, Snap | null> = {};
 let lastAt = 0;
 let timer: number | null = null;
 let inflight = false;
+let again = false;
 let quietUntilDay: Record<string, number> = {};
 
 /** The fraction a house's raw points are multiplied by (the small-house handicap). */
@@ -80,7 +82,10 @@ async function read() {
     mem[wid] = now; writeSnap(wid, now);
     if (!before) return;   // the first read only sets the baseline
     announce(w, before, now);
-  } finally { inflight = false; }
+  } finally {
+    inflight = false;
+    if (again) { again = false; schedule(); }   // an action landed while this read was in the air: read once more
+  }
 }
 
 function announce(w: Wars, a: Snap, b: Snap) {
@@ -135,10 +140,22 @@ function stamp(key: string, text: string) {
            onDone: () => { fx.floatText({ at: to, text, tone: "star", dy: -40 }); fx.burst({ at: to, n: 12, kind: "spark", dist: 60 }); } });
 }
 
+/* A scoring action refreshes /state; the tally is read a beat after that (the beat lets the place's own
+   animation start), and never more often than every 1.2 seconds. Meeting the objective has to land within a second or two. */
+const BEAT = 250, GAP = 1200;
 function schedule() {
   if (timer != null) return;
-  const wait = Math.max(600, 4000 - (Date.now() - lastAt));
+  const wait = Math.max(BEAT, GAP - (Date.now() - lastAt));
   timer = window.setTimeout(() => { timer = null; void read(); }, wait);
+}
+
+/** Read the tally right now: a place calls this straight after an action that scores (a fish put back, a rush that
+    ended, an errand collected), so the house's "+5" lands with the action instead of at the next refresh. Safe anywhere, any time. */
+export function pulseNow() {
+  installWarsPulse();
+  if (timer != null) { window.clearTimeout(timer); timer = null; }
+  if (inflight) { again = true; return; }
+  void read();
 }
 
 /** Start listening (once per page). Safe to call from any place, any number of times. */

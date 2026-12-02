@@ -3,7 +3,7 @@
    pretend server, and every field is read defensively: a server that is
    missing one still draws. */
 import { arr, num, source, str } from "../guild/source";
-import type { Around, Bells, Cart, CartKind, Clock, Deal, Offer, Reveal, RingFront, Rival, Taker, Verdict, Who } from "./types";
+import type { Around, Bells, Cart, CartKind, Clock, Deal, Offer, Prize, PrizePiece, PrizeResult, PrizeReveal, PrizeRival, PrizeRun, Reveal, RingFront, Rival, Stake, Taker, Verdict, Who } from "./types";
 
 const optNum = (v: unknown): number | null => (v == null || v === "" || !isFinite(Number(v)) ? null : Number(v));
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
@@ -23,11 +23,11 @@ function normClock(c: any, kind: CartKind): Clock {
     dialSteps: Math.max(1, num(c?.dial_steps, Math.round(Math.abs(end - open) / step))),
     k: optNum(c?.k), nextStepInMs: optNum(c?.next_step_in_ms),
     lastCallMs: num(c?.last_call_ms, 2000), lastCallLeftMs: optNum(c?.last_call_left_ms),
-    elapsedMs: num(c?.elapsed_ms), behind: num(c?.behind),
+    elapsedMs: num(c?.elapsed_ms), behind: num(c?.behind), totalMs: optNum(c?.total_ms),
   };
 }
 
-const VERDICTS: Verdict[] = ["steel", "judged", "early", "snatched", "nobody"];
+const VERDICTS: Verdict[] = ["steel", "judged", "early", "snatched", "nobody", "rival", "over_market", "under_market", "at_market"];
 function normReveal(r: any, mineQty: number): Reveal | null {
   if (!r || typeof r !== "object") return null;
   const stars = Math.max(0, Math.min(3, num(r.stars)));
@@ -39,6 +39,8 @@ function normReveal(r: any, mineQty: number): Reveal | null {
     margin: optNum(r.margin), couldHave: optNum(r.could_have),
     nextRival: r.next_rival && optNum(r.next_rival.price) != null ? { who: normWho(r.next_rival.who), price: num(r.next_rival.price) } : null,
     unsold: num(r.unsold), saved: optNum(r.saved),
+    verdictLine: r.verdict_line ? str(r.verdict_line) : null, rivals: optNum(r.rivals), nerve: optNum(r.nerve),
+    beatRival: typeof r.beat_rival === "boolean" ? r.beat_rival : null,
   };
 }
 
@@ -52,10 +54,17 @@ export function normCart(raw: any): Cart | null {
     step: num(t?.step), tMs: num(t?.t_ms), price: num(t?.price), qty: Math.max(1, num(t?.qty, 1)), who: normWho(t?.who), mine: !!t?.mine,
     market: optNum(t?.market), saved: optNum(t?.saved),
   }));
-  const rivals: Rival[] = arr(raw.rivals).map((r: any, i: number) => ({
-    key: str(r?.key, `r${i}`), who: normWho(r?.who), wants: Math.max(1, num(r?.wants, 1)),
-    tell: (num(r?.tell) >= 2 ? 2 : num(r?.tell) >= 1 ? 1 : 0) as 0 | 1 | 2, say: r?.say ? str(r.say) : null,
-  }));
+  // A rival is {who, tell} (the lane) or, for a townsperson standing in, {name, portrait, heat}.
+  const rivals: Rival[] = arr(raw.rivals).map((r: any, i: number) => {
+    const heat = num(r?.tell ?? r?.heat);
+    return {
+      key: str(r?.key, `r${i}`), who: r?.who ? normWho(r.who) : normWho({ name: r?.name, portrait: r?.portrait, kind: r?.kind ?? "townsfolk" }), wants: Math.max(1, num(r?.wants, 1)),
+      tell: (heat >= 2 ? 2 : heat >= 1 ? 1 : 0) as 0 | 1 | 2, say: r?.say ? str(r.say) : null,
+    };
+  });
+  const sk = raw.stake;
+  const stake: Stake | null = sk && typeof sk === "object" && num(sk.value) > 0
+    ? { value: num(sk.value), avgRush: optNum(sk.avg_rush), sharePct: optNum(sk.share_pct), line: str(sk.line) } : null;
   const units = Math.max(1, num(raw.units, 1));
   return {
     id: str(raw.id), kind, day: num(raw.day), bell: num(raw.bell, 1),
@@ -68,6 +77,7 @@ export function normCart(raw: any): Cart | null {
     can: raw.can ? { maxQty: Math.max(0, num(raw.can.max_qty)), whyNot: raw.can.why_not === "coins" || raw.can.why_not === "stock" ? raw.can.why_not : null } : null,
     market: raw.market ? { best: optNum(raw.market.best), units: num(raw.market.units), total: num(raw.market.total) } : null,
     reveal: status === "done" ? normReveal(raw.reveal, mine.qty) ?? normReveal({}, mine.qty) : null,
+    stake, rare: !!raw.rare, rivalsTotal: optNum(raw.rivals_total),
     at: now(),
   };
 }
@@ -82,8 +92,61 @@ function normBells(b: any): Bells {
   };
 }
 
+/* ───────── the weekly prize cart ───────── */
+const pieceOf = (p: any): PrizePiece | null => (p && typeof p === "object" && (p.id || p.name) ? {
+  id: str(p.id), name: str(p.name, "A prize"), grade: num(p.grade), gradeName: str(p.grade_name, num(p.grade) >= 2 ? "Gilded" : num(p.grade) === 1 ? "Fine" : ""),
+  icon: p.icon ? str(p.icon) : null, layer: p.layer ? str(p.layer) : null, perk: str(p.perk_text),
+} : null);
+const prizeRival = (r: any): PrizeRival => ({ name: str(r?.name ?? r?.who?.name, "A rival"), portrait: r?.portrait ?? r?.who?.portrait ?? null, say: r?.say ? str(r.say) : null,
+  heat: (num(r?.heat ?? r?.tell) >= 2 ? 2 : num(r?.heat ?? r?.tell) >= 1 ? 1 : 0) as 0 | 1 | 2, price: optNum(r?.price) });
+export function normPrizeRun(v: any): PrizeRun | null {
+  if (!v || typeof v !== "object" || !v.id) return null;
+  const st = v.status === "won" || v.status === "lost" || v.status === "gone" ? v.status : "open";
+  const nowMs = optNum(v.now_ms), started = optNum(v.started_ms), ends = optNum(v.ends_ms);
+  const openPrice = num(v.open_price), step = Math.max(1, num(v.step, 1));
+  return {
+    id: str(v.id), status: st, piece: pieceOf(v.piece), worth: optNum(v.worth),
+    openPrice, priceNow: num(v.price_now, openPrice), step, stepMs: Math.max(150, num(v.step_ms, 700)),
+    elapsedMs: nowMs != null && started != null ? Math.max(0, nowMs - started) : 0, leftMs: nowMs != null && ends != null ? Math.max(0, ends - nowMs) : null,
+    rivals: arr(v.rivals).map(prizeRival), rivalsTotal: num(v.rivals_total, arr(v.rivals).length), canAfford: v.can_afford !== false, at: now(),
+  };
+}
+function normPrize(p: any): Prize | null {
+  if (!p || typeof p !== "object" || !p.status) return null;
+  const st = ["soon", "open", "won", "lost", "gone"].includes(p.status) ? p.status : "gone";
+  return {
+    week: num(p.week), status: st, opensDay: optNum(p.opens_day), closesDay: optNum(p.closes_day), kind: p.kind === "trophy" ? "trophy" : "piece",
+    piece: pieceOf(p.piece ?? p.trophy), worth: optNum(p.worth), openPrice: optNum(p.open_price), line: str(p.line), mine: normPrizeRun(p.mine),
+  };
+}
+const prizeReveal = (r: any): PrizeReveal | null => (r && typeof r === "object" ? {
+  worth: optNum(r.worth), saved: optNum(r.saved), floor: optNum(r.floor), rivals: arr(r.rivals).map(prizeRival), verdict: r.verdict ? str(r.verdict) : null, verdictLine: r.verdict_line ? str(r.verdict_line) : null,
+} : null);
+export function normPrizeResult(r: any): PrizeResult {
+  return {
+    won: !!r?.won, reason: r?.reason ? str(r.reason) : null, paid: optNum(r?.paid),
+    takenBy: r?.taken_by ? { name: str(r.taken_by.name, "A rival"), price: optNum(r.taken_by.price) } : null,
+    piece: pieceOf(r?.piece), reveal: prizeReveal(r?.reveal), stars: Math.max(0, Math.min(3, num(r?.stars))), renown: num(r?.renown),
+  };
+}
+/** Ring for the week's prize cart (no cart spent; one go a week). */
+export async function ringPrize(): Promise<PrizeRun> {
+  const c = normPrizeRun(await source().post("/ring/prize"));
+  if (!c) throw new Error("The prize cart did not come. Give the bell another pull.");
+  return c;
+}
+/** Read the prize cart at the server's now. Also carries the result once it is over, when the server sends it. */
+export async function readPrize(id: string): Promise<{ run: PrizeRun | null; result: PrizeResult | null }> {
+  const raw = await source().get(`/ring/prize/${id}`);
+  return { run: normPrizeRun(raw), result: raw && (raw.reveal || raw.taken_by || raw.won != null) ? normPrizeResult(raw) : null };
+}
+export async function grabPrize(id: string): Promise<PrizeResult> {
+  return normPrizeResult(await source().post(`/ring/prize/${id}/grab`));
+}
+
 export function normFront(raw: any): RingFront {
   return {
+    prize: normPrize(raw?.prize),
     day: num(raw?.day), open: raw?.open !== false, bells: normBells(raw?.bells), maxUnits: num(raw?.limits?.max_units, 12),
     cart: normCart(raw?.cart),
     recent: arr(raw?.recent).map(normCart).filter((c): c is Cart => !!c && c.status === "done"),

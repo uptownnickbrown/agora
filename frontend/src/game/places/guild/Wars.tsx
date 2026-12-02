@@ -14,6 +14,7 @@ import { Banner, Shield, tintOf } from "./crests";
 import { SOURCE_ART, WHERE, type Wars, type WarsHonour, type WarsHouse } from "./finale";
 import { ordinal } from "./hooks";
 import { handicapOf } from "./WarsPulse";
+import { TitleShelf, titlesOf } from "./Titles";
 
 const keyFor = (wid: string | null, what: string) => `a2_wars_${what}_${wid ?? "w"}`;
 const readNum = (k: string) => { try { const v = localStorage.getItem(k); return v == null ? null : Number(v); } catch { return null; } };
@@ -22,9 +23,12 @@ const plural = (n: number, one: string, many = one + "s") => `${n.toLocaleString
 
 export function WarsRoom({ wars, reload }: { wars: Wars; reload: () => void }) {
   const over = wars.status === "over" && !!wars.final;
+  const merchant = useGame((s) => s.state?.player.merchant ?? "You");
+  const shop = useGame((s) => s.state?.player.shop_name ?? "");
+  const titles = useMemo(() => titlesOf(wars, { merchant, shop }), [wars, merchant, shop]);
   return (
     <div className="a2-wr">
-      {over ? <Finish wars={wars} /> : <><Head wars={wars} /><PlayFor wars={wars} /></>}
+      {over ? <><Finish wars={wars} /><TitleShelf titles={titles} /></> : <><Head wars={wars} /><PlayFor wars={wars} /></>}
       <div className="a2-gh__grid2">
         <div className="a2-col" style={{ gap: 12, minWidth: 0 }}>
           <Climb wars={wars} />
@@ -88,11 +92,13 @@ function PlayFor({ wars }: { wars: Wars }) {
     </Paper>
   );
 }
-function bellLine(daysAfter: number, secs: number | null): string {
-  const hm = secs != null && secs > 0 ? (secs >= 3600 ? `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m` : `${Math.max(1, Math.floor(secs / 60))}m`) : null;
-  if (daysAfter === 0) return hm ? `Final bell tonight, in ${hm}` : "Final bell at tonight's close";
-  const d = `${daysAfter} ${daysAfter === 1 ? "day" : "days"}`;
-  return hm ? `Final bell in ${d} ${secs! >= 3600 ? `${Math.floor(secs! / 3600)}h` : hm}` : `Final bell in ${d}, at the close`;
+/** When the last bell rings, in words a clock cannot get wrong: "tonight, in 5h 20m", "tomorrow night", "in 3 days". */
+export function bellLine(daysAfter: number, secs: number | null): string {
+  if (daysAfter <= 0) {
+    const hm = secs != null && secs > 0 ? (secs >= 3600 ? `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m` : `${Math.max(1, Math.floor(secs / 60))}m`) : null;
+    return hm ? `Final bell tonight, in ${hm}` : "Final bell at tonight's close";
+  }
+  return daysAfter === 1 ? "Final bell tomorrow night" : `Final bell in ${daysAfter} days, at the close`;
 }
 
 function Schedule({ wars }: { wars: Wars }) {
@@ -205,6 +211,7 @@ function Climb({ wars }: { wars: Wars }) {
           )}
         </div>
         {sel.you && <Sum wars={wars} house={sel} />}
+        {sel.you && wars.status === "active" && <Chase wars={wars} mine={sel} race={race} />}
       </>)}
     </Paper>
   );
@@ -238,6 +245,61 @@ function Sum({ wars, house }: { wars: Wars; house: WarsHouse }) {
     </div>
   );
 }
+/* ───────── what it takes: is the house ahead still catchable, and how ───────── */
+/** The most one house can add in a day: every member at every cap, plus the day's objective. From the server's own rules. */
+function dayMax(wars: Wars, h: WarsHouse): number {
+  const each = wars.rules.sources.reduce((a, s) => a + s.points * s.cap, 0);
+  const mult = handicapOf(wars, h.members);
+  return Math.floor(Math.max(1, h.members) * each * mult) + Math.round(wars.rules.bonusPerMember * Math.max(1, h.members) * mult);
+}
+function Chase({ wars, mine, race }: { wars: Wars; mine: WarsHouse; race: WarsHouse[] }) {
+  const o = wars.objective;
+  const daysAfter = Math.max(0, (wars.of ?? 4) - (wars.day ?? 1));
+  const when = daysAfter === 0 ? "before tonight's bell" : daysAfter === 1 ? "by tomorrow night" : `in the ${daysAfter + 1} days left`;
+  const reach = wars.rules.sources.length ? dayMax(wars, mine) * (daysAfter + 1) : null;
+  const mult = handicapOf(wars, mine.members);
+  const bonus = o && !o.met ? o.bonus : 0;
+  if (mine.pos <= 1) {
+    const second = race.find((h) => h.pos === 2) ?? race[1];
+    if (!second) return null;
+    const lead = mine.score - second.score;
+    const theirs = wars.rules.sources.length ? dayMax(wars, second) * (daysAfter + 1) : null;
+    return (
+      <div className="a2-wr-chase is-lead">
+        <span className="a2-wr-chase__cap">A lead to defend</span>
+        <p><b>{second.short} is {lead.toLocaleString()} behind.</b> {theirs != null && theirs <= lead ? `That is more than a house their size can add ${when}. Keep scoring and it is yours.` : `One met objective and a good day would close that, so ${bonus ? `take today's objective (+${bonus.toLocaleString()}) before they take theirs.` : "keep adding to it."}`}</p>
+      </div>
+    );
+  }
+  const ahead = race.find((h) => h.pos === mine.pos - 1) ?? race[Math.max(0, race.indexOf(mine) - 1)];
+  const lead = race[0];
+  if (!ahead || ahead.id === mine.id) return null;
+  const gap = ahead.score - mine.score;
+  const need = gap + 1;
+  const rest = Math.max(0, need - bonus);
+  const each = Math.ceil(rest / Math.max(0.01, mult) / Math.max(1, mine.members));
+  const leadGap = lead.score - mine.score;
+  const frac = need > 0 ? Math.min(1, bonus / need) : 0;
+  return (
+    <div className="a2-wr-chase">
+      <span className="a2-wr-chase__cap">What it takes to pass {ahead.short}</span>
+      <div className="a2-wr-chase__bar" role="img" aria-label={`${ahead.short} is ${gap} ahead${bonus ? `; today's objective is worth ${bonus}` : ""}`}>
+        <i className="is-obj" style={{ width: `${frac * 100}%` }} />
+        <b>{gap.toLocaleString()} ahead</b>
+      </div>
+      <p>{bonus >= need
+        ? <><b>Today's objective alone would do it.</b> It is worth +{bonus.toLocaleString()} and {ahead.short} is {gap.toLocaleString()} in front, if they stand still.</>
+        : <><b>{bonus ? `Today's objective (+${bonus.toLocaleString()}) and about ${each.toLocaleString()} more points from each of you` : `About ${each.toLocaleString()} more points from each of you`}</b>{mine.members > 1 ? `, all ${mine.members}` : ""}, if {ahead.short} stands still.</>}</p>
+      {ahead.id !== lead.id && reach != null && (
+        <p className="a2-wr-chase__top">{leadGap > reach
+          ? `First place is out of reach now: ${lead.short} is ${leadGap.toLocaleString()} ahead, and the most ${mine.short} can add ${when} is about ${reach.toLocaleString()}.`
+          : `First place is still open: ${lead.short} is ${leadGap.toLocaleString()} ahead, and ${mine.short} can add up to about ${reach.toLocaleString()} ${when}.`}</p>
+      )}
+      {ahead.id === lead.id && reach != null && leadGap > reach && <p className="a2-wr-chase__top">That is more than {mine.short} can add {when} (about {reach.toLocaleString()}), so it needs {lead.short} to stumble.</p>}
+    </div>
+  );
+}
+
 const fmtMult = (m: number) => `${(Math.round(m * 100) / 100).toLocaleString()} times`;
 
 function raceLine(race: WarsHouse[], mine: WarsHouse | null): string {
@@ -425,13 +487,14 @@ function Finish({ wars }: { wars: Wars }) {
     <Paper tone={f.won ? "gold" : "solid"} className={cx("a2-wr-fin", f.won && "is-won")} style={{ "--house": tintOf(champ) } as React.CSSProperties}>
       <div className="a2-wr-fin__art" ref={ref}>
         <span className="a2-wr-fin__rays" aria-hidden="true" />
+        <Art className="a2-wr-fin__cup" src={f.champions.length > 1 ? "/assets/rank/wars_shared.webp" : "/assets/rank/wars_champion.webp"} />
         {(f.champions.length ? f.champions : champ ? [champ] : []).slice(0, 3).map((c) => <span key={c.id || c.key} className="a2-wr-fin__shield"><Shield k={c.key} color={c.color} /></span>)}
       </div>
       <span className="a2-eyebrow">The final bell has rung</span>
       <h2>{f.champions.length > 1 ? `${f.champions.map((c) => c.name).join(" and ")} share the crown` : champ ? `${champ.name} wins the Market Wars` : "The Market Wars are over"}</h2>
       {champ && <p className="a2-wr-fin__score">{champ.score.toLocaleString()} points</p>}
       <p className="a2-gh__lede">{f.won
-        ? `You are a ${f.title}. Your house's banner now flies over your shop.`
+        ? `You are a ${f.title}. The Market Wars Banner is yours: hang it over your shop in Dress.`
         : f.champions.length > 1 ? `A dead heat. Every member of ${f.champions.map((c) => c.short).join(" and ")} hangs the Market Wars Banner and takes the title ${f.title}.`
           : `Every member of ${champ?.short ?? "the winning house"} hangs the Market Wars Banner and takes the title ${f.title}.`}</p>
       {f.won && <div className="a2-row" style={{ justifyContent: "center", gap: 8, flexWrap: "wrap" }}><Tag tone="gold">{f.title}</Tag><Tag tone="forest">Market Wars Banner</Tag></div>}

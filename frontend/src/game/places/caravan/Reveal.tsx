@@ -65,6 +65,7 @@ export function Reveal({ v, live, busy, onNext }: { v: Parley; live: boolean; bu
       <SurplusBar r={r} v={v} unsealed={unsealed} />
 
       {deal ? <p className="a2-cvp-verdict">{verdictLine(r.verdict, v.side, name)}</p> : <p className="a2-cvp-verdict">{walkLine(r, v)}</p>}
+      {deal && r.roomLeft != null && r.roomLeft > 0 && <p className="a2-cvp-roomleft">{name} had more to give: <b>{r.roomLeft} more a unit</b>, {(r.roomLeft * v.qty).toLocaleString()} on the lot. The first number a traveller takes is rarely the last.</p>}
       {bestLine && <p className="a2-cvp-best"><img src="/assets/fx/star.webp" alt="" />{bestLine}</p>}
 
       <ReadBack v={v} r={r} />

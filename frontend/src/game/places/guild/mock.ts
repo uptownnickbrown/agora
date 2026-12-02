@@ -34,8 +34,12 @@ export interface MockOpts {
   day?: number;
   /** the Market Wars: none (no route) | soon (week 6, rules posted) | active | met (objective met) | last (day 4) | over | won */
   wars?: "none" | "soon" | "active" | "met" | "last" | "over" | "won" | "tie";
-  /** the town project: none (no route) | unborn (no project yet) | open | near | funded | lit | failed | broke (purse empty) */
-  project?: "none" | "unborn" | "open" | "near" | "funded" | "lit" | "failed" | "broke";
+  /** the town project: none (no route) | unborn (no project yet) | open | near | funded | lit | failed | broke (purse empty)
+      | match (the last day: the Guild doubles every gift) | matched (funded on the last day, partly by the Guild) */
+  project?: "none" | "unborn" | "open" | "near" | "funded" | "lit" | "failed" | "broke" | "match" | "matched";
+  /** the Patrons' Wall: none (no route) | empty (bare brick) | some (you have a lamp; a classmate holds the title)
+      | first (you hold the title) | stone (your statue stands) */
+  patrons?: "none" | "empty" | "some" | "first" | "stone";
   /** the honours case: none (no route) | few | many */
   honours?: "none" | "few" | "many";
 }
@@ -118,6 +122,82 @@ export function makeMock(o: MockOpts = {}): Source {
     bids: [["Aisha Bello", "avatars/a02", 310], ["Maya Okafor", "avatars/a07", 260], ["Jonah Whitfield", "avatars/a05", 240], ["Diego Santos", "avatars/a03", 180], ["Priya Raman", "avatars/a11", 120]]
       .map(([merchant, portrait, amount], i) => ({ merchant, portrait, amount, won: i < 3, you: merchant === me })),
   }] : []);
+
+  /* the Patrons' Wall (STAGE5_API section 4) */
+  const TIERS: [string, string, number, string][] = [
+    ["lamp", "Street Lamp", 1200, "A lamp on Shop Row with your shop's name on the post."], ["bench", "Bench", 2500, "Somewhere for the town to sit, with a brass plate on the back."],
+    ["well", "Well", 5000, "Sweet water in the square, and your name on the winch."], ["clock", "Market Clock", 9000, "A year of winding and oil for the clock the whole Market trades by."],
+    ["statue", "Statue", 15000, "A likeness in the square. Pigeons included."],
+  ];
+  const PM = o.patrons ?? "some";
+  const myShop = () => g().state?.player.shop_name || "The Woolly Ledger";
+  let myTiers = PM === "some" ? 1 : PM === "first" ? 3 : PM === "stone" ? 5 : 0;
+  let myStone = PM === "stone" ? 3000 : 0;
+  let endowDay: Record<string, number> = { lamp: day() - 6, bench: day() - 3, well: day() - 1, clock: day() - 1, statue: day() - 1 };
+  const othersP: [number, number][] = PM === "empty" ? [] : [[0, 3], [2, 2], [1, 1], [4, 1]];   // folk index, tiers endowed
+  let firstSince = PM === "first" || PM === "stone" ? day() - 1 : day() - 4;
+  let firstId = PM === "first" || PM === "stone" ? "me" : PM === "empty" ? null : "p0";
+  const sumTiers = (n: number) => TIERS.slice(0, n).reduce((a, t) => a + t[2], 0);
+  function patronsView() {
+    const mine = sumTiers(myTiers) + myStone;
+    const mk = (who: { id: string; name: string; shop: string; portrait: string; house: any; me: boolean }, n: number, stoneC: number, d0: number) =>
+      TIERS.slice(0, n).map(([tier, tier_name, price], k) => ({ id: `${who.id}-${tier}`, tier, tier_name, fixture: `${who.shop} ${tier_name}`, shop_name: who.shop, name: who.name, portrait: who.portrait, player_id: who.id,
+        coins: price + (tier === "statue" ? stoneC : 0), day: who.me ? endowDay[tier] ?? day() : d0 + k * 2, me: who.me }));
+    const people = [
+      ...othersP.map(([i, n]) => ({ id: "p" + i, name: FOLK[i][0], shop: FOLK[i][1], portrait: `avatars/${FOLK[i][2]}`, house: HOUSES[i % 6], me: false, n, stone: 0, total: sumTiers(n) })),
+      ...(myTiers ? [{ id: "me", name: me, shop: myShop(), portrait: "avatars/a07", house: HOUSES[3], me: true, n: myTiers, stone: myStone, total: mine }] : []),
+    ].sort((a, b) => b.total - a.total || (a.id === firstId ? -1 : 1));
+    const top = people[0] ?? null;
+    if (top && top.id !== firstId && (!firstId || top.total > (people.find((x) => x.id === firstId)?.total ?? 0))) { firstId = top.id; firstSince = day(); }
+    const holder = people.find((x) => x.id === firstId) ?? null;
+    const wall = people.flatMap((x) => mk(x, x.n, x.stone, day() - 9)).sort((a, b) => b.day - a.day);
+    const nextT = TIERS[myTiers];
+    const coins = g().state?.player.coins ?? 0;
+    return {
+      tiers: TIERS.map(([id, name, price, blurb], k) => ({ id, name, price, renown: price / 100, icon: `ui/icon_patron_${id}`, blurb, state: k < myTiers ? "owned" : k === myTiers ? "next" : "later" })),
+      stone: { step: 1000, renown_per_step: 10, open: myTiers >= TIERS.length, max_coins: 50000 },
+      me: {
+        total: mine, rank: myTiers ? people.findIndex((x) => x.me) + 1 : null, of: people.length, first_patron: firstId === "me",
+        plaques: mk({ id: "me", name: me, shop: myShop(), portrait: "avatars/a07", house: HOUSES[3], me: true }, myTiers, myStone, 0),
+        best: myTiers ? { tier: TIERS[myTiers - 1][0], fixture: `${myShop()} ${TIERS[myTiers - 1][1]}` } : null,
+        next: nextT ? { tier: nextT[0], name: nextT[1], price: nextT[2], renown: nextT[2] / 100, affordable: coins >= nextT[2], short: Math.max(0, nextT[2] - coins), fixture: `${myShop()} ${nextT[1]}` }
+          : { tier: "stone", name: "Add to your stone", price: 1000, renown: 10, affordable: coins >= 1000, short: Math.max(0, 1000 - coins), step: 1000, fixture: `${myShop()} Statue` },
+        to_first: firstId === "me" || !holder ? null : holder.total - mine + 1,
+      },
+      first_patron: holder ? { player_id: holder.id, name: holder.name, shop_name: holder.shop, portrait: holder.portrait, total: holder.total, since_day: firstSince } : null,
+      wall,
+      ranking: people.map((x, k) => ({ rank: k + 1, player_id: x.id, name: x.name, shop_name: x.shop, portrait: x.portrait, house: x.house, total: x.total, plaques: x.n,
+        best: { tier: TIERS[x.n - 1][0], fixture: `${x.shop} ${TIERS[x.n - 1][1]}` }, first_patron: x.id === firstId, me: x.me })),
+      pip: "A plaque buys no customers and no Wars points. It buys standing: your name on the town, for good.",
+    };
+  }
+  function patronsEndow(body: any) {
+    const coins = g().state?.player.coins ?? 0;
+    const was = firstId;
+    let paid = 0, tier = "stone", tierName = "Statue";
+    if (body?.tier) {
+      const t = TIERS[myTiers];
+      if (!t || t[0] !== body.tier) bad(myTiers >= TIERS.length ? "You have endowed every fixture. Add to your stone instead." : `The ${String(body.tier)} comes after the ${t[1].toLowerCase()}. One fixture at a time.`);
+      if (coins < t[2]) bad(`A ${t[1].toLowerCase()} costs ${t[2].toLocaleString()} coppers and you hold ${coins.toLocaleString()}.`);
+      paid = t[2]; tier = t[0]; tierName = t[1]; myTiers += 1; endowDay[tier] = day();
+    } else {
+      const c = Number(body?.coins) || 0;
+      if (myTiers < TIERS.length) bad("Your stone comes after the statue.");
+      if (c < 1000 || c % 1000) bad("Your stone grows in steps of 1,000 coppers.");
+      if (coins < c) bad("You do not hold that many coppers.");
+      paid = c; myStone += c; endowDay.statue = day();
+    }
+    patchPlayer({ coins: coins - paid });
+    renown += paid / 100; patchPlayer({ renown });
+    const view = patronsView();
+    const movedToMe = was !== "me" && view.me.first_patron;
+    return {
+      endowed: { id: `me-${tier === "stone" ? "statue" : tier}`, tier: tier === "stone" ? "statue" : tier, tier_name: tierName, fixture: `${myShop()} ${tierName}`, coins: paid, day: day() },
+      paid, coins: coins - paid, renown_gained: paid / 100, renown, rank: rankView(renown), rank_up: null,
+      title: movedToMe ? { moved: true, to: { name: me, shop_name: myShop() }, from: view.ranking[1] ? { name: view.ranking[1].name, shop_name: view.ranking[1].shop_name } : null, line: `${myShop()} is First Patron of Agora.` } : null,
+      patrons: view,
+    };
+  }
 
   /* compacts */
   let compacts = o.compacts ? [
@@ -276,6 +356,8 @@ export function makeMock(o: MockOpts = {}): Source {
       case "GET /tournament": return o.wars === "none" ? bad("not found", 404) : finale.tournament();
       case "GET /project": return o.project === "none" ? bad("not found", 404) : finale.project();
       case "POST /project/contribute": return finale.contribute(body?.coins);
+      case "GET /patrons": return (o.patrons ?? "some") === "none" ? bad("not found", 404) : patronsView();
+      case "POST /patrons/endow": return patronsEndow(body);
       case "GET /honours": return o.honours === "none" ? bad("not found", 404) : finale.honours();
       case "GET /puzzle": return puzzleView();
       case "POST /puzzle/guess": {
@@ -388,11 +470,22 @@ function makeFinale(o: MockOpts, day: () => number, purse: () => number, setPurs
 
   const P = o.project ?? "open";
   const target = 2400;
-  let raised = { unborn: 0, open: 980, near: 2210, funded: 2400, lit: 2400, failed: 1730, broke: 980, none: 0 }[P];
-  let state = P === "funded" ? "funded" : P === "lit" ? "lit" : P === "failed" ? "failed" : "open";
-  let mine = P === "lit" ? 200 : P === "failed" ? 120 : 0;
+  let raised = { unborn: 0, open: 980, near: 2210, funded: 2400, lit: 2400, failed: 1730, broke: 980, none: 0, match: 1920, matched: 2400 }[P];
+  let state = P === "funded" || P === "matched" ? "funded" : P === "lit" ? "lit" : P === "failed" ? "failed" : "open";
+  let mine = P === "lit" ? 200 : P === "failed" ? 120 : P === "matched" ? 120 : 0;
+  // The Guild's last-day match (project.py): copper for copper, up to a quarter of the target.
+  const matchOn = P === "match" || P === "matched";
+  const matchCap = target / 4;
+  let matched = P === "matched" ? 240 : P === "match" ? 60 : 0;
+  const needed = (remaining: number) => {
+    if (!(matchOn && state === "open")) return remaining;
+    const left = matchCap - matched;
+    let g = Math.ceil(remaining / 2);
+    if (remaining - g > left) g = remaining - left;
+    return Math.min(g, remaining);
+  };
   const others: [number, number, number][] = [[0, 520, 37], [2, 300, 37], [4, 160, 38], [1, 110, 39], [6, 60, 40], [8, 30, 40]]; // folk index, coins, first day
-  const scale = (raised - mine) / others.reduce((s, x) => s + x[1], 0);
+  const scale = (raised - mine - matched) / others.reduce((s, x) => s + x[1], 0);
   function project() {
     if (P === "unborn") return { exists: false, state: "none", key: null, name: null, today: day() };
     const givers = others.map(([i, c, d]) => ({ ...face(i), coins: Math.max(10, Math.round((c * scale) / 10) * 10), since_day: d, you: false }));
@@ -401,27 +494,36 @@ function makeFinale(o: MockOpts, day: () => number, purse: () => number, setPurs
     const remaining = Math.max(0, target - raised);
     const canGive = state === "open" && remaining > 0;
     const coins = P === "broke" ? 4 : purse();
+    const lastDay = matchOn ? 47 : null;
+    const today_ = matchOn ? 47 : day();
+    const active = matchOn && state === "open" && matched < matchCap;
     return {
+      match: { on: matchOn || state === "open", active, pct: 100, from_day: 47, to_day: 47, matched, cap: matchCap, cap_left: Math.max(0, matchCap - matched),
+               line: state === "open" ? `${active ? "Today" : "On the last day"} the Guild matches every gift, copper for copper, up to ${matchCap} coppers in all.` : null },
+      gift_to_finish: canGive ? needed(remaining) : 0,
+      ...(lastDay ? { today: today_ } : {}),
       exists: true, key: "lighthouse", name: "The Lighthouse", state,
       blurb: "A lamp on the point would bring more ships into harbour and light the lanes after dusk.", refund_rule: "If the fund falls short at the deadline, every copper goes home.",
-      target, raised, pct: Math.min(100, Math.floor((100 * raised) / target)), remaining, today: day(), announced_day: 37, deadline_day: 47,
-      days_left: state === "open" ? Math.max(0, 47 - day() + 1) : 0, light_day: 50, funded_day: state === "funded" || state === "lit" ? 44 : null, lit_day: state === "lit" ? 50 : null,
+      target, raised, pct: Math.min(100, Math.floor((100 * raised) / target)), remaining, today: today_, announced_day: 37, deadline_day: 47,
+      days_left: state === "open" ? Math.max(0, 47 - today_ + 1) : 0, light_day: 50, funded_day: state === "funded" || state === "lit" ? 44 : null, lit_day: state === "lit" ? 50 : null,
       effects: [{ key: "harbour", value: 25, text: "The harbour holds 25% more fish." }, { key: "effort", value: 3, text: "Every merchant wakes with 3 more effort each dawn." }, { key: "walk_ins", value: 2, text: "2 more walk-ins in every shop's rush." }],
       merchants: 12, fair_share: 200, givers, givers_count: givers.length, silent: 12 - givers.length, others: 0,
-      history: [{ day: 37, coins: 300, raised: 300 }, { day: 38, coins: 160, raised: 460 }, { day: 39, coins: 410, raised: 870 }, { day: 40, coins: 110, raised: 980 }, ...(P === "near" ? [{ day: 41, coins: 1230, raised: 2210 }] : [])],
-      me: { given: mine, gifts: mine ? 1 : 0, refunded: P === "failed" ? mine : 0, can_give: canGive, min: canGive ? Math.min(10, remaining) : 0, max: canGive ? Math.min(coins, remaining) : 0, fair_share_met: mine >= 200 },
+      history: [{ day: 37, coins: 300, raised: 300 }, { day: 38, coins: 160, raised: 460 }, { day: 39, coins: 410, raised: 870 }, { day: 40, coins: 110, raised: 980 }, ...(P === "near" ? [{ day: 41, coins: 1230, raised: 2210 }] : []),
+                ...(matchOn ? [{ day: 43, coins: 520, raised: 1500 }, { day: 45, coins: 300, raised: 1800 }, { day: 47, coins: raised - 1800 - matched, matched, raised }] : [])],
+      me: { given: mine, gifts: mine ? 1 : 0, refunded: P === "failed" ? mine : 0, can_give: canGive, min: canGive ? Math.min(10, remaining) : 0, max: canGive ? Math.min(coins, needed(remaining)) : 0, fair_share_met: mine >= 200 },
     };
   }
   function contribute(coins: number) {
     if (state !== "open") bad("The fund is full. The lighthouse is being built.");
     if (!Number.isInteger(coins) || coins < 10) bad("the smallest gift is 10 coppers");
     if (coins > purse()) bad("you do not have that many coppers");
-    const taken = Math.min(coins, target - raised);
+    const taken = Math.min(coins, needed(target - raised));
     const firstGift = mine === 0;
-    raised += taken; mine += taken; setPurse(purse() - taken);
+    const add = matchOn ? Math.max(0, Math.min(taken, matchCap - matched, target - raised - taken)) : 0;
+    raised += taken + add; matched += add; mine += taken; setPurse(purse() - taken);
     const funded = raised >= target;
     if (funded) state = "funded";
-    return { taken, asked: coins, funded, coins: purse(), renown: firstGift ? { gained: 5, total: 645, rank: null, rank_up: null } : null, project: project() };
+    return { taken, asked: coins, matched: add, funded, coins: purse(), renown: firstGift ? { gained: 5, total: 645, rank: null, rank_up: null } : null, project: project() };
   }
 
   const H = o.honours ?? "few";

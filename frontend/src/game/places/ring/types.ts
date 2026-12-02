@@ -20,6 +20,8 @@ export interface Clock {
   lastCallLeftMs: number | null;
   elapsedMs: number;
   behind: number;
+  /** how long the dial takes from the opening price to the host's limit (Stage 5: 15 to 25 seconds) */
+  totalMs: number | null;
 }
 
 export interface Taker {
@@ -29,7 +31,10 @@ export interface Taker {
 
 export interface Rival { key: string; who: Who; wants: number; tell: 0 | 1 | 2; say: string | null }
 
-export type Verdict = "steel" | "judged" | "early" | "snatched" | "nobody";
+export type Verdict = "steel" | "judged" | "early" | "snatched" | "nobody" | "rival" | "over_market" | "under_market" | "at_market";
+
+/** What a cart is worth to this ringer (Stage 5): sized to a share of their own rush. */
+export interface Stake { value: number; avgRush: number | null; sharePct: number | null; line: string }
 
 export interface Reveal {
   reason: string;
@@ -45,6 +50,14 @@ export interface Reveal {
   nextRival: { who: Who; price: number } | null;
   unsold: number;
   saved: number | null;
+  /** the server's own sentence for the verdict (a deal that did not beat the Market, a prize taken) */
+  verdictLine: string | null;
+  /** how many rivals were bidding (0: "no rival bidders"); null on a server that does not say */
+  rivals: number | null;
+  /** what the timing alone would have earned, apart from the stars */
+  nerve: number | null;
+  /** true: the stars are for beating a rival to the units; false: for beating the Market alone */
+  beatRival: boolean | null;
 }
 
 export interface Cart {
@@ -70,6 +83,11 @@ export interface Cart {
   can: { maxQty: number; whyNot: "coins" | "stock" | null } | null;
   market: { best: number | null; units: number; total: number } | null;
   reveal: Reveal | null;
+  stake: Stake | null;
+  /** a rare-goods cart (Merchants and Magnates) */
+  rare: boolean;
+  /** how many rivals stand at this cart, townsfolk included (null: the server does not count them) */
+  rivalsTotal: number | null;
   /** performance.now() when this view reached the device (the anchor for every animation) */
   at: number;
 }
@@ -83,7 +101,31 @@ export interface Around {
 
 export interface Bells { perDay: number; used: number; left: number; more: { rank: string; atRenown: number; bells: number } | null }
 
+/** The weekly prize cart (GET /ring `prize`, STAGE5_API section 5). */
+export interface PrizePiece { id: string; name: string; grade: number; gradeName: string; icon: string | null; layer: string | null; perk: string }
+export interface PrizeRival { name: string; portrait: string | null; say: string | null; heat: 0 | 1 | 2; price: number | null }
+export interface PrizeRun {
+  id: string; status: "open" | "won" | "lost" | "gone";
+  piece: PrizePiece | null; worth: number | null;
+  openPrice: number; priceNow: number; step: number; stepMs: number;
+  /** ms since the cart started, on the server's clock, when this view was made */
+  elapsedMs: number; leftMs: number | null;
+  rivals: PrizeRival[]; rivalsTotal: number; canAfford: boolean;
+  /** performance.now() when this view reached the device */
+  at: number;
+}
+export interface PrizeReveal { worth: number | null; saved: number | null; floor: number | null; rivals: PrizeRival[]; verdict: string | null; verdictLine: string | null }
+export interface PrizeResult { won: boolean; reason: string | null; paid: number | null; takenBy: { name: string; price: number | null } | null; piece: PrizePiece | null; reveal: PrizeReveal | null; stars: number; renown: number }
+export interface Prize {
+  week: number; status: "soon" | "open" | "won" | "lost" | "gone";
+  opensDay: number | null; closesDay: number | null;
+  kind: "piece" | "trophy"; piece: PrizePiece | null;
+  worth: number | null; openPrice: number | null; line: string;
+  mine: PrizeRun | null;
+}
+
 export interface RingFront {
+  prize: Prize | null;
   day: number;
   open: boolean;
   bells: Bells;

@@ -31,6 +31,11 @@ export type Scene =
   | "deal" | "fair" | "soft" | "below" | "theywalk" | "youwalk";
 
 export interface CaravanMockOpts {
+  /** the weekly grand order: none | offered | accepted (6 of 20 in the pack) | ready (all 20) | filled | missed | declined; `quiet` empties the camp */
+  order?: "none" | "offered" | "accepted" | "ready" | "filled" | "missed" | "declined";
+  quiet?: boolean;
+  /** Stage 5: lots sized to the merchant's rush, and room left past the first yes */
+  stake?: boolean;
   who?: PersonaId;
   side?: "buys" | "sells";
   /** where the haggle stands when the page opens */
@@ -307,8 +312,36 @@ export function makeCaravanMock(o: CaravanMockOpts = {}): Source {
   /* ── the old server: three guesses and a yes or no ── */
   const classicView = () => base.get("/haggle");
 
+  /* the weekly grand order (STAGE5_API section 6) */
+  let ord: string = o.order ?? "none";
+  const packOf = () => (useGame.getState().state?.inventory as Record<string, number> | undefined) ?? {};
+  const orderView = () => {
+    if (ord === "none") return null;
+    const held = ord === "ready" ? Math.max(20, packOf().garments ?? 0) : packOf().garments ?? 6;
+    const status = ord === "ready" ? "accepted" : ord;
+    const d = useGame.getState().state?.world.day ?? 24;
+    return { id: "go-1", status, week: 4, visitor: { id: "caravan:mirela", name: "Mirela", portrait: "npc/caravan_mirela" }, good_id: "garments", name: "Garments", qty: 20, unit: 221, total: 4420,
+             market_unit: 172, premium_pct: 28, offered_day: d, deadline_day: d + 1, days_left: 1, closes: "tomorrow's close", held, can_deliver: status === "accepted" && held >= 20,
+             line: "Mirela wants 20 garments by tomorrow's close, at 221 each: 4,420 coppers for the lot." };
+  };
+  const withOrder = (x: any) => (x && typeof x === "object" && !Array.isArray(x) ? { ...x, grand_order: orderView(), ...(o.stake && x.their_offer ? { stake: { value: Math.round((x.going ?? x.their_offer) * x.qty), avg_rush: 2140, share_pct: 29 }, ...(x.reveal && x.reveal.price != null ? { reveal: { ...x.reveal, room_left: 3 } } : {}) } : {}) } : x);
   async function route_(method: string, path: string, body: any): Promise<any> {
     const key = `${method} ${path.split("?")[0]}`;
+    if (key === "POST /haggle/order/accept") { if (ord !== "offered") bad("That order is no longer on the board."); ord = "accepted"; return { grand_order: orderView() }; }
+    if (key === "POST /haggle/order/decline") { ord = "declined"; return { grand_order: orderView() }; }
+    if (key === "POST /haggle/order/deliver") {
+      const v0 = orderView()!;
+      if (!v0.can_deliver) bad(`Mirela wants all 20 at once. You hold ${v0.held}.`);
+      ord = "filled";
+      const st = useGame.getState().state;
+      if (st) useGame.setState({ state: { ...st, player: { ...st.player, coins: st.player.coins + 4420 }, inventory: { ...(st.inventory as any), garments: Math.max(0, ((st.inventory as any)?.garments ?? 20) - 20) } } as any });
+      return { grand_order: orderView(), paid: 4420, coins: (st?.player.coins ?? 0) + 4420, renown_gained: 10 };
+    }
+    if (o.quiet && key === "GET /haggle") return { state: "none", waiting: false, visitors: { seen: 1, limit: 1, more: false }, grand_order: orderView() };
+    if (key.includes("/haggle")) return withOrder(await routeHaggle(method, path, body, key));
+    return routeHaggle(method, path, body, key);
+  }
+  async function routeHaggle(method: string, path: string, body: any, key: string): Promise<any> {
     if (o.classic) {
       if (key === "POST /haggle/open" || key === "POST /haggle/counter" || key === "POST /haggle/accept") return bad("not found", 404);
       return method === "GET" ? (key === "GET /haggle" ? classicView() : base.get(path)) : base.post(path, body);

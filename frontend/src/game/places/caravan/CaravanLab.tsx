@@ -10,6 +10,7 @@
             deal (silver tongue) | fair | soft | below (under the Market) | theywalk | youwalk
    memory:  hard | soft | fair | you_walked | they_walked     (a returning visitor)
    condition: dear | cheap                                    (a festival or a glut leans on their limit)
+   order=offered|accepted|ready|filled|missed|declined  the weekly grand order   quiet=1  no visitor in camp   stake=1  lots sized to your rush
    held=N   you hold N of the good (fewer than they want blocks the haggle)
    coins=N  your purse           trader=1  a second visitor waits at the gate
    week=1   the trade route beside the visitor               classic=1  the old three-guess server
@@ -53,6 +54,8 @@ export function CaravanLabPage() {
       coins: q.has("coins") ? Number(q.get("coins")) : undefined,
       trader: q.get("trader") === "1", classic: q.get("classic") === "1",
       lag: q.has("lag") ? Number(q.get("lag")) : undefined,
+      order: q.has("order") ? oneOf(q.get("order"), ["none", "offered", "accepted", "ready", "filled", "missed", "declined"] as const, "offered") : undefined,
+      quiet: q.get("quiet") === "1", stake: q.get("stake") === "1",
       parlour: { route: oneOf(q.get("route"), ["fresh", "done"] as const, "fresh") },
     };
     // The world first, then the camp: the mock deals against the purse and the pack it finds.
@@ -92,6 +95,11 @@ export const CARAVAN_SHOTS: { label: string; q: string }[] = [
   { label: "They walked", q: "who=sable&at=theywalk" },
   { label: "You walked", q: "who=tam&at=youwalk" },
   { label: "A Trader: another traveller at the gate", q: "who=sable&at=deal&trader=1" },
+  { label: "Grand order: Mirela wants 20 garments by tomorrow", q: "who=sable&at=open&order=offered&stake=1" },
+  { label: "Grand order: accepted, 6 of 20 in the pack", q: "who=sable&at=deal&order=accepted&stake=1" },
+  { label: "Grand order: the whole lot is ready", q: "who=sable&at=deal&order=ready&quiet=1&coins=1580" },
+  { label: "Grand order: delivered", q: "who=sable&at=deal&order=filled&quiet=1" },
+  { label: "Grand order: missed", q: "who=tam&at=open&order=missed" },
   { label: "Week 1: the route beside the visitor", q: "who=tam&at=open&week=1" },
   { label: "An old server: the three-guess haggle", q: "classic=1" },
 ];

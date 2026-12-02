@@ -126,6 +126,21 @@ export function Tavern() {
         <Streak streak={data.streak} best={data.best} />
       </Paper>
 
+      {data.classResult && data.classResult.of > 0 && !data.finished && (() => {
+        const c = data.classResult!;
+        const lost = Math.max(0, c.finished - c.solved);
+        return (
+          <div className="a2-tv-slate" role="img" aria-label={`${c.solved} of ${c.of} classmates have cracked today's board`}>
+            <span className="a2-tv-slate__sq" aria-hidden="true">
+              {Array.from({ length: Math.min(c.of, 30) }, (_, i) => <i key={i} className={i < c.solved ? "is-won" : i < c.finished ? "is-lost" : ""} />)}
+            </span>
+            <span>{c.solved > 0 ? <><b>{c.solved} of {c.of}</b> have cracked today's board{lost ? `, and ${lost} ran out of guesses` : ""}.</>
+              : c.finished > 0 ? <><b>{c.finished} of {c.of}</b> have tried today's board. Nobody has cracked it yet.</>
+                : <><b>Nobody has tried today's board yet.</b> Be the first of {c.of}.</>}</span>
+          </div>
+        );
+      })()}
+
       <div className="a2-tv-found" aria-live="polite">
         <AnimatePresence initial={false}>
           {data.found.map((g) => <Banner key={g.name} g={g} fresh={landed === g.name} still={still} />)}
