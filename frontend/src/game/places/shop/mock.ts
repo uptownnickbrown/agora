@@ -174,6 +174,7 @@ export interface MockOptions {
   /** the first customers, scripted */ cast?: CastRole[];
   /** the stamp for today already given */ cheered?: boolean;
   /** stage 5: bare shelves with a token on the rope (a supplier offers a crate) */ bare?: boolean;
+  /** with `bare`: the pack still holds goods, so stocking them comes before the crate */ pack?: boolean;
   /** stage 5: the first customers of a grand opening are never answered (a void opening) */ idle?: boolean;
 }
 
@@ -237,7 +238,7 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
     };
   }
 
-  if (opts.bare) { for (const s of st.shelves) { st.pack[s.good_id] = 0; } st.shelves = st.shelves.map((s) => ({ ...s, qty: 0 })); st.pack = {}; st.rushesUsed = 9; st.tokens = Math.max(1, st.tokens); }
+  if (opts.bare) { const kept = opts.pack ? { ...st.pack, [st.shelves[0]?.good_id ?? "bread"]: 12 } : {}; st.shelves = st.shelves.map((s) => ({ ...s, qty: 0 })); st.pack = kept; st.rushesUsed = 9; st.tokens = Math.max(1, st.tokens); }
   if (opts.tagX) for (const s of st.shelves) s.price = snap(s.price * opts.tagX, stepFor(s.price * opts.tagX));
   // a true first day: no book of regulars, nothing sold, no history
   if (opts.grand) { st.book = {}; for (const s of st.shelves) s.sold_total = 0; }

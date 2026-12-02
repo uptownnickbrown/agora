@@ -105,7 +105,7 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
   const [shops, setShops] = useState<RowShop[] | null>(null);
   const [failed, setFailed] = useState("");
   const [open, setOpen] = useState<{ id: string; good?: string } | null>(null);
-  const [thanks, setThanks] = useState<{ key: number; line: string } | null>(null);
+  const [thanks, setThanks] = useState<{ key: number; line: string; /** a note about your own stamp, not words from the shopkeeper (who is not here to say any) */ stamp?: string } | null>(null);
   const [at, setAt] = useState(0);
   /** during the Market Wars the Row wears its houses: all of it, your own house, or the rivals */
   const [side, setSide] = useState<"all" | "mine" | "rivals">("all");
@@ -209,7 +209,9 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
       sfx.play("stamp"); haptic("heavy");
       window.setTimeout(() => { fx.shake(); fx.burst({ at: face.current, kind: "spark", n: 14, dist: 70 }); sfx.play("chime"); }, 260);
       setCheers((c) => (c ? { ...c, shops: { ...c.shops, [shop.player_id]: { today: r.today, week: (c.shops[shop.player_id]?.week ?? 0) + 1 } }, mine: { left_today: r.left_today, gave: { to: shop.player_id, stamp: id } } } : c));
-      setThanks({ key: Date.now(), line: id === "fair" ? ` beams: "Fair prices! I will put that in the window."` : id === "window" ? (dressScore(shop) > 0 ? ` beams: "You noticed the window! It took all week."` : ` laughs: "A bare front, and still a stamp? Now I have to hang something worth it."`) : ` grins: "That is going straight in the till drawer for luck."` });
+      // the shopkeeper is not standing here: say what really happens to the stamp, never a reaction nobody had
+      const who = firstName(shop.name), label = cheers?.stamps.find((x) => x.id === id)?.label ?? "A stamp";
+      setThanks({ key: Date.now(), stamp: id, line: `${r.today <= 1 ? `The first stamp on ${who}'s window today.` : `That makes ${r.today} on ${who}'s window today.`} ${who} finds "${label}" on the glass the next time the shop is opened${r.today >= 2 ? ", and the Crier prints the day's best window at the close" : ". One more from a classmate and it is in the running for the Crier's best window"}.` });
       void game().refreshSignals(true);
     } catch (e) {
       sfx.play("deny"); haptic("error");
@@ -282,7 +284,7 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
                     return (
                       <div className={cx("a2-lot", s.you && "is-you", s.open ? "is-open" : "is-shut")} key={s.player_id} style={{ ["--i" as any]: Math.min(i, 8) }}>
                         <div className="a2-lot__front">
-                          {best?.player_id === s.player_id && <span className="a2-lot__rosette" aria-label={lead ? "Leading window on the Row today" : "Best dressed on the Row"}><img src="/assets/ui/ribbon.png" alt="" /></span>}
+                          {best?.player_id === s.player_id && <span className="a2-lot__rosette" aria-label={lead ? (lead.n >= 2 ? "Leading window on the Row today" : "The first stamp of the day is on this window") : "Best dressed on the Row"}><img src="/assets/ui/ribbon.png" alt="" /></span>}
                           {warsOn && s.houseKey && (
                             <span className={cx("a2-lot__house", (s.you || mate(s)) && "is-mine", champs.has(s.houseKey) && "is-champ")} style={{ ["--house" as any]: s.houseColor ?? "#8A6A48" }}
                                   aria-label={`House ${s.houseShort ?? s.house ?? ""}${champs.has(s.houseKey) ? ", champions of the Market Wars" : s.you ? ", your house" : mate(s) ? ", your housemate" : ""}`}>
@@ -325,7 +327,7 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
                 <button type="button" className={cx("a2-window", best.you && "is-you", lead && "is-stamped")} onClick={() => step(best)}>
                   <span className="a2-window__front"><Shopfront front={best.front} pieces={best.equipped} name={best.shop_name} still lit /></span>
                   <span className="a2-window__words">
-                    <small><img src="/assets/ui/ribbon.png" alt="" />{lead ? (lead.n >= 2 ? "Best window on the Row today" : "Leading window today") : "Best dressed on the Row"}</small>
+                    <small><img src="/assets/ui/ribbon.png" alt="" />{lead ? (lead.n >= 2 ? "Best window on the Row today" : "First stamp of the day") : "Best dressed on the Row"}</small>
                     <b>{best.you ? "Yours" : best.shop_name}</b>
                     <em>
                       {lead ? <>{lead.n} {lead.n === 1 ? "stamp" : "stamps"} from classmates today.{lead.n >= 2 ? " If it holds to the close, the Crier prints it." : " Two makes it the Crier's best window."}</>
@@ -369,7 +371,7 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
           )}
 
       <Sheet open={!!sel} onClose={() => setOpen(null)} title={sel?.shop_name} sub={sel ? `${sel.name}${sel.rank ? `, ${sel.rank}` : ""}` : undefined}
-             icon={sel ? <span ref={face as any} className={cx("a2-peek__face", thanks && "is-glad")} key={thanks?.key ?? 0}><Portrait name={sel.name} src={portraitUrl(sel.portrait)} size={52} /></span> : undefined}>
+             icon={sel ? <span ref={face as any} className={cx("a2-peek__face", thanks && !thanks.stamp && "is-glad")} key={thanks?.key ?? 0}><Portrait name={sel.name} src={portraitUrl(sel.portrait)} size={52} /></span> : undefined}>
         {sel && (
           <div className="a2-peek">
             <div className="a2-peek__stage">
@@ -379,7 +381,7 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
               {sel.patron && (
                 <span className="a2-peek__plaque">
                   <i aria-hidden />
-                  <span><b>{sel.patron.first_patron ? "First Patron of the town" : "A patron of the town"}</b>{sel.patron.best?.fixture ? `${sel.patron.best.fixture}. ` : ""}{sel.patron.total.toLocaleString("en-US")} coppers endowed.</span>
+                  <span><b>{sel.patron.first_patron ? "First Patron of the town" : "A patron of the town"}</b>{" "}{sel.patron.best?.fixture ? `${sel.patron.best.fixture}. ` : ""}{sel.patron.total.toLocaleString("en-US")} coppers endowed.</span>
                 </span>
               )}
               {warsOn && sel.houseKey && (
@@ -388,7 +390,7 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
                   <span><b>House {sel.houseShort}</b>{champs.has(sel.houseKey) ? "Champions of the Market Wars" : mate(sel) ? "Your house in the Wars" : "A rival house in the Wars"}</span>
                 </span>
               )}
-              {best?.player_id === sel.player_id && <span className="a2-peek__best"><img src="/assets/ui/ribbon.png" alt="" />{lead ? "Leading window today" : "Best dressed on the Row"}</span>}
+              {best?.player_id === sel.player_id && <span className="a2-peek__best"><img src="/assets/ui/ribbon.png" alt="" />{lead ? (lead.n >= 2 ? "Leading window today" : "First stamp of the day") : "Best dressed on the Row"}</span>}
               {inked && <img className="a2-peek__ink" key={inked.key} src={stampArt(inked.stamp)} alt="" draggable={false} />}
             </div>
             {cheers && (
@@ -406,6 +408,11 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
                         <span>{st.label}</span>
                       </button>
                     ))}
+                  </div>
+                ) : thanks?.stamp && gave?.to === sel.player_id ? (
+                  <div className="a2-peek__thanks a2-peek__thanks--stamp" key={thanks.key} role="status">
+                    <img className="a2-peek__thanksart" src={stampArt(thanks.stamp)} alt="" draggable={false} />
+                    <p><b>Your stamp is on {firstName(sel.name)}'s window</b>{thanks.line}</p>
                   </div>
                 ) : (
                   <p className="a2-cheer__done">
@@ -436,7 +443,7 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
               </div>
             ) : <p className="a2-small a2-peek__plain">A plain front so far. Nothing hung, nothing lit.</p>}
             <span className="a2-shoplabel">On the shelves</span>
-            {thanks && (
+            {thanks && !thanks.stamp && (
               <div className="a2-peek__thanks" key={thanks.key} role="status">
                 <Portrait name={sel.name} src={portraitUrl(sel.portrait)} size={60} />
                 <p><b>{firstName(sel.name)}</b>{thanks.line}</p>
@@ -448,7 +455,7 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
                 <BuyRow key={sh.good_id} shop={sel} shelf={sh} focus={open?.good === sh.good_id} going={going[sh.good_id]}
                         onBought={(n, cost, from) => bought(sel, sh.good_id, n, cost, from)} />
               ))}
-            {sel.shelves.some((x) => x.qty > 0) && !thanks && (
+            {sel.shelves.some((x) => x.qty > 0) && !(thanks && !thanks.stamp) && (
               <p className="a2-small a2-peek__note">You pay the tag, and it goes straight into your pack.</p>
             )}
           </div>

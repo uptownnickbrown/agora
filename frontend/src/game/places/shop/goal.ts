@@ -5,7 +5,7 @@
    both read this, so they never disagree. */
 import { RANKS, RankView } from "../../model";
 import { frontArt, pieceArt } from "./kit";
-import type { Kit, Piece } from "./types";
+import type { Front, FrontId, Kit, Piece } from "./types";
 import { FRONT_NAME, perkLine } from "./words";
 
 export type Goal =
@@ -33,9 +33,9 @@ export const finerFronts = (kit: Kit) => {
 };
 const WALKS = new Set(["walk_ins", "flush", "regulars", "returning", "caravan"]);
 const nth = ["", "", "", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
-export const spotName = (n: number) => (nth[n] ? `A ${nth[n]} spot to dress` : "One more spot to dress");
+export const spotName = (n: number) => (nth[n] ? `${/^[aeiou]/.test(nth[n]) ? "An" : "A"} ${nth[n]} spot to dress` : "One more spot to dress");
 
-export function nextGoal(kit: Kit | null, coins: number, rank: RankView, last?: { /** seconds left on the clock when the street ran out of customers */ idle?: number; stage5?: boolean } | null): Goal | null {
+export function nextGoal(kit: Kit | null, coins: number, rank: RankView, last?: { /** seconds left on the clock when the street ran out of customers */ idle?: number; stage5?: boolean; /** customers still outside when the last bell rang */ outside?: number } | null): Goal | null {
   if (!kit) return null;
   type G = Extract<Goal, { kind: "piece" | "front" | "spot" }>;
   const free = kit.slots.open - kit.slots.used;
@@ -58,7 +58,9 @@ export function nextGoal(kit: Kit | null, coins: number, rank: RankView, last?: 
   const walks = (x: G) => x.kind === "piece" && WALKS.has(perkOf(x.id));
   const clock = (x: G) => x.kind === "piece" && perkOf(x.id) === "duration" && !last?.stage5;
   const reach = pool.filter((x) => x.reach);
-  const pickNear = dry && reach.some(walks) ? reach.filter(walks) : dry && reach.some((x) => !clock(x)) ? reach.filter((x) => !clock(x)) : reach;
+  // and the other way about: with people still outside at the bell, more feet through the door sell nothing
+  const crowded = !dry && (last?.outside ?? 0) >= 2;
+  const pickNear = dry && reach.some(walks) ? reach.filter(walks) : dry && reach.some((x) => !clock(x)) ? reach.filter((x) => !clock(x)) : crowded && reach.some((x) => !walks(x)) ? reach.filter((x) => !walks(x)) : reach;
   const near0 = pickNear.sort((a, b) => b.price - a.price)[0];
   const near = near0 && dry && walks(near0) ? { ...near0, why: `Your last rush ran out of customers with ${idle} seconds left. This brings more of them.` } : near0;
   const far = pool.filter((x) => !x.reach).sort((a, b) => a.price - b.price)[0];
@@ -69,7 +71,7 @@ export function nextGoal(kit: Kit | null, coins: number, rank: RankView, last?: 
     const more = idx === RANKS.length - 1 ? 2 : 1, spots = kit.slots.open + more;
     return {
       kind: "rank", name: rank.next.name, art: `/assets/rank/${RANKS[idx]?.id ?? "trader"}.webp`,
-      line: more === 2 ? "Two more spots to dress" : nth[spots] ? `A ${nth[spots]} spot to dress` : "One more spot to dress",
+      line: more === 2 ? "Two more spots to dress" : nth[spots] ? spotName(spots) : "One more spot to dress",
       progress: rank.progress, togo: Math.max(0, rank.next.at - rank.renown),
     };
   }
@@ -121,4 +123,78 @@ export function farGoal(kit: Kit, coins: number, near: Goal | null): Rung | null
   // the building is the milestone unless a showpiece sits closer to "a week or two away"
   if (front && (!far || front.price <= far.price * 2.5)) return front;
   return far ?? rest[rest.length - 1] ?? null;
+}
+
+/* ───────── tonight's rent, as the bill stands right now ───────── */
+
+/** The landlord's bill for tonight on what the shop has taken so far today (the share grows with every sale until the close). */
+export interface RentNow {
+  fixed: number; sharePct: number;
+  /** today's takings so far, from the shop's own day book */
+  takings: number; share: number; due: number;
+  /** last night's bill, when there was one */
+  last: number | null;
+  /** what tonight would cost on each of the other fronts, on the same takings */
+  others: { front: FrontId; name: string; due: number }[];
+}
+
+/** What the shelves and the counter have taken so far today: the day book's rows for today, sold times the tag they sold at. */
+export function takingsToday(front: Front, today?: number | null): number {
+  if (today == null) return 0;
+  let n = 0;
+  for (const rows of Object.values(front.history)) for (const r of rows) if (r.day === today) n += Math.max(0, r.sold) * Math.max(0, r.price);
+  // the till never took less today than its last rush rang up (a rush today that the day book has not caught up with)
+  const rung = front.rush.used_today > 0 ? front.rush.last?.revenue ?? 0 : 0;
+  return Math.round(Math.max(n, rung));
+}
+
+export function rentTonight(front: Front, today?: number | null): RentNow | null {
+  const r = front.rent;
+  if (!r) return null;
+  const fixed = r.fixed ?? r.per_day ?? 0, sharePct = r.share_pct ?? 0;
+  const takings = sharePct > 0 ? takingsToday(front, today) : 0;
+  const bill = (f: number, pct: number) => f + Math.round((takings * pct) / 100);
+  return {
+    fixed, sharePct, takings, share: bill(0, sharePct), due: bill(fixed, sharePct), last: r.last?.coins ?? null,
+    others: (r.compare ?? []).filter((c) => !c.current && c.front !== front.front).map((c) => ({ front: c.front, name: c.name, due: bill(c.fixed, c.share_pct) })),
+  };
+}
+
+/** "35 + 4% of today's 3,504 = about 175 so far", or the plain figure when the lease has no share. */
+export function rentLine(n: RentNow): string {
+  const f = (v: number) => v.toLocaleString("en-US");
+  if (n.sharePct <= 0) return `${f(n.fixed)}`;
+  if (n.takings <= 0) return `${f(n.fixed)}, and ${n.sharePct}% of whatever today takes`;
+  return `${f(n.fixed)} + ${n.sharePct}% of today's ${f(n.takings)} = about ${f(n.due)} so far`;
+}
+
+/* ───────── how fast the purse fills: for "about N days" under a goal ───────── */
+
+/** What a day of trade has left in the purse lately: takings less rent over the last closed days (steadier than one rush, and a
+    crate's borrowed goods do not make one lucky day the yardstick). Falls back to the last rush on a town with no lease book. */
+export function pace(front: Front): { per: number; unit: "day" | "rush" } | null {
+  const mine = front.rent?.compare?.find((c) => c.current) ?? null;
+  const days = mine?.days.filter((d) => d.takings > 0) ?? [];
+  if (days.length > 0) {
+    const kept = days.reduce((n, d) => n + d.takings - d.rent, 0) / days.length;
+    if (kept > 0) return { per: kept, unit: "day" };
+  }
+  const last = front.rush.last?.revenue ?? 0;
+  return last > 0 ? { per: last, unit: "rush" } : null;
+}
+/** "about 3 days of trade" for a sum still to save, or null when it is too far off to say. */
+export function awayLine(togo: number, p: { per: number; unit: "day" | "rush" } | null, cap = 30): string | null {
+  if (!p || togo <= 0) return null;
+  const n = Math.ceil(togo / p.per);
+  if (n > cap) return null;
+  return p.unit === "day" ? `about ${n} ${n === 1 ? "day" : "days"} of trade` : `about ${n} ${n === 1 ? "rush" : "rushes"}`;
+}
+
+/* ───────── how many of the street the last rush actually reached ───────── */
+
+export interface Served { served: number; outside: number; day: number }
+const servedKey = (player: string) => `a2_shopserved_${player || "anon"}`;
+export function noteServed(player: string, s: Served) { try { localStorage.setItem(servedKey(player), JSON.stringify(s)); } catch { /* a private window: the note is a nicety */ } }
+export function lastServed(player: string): Served | null {
+  try { const v = JSON.parse(localStorage.getItem(servedKey(player)) ?? "null"); return v && typeof v.served === "number" && typeof v.outside === "number" ? v : null; } catch { return null; }
 }

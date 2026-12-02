@@ -14,7 +14,10 @@
    grand=1 (never rushed: the next rush is the grand opening)   tokens=N (bell tokens held)   spent=1 (free rushes used: the token door)
    cheered=1 (today's stamp already given)   coins=N
    stage 5: bare=1 (bare shelves and a bell token: a supplier's crate)   wars=1 (the Market Wars are on: house crest in the shop)
-   (grades, spots for coins, the rent lease and closing-time customers are on every preset; tycoon and late wear some gilt) */
+   (grades, spots for coins, the rent lease and closing-time customers are on every preset; tycoon and late wear some gilt)
+   final round: bare=1&pack=1 (bare shelves, goods in the pack: stocking is the gold button, the crate is second)
+   bare=1&crate=1 (the look-over before a crate is taken)   shut=1&tokens=0 (shut with an empty rope: the errands are the way to a bell)
+   view=dress&lease=1 (the Dress room opened on its lease, as the landlord's strip on the home opens it) */
 import React, { useEffect, useState } from "react";
 import type { Me } from "../../../api";
 import { FxLayer } from "../../../juice";
@@ -70,7 +73,7 @@ export function ShopLabPage() {
       duration: hold ? 3000 : Number(q.get("dur")) || undefined, patienceX: hold ? 400 : 1, shut: q.get("shut") === "1", answerIndex: 2, tagX: Number(q.get("tagx")) || undefined,
       cast: (q.get("cast")?.split(",").filter(Boolean) as CastRole[] | undefined) ?? undefined, grand: q.has("grand") ? q.get("grand") === "1" : undefined,
       tokens: q.has("tokens") ? Number(q.get("tokens")) : undefined, spent: q.get("spent") === "1", cheered: q.get("cheered") === "1",
-      bare: q.get("bare") === "1",
+      bare: q.get("bare") === "1", pack: q.get("pack") === "1",
     });
     const state = fixtureState({ player: { coins: life.coins, renown: life.renown, shop_name: "The Woolly Ledger", portrait: "avatars/a07" }, world: { day: life.day } } as any);
     (state.player as any).rank = undefined;
@@ -87,7 +90,7 @@ export function ShopLabPage() {
                       onAgain={() => { location.search = `?preset=mid&view=rush&grand=1`; }} onHome={() => { location.search = `?preset=${preset}`; }} onDress={() => {}} />
       : view === "reveal" && q.get("fixture") === "1"
       ? () => <Reveal data={fixtureReveal()} sessionId="fixture-rush" onHome={() => { location.search = `?preset=${preset}`; }} onDress={() => { location.search = `?preset=${preset}&view=dress`; }} />
-      : () => <Shop initial={view} preflight={q.get("pre") === "1"} />;
+      : () => <Shop initial={view} preflight={q.get("pre") === "1"} crateLook={q.get("crate") === "1"} />;
     setViews({ ...Object.fromEntries(PLACES.map((p) => [p.id, () => null])), shop: Screen } as any);
   }, []);
   if (!views) return null;
@@ -114,6 +117,11 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "Dress the shop: the price ladder, mid-course", q: "preset=mid&view=dress" },
   { label: "Dress the shop, every hook full: the top rank and prestige", q: "preset=tycoon&view=dress" },
   { label: "Shop Row: a stamp to give", q: "preset=mid&view=row" },
+  { label: "Home: bare shelves, goods in the pack (stock first, the crate second)", q: "preset=mid&bare=1&pack=1" },
+  { label: "Home: the look-over before a crate is taken", q: "preset=mid&bare=1&crate=1" },
+  { label: "Home: shut with an empty rope, the errands lead to a bell", q: "preset=mid&shut=1&tokens=0" },
+  { label: "Home: the landlord's cut tonight (late game, a share of takings)", q: "preset=late" },
+  { label: "Dress: opened on the lease", q: "preset=late&view=dress&lease=1" },
   // stage 4: a decision on every customer, pacing, money that matters, cheers
   { label: "S4 home: the grand opening is next", q: "preset=mid&grand=1" },
   { label: "S4 home: free rush spent, a bell token opens it again", q: "preset=mid&spent=1&tokens=2" },
@@ -134,7 +142,10 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "S5 dress: mid-course, a first grade within reach", q: "preset=mid&view=dress&coins=1400" },
   { label: "S5 home: bare shelves, a bell token and a supplier's crate", q: "preset=mid&bare=1&tokens=2" },
   { label: "S5 rush: a crate on consignment", q: "preset=mid&view=rush&hold=1&bare=1&tokens=2" },
-  { label: "S5 rush: too dear, call them back at a lower tag", q: "preset=mid&view=rush&hold=1&tagx=2" },
+  { label: "Final rush: too dear, a lower price for that one customer (the tag stays put)", q: "preset=mid&view=rush&hold=1&tagx=2" },
+  { label: "Final reveal: the shelf plan before ringing again (fetch from the back, keep the tag or try the sweet spot)", q: "preset=late&view=reveal" },
+  { label: "Final reveal: a grand opening, then the encore on a full shelf (play it through)", q: "preset=mid&grand=1&view=rush&dur=20" },
+  { label: "Final stock sheet: opening-day tag advice (fresh shop)", q: "preset=fresh" },
   { label: "S5 rush: the grand opening, clock stopped while Pip coaches", q: "preset=mid&view=rush&grand=1" },
   { label: "S5 rush: the Wars are on (stars fly to the house crest)", q: "preset=late&view=rush&hold=1&wars=1&cast=plenty,plenty,plenty,plenty" },
   { label: "S5 home: the Wars are on, Ring the Bells day", q: "preset=late&wars=1" },

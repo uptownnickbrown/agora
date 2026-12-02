@@ -9,7 +9,7 @@ import { honourForPiece } from "../../hud/honours";
 import { rankOf } from "../../model";
 import { game, useGame } from "../../store";
 import { errorLine, shopApi } from "./api";
-import { collection, farGoal, ladder, nextGoal, Rung, spotName } from "./goal";
+import { awayLine, collection, farGoal, ladder, lastServed, nextGoal, pace, rentLine, rentTonight, Rung, spotName } from "./goal";
 import { frontArt, kitArtFallback, pieceArt } from "./kit";
 import { lastRush as lastBell } from "./memory";
 import { GradeMark, Plot, Shopfront, Street } from "./Shopfront";
@@ -48,8 +48,9 @@ function PieceCard({ p, on, onPick }: { p: Piece; on: boolean; onPick: () => voi
 }
 
 /** One rung of the price ladder: what it is, what it does, what it costs, and how far the purse is from it. */
-function RungRow({ r, on, onPick, rushes, capped }: { r: Rung; on: boolean; onPick: () => void; /** what one rush took lately, to say how far away a rung is */ rushes?: number; /** the shop already has all of this perk it can use */ capped?: boolean }) {
-  const away = !r.reach && !r.locked && rushes && rushes > 0 ? Math.ceil(r.togo / rushes) : 0;
+const WALK_KINDS = new Set(["walk_ins", "flush", "regulars", "returning", "caravan"]);
+function RungRow({ r, on, onPick, pace: p, capped, crowded }: { r: Rung; on: boolean; onPick: () => void; /** what a day of trade leaves in the purse lately, to say how far away a rung is */ pace?: { per: number; unit: "day" | "rush" } | null; /** the shop already has all of this perk it can use */ capped?: boolean; /** it brings more walk-ins, and the last rush left people outside at the bell */ crowded?: boolean }) {
+  const away = !r.reach && !r.locked ? awayLine(r.togo, p ?? null) : null;
   return (
     <button type="button" className={cx("a2-krung", r.reach && "is-reach", r.locked && "is-locked", r.kind === "front" && "a2-krung--front", r.kind === "grade" && "a2-krung--grade", r.kind === "grade" && (r.grade ?? 0) >= 2 && "is-gilt", r.kind === "spot" && "a2-krung--spot", on && "is-on")} onClick={onPick} aria-pressed={on}>
       <span className="a2-krung__art"><img src={r.art} alt="" draggable={false} /></span>
@@ -58,10 +59,11 @@ function RungRow({ r, on, onPick, rushes, capped }: { r: Rung; on: boolean; onPi
         <small>{r.line}{r.kind === "grade" ? <em>Raises a piece you own</em> : r.kind === "spot" ? <em>A spot, not a piece</em> : WHERE[r.where] ? <em>{WHERE[r.where]!.tag}</em> : r.where === "building" ? <em>The building</em> : null}</small>
         {r.locked && <span className="a2-krung__lock"><Icon.lock /> {r.locked}</span>}
         {capped && !r.locked && <span className="a2-krung__lock a2-krung__lock--cap">Your shop already has all of this it can use</span>}
+        {crowded && !capped && !r.locked && <span className="a2-krung__lock a2-krung__lock--cap">More faces than your last rush had time for</span>}
       </span>
       <span className="a2-krung__price">
         <b className="a2-num"><Coin size={16} />{fmt(r.price)}</b>
-        <small>{r.reach ? "you can buy this" : r.locked ? (r.togo > 0 ? `and ${fmt(r.togo)} more coppers` : "the coppers are ready") : away > 0 && away <= 30 ? `${fmt(r.togo)} to go, about ${away} ${away === 1 ? "rush" : "rushes"}` : `${fmt(r.togo)} to go`}</small>
+        <small>{r.reach ? "you can buy this" : r.locked ? (r.togo > 0 ? `and ${fmt(r.togo)} more coppers` : "the coppers are ready") : away ? `${fmt(r.togo)} to go, ${away}` : `${fmt(r.togo)} to go`}</small>
         {!r.reach && <i className="a2-krung__meter" aria-hidden><em style={{ width: `${Math.round(r.progress * 100)}%` }} /></i>}
       </span>
     </button>
@@ -98,7 +100,7 @@ function frontDelta(to: FrontTier, from: FrontTier | null | undefined): string |
 }
 const NEIGHBOURS = ["Mother Brioche has already been over to look, and to say she is not jealous.", "Master Aldous stopped in the street, looked up, and nodded. From him that is applause.", "Little Pim has told the whole Row. Twice.", "Finch is already working it into a song."];
 
-export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () => void; onChanged: () => void }) {
+export function Dress({ front, onBack, onChanged, focus }: { front: Front; onBack: () => void; onChanged: () => void; /** open on the lease (the landlord's strip on the shop home) */ focus?: "lease" | null }) {
   const [kit, setKit] = useState<Kit | null>(null);
   const [pick, setPick] = useState<string | null>(null);
   const [fresh, setFresh] = useState<string | null>(null);
@@ -129,12 +131,23 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
   };
   const stage = useRef<HTMLDivElement>(null);
   const hooks = useRef<HTMLDivElement>(null);
+  const leaseRef = useRef<HTMLDivElement>(null);
+  const today = useGame((s) => s.state?.world.day);
+  const playerId = useGame((s) => s.state?.player.id ?? "");
+  const toLease = () => { sfx.play("page"); leaseRef.current?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }); };
 
   const load = useCallback(async () => {
     try { const k = await shopApi().kit(); setKit(k); return k; }
     catch (e) { game().notify({ message: errorLine(e, "The kit chest is stuck. Try again."), tone: "error" }); return null; }
   }, []);
   useEffect(() => { load(); }, [load]);
+  // arriving from the landlord's strip: the lease is what was asked for, so the room opens on it
+  const landed = useRef(false);
+  useEffect(() => {
+    if (focus !== "lease" || !kit || landed.current) return;
+    const t = window.setTimeout(() => { landed.current = true; leaseRef.current?.scrollIntoView({ block: "start" }); }, 80);
+    return () => clearTimeout(t);
+  }, [focus, kit]);
 
   const pieces = kit?.pieces ?? [];
   const sel = pieces.find((p) => p.id === pick) ?? null;
@@ -156,13 +169,20 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
   const chips = perkChips(trying ? previewPerks(perks, trying, swaps) : perks, trying ? perks : null, true);
 
   /* the one next thing, said honestly: only what could really be put out, else whatever opens the next spot */
-  const goal = useMemo(() => nextGoal(kit, coins, rank, { idle: lastBell()?.idle, stage5: front.stage5 }), [kit, coins, rank.renown, rank.name]); // eslint-disable-line react-hooks/exhaustive-deps
+  const served = useMemo(() => lastServed(playerId), [playerId]);
+  const goal = useMemo(() => nextGoal(kit, coins, rank, { idle: lastBell()?.idle, stage5: front.stage5, outside: served?.outside }), [kit, coins, rank.renown, rank.name, served]); // eslint-disable-line react-hooks/exhaustive-deps
   /* the ladder: everything still for sale, cheapest first, with the purse marked on it; and the thing to dream about past the next purchase */
   const rungs = useMemo(() => (kit ? ladder(kit, coins) : []), [kit, coins]);
   const dream = useMemo(() => (kit ? farGoal(kit, coins, goal) : null), [kit, coins, goal]);
   const below = rungs.filter((r) => r.price <= coins).length;
-  const lastRush = front.rush.last?.revenue ?? 0;
+  const savePace = pace(front);
   const rent = kit?.rent ?? front.rent?.per_day ?? null;
+  const rentNow = rentTonight(front, today);
+  /** tonight's bill as it stands: what a purchase must leave in the purse */
+  const rentDue = rentNow?.due ?? rent ?? 0;
+  const leaves = (price: number) => (rentDue > 0 && price <= coins && coins - price < rentDue ? ` That leaves ${fmt(coins - price)} in your purse, under tonight's rent of ${rentNow && rentNow.sharePct > 0 && rentNow.takings > 0 ? "about " : ""}${fmt(rentDue)}.` : "");
+  /** people were still outside when the last bell rang: more feet through the door would have sold nothing */
+  const crowded = !!served && served.outside >= 2;
   const pickRung = (r: Rung) => {
     if (r.kind === "piece" || r.kind === "grade") { const p = pieces.find((x) => x.id === r.id); if (p && pick !== p.id) tryOn(p); }
     else if (r.kind === "spot") pickSpot();
@@ -224,7 +244,7 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
     haptic("success");
     fx.burst({ at, kind: bought ? "confetti" : "spark", n: bought ? 26 : 16, dist: bought ? 130 : 84 });
     fx.ring({ at });
-    fx.floatText({ at, text: perkLine(p.perk, p.perk_text), tone: "star", dy: -70, dur: 1500 });
+    fx.floatText({ at: desktop ? at : stage.current, text: perkLine(p.perk, p.perk_text), tone: "star", dy: desktop ? -70 : -34, dur: 1500 });
     window.setTimeout(() => fx.burst({ at: hooks.current?.querySelector(".is-new") ?? hooks.current, kind: "spark", n: 8, dist: 36 }), 260);
   };
 
@@ -274,7 +294,12 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
         sfx.play("fanfare"); setTimeout(() => sfx.play("star"), 380); haptic("success");
         fx.burst({ at, kind: next.grade >= 2 ? "confetti" : "spark", n: next.grade >= 2 ? 30 : 18, dist: 120 });
         fx.ring({ at });
-        fx.floatText({ at, text: `${next.name}: ${perkLine(next.perk, next.perk_text)}`, tone: "star", dy: -70, dur: 1700 });
+        fx.floatText({ at: desktop ? at : stage.current, text: `${next.name} ${p.name.replace(/^(The|Old Tam's|Biscuit the) /, "")}`, tone: "star", dy: desktop ? -70 : -34, dur: 1700 });
+        game().notify({ message: `${next.name} ${p.name}: ${perkLine(next.perk, next.perk_text)}`, tone: "good", sound: false });
+        if (next.grade >= 2) window.setTimeout(() => game().pushMoment({
+          kind: "card", key: `gilded-${p.id}`, eyebrow: "The kit maker's finest work", title: `Gilded ${p.name.replace(/^The /, "")}`,
+          body: `${perkLine(next.perk, next.perk_text)}. Gold leaf catches the light from one end of Shop Row to the other, and your classmates see it on your front.`, art: pieceArt(p.id, p.asset), cta: "Splendid",
+        } as any), 1500);
       }, p.equipped && p.onFront ? 300 : 0);
       after(p.equipped ? p.id : undefined);
     });
@@ -418,6 +443,14 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
             ))}
           </div>
 
+          {served && served.served + served.outside > 0 && (
+            <p className={cx("a2-dress__served", served.outside > 0 && "is-crowded")}>
+              <b>Last rush you served <span className="a2-num">{served.served}</span> of the <span className="a2-num">{served.served + served.outside}</span> who came.</b>
+              {served.outside > 0 ? <> {served.outside === 1 ? "One was" : `${served.outside} were`} still outside when the bell rang. More seconds on the clock would reach them; more walk-ins would only lengthen the queue.</>
+                : <> Nobody was left outside, so more walk-ins are more sales.</>}
+            </p>
+          )}
+
           {!kit ? <Loading label="Opening the kit chest" /> : (
             <>
               {goal && goal.kind === "done" && (
@@ -451,8 +484,14 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                 <div className="a2-goals" aria-label="What you are saving for">
                   <div className="a2-goals__head">
                     <span className="a2-shoplabel">Saving for</span>
-                    <span className="a2-small">Your purse <b className="a2-num">{fmt(coins)}</b>{rent ? <>. Rent tonight <b className="a2-num">{fmt(rent)}</b></> : null}</span>
+                    <span className="a2-small">Your purse <b className="a2-num">{fmt(coins)}</b>{!rentNow && rent ? <>. Rent tonight <b className="a2-num">{fmt(rent)}</b></> : null}</span>
                   </div>
+                  {rentNow && (
+                    <button type="button" className="a2-goals__rent" onClick={toLease}>
+                      <span>Rent tonight: <b className="a2-num">{rentLine(rentNow)}</b>{rentNow.due > coins ? ". Your purse does not cover it yet." : ""}</span>
+                      <Icon.chevron />
+                    </button>
+                  )}
                   <div className="a2-goals__pair">
                     {goal && (goal.kind === "piece" || goal.kind === "front" || goal.kind === "spot") && (
                       <button type="button" className={cx("a2-goal a2-goal--pair", goal.reach && "is-reach")}
@@ -469,7 +508,7 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                         </span>
                         <span className="a2-goal__foot">
                           <b className="a2-num"><Coin size={16} />{fmt(goal.price)}</b>
-                          <small>{goal.reach ? (goal.grade ? "Raise it" : goal.kind === "spot" ? "Open it" : "Try it on") : lastRush > 0 && Math.ceil(goal.togo / lastRush) <= 30 ? `${fmt(goal.togo)} to go: about ${Math.ceil(goal.togo / lastRush)} ${Math.ceil(goal.togo / lastRush) === 1 ? "rush" : "rushes"}` : `${fmt(goal.togo)} to go`}</small>
+                          <small>{goal.reach ? (goal.grade ? "Raise it" : goal.kind === "spot" ? "Open it" : "Try it on") : awayLine(goal.togo, savePace) ? `${fmt(goal.togo)} to go: ${awayLine(goal.togo, savePace)}` : `${fmt(goal.togo)} to go`}</small>
                           <span className="a2-goal__meter" aria-hidden><i style={{ width: `${Math.round(goal.progress * 100)}%` }} /></span>
                         </span>
                       </button>
@@ -484,7 +523,7 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                         </span>
                         <span className="a2-goal__foot">
                           <b className="a2-num"><Coin size={16} />{fmt(dream.price)}</b>
-                          <small>{dream.locked ? dream.locked : lastRush > 0 && Math.ceil(dream.togo / lastRush) <= 60 ? `about ${Math.ceil(dream.togo / lastRush)} ${Math.ceil(dream.togo / lastRush) === 1 ? "rush" : "rushes"} away` : `${fmt(dream.togo)} to go`}</small>
+                          <small>{dream.locked ? dream.locked : awayLine(dream.togo, savePace, 60) ? `${awayLine(dream.togo, savePace, 60)} away` : `${fmt(dream.togo)} to go`}</small>
                           <span className="a2-goal__meter" aria-hidden><i style={{ width: `${Math.round(dream.progress * 100)}%` }} /></span>
                         </span>
                       </button>
@@ -540,7 +579,7 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                                 <i /><span><Coin size={16} /> Your purse <b className="a2-num">{fmt(coins)}</b></span><i />
                               </div>
                             )}
-                            <RungRow r={r} rushes={lastRush} capped={cappedId(r)} on={r.kind === "piece" || r.kind === "grade" ? pick === r.id : r.kind === "spot" ? spotPick : tryFront === r.id} onPick={() => pickRung(r)} />
+                            <RungRow r={r} pace={savePace} capped={cappedId(r)} crowded={crowded && r.kind === "piece" && WALK_KINDS.has(pieces.find((x) => x.id === r.id)?.perk?.kind ?? "")} on={r.kind === "piece" || r.kind === "grade" ? pick === r.id : r.kind === "spot" ? spotPick : tryFront === r.id} onPick={() => pickRung(r)} />
                           </React.Fragment>
                         );
                       })}
@@ -612,7 +651,7 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
 
               {kit.fronts.length > 0 && (
                 <>
-                  <div className="a2-dress__sect">
+                  <div className="a2-dress__sect" ref={leaseRef}>
                     <h2 className="a2-h">The building, and its lease</h2>
                     <span className="a2-small">{compare.length ? "A finer front brings more spots and more walk-ins, and its landlord takes a share of what you sell." : "A finer front has more spots to dress, and a dearer rent."}</span>
                   </div>
@@ -644,12 +683,17 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                   {cmpNow && daysSeen > 0 && (() => {
                     const base = cmpOf("front_base"), dearest = [...compare].sort((a, b) => b.total - a.total)[0];
                     const takings = cmpNow.days.reduce((n, d) => n + d.takings, 0);
+                    // the other side of the bill: what this front's extra walk-ins were worth, as their share of the door
+                    const adds = frontAdds(kit.fronts.find((f) => f.id === liveFront)?.perk_text), door = Math.max(1, 10 + perks.walk_ins);
+                    const brought = adds.walk > 0 ? Math.round((takings * adds.walk) / door) : 0, extraRent = base ? cmpNow.total - base.total : 0;
                     return (
                       <p className="a2-lease__note">
                         <img src="/assets/pip/pip_ledger.png" alt="" draggable={false} onError={(e) => { (e.currentTarget as HTMLImageElement).src = "/assets/pip/pip_idle.png"; }} />
                         <span>
                           Your last {daysSeen === 1 ? "day" : `${daysSeen} days`} took <b className="a2-num">{fmt(takings)}</b> over the counter and the shelves.
-                          {cmpNow.share_pct > 0 && base ? <> Here that cost <b className="a2-num">{fmt(cmpNow.total)}</b> in rent; the Humble Front would have cost <b className="a2-num">{fmt(base.total)}</b>. The difference buys your extra spots and walk-ins.</>
+                          {cmpNow.share_pct > 0 && base ? <> Here that cost <b className="a2-num">{fmt(cmpNow.total)}</b> in rent; the Humble Front would have cost <b className="a2-num">{fmt(base.total)}</b>. {brought > 0 && extraRent > 0
+                            ? <> That is <b className="a2-num">{fmt(extraRent)}</b> more. Its {adds.walk === 1 ? "extra walk-in is" : `${adds.walk} extra walk-ins are`} about {adds.walk} in every {door} through your door, so roughly <b className="a2-num">{fmt(brought)}</b> of those takings. {Math.abs(brought - extraRent) <= extraRent * 0.1 ? "On these days the building about broke even." : brought >= extraRent ? "On these days the building paid for itself." : `On these days the walk-ins did not cover it${adds.spots > 0 ? `; the piece in your extra ${adds.spots === 1 ? "spot" : "spots"} has to earn the rest` : ""}.`}</>
+                            : " The difference buys your extra spots and walk-ins."}</>
                             : dearest && dearest.front !== cmpNow.front ? <> Here that cost <b className="a2-num">{fmt(cmpNow.total)}</b> in rent; the {dearest.name} would have cost <b className="a2-num">{fmt(dearest.total)}</b>. A share of takings costs more the better you sell.</> : null}
                         </span>
                       </p>
@@ -678,7 +722,7 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
               <>
                 <div className="a2-grow">
                   <b>{spotName(slots.open + 1)}</b>
-                  <span className="a2-small">One more piece out front, in every rush, for good. A spot bought with coppers stays yours through every rank and every front.</span>
+                  <span className="a2-small">One more piece out front, in every rush, for good. A spot bought with coppers stays yours through every rank and every front.{leaves(slots.next_spot.price)}</span>
                 </div>
                 {slots.next_spot.price > coins ? <Btn variant="paper" disabled>{fmt(slots.next_spot.price - coins)} short</Btn>
                   : <Btn variant="gold" shine busy={busy} onClick={buySpot} sound={false} icon={<Coin size={20} />}>Buy {fmt(slots.next_spot.price)}</Btn>}
@@ -693,6 +737,8 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                     {swaps ? ` Takes the place of ${swaps.name.toLowerCase()}.` : ""}{sel.locked && !sel.owned ? ` ${sel.locked.replace(/\.$/, "")}.` : ""}
                     {sel.earned_by && !sel.owned ? " It cannot be bought." : ""}
                     {full && !sel.locked ? " Every spot is dressed, so something comes down for it." : ""}
+                    {crowded && walkAdd > 0 && wasted < walkAdd && !sel.owned ? ` Your last rush left ${served!.outside} outside at the bell, so these would join that queue until there are more seconds to serve them.` : ""}
+                    {!sel.owned && !sel.locked && !sel.earned_by ? leaves(sel.price ?? 0) : ""}
                     {wasted > 0 ? (wasted >= walkAdd ? ` Your shop is already a full house at ${WALK_IN_CAP} walk-ins, so this brings nobody new.` : ` The street tops out at ${WALK_IN_CAP} walk-ins, so only ${walkAdd - wasted} of these can come.`) : ""}
                   </span>
                 </div>
@@ -735,7 +781,7 @@ export function Dress({ front, onBack, onChanged }: { front: Front; onBack: () =
                     {tier.owned ? (tier.current ? "This is where you trade today." : `Already yours. Move in whenever you like${compare.length ? ": the landlord bills each day at the grandest front the shop stood under that day" : ""}.`) : `${frontDelta(tier, kit?.fronts.find((x) => x.id === liveFront)) ?? (tier.perk_text ? `${tier.perk_text.charAt(0).toUpperCase()}${tier.perk_text.slice(1)}.` : "")} Everything you have hung moves across with you.`}
                     {compare.length && !tier.current ? <strong> Rent here is {leaseOf(tier).text}{cmpOf(tier.id) && cmpNow && daysSeen > 0 ? `: ${fmt(cmpOf(tier.id)!.total)} on your last ${daysSeen === 1 ? "day" : `${daysSeen} days`}, against ${fmt(cmpNow.total)} where you are` : ""}.</strong>
                       : tier.rent != null && rent != null && tier.rent !== rent && !tier.current ? <strong> Rent goes from {fmt(rent)} to {fmt(tier.rent)} a night.</strong> : null}
-                    {tier.locked && !tier.owned ? ` ${tier.locked}.` : ""}
+                    {tier.locked && !tier.owned ? ` ${tier.locked}.` : ""}{!tier.owned && !tier.locked ? leaves(tier.price) : ""}
                   </span>
                 </div>
                 {tier.owned ? (tier.current ? <Btn variant="paper" disabled>In use</Btn> : <Btn variant="gold" busy={busy} onClick={() => takeFront(tier)} sound={false}>Move in</Btn>)

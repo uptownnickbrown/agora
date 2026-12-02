@@ -65,7 +65,8 @@ export function pieceArt(id: string, asset?: string | null): string {
   if (asset) {
     if (asset.startsWith("/")) return asset;
     if (/\.(png|webp)$/.test(asset)) return `/assets/${asset}`;
-    return `/assets/${asset}.${asset.startsWith("cosmetics/") ? "png" : "webp"}`;
+    // only the kit's own paintings (and the folk, the ranks) are webp; keepsakes drawn from an icon are png
+    return `/assets/${asset}.${/^(cosmetics|ui|goods|events)\//.test(asset) ? "png" : "webp"}`;
   }
   if (id === "awning_striped") return "/assets/shopkit/awning_terracotta.webp";
   return `/assets/shopkit/${id}.webp`;
@@ -87,6 +88,9 @@ export function kitArtFallback(e: { currentTarget: HTMLImageElement }) {
   const staged = /\/assets\/shopkit\/pending\/([a-z_]+\.webp)$/.exec(src), m = /\/assets\/shopkit\/([a-z_]+\.webp)$/.exec(src);
   if (staged) { img.dataset.fell = "1"; img.src = `/assets/shopkit/${staged[1]}`; }
   else if (m) { img.dataset.fell = "1"; img.src = `/assets/shopkit/pending/${m[1]}`; }
+  // a keepsake drawn from an icon may be painted in the other format: try that once, never leave a broken frame
+  else if (/\.webp$/.test(src)) { img.dataset.fell = "1"; img.src = src.replace(/\.webp$/, ".png"); }
+  else if (/\.png$/.test(src)) { img.dataset.fell = "1"; img.src = src.replace(/\.png$/, ".webp"); }
 }
 
 export const frontArt = (front: string) => `/assets/shopkit/${/^front_(base|fine|grand)$/.test(front) ? front : "front_base"}.webp`;
