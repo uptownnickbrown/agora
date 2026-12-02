@@ -156,7 +156,7 @@ Optional depth: the Auction Ring, the Caravan, the Tavern puzzle, the Docks, vis
 
 **Anti-ruin.** Bankruptcy is a soft state: a "fresh start" Guild loan restores playability.
 
-**Renown and ranks** (DECISIONS.md #19). Game-only experience from errands, rush stars, called forecasts, trophies and endowments. Six ranks (Peddler 0, Hawker 80, Shopkeeper 250, Trader 600, Merchant 1,200, Magnate 2,400) open dressing spots, the Fine and Grand Fronts, a second rush, more carts and a second caravan visitor. Past Magnate, a prestige star every 600 renown. A rank-up rings a bell token. Renown is never a grade input.
+**Renown and ranks** (DECISIONS.md #19). Game-only experience from errands, rush stars, called forecasts, trophies and endowments. Six ranks (Peddler 0, Hawker 80, Shopkeeper 250, Trader 600, Merchant 950, Magnate 1,500) open dressing spots, the Fine and Grand Fronts, a second rush, more carts and a second caravan visitor. Past Magnate, a prestige star every 250 renown. A rank-up rings a bell token. Renown is never a grade input.
 
 **Errands and the chest.** Three errands a day, each completable for the rest of the day. Finishing them opens the chest: three labelled crates of different kinds (coppers, effort, renown, stock, fish, sometimes a kit piece), amounts hidden until one is picked.
 

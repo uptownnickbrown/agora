@@ -97,7 +97,7 @@ file is the orientation an agent needs to work in the code safely.
   changes need a `docker compose up -d --build frontend` rebuild (nginx image,
   no dev mount). Compose sets `AGORA_ENV=dev` and `AGORA_DEV_TOOLS=true`.
 - **Backend tests:** `cd backend && .venv/bin/python -m pytest` (about 2.5
-  minutes, 857 tests, and the 28 skips are the Postgres suite). Run it with
+  minutes, 897 tests, and the 28 skips are the Postgres suite). Run it with
   `AGORA_TEST_PG_URL=postgresql+asyncpg://...` pointing at a scratch server to
   include `tests/pg/`. Always run before committing backend changes.
 - **Frontend:** `cd frontend && npx tsc --noEmit` to typecheck, `npm run build`
