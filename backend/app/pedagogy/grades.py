@@ -122,6 +122,15 @@ def _roster_filter():
     return (~Player.is_npc, ~Player.is_visitor)
 
 
+def class_mastery_pct(masteries: list[float]) -> int | None:
+    """THE class mastery figure, in whole percent: the mean of the students'
+    graded mastery (each a 0..1 share, rounded to three places as the
+    Gradebook rounds it). The Dashboard, the Monday Brief and the heatmap all
+    print this one number (they said 73%, 73% and 72%). Pure."""
+    vals = [round(float(m), 3) for m in masteries if m is not None]
+    return round(100 * sum(vals) / len(vals)) if vals else None
+
+
 async def gradebook(db: AsyncSession, world: World) -> list[dict]:
     players = (
         await db.scalars(select(Player).where(Player.world_id == world.id,
@@ -273,6 +282,7 @@ async def mastery_heatmap(db: AsyncSession, world: World) -> dict:
             # 0 (a student assessed on half the objectives at 70% is graded 35%).
             "avg": round(sum(assessed) / len(assessed) / 10) if assessed else None,
             "graded": (round(sum(assessed) / len(relevant) / 10) if relevant else None),
+            "_graded_share": (sum(assessed) / len(relevant) / 1000 if relevant else None),
             "assessed": len(assessed),
         })
 
@@ -292,13 +302,14 @@ async def mastery_heatmap(db: AsyncSession, world: World) -> dict:
             "evidence": evidence["by_lo"].get(lo.id, _no_evidence()),
         })
     all_cells = [c for s in grid for c in s["scores"].values() if c is not None]
-    graded = [s["graded"] for s in grid if s["graded"] is not None]
+    graded = [s.pop("_graded_share") for s in grid]
+    graded = [g for g in graded if g is not None]
     return {
         "los": los,
         "students": grid,
         "class_avg": round(sum(all_cells) / len(all_cells) / 10) if all_cells else None,
         # The class's graded mastery (the Gradebook column's average).
-        "class_graded": round(sum(graded) / len(graded)) if graded else None,
+        "class_graded": class_mastery_pct(graded),
         "objectives": len(relevant),
         "evidence": evidence["total"],
         "evidence_names": EVIDENCE_NAMES,

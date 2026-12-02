@@ -258,8 +258,10 @@ def _week3(f: dict, pb: dict) -> tuple[list[str], list[str], list[str]]:
         questions.append(f"Bread closed at {f['bread_after']} the day after the repeal, against "
                          f"a cap of {f['cap']}. What had the ceiling been hiding, and why did "
                          "the price jump instead of drifting?")
-    questions.append("Compare two Shop Rush reveals from this week at different price tags. "
-                     "Which tag earned more, and what does that say about elasticity at that price?")
+    questions.append("Take one Shop Rush reveal: its chart shows every customer's budget, one "
+                     "crowd at every price. Read two tags off it and say whether revenue rises "
+                     "or falls between them, and what that says about elasticity there. Why "
+                     "would two different days' rushes not answer the same question?")
     return story, happened, questions
 
 
@@ -298,8 +300,8 @@ def _week4(f: dict, pb: dict, drought: dict | None) -> tuple[list[str], list[str
         questions.append("Take one works that stood idle this week. Was going dark the right "
                          "call? Compare that night's revenue with that night's avoidable costs.")
     questions += [
-        "A works has a build cost paid once and upkeep owed every night. Which of the two "
-        "should its owner ignore when deciding whether to run tonight, and why?",
+        "Sort a works' build cost, its nightly upkeep and tonight's inputs: which of them "
+        "change if the works runs tonight? Only those belong in the decision to run.",
         "Have the owner of a works and a hand-crafter compare their cost per unit at five "
         "units and at twenty. Who is hurt more by a slow week?",
         "During the quiet spell, when is running at a loss still the right decision? Say it "

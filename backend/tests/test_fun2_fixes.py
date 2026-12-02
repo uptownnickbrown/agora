@@ -330,7 +330,10 @@ async def test_on_the_last_day_the_guild_matches_and_a_near_miss_is_lit(town):
     target = p["target"]
     assert p["match"]["on"] and not p["match"]["active"]
     assert p["match"]["from_day"] == p["match"]["to_day"] == DEADLINE
-    assert p["match"]["cap"] == target // 4 and "last day" in p["match"]["line"]
+    assert p["match"]["cap"] == target // 4
+    # The trust round: the match is never announced ahead of its day (that
+    # told a competitive class to wait); its line is there only while it is on.
+    assert p["match"]["line"] is None
     # the class gets to 85% over the fortnight: nothing is matched before the last day
     for who in (alice, bob):
         await _set_coins(town, who, target)
@@ -345,6 +348,7 @@ async def test_on_the_last_day_the_guild_matches_and_a_near_miss_is_lit(town):
     p = await _fin_get(town, bob, "project")
     short = target - int(target * 0.85)
     assert p["match"]["active"] and p["remaining"] == short
+    assert p["match"]["line"].startswith("Today the Guild matches every gift")
     assert p["gift_to_finish"] == -(-short // 2) and p["me"]["max"] == p["gift_to_finish"]
     # a small gift is doubled...
     before = await _coins(town, bob)

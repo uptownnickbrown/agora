@@ -683,13 +683,15 @@ async def test_chat_without_a_key_is_useful_and_uses_the_students_numbers(game):
     assert "week 2" in text
 
 
-def test_canned_price_talk_names_the_going_price():
-    snap = {"all_going": {"bread": {"going": 152, "change_pct": 6.0}},
+def test_canned_price_talk_names_the_two_live_market_numbers():
+    snap = {"all_going": {"bread": {"pays": 140, "asks": 152, "yesterday": 147}},
             "conditions": ["A festival fills the square."], "board": {}, "rank": {}}
     out = tutor_svc.canned_reply("why is bread so expensive?", snap)
-    assert "152" in out and "festival" in out.lower() and EM_DASH not in out
+    assert "the Market pays 140" in out and "stalls sell at 152" in out
+    assert "festival" in out.lower() and EM_DASH not in out and "147" not in out
     out = tutor_svc.canned_reply("what should I charge for bread", snap)
-    assert "152" in out and "will not set your price" in out
+    assert "stalls sell at 152" in out and "will not set your price" in out
+    assert "Market price" not in out and "going for" not in out
 
 
 async def test_a_fake_model_clarification_does_not_rerecord_the_old_mark(game, monkeypatch):

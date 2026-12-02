@@ -885,14 +885,23 @@ async def test_pip_sees_the_live_board_and_how_long_the_news_has_run(game, monke
         await db.flush()
         player = await db.get(Player, _pid(a))
         snap = await tutor.student_snapshot(db, world, player)
-        return day, snap, tutor.snapshot_text(snap)
-    day, snap, text = await _edit(game, seed)
+        live = (await prices_svc.quotes(db, world, player=player))["garments"]
+        return day, snap, tutor.snapshot_text(snap), live
+    day, snap, text, live = await _edit(game, seed)
 
-    # The board is the one the screens print (services/prices.quotes).
-    assert snap["market"]["garments"]["going"] == 168
+    # The board is the one the screens print (services/prices.quotes), in the
+    # two live numbers only (the trust round): no "going", no "Market price".
+    g = snap["market"]["garments"]
+    assert "going" not in g
+    assert (g["pays"], g["asks"]) == (live["market_pays"], live["market_asks"])
     assert snap["market"]["garments"]["yesterday"] == 180
     assert snap["market"]["garments"]["today"] == 168
-    assert "garments going 168" in text and "yesterday's day price 180" in text
+    words = ((f"the Market pays {live['market_pays']}" if live["market_pays"]
+              else "no buyer is waiting in the Market") + ", "
+             + (f"stalls sell at {live['market_asks']}" if live["market_asks"]
+                else "no stall is selling"))
+    assert f"garments: {words}" in text and "yesterday's day price 180" in text
+    assert "garments going" not in text
     assert "you CAN see the board" in text
     # The news carries its age.
     news = next(n for n in snap["news"] if n["kind"] == "slump")
@@ -901,7 +910,8 @@ async def test_pip_sees_the_live_board_and_how_long_the_news_has_run(game, monke
 
 
 def test_pip_names_the_revenue_test_when_the_students_own_numbers_show_it():
-    """Wool at 11 x 5 = 55 against 8 x 7 = 56, and Pip never said "unit elastic"."""
+    """Wool at 11 x 5 = 55 against 8 x 7 = 56 on two different days: Pip gives the
+    till's numbers and says two days are two crowds, never "unit elastic"."""
     from app.pedagogy import tutor
 
     def day(d, tag, units):
@@ -927,11 +937,14 @@ def test_pip_names_the_revenue_test_when_the_students_own_numbers_show_it():
             "shop_days": [day(22, 11, 5), day(23, 8, 7)], "revenue_tests": unit}
     text = tutor.snapshot_text(snap)
     assert "wool: 5 at 11 = 55 (day 22) against 7 at 8 = 56 (day 23)" in text
-    assert "unit elastic demand over that range" in text and "NAME the concept" in text
-    # With no model, Pip still names it from the till.
+    # The trust round: two days are two crowds. Pip is told the till is not a
+    # demand reading and where a clean one is (the rush card, the practice bell).
+    assert "unit elastic demand over that range" not in text and "NAME the concept" not in text
+    assert "not a clean comparison" in text and "practice bell" in text
     reply = tutor.canned_reply("Is my wool elastic? I tried two tags.", snap)
-    assert "unit elastic" in reply and "55 coppers" in reply and "56" in reply
-    assert "Revenue test" in reply and "did not sell out" in reply
+    assert "55 coppers" in reply and "56" in reply
+    assert "not a clean comparison" in reply and "elastic demand" not in reply
+    assert "rush card" in reply and "practice bell" in reply
 
 
 def test_pip_and_the_ledger_name_the_same_weakest_seal():

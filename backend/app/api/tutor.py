@@ -51,7 +51,9 @@ async def next_check(db: DB, world: WorldDep, player: CurrentPlayer,
     if lo is None and await tutor_svc.answered_check_today(db, world, player):
         return {"done": True, "answered_today": True,
                 "message": "Today's letter is answered. Pip will have another tomorrow, "
-                           "and the Study has practice whenever you like."}
+                           "and the Study has practice whenever you like.",
+                # every answer and mark in order; `standing` is the mark that counts now
+                "exchange": await tutor_svc.letter_exchange(db, world, player)}
     return {"done": True, "answered_today": False,
             "message": "Pip has nothing to quiz you on. Astonishing."}
 

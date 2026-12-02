@@ -48,7 +48,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import template as T
-from ..engine.flow import FlowCurve, diff_book, plan_side
+from ..engine.flow import FlowCurve, diff_book, pin_at_ceiling, plan_side
 from ..engine.orderbook import BUY, SELL
 from ..models import DbOrder, NPCSchedule, Player, PriceSnapshot, World
 from . import locking
@@ -497,6 +497,22 @@ async def apply_price_control(db: AsyncSession, world: World, good_id: str) -> d
             posted = {p: v for p, v in (sched.state.get("p") or {}).items()
                       if p not in prices}
             sched.state = {**sched.state, "p": posted}
+    buyers = by_good.get(good_id, {}).get("buy")
+    if (ceiling is not None and buyers is not None and not buyers.paused and buyers.flow
+            and good_unlocked(world, good_id)):
+        # Everyone who would pay the cap or more stands at the cap now, as a
+        # queue the lane shows and tonight's close counts (flow.pin_at_ceiling).
+        # What the buyers have resting now is what they posted: a rung filled
+        # before the decree must not read as "sellers went through the crowd"
+        # on the re-plan below, which would move the touch off the cap.
+        resting: dict[int, int] = {}
+        for row in rows:
+            if row.player_id == town.id and row.side == "buy" and row.status == "open":
+                resting[int(row.price)] = resting.get(int(row.price), 0) + int(row.remaining)
+        state = dict(buyers.state or {})
+        state["p"] = {p: [min(int(q), resting[int(p)]), k]
+                      for p, (q, k) in (state.get("p") or {}).items() if resting.get(int(p))}
+        buyers.state = pin_at_ceiling(curve_of(buyers, world), state, int(ceiling))
     out = await enforce_price_control(db, world, good_id)
     await db.flush()
     if world.state in LIVE_STATES:

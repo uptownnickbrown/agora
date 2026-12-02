@@ -109,8 +109,15 @@ async def _recently_flagged(db, world, kinds: tuple[str, ...], days: int) -> set
     return {(m.kind, (m.payload or {}).get("good")) for m in rows}
 
 
+# No price-move card before this day: there is no history to move against (a
+# day-0 "spike up from a recent average" was the first price of the course).
+PRICE_MOVE_FIRST_DAY = 3
+
+
 async def _price_moves(db, world) -> list:
     out = []
+    if world.world_day < PRICE_MOVE_FIRST_DAY:
+        return out
     conds = None
     recent = await _recently_flagged(db, world, ("price_spike", "price_crash"),
                                      PRICE_MOVE_COOLDOWN_DAYS)
@@ -131,6 +138,10 @@ async def _price_moves(db, world) -> list:
             conds = await world_conditions(db, world)
         up = kind == "price_spike"
         units, usual = await _units_today_and_usual(db, world, good_id)
+        if units == 0:
+            # No merchant traded it today: the "move" is the town's own tape,
+            # nothing the class did or saw at a price. Not a card.
+            continue
         story = move_story(good_id, up, units, usual, conds)
         head = (f"{_cap(good_id)} spiked to {today}, up from a recent average of {mean:.0f}"
                 if up else

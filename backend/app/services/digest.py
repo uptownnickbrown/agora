@@ -158,9 +158,10 @@ async def build_digest(db: AsyncSession, world: World, week: int) -> EmailMessag
         fast.append(f"- {mover}.")
     if rows:
         avg_part = sum(r["participation"] for r in rows) / len(rows)
-        avg_mastery = sum(r["mastery"] for r in rows) / len(rows)
+        from ..pedagogy.grades import class_mastery_pct
+
         fast.append(f"- {len(rows)} students · participation {avg_part:.0%} · "
-                    f"mastery {avg_mastery:.0%}.")
+                    f"mastery {class_mastery_pct([r['mastery'] for r in rows])}%.")
     if weak:
         fast.append(f"- Weakest objective{'s' if len(weak) != 1 else ''}: "
                     f"{', '.join(weak)}. The misconceptions section below starts there.")

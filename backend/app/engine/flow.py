@@ -294,6 +294,45 @@ def plan_side(
     return desired, new_state
 
 
+def pin_at_ceiling(curve: FlowCurve, state: dict | None, ceiling: int) -> dict:
+    """A legal ceiling was just decreed on the demand side: everyone who would
+    pay the cap or more now stands at the cap, at once, as one queue.
+
+    Without this the buyers' touch kept its old place (usually a little under
+    the going price, so under a ceiling set at yesterday's price) and only
+    crept up to the cap over the following hours: the lane showed no buyers at
+    the legal price on the day the lesson promised a queue there, and a close
+    run soon after the decree recorded one unit of shortage. The queue is the
+    crowd a touch at the cap holds (its flow times the touch patience); the
+    growth counts as today's waiting (`w`), so the close sees it. Pure."""
+    state = dict(state or {})
+    if curve.side != BUY:
+        return state
+    rungs = curve.rungs()
+    if not rungs:
+        return state
+    touch = int(ceiling)
+    flow_at = sum(r.flow for r in rungs if r.price >= touch)
+    if flow_at <= 0:
+        return state            # nobody would pay the cap: no queue to stand there
+    queue = flow_at * curve.touch_patience_days
+    was = float(state.get("c") or 0.0)
+    state["t"] = round(touch + 0.999, 4)
+    if queue > was:
+        state["c"] = round(queue, 3)
+        state["w"] = round(float(state.get("w") or 0.0) + (queue - was), 3)
+    return state
+
+
+def standing_queue(state: dict | None, ceiling: int | None) -> float:
+    """The buyers still queued at a binding ceiling (the crowd at the cap), or
+    0 when no ceiling holds the touch. Pure."""
+    state = state or {}
+    if ceiling is None or state.get("t") is None or int(float(state["t"])) < int(ceiling):
+        return 0.0
+    return max(0.0, float(state.get("c") or 0.0))
+
+
 def shortfall(state: dict | None) -> float:
     """The day's unserved flow on one side while the law held its price: the
     crowd members who gave up (`u`) plus the queue's net growth (`w`). On the

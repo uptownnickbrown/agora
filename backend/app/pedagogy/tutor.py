@@ -91,6 +91,13 @@ stock, their tags, their answers) or events the Crier has not announced. The \
 class split on a question is fine to mention only if the student has seen it.
 - Grades come from mastery and participation, never from wealth, renown or \
 rank. Say so if asked.
+- You never read demand from two different days. Different days bring \
+different crowds (a rush or none, other news, other faces), so "more sold at \
+one tag on Monday than at another on Tuesday" is not a demand curve and says \
+nothing about elasticity. If the student draws that conclusion, say "different \
+crowds on those two days, so this is not a clean comparison" and point them to \
+the budget chart on their rush card (one crowd, every budget) or the practice \
+bell that props the door open (the same faces at a new tag).
 - Today's Call It question is the student's to call. While the context block \
 says the call is still open (not yet sealed), do not reason through its good, \
 its event or which answer to pick: say you will happily talk it over once \
@@ -121,19 +128,23 @@ tapestries (2 cloth), iron (2 ore), tools (iron and lumber) and glowdye, which \
 needs a Crown licence.
 - Two ways to sell: at Market Square to anyone, or in your own shop face to \
 face. One way to buy: at the Market.
-- Market Square: the Board shows every good with its going price, today's \
-change and a small chart. Tap a good to enter its lane: sellers are stalls, \
+- Market Square: the Board shows every good with what the Market pays a \
+seller right now (its keenest waiting buyer) and what stalls sell at (its \
+cheapest stall), and a small chart. Tap a good to enter its lane: sellers are stalls, \
 cheapest first, buyers wait in a queue, keenest first. One control: pick \
 selling or buying, a quantity and a price. At a price that deals right now the \
 button says "Sell 2 now"; beyond it you open a stall that waits its turn. \
 Stalls and bids expire after 2 days, and the coppers for a bid are held safe \
 until it fills or is cancelled. Townsfolk buy and caravans sell all day, so \
-there is always someone on the other side at some price. The going price is \
-where the two crowds meet.
+there is always someone on the other side at some price. When you say what \
+the Market does, use those two live numbers in those words, "the Market pays \
+N" and "stalls sell at N", and never call one number "the Market price". The \
+day price (the average of a day's trades) is only for talking about Call It, \
+as "yesterday's day price".
 - Your Shop (Shop Row): put goods on shelves with a price tag each. Open the \
 shop to start a rush of about 60 seconds: named townsfolk walk in one at a \
-time, each with a hidden budget (10 customers on a normal day, up to 18 with \
-dressing perks). At or under their budget they will pay your tag, and you \
+time, each with a hidden budget ({BASE_CUSTOMERS} customers on a normal day, up to \
+{CUSTOMER_CAP} with dressing perks and a better front). At or under their budget they will pay your tag, and you \
 choose: ring it up, push for a little more (you name a price above the tag; \
 it lands only if it is inside their budget; a miss means they pay the tag, \
 grumble and break your streak, and a touchy customer walks out), or offer two \
@@ -160,9 +171,7 @@ tips, more overnight sales). Dressing slots grow with rank, from 2 at Peddler \
 to 8 at Magnate. Kit pieces run from about 100 coppers to 6,500, and only \
 the showpieces ask for a rank. The Fine Front costs 1800 coppers (from Hawker) \
 and the Grand Front 7,500 (from Shopkeeper); better fronts add room and \
-walk-ins. Every open shop owes a small rent at each nightly close whether or \
-not it sold anything: 10 coppers for the first front, 35 for the Fine Front, \
-80 for the Grand Front. It is a fixed cost, and the dawn report shows it.
+walk-ins. {LEASE_GUIDE}
 - Workshop and Fields: gather raw goods, craft by hand, or build works \
 (facilities) that produce every night and owe nightly upkeep whether or not \
 they pay. Build costs run from 400 coppers for a herb garden to 3,600 for the \
@@ -226,14 +235,67 @@ renown or rank.
 """
 
 
+def _lease_words() -> tuple[str, str]:
+    """(guide paragraph, canned answer) for the shop lease, from template.py:
+    a fixed part plus a share of the day's takings. Pip once taught it as a
+    pure fixed cost while the landlord card charged 35 plus 4%."""
+    from .. import template as T
+    from ..services.shopkit import FRONTS
+
+    def one(fid: str) -> str:
+        fixed, pct = T.SHOP_RENT[fid], T.SHOP_RENT_SHARE_PCT[fid]
+        return (f"the {FRONTS[fid]['name']} {fixed} a night"
+                + (f" plus {pct}% of the day's takings" if pct else " and no share"))
+
+    fronts = ", ".join(one(f) for f in ("front_base", "front_fine", "front_grand"))
+    grand = T.SHOP_RENT_SHARE_PCT["front_grand"]
+    guide = ("Every open shop owes rent at each nightly close, in two parts: a fixed part "
+             "owed whether or not it sold anything, and a share of that day's shop takings "
+             f"(rush and overnight sales, never tips): {fronts}. The fixed part is a fixed "
+             "cost and changes nothing about what one more sale is worth. The share is a "
+             "per-sale cost: on the Grand Front each 100 coppers of sales keeps "
+             f"{100 - grand} after rent, so it lowers what each extra sale earns. The dawn "
+             "report shows the night's bill, split into its two parts.")
+    canned = ("Your rent has two parts. A fixed part is owed every night the shop is open, "
+              "sold or not, so it changes nothing about what one more sale is worth: never "
+              "raise a tag to cover it. The other part is a share of the day's takings, and "
+              "that one is a per-sale cost, because it grows with every sale. The terms are "
+              f"{fronts}. Your dawn report shows last night's bill split into the two parts.")
+    return guide, canned
+
+
 def _fill_guide(text: str) -> str:
-    """The rank floors and the prestige step are the renown service's numbers:
-    read here, so a retune never leaves Pip quoting the old ladder."""
+    """The rank floors and the prestige step are the renown service's numbers,
+    and the lease, build and front prices are template.py's: read here, so a
+    retune never leaves Pip quoting the old figures."""
+    from .. import template as T
     from ..services import renown
+    from ..services.shopkit import FRONTS
 
     ladder = ", ".join(f"{r.name} {r.floor}" for r in renown.RANKS)
-    return text.replace("{RANK_LADDER}", ladder).replace(
-        "{PRESTIGE_STEP}", str(renown.PRESTIGE_STEP))
+    guide, canned = _lease_words()
+    firsts = [f.build_cost[0] for f in T.FACILITIES.values() if f.build_cost]
+    crown = max(firsts) if firsts else 0
+    return (text.replace("{RANK_LADDER}", ladder)
+            .replace("{PRESTIGE_STEP}", str(renown.PRESTIGE_STEP))
+            .replace("{LEASE_GUIDE}", guide).replace("{LEASE_CANNED}", canned)
+            .replace("{BUILD_LO}", f"{min(firsts):,}" if firsts else "400")
+            .replace("{BUILD_HI}", f"{crown:,}")
+            .replace("{SCRUBBER}", f"{T.BALANCE.get('scrubber_cost', 600):,}")
+            .replace("{FINE_PRICE}", f"{FRONTS['front_fine']['price']:,}")
+            .replace("{GRAND_PRICE}", f"{FRONTS['front_grand']['price']:,}")
+            .replace("{BASE_CUSTOMERS}", str(_rush_numbers()[0]))
+            .replace("{CUSTOMER_CAP}", str(_rush_numbers()[1])))
+
+
+def _rush_numbers() -> tuple[int, int]:
+    """(customers on a plain day, the most a rush seats), from the rush service."""
+    try:
+        from ..services import rush as rush_svc
+
+        return int(rush_svc.BASE_CUSTOMERS), int(rush_svc.CUSTOMER_CAP)
+    except Exception:          # noqa: BLE001 - a guide line must never stop an import
+        return 10, 24
 
 
 GAME_GUIDE = _fill_guide(GAME_GUIDE)
@@ -258,9 +320,11 @@ GRADER_SYSTEM = (
     "tonight or not, so look only at what running adds and what it brings "
     "in. An answer that names the misconception in order to reject it is "
     "not caught by this rule.\n"
-    "Costs: a cost paid whether or not the business runs tonight (rent, "
-    "upkeep, a loan, wages owed anyway) is fixed and never something "
-    "tonight's sales 'need to cover'; only costs that running adds count.\n"
+    "Costs: a cost paid whether or not the business runs tonight (the fixed "
+    "part of rent, upkeep, a loan, wages owed anyway) is fixed and never "
+    "something tonight's sales 'need to cover'; only costs that running adds "
+    "count. A share of takings taken as rent grows with each sale, so it is a "
+    "per-sale cost.\n"
     "Feedback voice: a sharp, warm tutor. Plain language, ordinary "
     "punctuation, no em-dashes, and never open with 'Coo' or any bird "
     "business. If the answer falls short, name the one concrete thing to "
@@ -335,17 +399,22 @@ async def student_snapshot(db: AsyncSession, world: World, player: Player) -> di
         # screen was told "I can't see the garments board from here".
         from ..services import prices as prices_svc
 
-        quotes = await prices_svc.quotes(db, world)
+        # Two live numbers only (the trust round): "the Market pays N" (the
+        # best waiting buyer, other than the student) and "stalls sell at N"
+        # (the cheapest stall). Never a midpoint called "the Market price";
+        # yesterday's day price only for Call It talk.
+        quotes = await prices_svc.quotes(db, world, player=player)
         board = {}
         for gid in list(snap["holdings"]) + ([player.aptitude_good] if player.aptitude_good else []):
             q = quotes.get(gid)
             if q and gid not in board:
-                board[gid] = {"going": q["going"], "change_pct": q["change_pct"],
-                              "last_close": q["day_price_yesterday"]}
+                board[gid] = {"pays": q["market_pays"], "asks": q["market_asks"],
+                              "yesterday": q["day_price_yesterday"]}
         snap["board"] = board
-        snap["all_going"] = {g: {"going": q["going"], "change_pct": q["change_pct"]}
+        snap["all_going"] = {g: {"pays": q["market_pays"], "asks": q["market_asks"],
+                                 "yesterday": q["day_price_yesterday"]}
                              for g, q in quotes.items()}
-        snap["market"] = {g: {"going": q["going"], "pays": q["market_pays"],
+        snap["market"] = {g: {"pays": q["market_pays"],
                               "asks": q["market_asks"], "today": q["day_price"],
                               "yesterday": q["day_price_yesterday"],
                               "units_today": q["volume_today"]}
@@ -386,6 +455,36 @@ async def student_snapshot(db: AsyncSession, world: World, player: Player) -> di
         snap["rush"] = await rush_svc.pip_summary(db, world, player)
     except Exception:
         snap["rush"] = None
+    try:
+        # The lease as it is: a fixed part plus a share of the day's takings
+        # (Pip taught it as a pure fixed cost), and last night's actual bill.
+        from ..services import shopfront as shopfront_svc
+        from ..services import shopkit as shopkit_svc
+
+        front = shopkit_svc.front_of(await shopkit_svc.owned_rows(db, player))
+        terms = shopkit_svc.rent_terms(front)
+        last = (await shopfront_svc.rent_line(db, world, player, world.world_day - 1)
+                if world.world_day >= 1 else None)
+        snap["lease"] = {"front": shopkit_svc.FRONTS[front]["name"], "fixed": terms["fixed"],
+                         "share_pct": terms["share_pct"],
+                         "last_night": ({k: last[k] for k in ("due", "fixed", "share", "takings")}
+                                        if last else None)}
+    except Exception:
+        snap["lease"] = None
+    try:
+        # What their works cost last night (upkeep plus wages), from the same
+        # record the dawn report reads, so "I can't see any wages" is never said.
+        from ..services import dawn as dawn_svc
+
+        if world.world_day >= 1:
+            w = await dawn_svc._works(db, world, player, world.world_day - 1, False, None)
+            snap["works_cost"] = {"total": int(w.get("upkeep") or 0),
+                                  "ran": [{"name": r["name"], "cost": r["upkeep"]}
+                                          for r in (w.get("produced") or [])][:6]}
+        else:
+            snap["works_cost"] = None
+    except Exception:
+        snap["works_cost"] = None
     try:
         from ..services import stats as stats_svc
 
@@ -531,13 +630,15 @@ def revenue_tests(days: list[dict]) -> list[dict]:
 
 def _revenue_test_text(t: dict) -> str:
     hi, lo = t["high"], t["low"]
-    what = {"unit elastic": "about the same takings at both tags, which is unit elastic demand "
-                            "over that range",
-            "inelastic": "more taken at the higher tag, which is inelastic demand over that range",
-            "elastic": "less taken at the higher tag, which is elastic demand over that range"}
     return (f"{t['good']}: {hi['units']} at {hi['tag']} = {hi['coins']} (day {hi['day']}) "
-            f"against {lo['units']} at {lo['tag']} = {lo['coins']} (day {lo['day']}): "
-            f"{what[t['verdict']]}")
+            f"against {lo['units']} at {lo['tag']} = {lo['coins']} (day {lo['day']})")
+
+
+def _live_words(q: dict) -> str:
+    """The two live Market numbers in the one vocabulary every screen uses."""
+    pays, asks = q.get("pays"), q.get("asks")
+    return ((f"the Market pays {pays}" if pays else "no buyer is waiting in the Market")
+            + ", " + (f"stalls sell at {asks}" if asks else "no stall is selling"))
 
 
 SHOP_DAYS_BACK = 3      # days of the student's own till Pip can always see
@@ -616,10 +717,8 @@ def snapshot_text(snap: dict) -> str:
     hold = snap["holdings"]
     parts.append("Holds: " + (", ".join(f"{q} {g}" for g, q in hold.items()) or "nothing") + ".")
     if snap.get("board"):
-        parts.append("Market for what they hold: " + "; ".join(
-            f"{g} going {b['going']}" + (f" ({b['change_pct']:+.0f}% on yesterday's close)"
-                                         if b.get("last_close") else "")
-            for g, b in snap["board"].items()) + ".")
+        parts.append("The Market right now for what they hold: " + "; ".join(
+            f"{g}: {_live_words(b)}" for g, b in snap["board"].items()) + ".")
     if snap.get("shelves"):
         parts.append("Shop shelves: " + ", ".join(
             f"{v['qty']} {g} tagged {v['price']}" for g, v in snap["shelves"].items()) + ".")
@@ -648,31 +747,46 @@ def snapshot_text(snap: dict) -> str:
         parts.append("Their shop sold nothing in the last three days.")
     if snap.get("revenue_tests"):
         parts.append(
-            "The revenue test on their own till (when their numbers come up, NAME the "
-            "concept, e.g. \"that is unit elastic\", and point them to the Revenue test seal "
-            "in their Ledger; it only holds if the shelf did not sell out on either day): "
+            "Their till at two different tags on two different days (NOT a demand reading: "
+            "different days bring different crowds, a rush or none, other news, other faces, "
+            "so never call this elastic or inelastic and never read a demand curve from it. "
+            "If it comes up, say \"different crowds on those two days, so this is not a clean "
+            "comparison\" and point them to the budget chart on their rush card, which holds "
+            "one crowd fixed, or the practice bell that props the door open for the same faces "
+            "at a new tag): "
             + "; ".join(_revenue_test_text(t) for t in snap["revenue_tests"][:3]) + ".")
+    lease = snap.get("lease")
+    if lease:
+        bill = lease.get("last_night")
+        parts.append(
+            f"Their shop lease ({lease['front']}): {lease['fixed']} coppers a night whatever "
+            "the day sells"
+            + (f", plus {lease['share_pct']}% of the day's shop takings" if lease["share_pct"]
+               else ", and no share of takings")
+            + ". The fixed part does not change what one more sale is worth; the share does: "
+            "it is a per-sale cost, so each extra sale keeps "
+            f"{100 - int(lease['share_pct'])}% of its price after rent."
+            + (f" Last night's rent: {bill['due']} ({bill['fixed']} fixed + {bill['share']} "
+               f"share of {bill['takings']} taken)." if bill else ""))
+    wc = snap.get("works_cost")
+    if wc and wc.get("total"):
+        parts.append(f"Their works' upkeep and wages last night: {wc['total']} coppers ("
+                     + ", ".join(f"{r['name']} {r['cost']}" for r in wc["ran"]) + ").")
     mk = snap.get("market") or {}
     if mk:
         from .. import template as T
 
         def one(g: str, q: dict) -> str:
-            text = f"{T.GOODS[g].name.lower() if g in T.GOODS else g} going {q['going']}"
-            bits = []
+            text = f"{T.GOODS[g].name.lower() if g in T.GOODS else g}: {_live_words(q)}"
             if q.get("yesterday"):
-                bits.append(f"yesterday's day price {q['yesterday']}")
-            if q.get("today"):
-                bits.append(f"today's so far {q['today']}")
-            if g in snap.get("holdings", {}) or g in snap.get("shelves", {}):
-                if q.get("pays"):
-                    bits.append(f"best buyer pays {q['pays']}")
-                if q.get("asks"):
-                    bits.append(f"cheapest stall asks {q['asks']}")
-            return text + (f" ({', '.join(bits)})" if bits else "")
+                text += f" (for Call It talk only: yesterday's day price {q['yesterday']})"
+            return text
 
         parts.append("The Market board right now (public, live; these are the figures on the "
-                     "student's own screens, so you CAN see the board): "
-                     + "; ".join(one(g, q) for g, q in mk.items() if q.get("going")) + ".")
+                     "student's own screens, so you CAN see the board. Say what the Market does "
+                     "ONLY with these two live numbers, in these words: \"the Market pays N\" "
+                     "and \"stalls sell at N\"; never call one number \"the Market price\"): "
+                     + "; ".join(one(g, q) for g, q in mk.items()) + ".")
     lt = snap.get("letter")
     if lt:
         parts.append(
@@ -828,7 +942,7 @@ def _mentioned_good(message: str) -> str | None:
 # Plain mechanics answers: (pattern, text). Numbers come from template.py and the
 # service modules; GAME_GUIDE is the same facts for the model.
 _MECHANICS: tuple[tuple[re.Pattern, str], ...] = tuple(
-    (re.compile(p, re.I), t) for p, t in (
+    (re.compile(p, re.I), _fill_guide(t)) for p, t in (
         (r"(how|where|what).*(fish|dock|cast|angl)|\bfishing\b",
          "Casting at the Docks costs 3 effort. You choose the water: the shallows give steady small "
          "fish, the deep is riskier with a chance at trophies. Every cast draws on one shared harbour "
@@ -850,10 +964,13 @@ _MECHANICS: tuple[tuple[re.Pattern, str], ...] = tuple(
          "The dawn report is your morning after the close: overnight shop sales, what your works made, "
          "who bought from your stalls, the price movers, your standing against rivals, yesterday's "
          "forecast and today's errands."),
+        (r"\brent\b|lease|landlord",
+         "{LEASE_CANNED}"),
         (r"works|facilit|upkeep|\bbuild\b|worker|scrubber",
          "A works makes goods every night and owes upkeep every night, profitable or not. Builds run "
-         "from 120 coppers for a field to 900 for the Crown's dyeworks, in three tiers. Workers help "
-         "but each adds less than the last, and a scrubber costs 250 coppers."),
+         "from {BUILD_LO} coppers for a first tier to {BUILD_HI} for the Crown's dyeworks, in three "
+         "tiers. Workers help but each adds less than the last, and a scrubber costs {SCRUBBER} "
+         "coppers. Your dawn report lists last night's upkeep and wages."),
         (r"loan|broke|fresh start|bankrupt",
          "If you hold under 30 coppers the Guild will lend you 120 as a fresh start, with gentle daily "
          "interest that comes out of your coppers above a small cushion. It is a second act, not a "
@@ -868,7 +985,7 @@ _MECHANICS: tuple[tuple[re.Pattern, str], ...] = tuple(
         (r"dress|decorat|awning|lantern|bunting|slot|front\b",
          "Dressing pieces show on your shopfront and carry perks like more walk-ins, more patience or a "
          "longer rush. Slots grow with rank, from 2 at Peddler to 8 at Magnate, and the Fine Front "
-         "(600 coppers) and Grand Front (2,500) add room."),
+         "({FINE_PRICE} coppers) and Grand Front ({GRAND_PRICE}) add room, at a dearer lease."),
         (r"\blane\b|stall|bid\b|sell now|order",
          "In a lane, sellers are stalls cheapest first and buyers queue keenest first. At a price that "
          "deals right now the button says \"Sell now\"; past that you open a stall that waits its turn. "
@@ -885,25 +1002,22 @@ def _canned_price_talk(message: str, snap: dict) -> str | None:
     info = going.get(gid) if gid else None
     if info is None and snap.get("board"):
         gid, info = next(iter(snap["board"].items()))
-        info = {"going": info["going"], "change_pct": info["change_pct"]}
-    if info is None:
+    if info is None or not (info.get("pays") or info.get("asks")):
         return None
     from .. import template as T
 
     name = T.GOODS[gid].name
-    move = ""
-    if info.get("change_pct"):
-        move = f", {info['change_pct']:+.0f}% on yesterday's close"
+    live = _live_words(info)
     conds = snap.get("conditions") or []
     why = (f" In force today: {conds[0].rstrip('.! ')}." if conds else "")
     if re.search(r"why|expensive|cheap|up\b|down\b|jump|drop|spike|crash", m):
-        return (f"{name} is going for {info['going']}{move}.{why} A price moves when something shifts "
+        return (f"For {name.lower()} right now, {live}.{why} A price moves when something shifts "
                 "the buyers or the sellers, so look for what changed on either side: news, a rule, "
                 "a rush of stock, a rush of shoppers.")
-    return (f"I will not set your price, but here is a read: {name.lower()} is going for "
-            f"{info['going']}{move}. Tag above that and you rely on shoppers who do not compare; tag "
-            "below and you sell quickly but leave money behind. Your rush card shows where your own "
-            "line sits.")
+    return (f"I will not set your price, but here is a read: for {name.lower()}, {live}. A "
+            "shopper can buy from a stall instead of you, so a tag far over what stalls sell at "
+            "leans on shoppers who do not compare, and selling to the Market gets you only what it "
+            "pays. Your rush card shows where your own customers' budgets sit.")
 
 
 def canned_reply(message: str, snap: dict | None, rng: random.Random | None = None) -> str:
@@ -929,17 +1043,13 @@ def canned_reply(message: str, snap: dict | None, rng: random.Random | None = No
         gid = _mentioned_good(message)
         t = next((x for x in tests if x["good"] == gid), tests[0])
         hi, lo = t["high"], t["low"]
-        name = {"unit elastic": "That is unit elastic demand: the higher tag lost you buyers in "
-                                "the same proportion it gained you coppers a sale.",
-                "inelastic": "That is inelastic demand over that range: the higher tag lost you "
-                             "few enough buyers that it took more.",
-                "elastic": "That is elastic demand over that range: the higher tag lost you so "
-                           "many buyers that it took less."}[t["verdict"]]
-        return (f"Your own till has the answer for {t['good']}. At {hi['tag']} you sold "
-                f"{hi['units']}, which is {hi['coins']} coppers. At {lo['tag']} you sold "
-                f"{lo['units']}, which is {lo['coins']}. {name} It is the Revenue test in your "
-                "Ledger of Seals. One caution: it only holds if the shelf did not sell out on "
-                "either day.")
+        return (f"Your till shows {t['good']} at {hi['tag']}: {hi['units']} sold for "
+                f"{hi['coins']} coppers on day {hi['day']}, and at {lo['tag']}: {lo['units']} "
+                f"for {lo['coins']} on day {lo['day']}. Those were different crowds on those two "
+                "days, so this is not a clean comparison, and it cannot tell you whether demand "
+                "is elastic. For a clean one, read the budget chart on your rush card, which is "
+                "one crowd at every price, or ring the practice bell that props the door open: "
+                "the same faces come back at a new tag. That is the Revenue test done right.")
     eff, cap = snap.get("effort"), snap.get("effort_cap", 40)
     rank = snap.get("rank") or {}
 
@@ -1025,8 +1135,8 @@ def canned_reply(message: str, snap: dict | None, rng: random.Random | None = No
     b = snap.get("board") or {}
     if b:
         g, info = next(iter(b.items()))
-        options.append(f"That one is outside my notes. What I can see is {g} going for "
-                       f"{info['going']} on the Board. Ask me with the topic in it, like "
+        options.append(f"That one is outside my notes. What I can see is {g} on the Board: "
+                       f"{_live_words(info)}. Ask me with the topic in it, like "
                        "elasticity, a ceiling or your last rush, and I will answer from what I know.")
     if not options:
         options.append("That one is outside my notes, but ask me again with the topic in it, like "
@@ -1240,6 +1350,31 @@ async def _attempted_today(db: AsyncSession, world: World, player: Player, quest
         select(func.count()).select_from(CheckAttempt).where(
             CheckAttempt.player_id == player.id, CheckAttempt.question_id == question_id,
             CheckAttempt.world_day == world.world_day)))
+
+
+async def letter_exchange(db: AsyncSession, world: World, player: Player) -> dict | None:
+    """Today's answered letter as the server recorded it: the question, every
+    answer in order with its mark and Pip's reply (the first answer, then each
+    refinement), and the mark that stands (the latest). A reload rebuilds the
+    letter from this, so a refined answer never falls back to its first mark.
+    None when today's letter is not answered. A pure read."""
+    q = await daily_question(db, world, player)
+    if q is None:
+        return None
+    rows = (await db.scalars(
+        select(CheckAttempt).where(
+            CheckAttempt.world_id == world.id, CheckAttempt.player_id == player.id,
+            CheckAttempt.question_id == q.id, CheckAttempt.world_day == world.world_day)
+        .order_by(CheckAttempt.created_at, CheckAttempt.id))).all()
+    if not rows:
+        return None
+    turns = [{"answer": r.answer, "score": int(r.score), "correct": bool(r.correct),
+              "feedback": r.feedback or ""} for r in rows]
+    used = max(0, len(rows) - 1)
+    return {"question_id": q.id, "kind": q.kind, "prompt": _plain(q.prompt),
+            "turns": turns, "standing": turns[-1],
+            "rounds_left": (max(0, REFINES_PER_QUESTION_PER_DAY - used)
+                            if q.kind == "free" else 0)}
 
 
 async def answered_check_today(db: AsyncSession, world: World, player: Player) -> bool:
@@ -1750,7 +1885,9 @@ async def refine_check(db: AsyncSession, world: World, player: Player,
             select(CheckAttempt)
             .where(CheckAttempt.player_id == player.id,
                    CheckAttempt.question_id == question_id)
-            .order_by(CheckAttempt.id)
+            # oldest first by time (ids are random uuids, so "the prior mark"
+            # read by id could be any attempt)
+            .order_by(CheckAttempt.created_at, CheckAttempt.id)
         )
     ).all()
     if not attempts:

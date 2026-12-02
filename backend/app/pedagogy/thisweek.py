@@ -61,13 +61,16 @@ async def this_week(db: AsyncSession, world: World) -> dict:
     concept = WEEK_CONCEPTS.get(week, ("", []))[0]
     if running:
         r = running[0]
-        goods = ", ".join(T.GOODS[g].name.lower() for g in r["goods"] if g in T.GOODS)
+        names = [T.GOODS[g].name.lower() for g in r["goods"] if g in T.GOODS]
+        goods = (names[0] if len(names) == 1 else
+                 ", ".join(names[:-1]) + " and " + names[-1] if names else "")
         items.append({
             "key": "lesson", "minutes": MINUTES["lesson_watch"], "tab": "dashboard",
             "title": f"Lesson running: {r['title']}",
             "detail": (f"Started on day {r['start_day']}; its last step fires at the close "
                        f"of day {r['ends_day']}."
-                       + (f" Watch the {goods} chart." if goods else "")),
+                       + (f" Watch the {goods} {'chart' if len(names) == 1 else 'charts'}."
+                          if goods else "")),
             "action": "See the price charts"})
     else:
         lesson_id = LESSON_FOR_WEEK.get(week)

@@ -449,6 +449,45 @@ def _house_row(row: dict, viewer_team: uuid.UUID | None, leader_score: int) -> d
             "you": viewer_team is not None and row["team_id"] == viewer_team}
 
 
+def standing_of(board: list[dict], team_id: uuid.UUID | None, as_of: str) -> dict | None:
+    """THE rank and gap a house is shown during the Wars, on every screen:
+    its place of all houses in the race, and the gap to the house directly
+    above it (or, in first place, its lead over the house below). Screens
+    showed "2nd, 52 behind Lantern", "3rd, 72 behind Anchor" and "3rd, 2
+    behind Lantern" within minutes, from snapshots, the leader and the house
+    above. `as_of` names when it was true ("now", or "at the close of day
+    N" for the dawn's snapshot). Pure."""
+    if not board or team_id is None:
+        return None
+    i = next((k for k, r in enumerate(board) if r["team_id"] == team_id), None)
+    if i is None:
+        return None
+    me = board[i]
+    above = next((r for r in reversed(board[:i]) if r["score"] > me["score"]), None)
+    below = next((r for r in board[i + 1:] if r["score"] < me["score"]), None)
+    out = {"pos": me["pos"], "of": len(board), "score": me["score"], "as_of": as_of,
+           "tied": sum(1 for r in board if r["pos"] == me["pos"]) > 1,
+           "above": ({**profile_svc.house_view(above["team"]), "score": above["score"],
+                      "gap": above["score"] - me["score"]} if above else None),
+           "below": ({**profile_svc.house_view(below["team"]), "score": below["score"],
+                      "lead": me["score"] - below["score"]} if below else None)}
+    name = me["team"].name
+    place = _ordinal(me["pos"]) + (" (shared)" if out["tied"] else "")
+    if out["above"]:
+        out["line"] = (f"{name} is {place} of {len(board)}, {out['above']['gap']} behind "
+                       f"{out['above']['name']}")
+    elif out["below"]:
+        out["line"] = (f"{name} is {place} of {len(board)}, {out['below']['lead']} ahead of "
+                       f"{out['below']['name']}")
+    else:
+        out["line"] = f"{name} is {place} of {len(board)}"
+    return out
+
+
+def _ordinal(n: int) -> str:
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
 def _sources_view(t: Tally, pid: uuid.UUID, day: int) -> list[dict]:
     return [{"key": k, "label": s["label"], "unit": s["unit"],
              "units": t.units_of(pid, day, k), "cap": s["cap"],
@@ -500,6 +539,7 @@ async def view(db: AsyncSession, world: World, player: Player) -> dict:
         "day": None, "of": None, "first_day": None, "last_day": None,
         "starts": None, "schedule": [], "objective": None, "race": [],
         "handicap": None, "me": None, "house": [], "honours": [], "final": None,
+        "standing": None,
         "rules": rules_view(), "titles": await titles_for(db, player),
     }
     if status == "idle" or win is None:
@@ -519,6 +559,7 @@ async def view(db: AsyncSession, world: World, player: Player) -> dict:
                       "objective": _objective_public(win.objective_on(d))}
                      for d in win.days],
         "race": [_house_row(r, player.team_id, leader_score) for r in board],
+        "standing": standing_of(board, player.team_id, "now"),
         "handicap": {"largest": t.handicap,
                      "note": "A day's points are multiplied by the largest house's size "
                              "and divided by your own."},
@@ -801,7 +842,7 @@ async def dawn_block(db: AsyncSession, world: World, player: Player, day: int) -
         return {"day": day, "index": 0, "of": win.of, "opening": True, "final": False,
                 "objective": _objective_public(key), "house": None, "leader": None,
                 "race": [], "me": None, "champion": None, "champions": [], "honours": [],
-                "won": False}
+                "won": False, "standing": None}
     if not (win.first_day <= day <= win.last_day):
         return None
     snap = await db.scalar(
@@ -830,6 +871,7 @@ async def dawn_block(db: AsyncSession, world: World, player: Player, day: int) -
         "race": [{"house": profile_svc.house_view(r["team"]), "pos": r["pos"],
                   "score": r["score"], "day_score": r["days"][-1]["score"],
                   "you": r["team_id"] == player.team_id} for r in board],
+        "standing": standing_of(board, player.team_id, f"at the close of day {day}"),
         "me": {"points": t.points_of(player.id, day), "counts": t.counts(player),
                "sources": [s for s in _sources_view(t, player.id, day) if s["units"]]},
         "next": (_objective_public(win.objective_on(day + 1))

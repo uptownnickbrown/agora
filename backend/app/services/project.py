@@ -132,12 +132,14 @@ def gift_needed(remaining: int, terms: dict) -> int:
 def match_line(terms: dict, today: int) -> str | None:
     if not terms["on"]:
         return None
+    # Said only while the match is on. Announced the day before ("on the last
+    # day the Guild matches every gift"), it told a competitive class to wait,
+    # and the fund filled before anyone could give into the match.
+    if not terms["from_day"] <= today <= terms["to_day"]:
+        return None
     rate = ("copper for copper" if terms["pct"] == 100
             else f"{terms['pct']} coppers for every hundred")
-    when = ("Today" if terms["from_day"] <= today <= terms["to_day"]
-            else "On the last day" if terms["from_day"] == terms["to_day"]
-            else f"From day {terms['from_day']}")
-    return (f"{when} the Guild matches every gift, {rate}, "
+    return (f"Today the Guild matches every gift, {rate}, "
             f"up to {terms['cap']} coppers in all.")
 
 
@@ -636,8 +638,9 @@ async def close_hook(db: AsyncSession, world: World) -> dict | None:
             world_id=world.id, world_day=world.world_day, kind="event",
             title="Last call for the lighthouse",
             body=(f"The fund stands at {proj.raised} of {proj.target} coppers, {short} short, "
-                  f"and it closes at tomorrow's bell. Tomorrow the Guild matches every gift, "
-                  f"{rate}, up to {terms['cap_left']} coppers. {REFUND_RULE}")))
+                  f"and it closes at the bell on day {terms['to_day']}. On day "
+                  f"{terms['to_day']}, the last, the Guild matches every gift, {rate}, up to "
+                  f"{terms['cap_left']} coppers. {REFUND_RULE}")))
         await emit(db, world, "project_last_call",
                    {"project": proj.key, "raised": int(proj.raised),
                     "target": int(proj.target), "match_pct": terms["pct"],

@@ -34,7 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import template as T
 from ..engine.orderbook import Order as EngineOrder
-from ..engine.flow import shortfall
+from ..engine.flow import shortfall, standing_queue
 from ..engine.orderbook import OrderBook
 from ..models import (
     CrierPost,
@@ -638,7 +638,15 @@ async def snapshot_day(db: AsyncSession, world: World, unfilled: dict[str, int])
         buy = town.get(good_id, {}).get("buy")
         # Everyone who came for the good at the legal price and went unserved:
         # those who gave up and those still queueing at the bell (flow.shortfall).
-        unmet = round(shortfall(buy.state)) if buy is not None else 0
+        # Plus the queue still standing at a binding ceiling at the bell: they
+        # came for it at the legal price and the town had none to sell them.
+        # (`w` counts only the queue's growth, so take the larger of the two.)
+        unmet = 0
+        if buy is not None:
+            st = buy.state or {}
+            queue = standing_queue(st, rules_for(world, good_id)["ceiling"])
+            unmet = round(float(st.get("u") or 0.0)
+                          + max(0.0, float(st.get("w") or 0.0), queue))
         db.add(PriceSnapshot(
             world_id=world.id, good_id=good_id, world_day=world.world_day,
             open=m.get("open"), high=m.get("high"), low=m.get("low"), close=m.get("last"),

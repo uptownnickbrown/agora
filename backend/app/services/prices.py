@@ -141,7 +141,8 @@ def latest(days: dict[int, dict] | None) -> dict | None:
 
 
 async def quotes(db: AsyncSession, world: World, *, town: dict | None = None,
-                 marks: dict | None = None, days: int = 21) -> dict[str, dict]:
+                 marks: dict | None = None, days: int = 21,
+                 player=None) -> dict[str, dict]:
     """Every unlocked good's live and official prices, from one place:
 
       going                what a unit changes hands for right now
@@ -154,7 +155,14 @@ async def quotes(db: AsyncSession, world: World, *, town: dict | None = None,
       series               day prices of the last `days` closed days, oldest first
       change_pct           going against day_price_yesterday, in percent
       volume_today         units printed today (merchants' and the town's)
-    A pure read."""
+
+    The two LIVE numbers every screen and character uses to say what the
+    Market does are `market_pays` ("the Market pays N": sell now) and
+    `market_asks` ("stalls sell at N": buy now). None means nobody stands on
+    that side. `day_price_yesterday` is named as "yesterday's day price" and
+    appears only where a forecast is discussed. With `player`, that player's
+    own resting orders are left out of both live numbers (your own bid is not
+    what the Market pays you). A pure read."""
     from .market import day_marks, going_price, good_unlocked, rules_for
 
     town, bands = await _bands(db, world, town)
@@ -165,6 +173,15 @@ async def quotes(db: AsyncSession, world: World, *, town: dict | None = None,
         .group_by(DbOrder.good_id, DbOrder.side))).all()
     bids = {g: hi for g, side, hi, lo in touch if side == "buy"}
     asks = {g: lo for g, side, hi, lo in touch if side == "sell"}
+    pays, sells = bids, asks
+    if player is not None:
+        others = (await db.execute(
+            select(DbOrder.good_id, DbOrder.side, func.max(DbOrder.price), func.min(DbOrder.price))
+            .where(DbOrder.world_id == world.id, DbOrder.status == "open",
+                   DbOrder.remaining > 0, DbOrder.player_id != player.id)
+            .group_by(DbOrder.good_id, DbOrder.side))).all()
+        pays = {g: hi for g, side, hi, lo in others if side == "buy"}
+        sells = {g: lo for g, side, hi, lo in others if side == "sell"}
     today = world.world_day
     past = await record(db, world, today - days, today - 1)
     live = await _prints(db, world, today, today)
@@ -183,7 +200,7 @@ async def quotes(db: AsyncSession, world: World, *, town: dict | None = None,
                                rules_for(world, g.id))
         change = round((going - yesterday) * 100.0 / yesterday, 1) if going and yesterday else 0.0
         out[g.id] = {
-            "going": going, "market_pays": bids.get(g.id), "market_asks": asks.get(g.id),
+            "going": going, "market_pays": pays.get(g.id), "market_asks": sells.get(g.id),
             "day_price": now[0] if now else None, "day_price_how": now[1] if now else None,
             "day_price_yesterday": yesterday,
             "last_print": newest["print"] if newest else None,

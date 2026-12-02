@@ -1735,7 +1735,7 @@ async def resolve_day(db: AsyncSession, world: World) -> dict | None:
         void = True
     elif void:
         outcome = {"option": None, "label": None, "actual": None, "base": spec["base"],
-                   "explanation": "The market was too quiet to call today, so nobody is marked."}
+                   "explanation": "The market was too quiet to call that day, so nobody is marked."}
         row.state = "void"
     elif await _news_untested(db, world, row, actual):
         # The question was about news, and not one unit changed hands: the
@@ -1746,7 +1746,7 @@ async def resolve_day(db: AsyncSession, world: World) -> dict | None:
         name = spec.get("good_name") or "It"
         outcome = {"option": None, "label": None, "actual": None, "base": spec["base"],
                    "untraded": {"tape": actual},
-                   "explanation": f"{name} did not change hands at all today, so the {actual} in "
+                   "explanation": f"{name} did not change hands at all that day, so the {actual} in "
                                   "the lane is an old sign still hanging, not a price anyone "
                                   "paid. The news was real and no trade tested it, so nobody "
                                   "is marked on this call. The reason you chose still counts."}
@@ -1827,7 +1827,23 @@ async def _news_untested(db: AsyncSession, world: World, row: Forecast, actual: 
     units = await db.scalar(select(func.coalesce(func.sum(DbTrade.qty), 0)).where(
         DbTrade.world_id == world.id, DbTrade.good_id == spec["good_id"],
         DbTrade.world_day == world.world_day))
-    return int(units or 0) == 0
+    if int(units or 0) > 0:
+        return False
+    # The same count the Market board shows ("5 dealt today"): the town's own
+    # deals between townsfolk and caravans changed hands too. A call voided
+    # for "did not change hands" while the board showed garment trades was a
+    # correct call thrown away.
+    return await units_dealt_today(db, world, spec["good_id"]) == 0
+
+
+async def units_dealt_today(db: AsyncSession, world: World, good: str) -> int:
+    """Units of `good` that changed hands today by the Market board's count
+    (prices.quotes `volume_today`: merchants' trades and the town's own). A
+    pure read; valid until the close's open_day wipes the day's tallies."""
+    from .market import day_marks
+
+    m = (await day_marks(db, world)).get(good) or {}
+    return int(m.get("volume", 0) or 0) + int(m.get("town_volume", 0) or 0)
 
 
 async def resolve_today(db: AsyncSession, world: World) -> dict | None:
@@ -1854,7 +1870,7 @@ async def _honesty_notes(db: AsyncSession, world: World, spec: dict, opt: str,
             DbTrade.world_id == world.id, DbTrade.good_id == spec["good_id"],
             DbTrade.world_day == world.world_day)) or 0)
         if units == 0:
-            out.append("No merchant traded it today, so that price was set by the townsfolk "
+            out.append("No merchant traded it that day, so that price was set by the townsfolk "
                        "and the caravans dealing among themselves. Treat it as a thin signal.")
         elif units < LIVE_VOLUME:
             out.append(f"Only {units} {'unit' if units == 1 else 'units'} changed hands, so one "
@@ -1884,12 +1900,11 @@ def _actual_line(spec: dict, actual: int, how: str = "vwap") -> str:
         # Fewer than MIN_PRINT_UNITS changed hands between merchants: there is
         # nothing to average, and saying "the average of the day's trades"
         # beside "0 units changed hands" contradicts itself.
-        return (f"{name} ended the day at {actual} (too few units changed hands between "
-                f"merchants to average, so the day's last price in the lane stands; "
-                f"it was {base} {then}).")
+        return (f"{name} ended the day at {actual}, its last price in the lane: too few units "
+                f"changed hands between merchants to take an average, and it was {base} {then}.")
     if metric == "close":
-        return (f"{name} settled at {actual} for the day (the average of the day's trades by "
-                f"units, held inside the town's price band; it was {base} {then}).")
+        return (f"{name} settled at {actual}, the average of the day's trades by units, "
+                f"and it was {base} {then}.")
     if metric == "volume":
         return f"{actual} {name.lower()} changed hands (it was {base} {then})."
     if metric == "total_volume":

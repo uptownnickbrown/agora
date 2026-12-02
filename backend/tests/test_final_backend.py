@@ -435,7 +435,9 @@ async def test_simultaneous_calls_stop_at_the_cap(monkeypatch):
 
     world = types.SimpleNamespace(id=uuid.uuid4(), world_day=5, config={"llm_daily_budget_cents": 1})
     hold = llm._hold_for(llm.ROUTES["grade"], "claude-haiku-5-5")
-    room = llm.daily_cap_micros(world) // hold + 1     # calls the cap has room to start
+    # Calls the cap has room to start: each starts while anything is left, so
+    # ceil(cap / hold) (cap // hold + 1 was off by one when hold divides the cap).
+    room = -(-llm.daily_cap_micros(world) // hold)
     sent = {"n": 0}
 
     async def slow(**kw):

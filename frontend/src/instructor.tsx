@@ -117,7 +117,7 @@ function PriceCard({ good, pts }: { good: string; pts: any[] }) {
         <svg className="sparkline" width={W} height={H + (short.length ? B : 0)}
              viewBox={`0 0 ${W} ${H + (short.length ? B : 0)}`} role="img"
              style={{ maxWidth: "100%", height: "auto" }}
-             aria-label={`${good} day prices${latest ? `; unfilled demand of ${latest.unfilled} units on day ${latest.day}` : ""}`}>
+             aria-label={`${good} day prices${latest ? `; unfilled demand of ${unitsWord(latest.unfilled)} on day ${latest.day}` : ""}`}>
           <polyline fill="none" stroke="#5c7a4f" strokeWidth={2} strokeLinejoin="round"
                     strokeLinecap="round"
                     points={seen.map((p) => `${X(p.day).toFixed(1)},${Y(p.close).toFixed(1)}`).join(" ")} />
@@ -127,19 +127,23 @@ function PriceCard({ good, pts }: { good: string; pts: any[] }) {
             <rect key={p.day} x={X(p.day) - 2.5} width={5} rx={1}
                   y={H + B - 1 - Math.max(2, (p.unfilled / top) * (B - 3))}
                   height={Math.max(2, (p.unfilled / top) * (B - 3))} fill="#c4633e">
-              <title>{`Day ${p.day}: demand for ${p.unfilled} units went unfilled`}</title>
+              <title>{`Day ${p.day}: demand for ${unitsWord(p.unfilled)} went unfilled`}</title>
             </rect>
           ))}
         </svg>
       )}
       {latest && (
         <div style={{ fontSize: SMALL, lineHeight: 1.35, color: "var(--terracotta-dark)", fontWeight: 600 }}>
-          Unfilled demand: {latest.unfilled} units on day {latest.day}
+          Unfilled demand: {unitsWord(latest.unfilled)} on day {latest.day}
           {worst && worst.day !== latest.day ? ` (most: ${worst.unfilled} on day ${worst.day})` : ""}
         </div>
       )}
     </div>
   );
+}
+
+function unitsWord(n: number): string {
+  return `${n} ${n === 1 ? "unit" : "units"}`;
 }
 
 function copyText(text: string, notify: Notify, done: string) {
@@ -974,10 +978,10 @@ const PARAM_FIELDS: Record<string, { label: string; type: string; step?: number;
   price: { label: "Price (coppers)", type: "number", min: 1, def: "" },
   per_unit: { label: "Per unit (coppers)", type: "number", def: "" },
   days: { label: "Days", type: "number", min: 1, max: 14, def: 3 },
-  price_mult: { label: "Price multiplier", type: "number", step: 0.1, min: 0.1, max: 5, def: 1.5,
-                hint: "Above 1, the townsfolk pay and charge more." },
-  qty_mult: { label: "Quantity multiplier", type: "number", step: 0.1, min: 0.1, max: 5, def: 0.5,
-              hint: "Below 1 creates scarcity; above 1, a glut." },
+  price_mult: { label: "Curve height (times)", type: "number", step: 0.1, min: 0.1, max: 5, def: 1.5,
+                hint: "Shifts the curve, never the price: above 1, every seller asks more (a supply shock) or every buyer will pay more (a demand shock) for the same quantity. The market price follows from trading." },
+  qty_mult: { label: "Curve width (times)", type: "number", step: 0.1, min: 0.1, max: 5, def: 0.5,
+              hint: "The quantity offered or wanted at every price: below 1, scarcity; above 1, a glut." },
   per_player_per_day: { label: "Per merchant per day", type: "number", min: 1, max: 20, def: 3 },
   closed: { label: "Fishery", type: "bool", def: true },
   auction_id: { label: "Auction name", type: "text", def: "glowdye-1" },
@@ -1517,7 +1521,10 @@ function Heatmap({ wid, focusLo }: { wid: string; focusLo?: string }) {
       <div className="panel" style={{ padding: "12px 16px" }}>
         <div className="row" style={{ alignItems: "center", gap: 10 }}>
           <h3 style={{ margin: 0 }}>Mastery heatmap</h3>
-          <span className="plaque">class average <b>{data.class_avg ?? "—"}%</b></span>
+          <span className="plaque" title="The Gradebook's mastery averaged over the class: an objective with no evidence yet counts as 0. The same figure as the Dashboard and the Monday Brief.">
+            class mastery <b>{data.class_graded ?? "—"}%</b></span>
+          {data.class_avg != null && <span className="muted" style={{ fontSize: 13 }}>
+            {data.class_avg}% on what has been assessed</span>}
           <span className="plaque">{data.students.length} students ×{" "}
             {data.los.length} objectives</span>
           {weakest.length > 0 && (
