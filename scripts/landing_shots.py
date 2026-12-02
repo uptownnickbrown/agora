@@ -59,6 +59,8 @@ SHOP = "/src/game/places/shop/lab.html"
 MARKET = "/src/game/places/market/lab.html"
 RING = "/src/game/places/ring/lab.html"
 GUILD = "/src/game/places/guild/lab.html"
+DOCKS = "/src/game/places/docks/lab.html"
+CARAVAN = "/src/game/places/caravan/lab.html"
 
 # The practice item the "question" shot wants, and the wrong option to tap.
 # The server picks a practice item per visitor, so the script first clears the
@@ -81,8 +83,9 @@ LESSON_OPEN = '.panel:has(h3:text-is("Lessons")) table'
 # steps:    what to do before the picture (see run_steps). Waits lean on class
 #           names, not on wording: the game's copy is edited far more often
 # clip:     None = the viewport; otherwise what to cut out (see clip_rect)
-# out:      (file, width in px) for each size written. A "-2x" file is the same
-#           picture larger, for dense screens (index.html offers both in srcset)
+# out:      (file, width in px) for each size written. "-sm" and "-2x" files are
+#           the same picture smaller and larger (index.html offers them in srcset,
+#           so an ordinary screen downloads the small one and a dense one the large)
 SHOTS: list[dict] = [
     # ── the frame under the headline (also the video's stand-in) ──
     dict(name="hero-town", who="visitor", url="/#/{wid}", viewport=(1440, 810),      # 16:9; the hub's side panels are cramped at 1280
@@ -94,35 +97,36 @@ SHOTS: list[dict] = [
 
     # ── every mechanic is a syllabus concept ──
     dict(name="rush", who="lab", url=SHOP + "?preset=mid&view=rush&seed=12", viewport=PHONE,
-         steps=[("wait_for", ".a2-rush__hags"), ("wait", 900)], clip=None,
-         out=[("rush.webp", 600), ("rush-2x.webp", 780)]),
+         steps=[("wait_for", ".a2-rush__who"), ("wait_for", ".a2-rush__act button"), ("wait", 900)], clip=None,
+         # ^ the first customer at the counter with their choices up (after the "Open!" beat and their line). Which choices they offer depends on the build: match the alt text
+         out=[("rush-sm.webp", 400), ("rush.webp", 600), ("rush-2x.webp", 780)]),
     dict(name="reveal", who="lab", url=SHOP + "?preset=mid&view=reveal&seed=12", viewport=PHONE,
          steps=[("wait_for", ".a2-reveal__cardhead"), ("wait", 3500),
                 ("scroll_to", "document.querySelector('.a2-reveal__cardhead').parentElement", -5), ("wait", 900)],   # the card's title and Pip's question both in view
-         clip=None, out=[("reveal.webp", 600), ("reveal-2x.webp", 780)]),
+         clip=None, out=[("reveal-sm.webp", 400), ("reveal.webp", 600), ("reveal-2x.webp", 780)]),
     dict(name="lane", who="lab", url=MARKET + "?scenario=mid&good=bread", viewport=PHONE,
          steps=[("wait_for", ".a2-who--stall"), ("wait", 1800)], clip=None,
-         out=[("lane.webp", 600), ("lane-2x.webp", 780)]),
+         out=[("lane-sm.webp", 400), ("lane.webp", 600), ("lane-2x.webp", 780)]),
     dict(name="ring", who="lab", url=RING + "?cart=buy&at=6300&freeze=1", viewport=PHONE,
          steps=[("wait_for", ".a2-rc__dialwrap"), ("wait", 1500)], clip=None,
-         out=[("ring.webp", 600), ("ring-2x.webp", 780)]),
+         out=[("ring-sm.webp", 400), ("ring.webp", 600), ("ring-2x.webp", 780)]),
     dict(name="lighthouse", who="lab", url=GUILD + "?place=guild&room=lighthouse&week=6&project=near", viewport=PHONE,
          steps=[("wait_for", ".a2-lh-paint"), ("wait", 1800),
                 ("scroll_to", "document.querySelector('.a2-lh-paint')", -95), ("wait", 500)],
-         clip=None, out=[("lighthouse.webp", 600), ("lighthouse-2x.webp", 780)]),
+         clip=None, out=[("lighthouse-sm.webp", 400), ("lighthouse.webp", 600), ("lighthouse-2x.webp", 780)]),
 
     # ── the Monday Brief ──
     dict(name="brief-top", who="email", viewport=(700, 900), steps=[("wait", 600)],
          clip=("email", None, "What happened in your economy"),
-         out=[("brief-top.webp", 1240)], quality=80),
+         out=[("brief-top.webp", 1040), ("brief-top-800.webp", 800)], quality=80),
     dict(name="brief-questions", who="email", viewport=(700, 900), steps=[("wait", 600)],
          clip=("email", "Discussion questions", "Where this week's evidence came from"),
-         out=[("brief-questions.webp", 1240)], quality=80),
+         out=[("brief-questions.webp", 1040), ("brief-questions-800.webp", 800)], quality=80),
 
     # ── one-click lessons ──
     dict(name="lesson", who="instructor", url="/#/{wid}", viewport=DESK,
          steps=[("tab", "Interventions"), ("click", LESSON_TILE), ("wait_for", LESSON_OPEN), ("wait", 700)],
-         clip=("panels", ["Lessons"], 16), out=[("lesson-1600.webp", 1600), ("lesson-2x.webp", 2240)], quality=84),
+         clip=("panels", ["Lessons"], 16), out=[("lesson-1600.webp", 1600), ("lesson-2x.webp", 2240)], quality=80),
 
     dict(name="lesson-m", who="instructor", url="/#/{wid}", viewport=(840, 900),      # phones get a narrower console (above its 760px breakpoint)
          steps=[("tab", "Interventions"), ("click", LESSON_TILE), ("wait_for", LESSON_OPEN), ("wait", 1500)],
@@ -131,25 +135,25 @@ SHOTS: list[dict] = [
     # ── Pip, practice and feedback (the real bank, through a demo visitor) ──
     dict(name="ledger", who="visitor", url="/#/{wid}/roost?view=ledger", viewport=PHONE,
          steps=[("wait_for", ".a2-ledger__tab"), ("click_nth", ".a2-ledger__tab", 2), ("wait", 1200)], clip=None,   # week 3's page
-         out=[("ledger.webp", 600), ("ledger-2x.webp", 780)]),
+         out=[("ledger-sm.webp", 400), ("ledger.webp", 600), ("ledger-2x.webp", 780)]),
     dict(name="chat", who="visitor", url="/#/{wid}/roost?view=chat", viewport=(390, 1700),
          steps=[("wait_for", ".a2-pipcomposer__input"), ("wait", 1500), ("ask_pip", CHAT_QUESTION), ("wait", 1200)],
-         clip=("last_exchange", 6), out=[("chat.webp", 600), ("chat-2x.webp", 780)]),
+         clip=("last_exchange", 6), out=[("chat-sm.webp", 400), ("chat.webp", 600), ("chat-2x.webp", 780)]),
     dict(name="question", who="visitor", url="/#/{wid}/roost?view=letter&lo=" + QUESTION["lo"], viewport=(390, 1400),
          prepare="practice_item",
          steps=[("wait_for", ".a2-check__opt"), ("wait", 900), ("answer_wrong", QUESTION["tap"]), ("wait", 1800)],
-         clip=("css", ".a2-letter__paper", 6), out=[("question.webp", 600), ("question-2x.webp", 780)]),
+         clip=("css", ".a2-letter__paper", 6), out=[("question-sm.webp", 400), ("question.webp", 600), ("question-2x.webp", 780)]),
 
     # ── assessment ──
     dict(name="heatmap", who="instructor", url="/#/{wid}", viewport=DESK,
          steps=[("tab", "Mastery"), ("wait_text", "Class average"), ("wait", 900)],
-         clip=("panels", "*", 16), out=[("heatmap-1600.webp", 1600), ("heatmap-2x.webp", 2240)], quality=84),
+         clip=("panels", "*", 16), out=[("heatmap-1600.webp", 1600), ("heatmap-2x.webp", 2240)], quality=80),
     dict(name="heatmap-grid", who="instructor", url="/#/{wid}", viewport=DESK,
          steps=[("tab", "Mastery"), ("wait_text", "Class average"), ("wait", 900)],
-         clip=("css", ".panel.grow", 14), out=[("heatmap-grid-900.webp", 900)], quality=84),
+         clip=("css", ".panel.grow", 14), out=[("heatmap-grid-900.webp", 900)], quality=80),
     dict(name="gradebook", who="instructor", url="/#/{wid}", viewport=DESK,
          steps=[("tab", "Gradebook"), ("wait_text", "Export CSV"), ("wait", 700)],
-         clip=("panels", ["Gradebook"], 16), out=[("gradebook-1600.webp", 1600), ("gradebook-2x.webp", 2240)], quality=84),
+         clip=("panels", ["Gradebook"], 16), out=[("gradebook-1600.webp", 1600), ("gradebook-2x.webp", 2240)], quality=80),
 
     dict(name="gradebook-m", who="instructor", url="/#/{wid}", viewport=(840, 900),
          steps=[("tab", "Gradebook"), ("wait_text", "Export CSV"), ("wait", 1200)],
@@ -158,22 +162,73 @@ SHOTS: list[dict] = [
     # ── why students come back ──
     dict(name="morning", who="lab", url="/?lab=shell&variant=day&moment=dawn", viewport=PHONE,
          steps=[("wait_for", ".a2-dawn-open"), ("wait", 900), ("tap", 195, 700), ("wait_gone", ".a2-dawn-open"), ("wait", 1600)],   # the first card: the till
-         clip=None, out=[("morning.webp", 600), ("morning-2x.webp", 780)]),
+         clip=None, out=[("morning-sm.webp", 400), ("morning.webp", 600), ("morning-2x.webp", 780)]),
     dict(name="rank", who="lab", url=GUILD + "?place=guild&renown=1140&errands=claimed", viewport=PHONE,
          steps=[("wait_for", ".a2-gh-hall__you"), ("wait", 1600)], clip=None,
-         out=[("rank.webp", 600), ("rank-2x.webp", 780)]),
+         out=[("rank-sm.webp", 400), ("rank.webp", 600), ("rank-2x.webp", 780)]),
     dict(name="undercut", who="lab", url=MARKET + "?scenario=mid&good=bread&alive=0&beat=undercut&at=500", viewport=PHONE,
          steps=[("wait_for", ".a2-mdk__note"), ("wait", 1200)], clip=None,
-         out=[("undercut.webp", 600), ("undercut-2x.webp", 780)]),
+         out=[("undercut-sm.webp", 400), ("undercut.webp", 600), ("undercut-2x.webp", 780)]),
     dict(name="dress", who="lab", url=SHOP + "?preset=mid&view=dress&coins=2600", viewport=PHONE,
          steps=[("wait_for", ".a2-dress__perks"), ("wait", 1600)], clip=None,
-         out=[("dress.webp", 600), ("dress-2x.webp", 780)]),
+         out=[("dress-sm.webp", 400), ("dress.webp", 600), ("dress-2x.webp", 780)]),
+    dict(name="threads", who="lab", url=GUILD + "?place=tavern&puzzle=solved&classResult=1", viewport=PHONE,
+         steps=[("wait_for", ".a2-tv-actions, .a2-tv-cls"), ("wait", 1800)], clip=None,
+         out=[("threads-sm.webp", 400), ("threads.webp", 600), ("threads-2x.webp", 780)]),
+    dict(name="docks", who="lab", url=DOCKS + "?preset=late&view=trophy", viewport=PHONE,
+         steps=[("wait_for", ".a2-dkc"), ("wait", 2200)], clip=None,
+         out=[("docks-sm.webp", 400), ("docks.webp", 600), ("docks-2x.webp", 780)]),
+    dict(name="caravan", who="lab", url=CARAVAN + "?who=sable&side=buys&at=open", viewport=PHONE,
+         steps=[("wait_for", ".a2-cvp-body"), ("wait", 2200)], clip=None,
+         out=[("caravan-sm.webp", 400), ("caravan.webp", 600), ("caravan-2x.webp", 780)]),
 ]
 
-# Painted pieces the page uses small: (source under public/assets, file under landing/art, width)
+# Painted pieces the page uses: (source under public/assets, file under landing/art, width in px).
+# The originals are large PNGs. These are small WebP copies, so the page stays light.
 ARTWORK = [
     ("brand/agora_crest.png", "crest-112.webp", 112),
     ("pip/pip_celebrating.png", "pip-celebrating-300.webp", 300),
+    ("pip/pip_branch.png", "pip-branch-720.webp", 720),
+    # the seven-week arc: one painted card per event
+    ("events/merchant.png", "event-merchant.webp", 600),
+    ("events/merchant.png", "event-merchant-400.webp", 400),
+    ("events/festival.png", "event-festival.webp", 600),
+    ("events/festival.png", "event-festival-400.webp", 400),
+    ("events/drought.png", "event-drought.webp", 600),
+    ("events/drought.png", "event-drought-400.webp", 400),
+    ("events/decree.png", "event-decree.webp", 600),
+    ("events/decree.png", "event-decree-400.webp", 400),
+    ("events/charter.png", "event-charter.webp", 600),
+    ("events/charter.png", "event-charter-400.webp", 400),
+    ("events/auction.png", "event-auction.webp", 600),
+    ("events/auction.png", "event-auction-400.webp", 400),
+    ("events/lighthouse_fund.png", "event-lighthouse-fund.webp", 600),
+    ("events/lighthouse_fund.png", "event-lighthouse-fund-400.webp", 400),
+    ("events/gray_skies.png", "event-gray-skies.webp", 600),
+    ("events/gray_skies.png", "event-gray-skies-400.webp", 400),
+    ("events/fishery_collapse.png", "event-fishery.webp", 600),
+    ("events/fishery_collapse.png", "event-fishery-400.webp", 400),
+    ("events/lighthouse_lit.png", "event-lighthouse-lit.webp", 600),
+    ("events/lighthouse_lit.png", "event-lighthouse-lit-400.webp", 400),
+    ("events/market_wars.png", "event-market-wars.webp", 600),
+    ("events/market_wars.png", "event-market-wars-400.webp", 400),
+    ("rank/wars_champion.webp", "wars-champion-200.webp", 200),
+    # "every mechanic is a syllabus concept"
+    ("places/market.png", "icon-market.webp", 168),
+    ("goods/bread.png", "icon-bread.webp", 168),
+    ("goods/glowdye.png", "icon-glowdye.webp", 168),
+    ("goods/fish.png", "icon-fish.webp", 168),
+    ("places/workshop.png", "icon-workshop.webp", 168),
+    ("ui/lighthouse_lit.png", "icon-lighthouse.webp", 96),
+    # the instructor's list, the Crier card, the trust strip
+    ("places/boards.png", "icon-boards.webp", 112),
+    ("places/crier.png", "icon-crier.webp", 112),
+    ("ui/coin.png", "icon-coin.webp", 112),
+    ("crier/masthead.png", "crier-masthead-600.webp", 600),
+    ("ui/icon_book.png", "icon-book.webp", 112),
+    ("ui/icon_shield.png", "icon-shield.webp", 64),
+    ("ui/icon_globe.png", "icon-globe.webp", 64),
+    ("recap/laurel.png", "icon-laurel.webp", 64),
 ]
 # The social card is cut from the hero picture (1200x630, JPEG: not every scraper reads WebP).
 SOCIAL = ("hero-town", "social-card.jpg")
@@ -449,10 +504,13 @@ def sync_sizes() -> list[str]:
 def artwork() -> None:
     ART.mkdir(parents=True, exist_ok=True)
     for src, name, width in ARTWORK:
-        im = Image.open(ASSETS / src).convert("RGBA")
-        im = im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)
-        im.save(ART / name, "WEBP", quality=86, method=6)
-        print(f"   art/{name:24s} {im.width}x{im.height}  {(ART / name).stat().st_size / 1024:6.0f} KB")
+        im = Image.open(ASSETS / src)
+        cut_out = im.mode in ("RGBA", "LA", "P") and im.convert("RGBA").getextrema()[3][0] < 255
+        im = im.convert("RGBA" if cut_out else "RGB")
+        w = min(width, im.width)
+        im = im.resize((w, round(im.height * w / im.width)), Image.LANCZOS)
+        im.save(ART / name, "WEBP", quality=86 if cut_out else 70, method=6)   # paintings compress harder than cut-outs
+        print(f"   art/{name:30s} {im.width}x{im.height}  {(ART / name).stat().st_size / 1024:6.0f} KB")
 
 
 def social_card(png: bytes) -> None:
@@ -496,7 +554,7 @@ def main() -> int:
             if png is None:
                 failed.append(shot["name"])
                 continue
-            save(png, shot["out"], shot.get("quality", 80))
+            save(png, shot["out"], shot.get("quality", 74))
             if shot["name"] == SOCIAL[0]:
                 social_card(png)
         browser.close()
