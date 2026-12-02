@@ -9,7 +9,7 @@ import { honourForPiece } from "../../hud/honours";
 import { rankOf } from "../../model";
 import { game, useGame } from "../../store";
 import { errorLine, shopApi } from "./api";
-import { addsNothing, awayLine, collection, farGoal, gainOf, ladder, lastServed, nextGoal, pace, rentLine, rentTonight, Rung, spotName } from "./goal";
+import { addsNothing, awayLine, collection, farGoal, gainOf, gradedName, ladder, lastServed, lossOf, nextGoal, pace, rentLine, rentTonight, Rung, Served, servedOf, spotName } from "./goal";
 import { frontArt, kitArtFallback, pieceArt } from "./kit";
 import { lastRush as lastBell } from "./memory";
 import { GradeMark, Plot, Shopfront, Street } from "./Shopfront";
@@ -173,12 +173,12 @@ export function Dress({ front, onBack, onChanged, focus }: { front: Front; onBac
 
   /* the one next thing, said honestly: only what could really be put out, else whatever opens the next spot */
   /* how many of the street the last rush reached: read from that rush's own till when there is one (any device), else this device's note */
-  const [servedTill, setServedTill] = useState<{ sid: string; served: number; outside: number; day: number } | null>(null);
+  const [servedTill, setServedTill] = useState<(Served & { sid: string }) | null>(null);
   const lastSid = front.rush.last?.session_id ?? null;
   useEffect(() => {
     if (!lastSid || game().offline) return;
     let live = true;
-    shopApi().rushGet(lastSid).then((r) => { if (live && "reveal" in r) setServedTill({ sid: lastSid, served: r.reveal.customers.length, outside: Math.max(0, r.reveal.unmet ?? 0), day: today ?? 0 }); }).catch(() => {});
+    shopApi().rushGet(lastSid).then((r) => { if (live && "reveal" in r) setServedTill({ sid: lastSid, ...servedOf(r.reveal), day: today ?? 0 }); }).catch(() => {});
     return () => { live = false; };
   }, [lastSid]); // eslint-disable-line react-hooks/exhaustive-deps
   const servedNote = useMemo(() => lastServed(playerId), [playerId]);
@@ -197,7 +197,7 @@ export function Dress({ front, onBack, onChanged, focus }: { front: Front; onBac
   const rentNow = rentTonight(front, today);
   /** tonight's bill as it stands: what a purchase must leave in the purse */
   const rentDue = rentNow?.due ?? rent ?? 0;
-  const leaves = (price: number) => (rentDue > 0 && price <= coins && coins - price < rentDue ? ` That leaves ${fmt(coins - price)} in your purse, under tonight's rent of ${rentNow && rentNow.sharePct > 0 && rentNow.takings > 0 ? "about " : ""}${fmt(rentDue)}.` : "");
+  const leaves = (price: number) => (rentDue > 0 && price <= coins && coins - price < rentDue ? ` That leaves ${fmt(coins - price)} in your purse, under tonight's rent of ${rentNow && rentNow.sharePct > 0 && rentNow.takings > 0 ? (rentNow.exact ? "" : "about ") : ""}${fmt(rentDue)}${rentNow && rentNow.sharePct > 0 ? " so far" : ""}.` : "");
   /** people were still outside when the last bell rang: more feet through the door would have sold nothing */
   const crowded = !!served && served.outside >= 2;
   const pickRung = (r: Rung) => {
@@ -311,10 +311,10 @@ export function Dress({ front, onBack, onChanged, focus }: { front: Front; onBac
         sfx.play("fanfare"); setTimeout(() => sfx.play("star"), 380); haptic("success");
         fx.burst({ at, kind: next.grade >= 2 ? "confetti" : "spark", n: next.grade >= 2 ? 30 : 18, dist: 120 });
         fx.ring({ at });
-        fx.floatText({ at: desktop ? at : stage.current, text: `${next.name} ${p.name.replace(/^(The|Old Tam's|Biscuit the) /, "")}`, tone: "star", dy: desktop ? -70 : -34, dur: 1700 });
-        game().notify({ message: `${next.name} ${p.name}: ${perkLine(next.perk, next.perk_text)}`, tone: "good", sound: false });
+        fx.floatText({ at: desktop ? at : stage.current, text: gradedName(next.name, p.name.replace(/^(The|Old Tam's|Biscuit the) /, "")), tone: "star", dy: desktop ? -70 : -34, dur: 1700 });
+        game().notify({ message: `${gradedName(next.name, p.name)}: ${perkLine(next.perk, next.perk_text)}`, tone: "good", sound: false });
         if (next.grade >= 2) window.setTimeout(() => game().pushMoment({
-          kind: "card", key: `gilded-${p.id}`, eyebrow: "The kit maker's finest work", title: `Gilded ${p.name.replace(/^The /, "")}`,
+          kind: "card", key: `gilded-${p.id}`, eyebrow: "The kit maker's finest work", title: gradedName("Gilded", p.name),
           body: `${perkLine(next.perk, next.perk_text)}. Gold leaf catches the light from one end of Shop Row to the other, and your classmates see it on your front.`, art: pieceArt(p.id, p.asset), cta: "Splendid",
         } as any), 1500);
       }, p.equipped && p.onFront ? 300 : 0);
@@ -361,7 +361,8 @@ export function Dress({ front, onBack, onChanged, focus }: { front: Front; onBac
           ].filter(Boolean).join(" ");
           window.setTimeout(() => game().pushMoment({
             kind: "card", key: `front-${f.id}`, eyebrow: "The whole street looks up", title: `The ${name.replace(/^The /, "")} is yours`,
-            body: `${facts} Your classmates will see it on Shop Row. ${NEIGHBOURS[(name.length + spots) % NEIGHBOURS.length]}`, art: frontArt(f.id), cta: spots > slots.used ? "Dress the new spot" : "Splendid",
+            body: `${facts} Your classmates will see it on Shop Row. ${NEIGHBOURS[(name.length + spots) % NEIGHBOURS.length]}`, // the card paints a wide strip, and a tall front cropped to it is a blank band of timber: the Row it now stands on reads whole
+            art: "/assets/scenes/shop_row.webp", cta: spots > slots.used ? "Dress the new spot" : "Splendid",
           } as any), 1700);
         });
         return;
@@ -463,9 +464,12 @@ export function Dress({ front, onBack, onChanged, focus }: { front: Front; onBac
 
           {served && served.served + served.outside > 0 && (
             <p className={cx("a2-dress__served", served.outside > 0 && "is-crowded")}>
-              <b>Last rush you served <span className="a2-num">{served.served}</span> of the <span className="a2-num">{served.served + served.outside}</span> who came.</b>
+              <b>{served.outside > 0 ? <>Last rush, <span className="a2-num">{served.served}</span> of the <span className="a2-num">{served.served + served.outside}</span> who came reached your counter.</>
+                : <>Last rush, all <span className="a2-num">{served.served}</span> who came reached your counter.</>}</b>
+              {(served.walked ?? 0) > 0 && <> <span className="a2-num">{served.walked}</span> walked at your price.</>}
+              {(served.bare ?? 0) > 0 && <> <span className="a2-num">{served.bare}</span> found a bare shelf: more stock before more walk-ins.</>}
               {served.outside > 0 ? <> {served.outside === 1 ? "One was" : `${served.outside} were`} still outside when the bell rang. More seconds on the clock would reach them; more walk-ins would only lengthen the queue.</>
-                : <> Nobody was left outside, so more walk-ins are more sales.</>}
+                : (served.bare ?? 0) > 0 || served.walked == null ? null : <> Nobody was left outside, so more walk-ins are more chances to sell.</>}
             </p>
           )}
 
@@ -755,7 +759,7 @@ export function Dress({ front, onBack, onChanged, focus }: { front: Front; onBac
                   <span className="a2-small">
                     {sel.blurb && !(sel.owned && sel.next_grade) ? `${sel.blurb} ` : ""}<strong>{perkLine(sel.perk, sel.perk_text)}.</strong>
                     {swaps ? ` Takes the place of your ${swaps.name.replace(/^The /, "")}: they share a spot.${slots.used < slots.open ? " Your empty spot stays empty." : ""}` : ""}
-                    {selGain?.note && !sel.owned ? ` ${selGain.note}.` : ""}{sel.locked && !sel.owned ? ` ${sel.locked.replace(/\.$/, "")}.` : ""}
+                    {selGain?.note && !sel.owned ? ` ${selGain.note}.` : ""}{sel.equipped && kit ? (() => { const o = lossOf(kit, null, sel)?.over; return o ? ` ${o}.` : ""; })() : ""}{sel.locked && !sel.owned ? ` ${sel.locked.replace(/\.$/, "")}.` : ""}
                     {sel.earned_by && !sel.owned ? " It cannot be bought." : ""}
                     {full && !sel.locked ? " Every spot is dressed, so something comes down for it." : ""}
                     {crowded && walkAdd > 0 && wasted < walkAdd && !sel.owned ? ` Your last rush left ${served!.outside} outside at the bell, so these would join that queue until there are more seconds to serve them.` : ""}
@@ -803,6 +807,7 @@ export function Dress({ front, onBack, onChanged, focus }: { front: Front; onBac
                     {compare.length && !tier.current ? <strong> Rent here is {leaseOf(tier).text}{cmpOf(tier.id) && cmpNow && daysSeen > 0 ? `: ${fmt(cmpOf(tier.id)!.total)} on your last ${daysSeen === 1 ? "day" : `${daysSeen} days`}, against ${fmt(cmpNow.total)} where you are` : ""}.</strong>
                       : tier.rent != null && rent != null && !tier.current && (() => { const cur = kit?.fronts.find((x) => x.id === liveFront); return cur ? leaseOf(cur).text !== leaseOf(tier).text : tier.rent !== rent; })()
                         ? <strong> Rent goes from {(() => { const cur = kit?.fronts.find((x) => x.id === liveFront); return cur ? leaseOf(cur).text : `${fmt(rent)} a night`; })()} to {leaseOf(tier).text}.</strong> : null}
+                    {!tier.owned && !tier.locked && !tier.current && leaseOf(tier).share > 0 ? <strong> Sign today and tonight's bill is {fmt(leaseOf(tier).fixed)} plus {leaseOf(tier).share}% of what you sell from then to the close.</strong> : null}
                     {tier.locked && !tier.owned ? ` ${tier.locked}.` : ""}{!tier.owned && !tier.locked ? leaves(tier.price) : ""}
                   </span>
                 </div>
@@ -849,7 +854,7 @@ export function Dress({ front, onBack, onChanged, focus }: { front: Front; onBac
                     <span className="a2-swap__art"><img src={pieceArt(p.id, p.asset)} alt="" draggable={false} /></span>
                     <span className="a2-grow">
                       <b>{p.name}</b>
-                      <small>You would lose: {perkLine(p.perk, p.perk_text).toLowerCase()}</small>
+                      <small>You would lose: {(kit && lossOf(kit, inn, p)?.line) || perkLine(p.perk, p.perk_text).toLowerCase()}</small>
                     </span>
                     <i className="a2-swap__tick" aria-hidden>{swap?.drop === p.id && <Icon.check />}</i>
                   </button>

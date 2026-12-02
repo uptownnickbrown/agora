@@ -37,7 +37,7 @@ export interface Rent {
   per_day: number; starts?: string | null; fixed: number; share_pct: number; text?: string | null;
   last?: { day: number; coins: number; fixed: number; share: number; takings: number } | null;
   /** the server's own running bill for tonight (rush and overnight takings so far, at the price paid) */
-  tonight?: { fixed: number; share_pct: number; takings: number; share: number; due: number } | null;
+  tonight?: { fixed: number; share_pct: number; takings: number; share: number; due: number; /** false once nothing more today can change it */ so_far?: boolean; line?: string | null } | null;
   compare: RentCompare[];
   /** an owned front can be moved back into */
   can_move: boolean;
@@ -60,12 +60,14 @@ export interface Shelf extends MarketNow {
   /** the Market's going price */
   going: number;
   rivals: Rival[];
-  yesterday?: { sold: number; walked: number; price: number } | null;
+  /** `price` is the average sale (or the tag when none sold); `tag` the shelf tag, when sent */
+  yesterday?: { sold: number; walked: number; price: number; tag?: number } | null;
 }
 
 export interface Stockable extends MarketNow { good_id: string; held: number; going: number; suggest?: Suggest | null; rec?: ShelfRec | null }
 
-export interface HistoryDay { day: number; price: number; sold: number; walked: number }
+/** `price` is the average a unit sold for that day (pushes and callbacks included), or the tag when none sold; `tag` is the shelf tag, when sent */
+export interface HistoryDay { day: number; price: number; sold: number; walked: number; tag?: number; rush?: boolean }
 
 export interface RushSummary {
   session_id?: string | null; revenue: number; units: number; walked?: number; stars: number; best_streak?: number; renown?: number;

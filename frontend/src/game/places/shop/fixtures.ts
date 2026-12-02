@@ -16,22 +16,24 @@ const breadBudgets = [236, 228, 221, 214, 206, 198, 190, 184, 176, 172, 148, 131
 /** A late-game rush: 150 on bread all the way through, when 172 was the sweet spot. The sums are exact: ten buyers took
     eleven loaves at 150 (1,650); the same eleven at 172 is 1,892. Garments had three customers, too few to claim a sweet spot. */
 export const fixtureRevealRaw = {
-  session_id: "fixture-rush", revenue: 2750, units: 15, walked: 4, stars: 3, best_streak: 7, tips: 34,
+  session_id: "fixture-rush", revenue: 2750, units: 15, walked: 5, stars: 3, best_streak: 7, tips: 34,
   renown: { gained: 21, total: 1541, rank: { id: "merchant", name: "Merchant" }, rank_up: null },
   reason: "bell",
   customers: [
     ...breadBudgets.map((budget, i) => ({
       i, name: folk[i][0], portrait: folk[i][1], type: folk[i][2], good_id: "bread", qty: i === 1 ? 2 : 1, budget,
-      outcome: budget >= 150 ? "bought" : i === 13 ? "bare" : "walked", paid: budget >= 150 ? 150 * (i === 1 ? 2 : 1) : null,
+      outcome: budget >= 150 ? "bought" : "walked", paid: budget >= 150 ? 150 * (i === 1 ? 2 : 1) : null,
     })),
     { i: 14, name: "Mirela", portrait: "npc/caravan_mirela", type: "caravan", good_id: "garments", qty: 3, budget: 292, outcome: "bought", paid: 825 },
     { i: 15, name: "Master Thrum", portrait: "folk/weaver", type: "regular", good_id: "garments", qty: 1, budget: 268, outcome: "walked", paid: null },
     { i: 16, name: "Lord Pettibone", portrait: "folk/nobleman", type: "flush", good_id: "garments", qty: 1, budget: 340, outcome: "bought", paid: 275 },
   ],
   curves: {
-    bread: { budgets: breadBudgets, your_tag: 150, sweet_spot: { price: 172, revenue: 1892 }, sweet: { price: 172, revenue: 1892 }, your_revenue: 1650, market_pays: 141, market_asks: 158 },
+    bread: { budgets: breadBudgets, your_tag: 150, sweet_spot: { price: 172, revenue: 1892 }, sweet: { price: 172, revenue: 1892 }, your_revenue: 1650, market_pays: 141, market_asks: 158, stock_start: 20,
+      // numbers round: the facts about THIS crowd, from the same dots (11 loaves at 172 = 1,892, over the 1,650 taken at 150)
+      steady: { price: 172, revenue: 1892, beats_you: true }, tomorrow_line: "Tomorrow's tag will take this crowd into account." },
     // three customers is too few to claim a sweet spot (the server's rule: five or more who wanted the good, four or more units out)
-    garments: { budgets: [340, 292, 268], your_tag: 275, sweet_spot: { price: 268, revenue: 1340 }, sweet: null, sweet_reason: "too_few", your_revenue: 1100, market_pays: 248, market_asks: 266 },
+    garments: { budgets: [340, 292, 268], your_tag: 275, sweet_spot: { price: 268, revenue: 1340 }, sweet: null, sweet_reason: "too_few", your_revenue: 1100, market_pays: 248, market_asks: 266, stock_start: 6 },
   },
   question: {
     id: "rq:revenue_test:fixture", lo_id: "ch5-total-revenue", shape: "revenue_test",

@@ -5,7 +5,7 @@
    both read this, so they never disagree. */
 import { RANKS, RankView } from "../../model";
 import { frontArt, pieceArt } from "./kit";
-import type { Front, FrontId, Kit, Piece } from "./types";
+import type { Front, FrontId, Kit, Piece, Reveal } from "./types";
 import { FRONT_NAME, perkLine } from "./words";
 
 export type Goal =
@@ -43,6 +43,31 @@ const KIND_WORD: Record<string, string> = {
   stretch_pct: "stretch", tip_pct: "tips", overnight_pct: "overnight shoppers", charm: "charm",
 };
 const PCT = new Set(["stretch_pct", "tip_pct", "overnight_pct", "charm"]);
+/** the perk words that take a singular verb ("charm is", "stretch tops out") */
+const ONE = new Set(["patience", "stretch_pct", "charm"]);
+
+/** What taking `drop` down (and putting `inn` up in its spot) really costs the shop, after the caps: "+2% stretch" when only 2 of its 4
+    counted. null when the perk has no cap or word to judge by (the plain perk line is then the truth). */
+export function lossOf(kit: Kit, inn: Piece | null, drop: Piece): { lost: number; of: number; line: string; /** said of a piece that is out now */ over: string | null } | null {
+  const k = drop.perk?.kind;
+  if (!k || !KIND_WORD[k] || TWO_PERKS.has(drop.id)) return null;
+  const raw = rawPerks(kit), cap = kit.perk_caps?.[k] ?? null;
+  const seen = (v: number) => (cap == null ? v : Math.min(cap, v));
+  const of = drop.perk!.value + (drop.grade_perk?.kind === k ? drop.grade_perk.value : 0);
+  const back = inn?.perk?.kind === k ? inn.perk.value : 0;
+  const lost = Math.max(0, seen(raw[k] ?? 0) - seen((raw[k] ?? 0) - of + back));
+  const unit = PCT.has(k) ? "%" : "", word = KIND_WORD[k];
+  const line = lost >= of ? "" : lost <= 0 ? (back > 0 ? `nothing you would notice: the new piece gives the ${word} back` : `nothing you would notice: ${word} ${ONE.has(k) ? "stays" : "stay"} at the cap of ${cap}${unit}`)
+    : `+${lost}${unit} ${word}: only that much of its +${of}${unit} counts under the cap of ${cap}${unit}`;
+  const over = lost >= of ? null : lost <= 0 ? `Adds nothing right now: ${word} would still be at the cap of ${cap}${unit} without it`
+    : `Only +${lost}${unit} of its +${of}${unit} counts right now: ${word} ${ONE.has(k) ? "tops" : "top"} out at ${cap}${unit}`;
+  return { lost, of, line, over };
+}
+/** "Gilded Merchant's Scales" raised to Gilded stays "Gilded Merchant's Scales", never "Gilded Gilded ..." */
+export function gradedName(grade: string, name: string): string {
+  const bare = name.replace(/^The /, "");
+  return bare.toLowerCase().startsWith(grade.toLowerCase() + " ") ? bare : `${grade} ${bare}`;
+}
 
 /** The shop's perks before the caps: every piece out (at its grade, with any second perk) and the building's walk-ins.
     The server's own totals are clamped to the caps, so they are a floor, never the whole story. */
@@ -78,7 +103,7 @@ export function gainOf(kit: Kit, kind: "piece" | "grade", id: string, raw: Recor
   const unit = PCT.has(k) ? "%" : "", word = KIND_WORD[k];
   const why: Gain["why"] = adds > 0 && adds >= of ? null : vs && take > 0 && perk.value <= take ? "same" : cap != null && adds < of ? "cap" : adds <= 0 ? "same" : null;
   const note = why === "same" ? (vs ? (perk.value < take ? `Does less than your ${vs.name}, which it would replace` : `A new look: the same perk as your ${vs.name}, which it would replace`) : "Adds nothing your shop does not already have")
-    : why === "cap" ? (adds <= 0 ? `Adds nothing: ${word} are already at the cap of ${cap}${unit}` : `Adds +${adds}${unit} of its +${of}${unit}: ${word} reach the cap of ${cap}${unit}`)
+    : why === "cap" ? (adds <= 0 ? `Adds nothing: ${word} ${ONE.has(k) ? "is" : "are"} already at the cap of ${cap}${unit}` : `Only +${adds}${unit} of its +${of}${unit} counts: ${word} ${ONE.has(k) ? "tops" : "top"} out at ${cap}${unit}`)
       : null;
   return { kind: k, adds, of, cap, why, vs: vs?.name ?? null, note };
 }
@@ -195,6 +220,8 @@ export interface RentNow {
   fixed: number; sharePct: number;
   /** today's takings so far, from the shop's own day book */
   takings: number; share: number; due: number;
+  /** the figures are the server's own bill (the one the close charges), not worked out here */
+  exact?: boolean;
   /** last night's bill, when there was one */
   last: number | null;
   /** what tonight would cost on each of the other fronts, on the same takings */
@@ -214,13 +241,14 @@ export function takingsToday(front: Front, today?: number | null): number {
 export function rentTonight(front: Front, today?: number | null): RentNow | null {
   const r = front.rent;
   if (!r) return null;
-  const fixed = r.fixed ?? r.per_day ?? 0, sharePct = r.share_pct ?? 0;
-  // the server's running bill counts the overnight shoppers too; the day book is the fallback for an older server
-  const served = r.tonight && typeof r.tonight.takings === "number" ? r.tonight.takings : null;
-  const takings = sharePct > 0 ? served ?? takingsToday(front, today) : 0;
+  const t = r.tonight ?? null;
+  const fixed = t?.fixed ?? r.fixed ?? r.per_day ?? 0, sharePct = t?.share_pct ?? r.share_pct ?? 0;
+  // the server's one running bill is THE figure (the dawn bills the same): its takings base, its share, its total. The day book is the
+  // fallback for an older server only, and then the line says "about".
+  const takings = sharePct > 0 ? (t ? t.takings : takingsToday(front, today)) : 0;
   const bill = (f: number, pct: number) => f + Math.round((takings * pct) / 100);
   return {
-    fixed, sharePct, takings, share: bill(0, sharePct), due: bill(fixed, sharePct), last: r.last?.coins ?? null,
+    fixed, sharePct, takings, share: t ? t.share : bill(0, sharePct), due: t ? t.due : bill(fixed, sharePct), last: r.last?.coins ?? null, exact: !!t,
     others: (r.compare ?? []).filter((c) => !c.current && c.front !== front.front).map((c) => ({ front: c.front, name: c.name, due: bill(c.fixed, c.share_pct) })),
   };
 }
@@ -230,7 +258,7 @@ export function rentLine(n: RentNow): string {
   const f = (v: number) => v.toLocaleString("en-US");
   if (n.sharePct <= 0) return `${f(n.fixed)}`;
   if (n.takings <= 0) return `${f(n.fixed)}, and ${n.sharePct}% of whatever today takes`;
-  return `${f(n.fixed)} + ${n.sharePct}% of today's ${f(n.takings)} = about ${f(n.due)} so far`;
+  return `${f(n.fixed)} + ${n.sharePct}% of today's ${f(n.takings)} = ${n.exact ? "" : "about "}${f(n.due)} so far`;
 }
 
 /* ───────── how fast the purse fills: for "about N days" under a goal ───────── */
@@ -261,9 +289,43 @@ export function awayLine(togo: number, p: Pace | null, cap = 30): string | null 
 
 /* ───────── how many of the street the last rush actually reached ───────── */
 
-export interface Served { served: number; outside: number; day: number }
+/** `served`: everyone who reached the counter; of them `walked` left over the price and `bare` found the shelf empty (absent on an older note) */
+export interface Served { served: number; outside: number; day: number; walked?: number; bare?: number }
+/** the counts from one rush's till, all from its own customer list */
+export function servedOf(r: Pick<Reveal, "customers" | "unmet">): Omit<Served, "day"> {
+  const c = r.customers ?? [];
+  return { served: c.length, outside: Math.max(0, r.unmet ?? 0), walked: c.filter((x) => x.outcome === "walked").length, bare: c.filter((x) => x.outcome === "bare").length };
+}
 const servedKey = (player: string) => `a2_shopserved_${player || "anon"}`;
 export function noteServed(player: string, s: Served) { try { localStorage.setItem(servedKey(player), JSON.stringify(s)); } catch { /* a private window: the note is a nicety */ } }
 export function lastServed(player: string): Served | null {
   try { const v = JSON.parse(localStorage.getItem(servedKey(player)) ?? "null"); return v && typeof v.served === "number" && typeof v.outside === "number" ? v : null; } catch { return null; }
+}
+
+/* ───────── "Stock like last time": the last rush's shelves again, at today's tags ───────── */
+
+export interface RestockLine { good_id: string; /** on the shelf when that bell rang */ want: number; /** what shelf + pack can fill */ qty: number; tag: number; /** the tag is today's one tag (else last time's) */ pip: boolean }
+export interface RestockPlan { sid: string; lines: RestockLine[]; short: { good_id: string; want: number; have: number }[]; /** shelves this would actually change */ changes: number }
+
+/** The plan from the last rush's own till: each good it rang with, as many as the shelf and pack can fill now, at today's tag
+    (the server's one tag for the good; last time's tag only when the town names none). A crate rush is not a shelf to copy. */
+export function restockPlan(front: Front, last: Reveal, sid: string): RestockPlan | null {
+  if (last.consignment) return null;
+  const lines: RestockLine[] = [], short: RestockPlan["short"] = [];
+  let changes = 0;
+  for (const [g, c] of Object.entries(last.curves)) {
+    const want = Math.max(0, c.shelf_qty ?? 0);
+    if (want <= 0) continue;
+    const shelf = front.shelves.find((s) => s.good_id === g), pack = front.stockable.find((s) => s.good_id === g);
+    const have = Math.max(0, shelf?.qty ?? 0) + Math.max(0, pack?.held ?? 0);
+    // never takes a shelf down: one that already holds more than last time keeps it
+    const qty = Math.max(Math.max(0, shelf?.qty ?? 0), Math.min(want, have));
+    const pipTag = shelf?.suggest?.tag ?? pack?.suggest?.tag ?? null;
+    const tag = pipTag && pipTag > 0 ? pipTag : shelf?.price || c.your_tag;
+    if (have < want) short.push({ good_id: g, want, have });
+    if (qty <= 0 || tag <= 0) continue;
+    lines.push({ good_id: g, want, qty, tag, pip: !!pipTag && pipTag > 0 });
+    if (!shelf || shelf.qty !== qty || shelf.price !== tag) changes++;
+  }
+  return lines.length || short.length ? { sid, lines, short, changes } : null;
 }

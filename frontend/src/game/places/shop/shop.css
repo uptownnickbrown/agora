@@ -2070,3 +2070,23 @@
 /* "under the 7 the Market pays" is too long for a third of a phone: it wraps inside its button instead of spilling out */
 .a2 .a2-rush__hag .a2-rush__odds { max-width: calc(100% - 8px); white-space: normal; text-align: center; line-height: 1.15; overflow-wrap: anywhere; }
 .a2 .a2-encore__why { display: block; margin-top: 2px; font-style: italic; color: #5D430A; }
+/* numbers round (fix-shoprush): a tag changed mid-rush waits on a small card under the counter sign until it applies */
+.a2 .a2-rush__nexttag { position: absolute; left: 50%; top: 100%; transform: translate(-50%, 4px) rotate(2deg); white-space: nowrap; font: 700 13px/1 var(--f-body, inherit); font-style: normal; color: #5D430A; background: linear-gradient(#FFF1BE, #F3D683); border: 1.5px solid var(--gold-d); border-radius: 6px; padding: 3px 6px; box-shadow: 0 2px 0 rgba(63, 46, 31, .35); pointer-events: none; }
+.a2 .a2-rush__nexttag b { font: 800 13px/1 var(--f-display); }
+/* the chart's labels never swallow a tap meant for the dot under them */
+.a2 .a2-reveal__tagline text, .a2 .a2-reveal__sweet text, .a2 .a2-reveal__axis, .a2 .a2-reveal__over { pointer-events: none; }
+/* numbers round (fix-shophome): "Stock like last time", one tap from the shelves, and the plain note of what it did */
+.a2 .a2-restock {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; margin: 4px 0 8px; padding: 8px 10px 8px 8px; border-radius: 16px; text-align: left; color: var(--ink);
+  background: linear-gradient(#F4F8E8, #E2EBCB); border: 1.5px solid var(--sage-d); box-shadow: 0 2.5px 0 rgba(70, 90, 40, .35); cursor: pointer;
+}
+.a2 .a2-restock:active { transform: translateY(2px); box-shadow: 0 .5px 0 rgba(70, 90, 40, .35); }
+.a2 .a2-restock[disabled] { opacity: .6; cursor: progress; }
+.a2 .a2-restock img { width: 40px; height: 40px; object-fit: contain; flex: none; }
+.a2 .a2-restock b { display: block; font: 800 15px/1.2 var(--f-display); color: var(--ink-strong); }
+.a2 .a2-restock small { display: block; margin-top: 2px; font: 500 13px/1.35 var(--f-ui); color: var(--ink2); }
+.a2 .a2-restock svg { flex: none; width: 18px; height: 18px; opacity: .6; }
+.a2 .a2-restock__done { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0 8px; padding: 8px 10px; border-radius: 12px; font-size: 13px; line-height: 1.35; background: #FFF8E0; border: 1px dashed var(--gold-d); }
+.a2 .a2-restock__done img { width: 28px; height: 28px; object-fit: contain; flex: none; }
+@media (prefers-reduced-motion: reduce) { .a2 .a2-restock:active { transform: none; } }
+.a2 .a2-reveal__sum .a2-reveal__sum--day { flex-basis: 100%; background: #F3EBD7; color: #4E3D22; font-weight: 500; }

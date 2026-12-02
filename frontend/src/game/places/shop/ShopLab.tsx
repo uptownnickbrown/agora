@@ -18,7 +18,8 @@
    final round: bare=1&pack=1 (bare shelves, goods in the pack: stocking is the gold button, the crate is second)
    bare=1&crate=1 (the look-over before a crate is taken)   shut=1&tokens=0 (shut with an empty rope: the errands are the way to a bell)
    view=dress&lease=1 (the Dress room opened on its lease, as the landlord's strip on the home opens it)
-   trust round: thin=1 (two goods out for a full street and a token to ring: the bell asks first) */
+   trust round: thin=1 (two goods out for a full street and a token to ring: the bell asks first)
+   numbers round: restock=1 (this morning's rush rang with 14 bread and 8 fish; the shelves ran down: "Stock like last time") */
 import React, { useEffect, useState } from "react";
 import type { Me } from "../../../api";
 import { FxLayer } from "../../../juice";
@@ -74,7 +75,7 @@ export function ShopLabPage() {
       duration: hold ? 3000 : Number(q.get("dur")) || undefined, patienceX: hold ? 400 : 1, shut: q.get("shut") === "1", answerIndex: 2, tagX: Number(q.get("tagx")) || undefined,
       cast: (q.get("cast")?.split(",").filter(Boolean) as CastRole[] | undefined) ?? undefined, grand: q.has("grand") ? q.get("grand") === "1" : undefined,
       tokens: q.has("tokens") ? Number(q.get("tokens")) : undefined, spent: q.get("spent") === "1", cheered: q.get("cheered") === "1",
-      bare: q.get("bare") === "1", pack: q.get("pack") === "1", thin: q.get("thin") === "1",
+      bare: q.get("bare") === "1", pack: q.get("pack") === "1", thin: q.get("thin") === "1", restock: q.get("restock") === "1",
     });
     const state = fixtureState({ player: { coins: life.coins, renown: life.renown, shop_name: "The Woolly Ledger", portrait: "avatars/a07" }, world: { day: life.day } } as any);
     (state.player as any).rank = undefined;
@@ -154,6 +155,7 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "S5 reveal: the read of the room, the kit at work, who was still outside", q: "preset=late&view=reveal" },
   { label: "S5 reveal: a grand opening nobody was served at (it does not count)", q: "preset=mid&view=reveal&void=1" },
   { label: "S5 Shop Row: gilt trims and a First Patron's plaque", q: "preset=mid&view=row" },
+  { label: "Numbers: Stock like last time (the last rush's shelves at today's tags, what is short said plainly)", q: "preset=mid&restock=1" },
 ];
 
 /** A gallery block for Lab.tsx: phone-sized frames of each state. */

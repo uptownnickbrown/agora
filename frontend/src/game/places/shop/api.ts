@@ -82,6 +82,8 @@ function normRent(r: any): Rent | null {
   return {
     per_day: num(r.per_day, fixed), starts: r.starts ? str(r.starts) : null, fixed, share_pct: num(r.share_pct), text: r.text ? str(r.text) : null,
     last: r.last && typeof r.last === "object" ? { day: num(r.last.day), coins: num(r.last.coins), fixed: num(r.last.fixed), share: num(r.last.share), takings: num(r.last.takings) } : null,
+    // the server's one running bill for tonight: every "rent tonight" on every screen prints this, never a sum of its own
+    tonight: r.tonight && typeof r.tonight === "object" && r.tonight.due != null ? { fixed: num(r.tonight.fixed, fixed), share_pct: num(r.tonight.share_pct, num(r.share_pct)), takings: num(r.tonight.takings), share: num(r.tonight.share), due: num(r.tonight.due), so_far: r.tonight.so_far !== false, line: r.tonight.line ? str(r.tonight.line) : null } : null,
     compare: arr(r.compare).map((c) => ({
       front: frontId(c?.front), name: str(c?.name), fixed: num(c?.fixed), share_pct: num(c?.share_pct), owned: !!c?.owned, current: !!c?.current,
       days: arr(c?.days).map((d) => ({ day: num(d?.day), takings: num(d?.takings), rent: num(d?.rent) })), total: num(c?.total),
@@ -97,13 +99,15 @@ export function normConsignment(c: any): Consignment | null {
   };
 }
 
+/** a day-book row's tag (when the server sends one; `price` is the average a unit sold for) and whether a rush crowd came that day */
+const histExtra = (d: any): { tag?: number; rush?: boolean } => ({ ...(d?.tag != null ? { tag: num(d.tag) } : {}), ...(typeof d?.rush === "boolean" ? { rush: d.rush } : {}) });
 function normShelf(s: any): Shelf {
   const y = s?.yesterday;
   return {
     good_id: str(s?.good_id ?? s?.good), price: num(s?.price), qty: num(s?.qty ?? s?.stock_qty), sold_total: num(s?.sold_total),
     going: num(s?.going ?? s?.going_price), suggest: normSuggest(s?.suggest, s?.rec), ...mkt(s),
     rivals: arr(s?.rivals).map((r) => ({ name: str(r?.name ?? r?.merchant, "A classmate"), portrait: r?.portrait ?? null, price: num(r?.price) })).filter((r) => r.price > 0),
-    yesterday: y && (num(y.sold) || num(y.walked)) ? { sold: num(y.sold), walked: num(y.walked ?? y.turned_away), price: num(y.price, num(s?.price)) } : null,
+    yesterday: y && (num(y.sold) || num(y.walked)) ? { sold: num(y.sold), walked: num(y.walked ?? y.turned_away), price: num(y.price, num(s?.price)), ...(y.tag != null ? { tag: num(y.tag) } : {}) } : null,
   };
 }
 
@@ -112,9 +116,9 @@ export function normFront(raw: any): Front {
   const history: Front["history"] = {};
   const h = o.history ?? {};
   if (Array.isArray(h)) {
-    for (const row of h) (history[str(row?.good_id ?? row?.good)] ??= []).push({ day: num(row?.day), price: num(row?.price), sold: num(row?.sold), walked: num(row?.walked) });
+    for (const row of h) (history[str(row?.good_id ?? row?.good)] ??= []).push({ day: num(row?.day), price: num(row?.price), sold: num(row?.sold), walked: num(row?.walked), ...histExtra(row) });
   } else {
-    for (const g of Object.keys(h)) history[g] = arr(h[g]).map((d) => ({ day: num(d?.day), price: num(d?.price), sold: num(d?.sold), walked: num(d?.walked) }));
+    for (const g of Object.keys(h)) history[g] = arr(h[g]).map((d) => ({ day: num(d?.day), price: num(d?.price), sold: num(d?.sold), walked: num(d?.walked), ...histExtra(d) }));
   }
   const last = rush.last;
   return {

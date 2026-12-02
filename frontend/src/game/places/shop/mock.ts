@@ -177,6 +177,7 @@ export interface MockOptions {
   /** with `bare`: the pack still holds goods, so stocking them comes before the crate */ pack?: boolean;
   /** trust round: nearly bare shelves (two goods out for a full street) and a bell token on the rope */ thin?: boolean;
   /** stage 5: the first customers of a grand opening are never answered (a void opening) */ idle?: boolean;
+  /** numbers round: a rush already rung today and the shelves run down since, so "Stock like last time" has something to do */ restock?: boolean;
 }
 
 export interface MockShop extends ShopApi {
@@ -237,6 +238,20 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
       "Mrs. Plumley": { visits: 2, standing: 1, note: "pushed", good: "bread", units: 3 }, "Old Fennick": { visits: 2, standing: -1, note: "soured", good: "fish", units: 1 },
       "Dusty Col": { visits: 1, standing: 0, note: "haggled", good: "bread", units: 1 },
     };
+  }
+  /* the Lab's "restock" life: this morning's rush rang with 14 bread and 8 fish out; the shelves have run down since */
+  let labLast: Reveal | null = null;
+  if (opts.restock) {
+    st.shelves = [{ good_id: "bread", price: 160, qty: 3, sold_total: 72 }, { good_id: "fish", price: 48, qty: 0, sold_total: 30 }];
+    st.pack = { bread: 5, fish: 2, cloth: 6 };
+    st.rushesUsed = 1;
+    const curve = (budgets: number[], tag: number, shelf: number) => {
+      const sold = budgets.filter((b) => b >= tag).slice(0, shelf).length;
+      return { budgets, your_tag: tag, sweet_spot: { price: 0, revenue: 0 }, sweet: null, your_revenue: sold * tag, shelf_qty: shelf };
+    };
+    const bread = curve([236, 214, 198, 190, 184, 176, 172, 166, 161, 160, 148, 131], 160, 14), fish = curve([71, 66, 58, 52, 50, 48, 41], 48, 8);
+    labLast = { revenue: bread.your_revenue + fish.your_revenue, units: 16, walked: 3, stars: 2, best_streak: 5, renown: 9, tips: 12, customers: [], curves: { bread, fish }, question: null, answered: null } as unknown as Reveal;
+    st.lastRush = { session_id: "lab-last", revenue: labLast.revenue, units: 16, walked: 3, stars: 2, best_streak: 5, renown: 9, answered: true, grand_opening: false, edge_pct: null };
   }
 
   if (opts.thin) { st.shelves = st.shelves.map((s, i) => ({ ...s, qty: i === 0 ? 2 : 0 })); st.pack = { ...st.pack, [st.shelves[0]?.good_id ?? "bread"]: 9 }; st.rushesUsed = 9; st.tokens = Math.max(1, st.tokens); }
@@ -299,26 +314,26 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
       const price = snap(base * (0.86 + r() * 0.36), step), n = 10 + Math.floor(r() * 4);
       const share = Math.max(0.08, Math.min(1, 1.08 - (price / base - 0.9) * 2.4 + (r() - 0.5) * 0.14));
       const sold = Math.round(n * share);
-      return { day: st.day - 12 + k, price, sold, walked: n - sold };
+      return { day: st.day - 12 + k, price, tag: price, sold, walked: n - sold, rush: true };
     });
   };
 
   /** the two live Market numbers, as prices.quotes names them: the best standing bid and the cheapest stall */
   const quote = (g: string) => ({ market_pays: Math.max(1, Math.round(going(g) * 0.92)), market_asks: Math.max(1, Math.round(going(g) * 1.06)) });
   /** the town's one recommendation, by the server's rules: no sweet spot from a shelf under four, held inside [the Market pays, 1.6 x stalls sell at] */
-  const suggestFor = (g: string, qty: number) => {
+  /* the numbers round's one tag: a property of (player, good, day), never of how many are on the shelf; the walk-in fallback is never
+     under what the stalls sell at */
+  const suggestFor = (g: string, _qty?: number) => {
     const q = quote(g);
-    if (qty > 0 && qty < 4) {
-      const line = `Too few customers to tell with ${qty} out; the Market pays ${q.market_pays}, stalls sell at ${q.market_asks}.`;
-      return { tag: q.market_asks, can_pay_pct: 50, qty: Math.max(qty, 8), line, basis: line, confidence: "too_few" as const };
-    }
-    const tag = Math.max(q.market_pays, Math.min(Math.round(q.market_asks * 1.6), snap(going(g) * 1.2, stepFor(going(g) * 1.2))));
-    const line = `About 6 in 10 walk-ins can pay ${tag}.`;
-    return { tag, can_pay_pct: 60, qty: Math.max(qty, 8), line, basis: line, confidence: "steady" as const };
+    const tag = Math.max(q.market_asks, Math.min(Math.round(q.market_asks * 1.6), snap(going(g) * 1.2, stepFor(going(g) * 1.2))));
+    const mine = preset !== "fresh" && !opts.grand;
+    const line = mine ? `From your last three rushes: ${tag} would have taken the most from the people who wanted ${goodName(g).toLowerCase()}.`
+      : `Walk-ins usually pay more than the ${q.market_asks} stalls sell at: about 6 in 10 can pay ${tag}.`;
+    return { tag, can_pay_pct: 60, qty: 8, line, basis: line, confidence: (mine ? "steady" : "rough") as "steady" | "rough", source: mine ? "your_crowd" : "walk_ins", day: st.day };
   };
   const shelfView = (s: (typeof st.shelves)[number]): Shelf => {
     const h = history(s.good_id), y = h[h.length - 1];
-    return { ...s, going: going(s.good_id), ...quote(s.good_id), rivals: rivalsFor(s.good_id), yesterday: y ? { sold: y.sold, walked: y.walked, price: y.price } : null, suggest: suggestFor(s.good_id, s.qty) };
+    return { ...s, going: going(s.good_id), ...quote(s.good_id), rivals: rivalsFor(s.good_id), yesterday: y ? { sold: y.sold, walked: y.walked, price: y.price, tag: y.tag } : null, suggest: suggestFor(s.good_id, s.qty) };
   };
 
   const SPOT_PRICES = [2000, 5000];
@@ -337,6 +352,8 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
       per_day: cur.rent, starts: "when the shop first has goods on a shelf", fixed: cur.rent, share_pct: SHARE[cur.id],
       text: SHARE[cur.id] ? `${cur.rent} a night, plus ${SHARE[cur.id]}% of the day's takings` : `${cur.rent} a night`,
       last: last ? { day: last.day, coins: rentOn(cur, last.takings), fixed: cur.rent, share: rentOn(cur, last.takings) - cur.rent, takings: last.takings } : null,
+      // the server's one running bill: today's till so far at this front's share
+      tonight: (() => { const t = st.rushesUsed > 0 && st.lastRush ? st.lastRush.revenue : 0; return { fixed: cur.rent, share_pct: SHARE[cur.id], takings: t, share: rentOn(cur, t) - cur.rent, due: rentOn(cur, t), so_far: true, line: null }; })(),
       compare: FRONTS.map((f) => { const d = days.map((x) => ({ ...x, rent: rentOn(f, x.takings) })); return { front: f.id, name: f.name, fixed: f.rent, share_pct: SHARE[f.id], owned: st.ownedFronts.has(f.id), current: f.id === st.front, days: d, total: d.reduce((n, x) => n + x.rent, 0) }; }),
       can_move: st.ownedFronts.size > 1,
     };
@@ -669,7 +686,7 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
         if (p * q > best.revenue) best = { price: p, revenue: p * q };
       }
       const took = seenAll.filter((d) => d.c.good_id === g && d.outcome === "bought").reduce((n, d) => n + (d.paid ?? 0) * (d.soldQty ?? 0), 0);
-      curves[g] = { suggest_next: suggestFor(g, stockOf(g) || stock).tag, budgets, your_tag: tagOf(g), sweet_spot: best, your_revenue: took, beat_single_tag: took > best.revenue && best.revenue > 0, market_unit: Math.round(going(g) * 0.97), going: going(g) };
+      curves[g] = { shelf_qty: ses.startStock[g] ?? null, suggest_next: suggestFor(g, stockOf(g) || stock).tag, budgets, your_tag: tagOf(g), sweet_spot: best, your_revenue: took, beat_single_tag: took > best.revenue && best.revenue > 0, market_unit: Math.round(going(g) * 0.97), going: going(g) };
     }
     const top = Object.entries(curves).sort((a, b) => b[1].budgets.length - a[1].budgets.length)[0];
     let question: Reveal["question"] = null;
@@ -848,6 +865,7 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
     },
     async rushGet(session_id) {
       await wait(0);
+      if (session_id === "lab-last" && labLast) return { reveal: labLast };
       const ses = st.session;
       if (!ses || ses.id !== session_id) throw fail("No such rush.", 404);
       return ses.open && remaining(ses) > -8 ? { open: startView(ses, true) } : (close(ses), { reveal: reveal(ses) });
