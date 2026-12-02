@@ -7,7 +7,7 @@
 .a2 .a2-lane { height: 100%; display: flex; flex-direction: column; background: var(--parch); --mk-line: #4A3B2C; --mk-up: #3F6A2E; --mk-down: #A8432A; }
 .a2 .a2-lane__scroll {
   flex: 1 1 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
-  scrollbar-width: none; container-type: size;
+  scrollbar-width: none; container: lane / size;
 }
 .a2 .a2-lane__scroll::-webkit-scrollbar { display: none; }
 .a2 .a2-lane__first { min-height: 100%; min-height: 100cqh; display: flex; flex-direction: column; padding-bottom: 8px; }
@@ -44,6 +44,9 @@
 
 /* ── the stage ── */
 .a2 .a2-lane__stagewrap { position: relative; flex: 1 0 338px; min-height: 338px; margin: 0 10px; display: flex; }
+/* a short phone (an SE, a mini, Safari's bars out): the stage takes the room it is given and the people shrink to fit it,
+   so both rows and the going price stay in sight with nothing to scroll */
+@media (max-height: 640px) and (max-width: 899px) { .a2 .a2-lane__stagewrap { flex: 1 0 228px; min-height: 228px; } }
 .a2 .a2-lst {
   --nm: 13px; container-type: size;
   position: relative; flex: 1; min-width: 0; border-radius: 20px; overflow: hidden; isolation: isolate;
@@ -57,7 +60,7 @@
     url(/assets/scenes/market_lane.webp) center 34% / cover no-repeat;
 }
 .a2 .a2-lst.is-curves .a2-lst__sky { opacity: .18; }
-.a2 .a2-lst__lane { --cw: clamp(78px, 21.5cqh, 96px); position: relative; z-index: 1; flex: 1; min-width: 0; display: flex; flex-direction: column; transition: opacity .3s; }
+.a2 .a2-lst__lane { --cw: clamp(78px, 21.5cqh, 96px); --cwfit: clamp(46px, calc((100cqh - 154px) / 2.36), 96px); position: relative; z-index: 1; flex: 1; min-width: 0; display: flex; flex-direction: column; transition: opacity .3s; }
 .a2 .a2-lst.is-curves .a2-lst__lane { opacity: 0; pointer-events: none; }
 
 .a2 .a2-lst__cap { flex: none; margin: 0; display: flex; align-items: baseline; gap: 6px; padding: 7px 12px 0; white-space: nowrap; overflow: hidden; }
@@ -67,6 +70,19 @@
 
 /* a short stage (a small phone, or the ruler is out) gives its captions up to the people */
 @container (max-height: 388px) { .a2 .a2-lst__cap { display: none; } }
+/* both rows always fit: a card is as wide as the height leaves room for (two rows of people, their names, the band) */
+@container (max-height: 360px) { .a2 .a2-lst__lane { --cw: var(--cwfit); } }
+@container (max-height: 300px) {
+  /* names give their line to the faces here: the tag and the sign carry the price, a tap names the person in the dock */
+  .a2 .a2-lst__lane { --nm: 0px; --cw: clamp(46px, calc((100cqh - 78px) / 2.36), 96px); }
+  .a2 .a2-who__nm { display: none; }
+  .a2 .a2-lst .a2-lst__row { padding: 12px 8px 4px; }
+  .a2 .a2-lst .a2-lst__row.is-buyers { padding: 10px 8px 2px; }
+  .a2 .a2-lst .a2-lst__band { min-height: 42px; }
+  .a2 .a2-lst .a2-lst__going { min-width: 92px; height: 40px; }
+  .a2 .a2-lst .a2-lst__going b { font-size: 19px; }
+  .a2 .a2-lst .a2-say { padding: 4px 10px 4px 5px; }
+}
 
 /* a row of people: four to a screen, swipe for the rest of the line */
 .a2 .a2-lst__row {
@@ -419,12 +435,67 @@
 @keyframes a2-mdk-stamp { from { transform: rotate(-7deg) scale(2.3); opacity: 0; } }
 .a2 .a2-mdk__qv b { display: inline-block; animation: a2-mdk-amt .26s var(--spring) 1; }
 
+/* ── a short phone: the head and the dock give the stage a little more room ── */
+@media (max-height: 640px) and (max-width: 899px) {
+  .a2 .a2-lane__head { padding: 4px 12px 2px 8px; }
+  .a2 .a2-mdk { padding: 8px 12px 10px; gap: 7px; }
+  .a2 .a2-mdk .a2-cta { height: 54px; }
+}
+
+/* ── a tablet held upright: bigger people centred on the cobbles, and the price chart in the room below them.
+   Keyed to the lane's own size, so it holds whatever width the shell gives the column. ── */
+@media (max-width: 899px) {
+  @container lane (min-width: 600px) and (min-height: 760px) {
+    .a2 .a2-lane__first { min-height: 0; padding-bottom: 0; }
+    .a2 .a2-lane__head, .a2 .a2-lane__signs { padding-left: 16px; padding-right: 16px; }
+    .a2 .a2-lane__stagewrap { flex: none; height: clamp(480px, 62cqh, 600px); min-height: 0; margin: 0 16px; }
+    .a2 .a2-lst { --nm: 14px; border-radius: 24px; }
+    .a2 .a2-lst__lane { --cw: clamp(78px, calc((100cqh - 200px) / 2.36), 124px); }
+    .a2 .a2-lst__cap { padding: 12px 18px 0; }
+    .a2 .a2-lst__cap:last-child { padding: 0 18px 12px; }
+    .a2 .a2-lst__cap b { font-size: 17px; }
+    .a2 .a2-lst__cap span { font-size: 14px; }
+    .a2 .a2-lst__row { gap: 10px; padding: 16px 16px 12px; }
+    .a2 .a2-lst__row.is-buyers { padding: 18px 16px 8px; }
+    .a2 .a2-lst__row > :first-child { margin-left: auto; }        /* centred while they fit, and still swipeable when they do not */
+    .a2 .a2-lst__row::after { margin-right: auto; }
+    .a2 .a2-lst__band { justify-content: center; padding: 0 20px; gap: 16px; }
+    .a2 .a2-lst__talk { flex: 0 1 auto; max-width: 480px; }
+    .a2 .a2-lst__going { min-width: 136px; height: 58px; }
+    .a2 .a2-lst__going b { font-size: 28px; }
+    .a2 .a2-say__text { font-size: 15px; }
+    .a2 .a2-who__tag b, .a2 .a2-who__sign b { font-size: 18px; }
+    .a2 .a2-lane__more { padding: 16px 16px 28px; background: none; }
+  }
+}
+@media (min-width: 700px) and (max-width: 899px) and (min-height: 820px) {
+  .a2 .a2-lane__dock { max-width: 620px; width: 100%; margin: 0 auto; }
+  .a2 .a2-mdk { border-left: 1.5px solid var(--line); border-right: 1.5px solid var(--line); }
+}
+
+/* the arrows a wide stage gives each row that runs off its edge (a mouse cannot swipe) */
+.a2 .a2-lst__pager { margin-left: auto; display: flex; gap: 6px; flex: none; position: relative; z-index: 2; }
+.a2 .a2-lst__pg {
+  width: 32px; height: 32px; border-radius: 50%; cursor: pointer; border: 1.5px solid var(--mk-line); background: var(--cream); color: var(--ink);
+  font: 700 20px/1 var(--f-ui); padding: 0 0 3px; box-shadow: 0 2.5px 0 rgba(74, 59, 44, .5); transition: transform var(--t-press), box-shadow var(--t-press);
+}
+.a2 .a2-lst__pg:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 .5px 0 rgba(74, 59, 44, .5); }
+.a2 .a2-lst__pg:disabled { opacity: .35; cursor: default; }
+
+/* every small control gets a finger-sized target without growing on screen */
+.a2 .a2-mdk__qb, .a2 .a2-mdk__nb, .a2 .a2-mdk__end { position: relative; }
+.a2 .a2-mdk__qb::before { content: ""; position: absolute; inset: -2px -6px; }
+.a2 .a2-mdk__nb::before { content: ""; position: absolute; inset: -3px; border-radius: 50%; }
+.a2 .a2-mdk__end::before { content: ""; position: absolute; inset: -12px -6px; }
+@media (pointer: coarse) { .a2 .a2-lst__pg { width: 44px; height: 44px; } }
+
 /* ── a narrow phone: the same lane, a touch tighter ── */
 @media (max-width: 374px) {
   .a2 .a2-lane__stagewrap { margin: 0 8px; }
   .a2 .a2-mdk { padding: 9px 9px 11px; }
   .a2 .a2-mdk__row { gap: 6px; }
   .a2 .a2-mdk__qb { width: 29px; }
+  .a2 .a2-mdk__qb::before { inset: -2px -8px; }
   .a2 .a2-mdk__qv { min-width: 58px; }
   .a2 .a2-mdk__price { min-width: 86px; padding: 0 5px 0 8px; }
   .a2 .a2-mdk__side { font-size: 14px; }
@@ -470,13 +541,6 @@
   .a2 .a2-curves__legend { right: 18px; top: 14px; font-size: 14px; }
   .a2 .a2-lane__side { grid-area: dock; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
   .a2 .a2-lst__cap { align-items: center; }
-  .a2 .a2-lst__pager { margin-left: auto; display: flex; gap: 6px; flex: none; }
-  .a2 .a2-lst__pg {
-    width: 32px; height: 32px; border-radius: 50%; cursor: pointer; border: 1.5px solid var(--mk-line); background: var(--cream); color: var(--ink);
-    font: 700 20px/1 var(--f-ui); padding: 0 0 3px; box-shadow: 0 2.5px 0 rgba(74, 59, 44, .5); transition: transform var(--t-press), box-shadow var(--t-press);
-  }
-  .a2 .a2-lst__pg:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 .5px 0 rgba(74, 59, 44, .5); }
-  .a2 .a2-lst__pg:disabled { opacity: .35; cursor: default; }
   .a2 .a2-mdk__slip { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 14px; background: var(--parch2); }
   .a2 .a2-mdk__line { display: flex; align-items: center; gap: 8px; font: 600 14px/1.1 var(--f-ui); color: var(--ink); }
   .a2 .a2-mdk__line > span:nth-child(2) { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
