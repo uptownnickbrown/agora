@@ -52,6 +52,7 @@ export function Hud({ onMenu, onGuide }: { onMenu: () => void; onGuide: () => vo
   const state = useGame((s) => s.state);
   const signals = useGame((s) => s.signals);
   const crierSeen = useGame((s) => s.crierSeenDay);
+  const shopSeen = useGame((s) => s.shopSeenDay);
   const streakCache = useGame((s) => s.streakCache);
   const place = useGame((s) => s.place);
   const go = useGame((s) => s.go);
@@ -86,7 +87,7 @@ export function Hud({ onMenu, onGuide }: { onMenu: () => void; onGuide: () => vo
   const cap = state.effort_cap || 40;
   const perDay = state.effort_per_day || 20;
   const brimming = state.player.effort > cap - perDay;
-  const badges = badgesOf(state, signals, crierSeen);
+  const badges = badgesOf(state, signals, crierSeen, shopSeen);
   const pipNews = !!(state.nudge || state.check_available);
 
   return (

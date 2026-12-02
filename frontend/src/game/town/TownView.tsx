@@ -5,9 +5,9 @@ import React, { useEffect, useRef } from "react";
 import { animate, usePresence } from "motion/react";
 import { api } from "../../api";
 import { fx, reducedMotion, sfx } from "../../juice";
-import { useIsDesktop } from "../../ui";
+import { useIsDesktop, useMedia } from "../../ui";
 import { pipSay } from "../pip/perch";
-import { badgesOf, crierUnread, errandsOf, feedOf, headlineOf, nearYou, rankOf, standingsOf, stillOpen, streakOf, tonightOf } from "../model";
+import { badgesOf, crierUnread, errandsOf, feedOf, headlineOf, nearYou, patronOf, rankOf, standingsOf, stillOpen, streakOf, tonightOf } from "../model";
 import { inForce } from "../moments/events";
 import { WarsRibbon } from "./Today";
 import { placeDef, PlaceId } from "../places";
@@ -29,14 +29,18 @@ export const REPAINT_LINES: Partial<Record<string, string>> = {
   festival: "Lanterns are up: festival week. Visitors are in town with money to spend, so keep your shelves full.",
   drought: "The fields have gone dry. Grain is scarce, and anything made from it will cost more to make.",
   smog: "Smoke over the works today. Dirty workshops cost everyone a little, so it pays to run a clean one.",
-  tournament: "Banners are out: the Houses are at it. Every trade you make this week counts for yours.",
+  tournament: "Banners are out: the Houses are at it. Renown, rush stars, errands, good calls and fish put back all score for yours this week.",
   rain: "Rain on the cobbles. A quiet day for walking, and a good one for tending your shop.",
 };
+
+/** The brass tag under your shop on the map, for the dearest thing you have endowed. */
+const PATRON_TAG: Record<string, string> = { lamp: "Your lamp", bench: "Your bench", well: "Your well", clock: "Your clock", statue: "Your statue", stone: "Your statue" };
 
 export function TownView() {
   const state = useGame((s) => s.state);
   const signals = useGame((s) => s.signals);
   const crierSeen = useGame((s) => s.crierSeenDay);
+  const shopSeen = useGame((s) => s.shopSeenDay);
   const place = useGame((s) => s.place);
   const from = useGame((s) => s.from);
   const go = useGame((s) => s.go);
@@ -46,6 +50,7 @@ export function TownView() {
   const toFund = () => go("guild", { params: { room: "lighthouse" } });
   const offline = useGame((s) => s.offline);
   const desktop = useIsDesktop();
+  const shortPhone = useMedia("(max-height: 700px) and (max-width: 899px)");
   const zoom = useRef<HTMLDivElement>(null);
   const [isPresent, safeToRemove] = usePresence();
   useNowTick();
@@ -119,7 +124,8 @@ export function TownView() {
     } catch (e: any) { notify(e?.message || "The Guild's clerk is out. Try again.", true); }
   };
 
-  const badges = badgesOf(state, signals, crierSeen);
+  const patron = patronOf(state);
+  const badges = badgesOf(state, signals, crierSeen, shopSeen);
   const errands = errandsOf(state, signals, crierSeen);
   const headline = headlineOf(state, signals);
   const unread = crierUnread(state, signals, crierSeen);
@@ -147,11 +153,17 @@ export function TownView() {
   return (
     <div className="a2-town" data-variant={variant} data-leaving={isPresent ? undefined : ""}>
       {desktop && <aside className="a2-town__side a2-parchment">{today(true)}</aside>}
-      {!desktop && signals.wars && signals.wars.status !== "idle" && <WarsRibbon w={signals.wars} onOpen={() => go("guild", { params: { room: "wars" } })} />}
+      {!desktop && !shortPhone && signals.wars && signals.wars.status !== "idle" && <WarsRibbon w={signals.wars} onOpen={() => go("guild", { params: { room: "wars" } })} />}
       <div className="a2-town__stage" ref={zoom}>
         <TownMap variant={variant} badges={badges} pulse={pulse} folk={folk} quiet={state.badges?.ring != null ? [] : ["ring"]} onPick={(p) => go(p)}
                  lit={signals.project?.state === "lit" || (state.world.conditions ?? []).some((c) => c.kind === "lighthouse")}>
           {signals.project && <MapLighthouse p={signals.project} onOpen={toFund} />}
+          {patron && (
+            <button type="button" className={patron.first_patron ? "a2-mappatron is-first" : "a2-mappatron"} onClick={() => go("guild", { params: { room: "patrons" } })}
+                    aria-label={`${patron.first_patron ? "You are First Patron of Agora. " : ""}${patron.best?.fixture ?? "Your plaque"}: ${patron.total.toLocaleString()} coppers endowed. Open the Patrons' Wall.`}>
+              <i aria-hidden="true" /><span>{patron.first_patron ? "First Patron" : PATRON_TAG[patron.best?.tier ?? ""] ?? "Your plaque"}</span><i aria-hidden="true" />
+            </button>
+          )}
         </TownMap>
       </div>
       {desktop
@@ -161,7 +173,14 @@ export function TownView() {
                   standings={standingsOf(signals)} me={state.player.merchant} onGo={onGo} />
           </aside>
         )
-        : <div className="a2-town__tray a2-parchment">{today(false)}</div>}
+        : (
+          <div className="a2-town__tray a2-parchment">
+            {/* On a short phone the map fills the screen: the Wars line rides at the top of the tray, where it is the
+                first thing in view under the painting, instead of pushing the whole Today panel below the fold. */}
+            {shortPhone && signals.wars && signals.wars.status !== "idle" && <WarsRibbon w={signals.wars} onOpen={() => go("guild", { params: { room: "wars" } })} />}
+            {today(false)}
+          </div>
+        )}
     </div>
   );
 }

@@ -15,10 +15,12 @@ import type { GameState } from "../types";
 export type EventKind =
   | "tax" | "subsidy" | "soot_levy" | "smog" | "boom" | "slump" | "drought" | "glut" | "festival"
   | "ceiling" | "floor" | "fishing_quota" | "fishery_closed" | "tournament" | "lighthouse"
-  | "auction" | "charter" | "route";
+  | "auction" | "charter" | "route"
+  // stage 5: the Patrons' Wall, the Ring's weekly prize cart, the Caravan's grand order
+  | "patron" | "prize" | "order";
 
 const KINDS: readonly string[] = ["tax", "subsidy", "soot_levy", "smog", "boom", "slump", "drought", "glut", "festival",
-  "ceiling", "floor", "fishing_quota", "fishery_closed", "tournament", "lighthouse", "auction", "charter", "route"];
+  "ceiling", "floor", "fishing_quota", "fishery_closed", "tournament", "lighthouse", "auction", "charter", "route", "patron", "prize", "order"];
 
 export const isEventKind = (k: unknown): k is EventKind => typeof k === "string" && KINDS.includes(k);
 
@@ -34,6 +36,9 @@ export function kindOfTitle(title: string | null | undefined): EventKind | null 
   if (!t) return null;
   if (/market wars|tournament/.test(t)) return "tournament";
   if (/lighthouse/.test(t)) return "lighthouse";
+  if (/first patron|patrons' wall|\bendow(s|ed)?\b/.test(t)) return "patron";
+  if (/prize cart/.test(t)) return "prize";
+  if (/grand order/.test(t)) return "order";
   // "House Lantern leads" is a house, not the Lantern Festival
   if (/festival|lanterns\b|lantern (fair|night)/.test(t)) return /ended|over\b|gone home/.test(t) ? null : "festival";
   // something ending is news, but none of the "in force" explainers fit it
@@ -68,7 +73,8 @@ export function artForKind(kind: EventKind | null | undefined, title?: string | 
     case "fishing_quota": case "fishery_closed": return "fishery_collapse";
     case "tournament": return "market_wars";
     case "lighthouse": return /lit\b|shines/i.test(title ?? "") ? "lighthouse_lit" : "lighthouse_fund";
-    case "auction": return "auction";
+    case "auction": case "prize": return "auction";
+    case "order": return "merchant";
     case "charter": return "charter";
     default: return null;
   }
@@ -135,6 +141,7 @@ export function meansFor(kind: EventKind | null | undefined, cond: Cond | null, 
     case "fishery_closed":
       return "Nobody can fish until the stock recovers. Fish already in packs and on shelves just became dearer.";
     case "tournament":
+      if (cond && (cond as Cond & { over?: boolean }).over) return "The Wars are over and the points are in the Guild's books. The banner hangs with the winning house until the term ends.";
       return "The Houses are racing. What you do this week scores for yours: renown, rush stars, errands, good calls and fish put back. Coppers do not score.";
     case "lighthouse":
       return cond?.effort ? `The lamp is lit. Every merchant wakes with ${cond.effort} more effort, whether or not they gave.` : "Anyone may give, nobody has to, and the light will shine on every shop alike.";
@@ -142,6 +149,12 @@ export function meansFor(kind: EventKind | null | undefined, cond: Cond | null, 
       return "Licences are going under the hammer. Work out what one would earn you before you name a number.";
     case "charter":
       return "The Guild is granting charters. Read the terms before you sign anything.";
+    case "patron":
+      return "A plaque buys no customers and no Wars points. It buys standing: a name on the town, for good. The title of First Patron goes to whoever has endowed the most, and it can be taken.";
+    case "prize":
+      return "One cart, one piece, and the price falls until somebody takes it. Wait too long and a rival will. It costs none of your carts to try, and you get one go this week.";
+    case "order":
+      return "A caravan wants a whole lot at once, for more than the Market pays, by a deadline. Count what you hold and what you can make in time before you say yes.";
     case "route":
       return "A trade route is leaving town. Buy low at one stop, sell high at the next, and mind your cargo space.";
   }
@@ -210,7 +223,9 @@ export function endedSince(state: GameState | null, wid: string | null, closedDa
   const ended = ((state?.world as { ended_conditions?: EndedCond[] } | undefined)?.ended_conditions ?? []);
   const words: string[] = [], keys: string[] = [];
   for (const e of ended) {
-    if (e.ended_day == null || closedDay == null || e.ended_day < closedDay) continue;
+    // `ended_day` is the first day the spell is no longer in force: it is this morning's news only on that morning.
+    // (The server keeps listing it for a second day, and the same "over" line used to run two dawns in a row.)
+    if (e.ended_day == null || closedDay == null || e.ended_day !== closedDay + 1) continue;
     const w = OVER_WORDS[e.kind];
     if (!w) continue;
     const what = goodsWords(e.goods, state);

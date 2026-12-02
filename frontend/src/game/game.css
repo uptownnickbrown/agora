@@ -319,3 +319,9 @@
 .a2-profile__shuffle svg { width: 18px; height: 18px; }
 .a2-profile__preview b.is-typed { animation: a2-sign-tap .22s var(--spring); }
 @keyframes a2-sign-tap { from { transform: scale(.94); opacity: .6; } to { transform: none; opacity: 1; } }
+
+/* stage 5: the plaque on the profile (the Patrons' Wall) */
+.a2 .a2-id__plaque { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; min-height: 44px; padding: 10px 12px; border-radius: 16px; cursor: pointer; text-align: center;
+  background: rgba(94, 70, 48, .07); border: 1.5px dashed rgba(94, 70, 48, .3); }
+.a2-id__plaque > span:last-child { font: 500 13px/1.35 var(--f-ui); color: var(--ink2); }
+.a2 .a2-id__plaque:active .a2-brass { transform: translateY(1px); }

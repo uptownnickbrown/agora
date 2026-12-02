@@ -37,7 +37,7 @@ export function useBadgePulse() {
     if (!state) return;
     const who = `${state.world.id}:${state.player.id}`;
     const now: Record<string, string> = {};
-    const badges = badgesOf(state, signals, crierSeen);
+    const badges = badgesOf(state, signals, crierSeen, useGame.getState().shopSeenDay);
     for (const [id, b] of Object.entries(badges)) if (b) now[id] = sig(b);
     if (last == null || who !== lastWho) { last = now; lastWho = who; return; }
     // a badge that is new, or whose number went up or changed; one that merely went away stays quiet

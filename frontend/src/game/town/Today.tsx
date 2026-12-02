@@ -66,7 +66,7 @@ export function WarsHub({ w, onGo, onWars }: { w: WarsView; onGo: (p: PlaceId) =
     return (
       <Paper pad="tight" onClick={toWars}>
         <span className="a2-wars__soon">
-          <img src="/assets/ui/icon_banner.png" alt="" />
+          <img src="/assets/ui/icon_banner_wars.png" alt="" />
           <span className="a2-grow">
             <Eyebrow>The Market Wars</Eyebrow>
             <b>{w.starts.in_days <= 1 ? "Begin tomorrow" : `Begin in ${w.starts.in_days} days`}</b>

@@ -20,8 +20,9 @@
 
 /* Built and lit: the painted lighthouse on the point is the button, with a plaque under it like any other place. */
 .a2-maplh.a2-maplh--built { left: 93%; top: 86%; width: 11%; min-width: 44px; aspect-ratio: 1 / 2.1; padding: 0; background: none; border: 0; box-shadow: none; border-radius: 12px; filter: none; display: block; }
-.a2-maplh--built .a2-maplh__plaque { position: absolute; left: 50%; bottom: 9%; transform: translateX(-66%); margin: 0; background: #F7DC8B; }
-.a2-maplh--built:active .a2-maplh__plaque { transform: translateX(-66%) scale(.94); }
+/* the label keeps clear of the painting's right edge on every phone (it was cut off at 360 wide) */
+.a2-maplh--built .a2-maplh__plaque { position: absolute; left: auto; right: 6px; bottom: 9%; transform: none; margin: 0; background: #F7DC8B; white-space: nowrap; }
+.a2-maplh--built:active .a2-maplh__plaque { transform: scale(.94); }
 /* the lamp on the map: a warm glow at the lantern room and a slow beam, brighter after dark */
 .a2-map__lamp { position: absolute; left: 93%; top: 79.6%; width: 0; height: 0; z-index: 2; pointer-events: none; }
 .a2-map__lamp i { position: absolute; left: -4cqw; top: -4cqw; width: 8cqw; height: 8cqw; border-radius: 50%; background: radial-gradient(circle, rgba(255, 240, 190, .85), rgba(255, 226, 140, .25) 45%, rgba(255, 226, 140, 0) 70%); animation: a2-lamp-breathe 3.2s ease-in-out infinite; mix-blend-mode: screen; }

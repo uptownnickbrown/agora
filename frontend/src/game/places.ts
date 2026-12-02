@@ -108,7 +108,7 @@ export const PLACES: PlaceDef[] = [
     scene: scene("tavern", 0.4),
     id: "tavern", name: "The Tavern", short: "The Tavern",
     blurb: "Common Threads on the big table. One board a day.",
-    spot: { x: 0.8, y: 0.74, r: 0.125, lx: 0.79, ly: 0.872 },
+    spot: { x: 0.8, y: 0.74, r: 0.125, lx: 0.772, ly: 0.872 },   // a touch left: the lit lighthouse stands on the point to its right
     crop: { x: 0.8, y: 0.74, zoom: 2.2, zoomWide: 1.3 },
     aliases: ["puzzle"],
   },
@@ -116,7 +116,7 @@ export const PLACES: PlaceDef[] = [
     scene: scene("docks_water", 0.36, 0.4),
     id: "docks", name: "The Docks", short: "The Docks",
     blurb: "Cast a line. The water belongs to everyone.",
-    spot: { x: 0.36, y: 0.885, r: 0.14, lx: 0.3, ly: 0.925 },
+    spot: { x: 0.36, y: 0.885, r: 0.14, lx: 0.3, ly: 0.912 },   // clear of the Today tray's rounded top, which overlaps the last 16px of the map
     crop: { x: 0.36, y: 0.88, zoom: 2.0, zoomWide: 1.25 },
   },
   {

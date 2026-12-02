@@ -15,7 +15,9 @@ import { api, ApiError, worldSocketUrl } from "../api";
 import { haptic, sfx, SfxName } from "../juice";
 import { plainMessage } from "../ui/plain";
 import { dropSheetHistory } from "../ui/Sheet";
-import { errandFrom, headlineOf, nameCartHosts, normalizeDawn, PRESTIGE_STEP, rankOf, ringCartsFrom, variantForEvent, variantOf, RANKS } from "./model";
+import { errandFrom, headlineOf, nameCartHosts, normalizeDawn, PRESTIGE_STEP, prizeFrom, rankOf, ringCartsFrom, variantForEvent, variantOf, RANKS } from "./model";
+import { resolvedCallNote } from "./pip/news";
+import { warsMeans } from "./places/crier/words";
 import { artForKind, Cond, condFor, endedSince, EventKind, inForce, isEventKind, meansFor, tidyTitle } from "./moments/events";
 import { useMomentHold } from "./moments/hold";
 import { PlaceId, resolvePlace, TownVariant } from "./places";
@@ -57,6 +59,8 @@ export interface GameStore {
   socket: "off" | "connecting" | "open";
   /** last day the Crier was opened on this device (null: never) */
   crierSeenDay: number | null;
+  /** the world day on which this device last stood in its own shop (yesterday's-sales badge goes once seen) */
+  shopSeenDay: number | null;
   /** streak remembered from the one response that pays the daily bonus */
   streakCache: number | null;
   devOpen: boolean;
@@ -78,8 +82,9 @@ export interface GameStore {
 
   enter: (wid: string) => void;
   leave: () => void;
-  /** Re-read /state. Resolves to the new state (or null on failure). */
-  refresh: () => Promise<GameState | null>;
+  /** Re-read /state. Resolves to the new state (or null on failure). `fresh`: never settle for a read that was
+      already on its way (after something that changed the world, such as a night passing). */
+  refresh: (fresh?: boolean) => Promise<GameState | null>;
   /** Re-read the light town reads behind badges and the Today tray. */
   refreshSignals: (force?: boolean) => Promise<void>;
   go: (place: PlaceId | string, opts?: { replace?: boolean; params?: PlaceParams }) => void;
@@ -336,7 +341,7 @@ export const useGame = create<GameStore>((set, get) => {
         set({ live: [line, ...get().live].slice(0, 12) });
       }
       if (msg.type === "day_closed") {
-        get().refresh().then(() => { get().refreshSignals(true); });
+        get().refresh(true).then(() => { get().refreshSignals(true); });
       }
     };
     sock.onclose = (ev) => {
@@ -469,6 +474,9 @@ export const useGame = create<GameStore>((set, get) => {
     const primed = seen.includes(primeStamp);
     if (!primed) seen.push(primeStamp);
     const lead = headlineOf(state, signals);
+    // The morning was already read on another device (the server remembers a seen dawn, this device never played it):
+    // its Extras went with it. They are noted as seen here and stay on the town card's "Still in force" line.
+    const elsewhere = state.dawn != null && state.dawn.day != null && state.dawn.pending === false && ls.get(`a2_dawn_${pid}`) !== `${wid}:${today}`;
     const fresh: Moment[] = [];
     const card = (stamp: string, kind: EventKind, cond: Cond | null, title: string, body?: string): Moment => {
       const art = artForKind(kind, title);
@@ -484,7 +492,7 @@ export const useGame = create<GameStore>((set, get) => {
       // New this morning. (A device that was here yesterday may also hear of yesterday's, if it somehow missed it; a
       // device on its first look does not get a card for what the morning page lists as already in force.)
       const startedNow = c.since_day != null ? (c.since_day >= today || (primed && c.since_day >= today - 1)) : primed;
-      if (!startedNow) continue;
+      if (!startedNow || elsewhere) continue;
       const told = lead && lead.event === c.kind ? lead : null;
       fresh.push(card(stamp, c.kind, c, told?.title || c.title || "News from the Crier", told?.body));
     }
@@ -493,8 +501,12 @@ export const useGame = create<GameStore>((set, get) => {
       const stamp = `${wid}:${lead.day ?? ""}:${lead.title}`;
       if (!seen.includes(stamp)) {
         seen.push(stamp);
-        const old = lead.day != null && lead.day < today - 1;
-        const finale = lead.event === "tournament" || lead.event === "lighthouse";   // told by the dawn and their own moments
+        // Yesterday's lead is a card only for a device that was here yesterday and somehow missed it. A first look
+        // (a landing-page visitor in the demo, a second phone) opens on the town, with the news on the town card.
+        const old = lead.day != null && (lead.day < today - 1 || (!primed && lead.day < today)) || elsewhere;
+        // Told by the dawn and their own moments (the Wars, the lighthouse), or by a tile on the morning page (a
+        // plaque hung, a grand order): only a change of First Patron and the prize cart are Extras of their own.
+        const finale = lead.event === "tournament" || lead.event === "lighthouse" || lead.event === "order" || (lead.event === "patron" && !/first patron/i.test(lead.title));
         if (!old && !finale && !fresh.some((m) => m.kind === "event" && m.event === lead.event)) {
           fresh.push(card(stamp, lead.event, condFor(lead.event, state, lead.title), lead.title, lead.body));
         }
@@ -531,6 +543,7 @@ export const useGame = create<GameStore>((set, get) => {
     pip: { open: false, mode: "chat" },
     socket: "off",
     crierSeenDay: null,
+    shopSeenDay: null,
     streakCache: null,
     devOpen: false,
     profileOpen: false,
@@ -583,9 +596,11 @@ export const useGame = create<GameStore>((set, get) => {
       set({ wid: null, status: "idle", state: null, moments: [], toasts: [], place: "town", from: null, params: {}, instructorView: false, pip: { open: false, mode: "chat" } });
     },
 
-    refresh() {
+    refresh(fresh) {
       const wid = get().wid;
       if (!wid) return Promise.resolve(null);
+      // A read already in flight may have left before the world changed: wait it out, then read again.
+      if (refreshing && fresh) return refreshing.then(() => get().refresh(), () => get().refresh());
       if (refreshing) return refreshing;
       refreshing = (async () => {
         try {
@@ -596,6 +611,7 @@ export const useGame = create<GameStore>((set, get) => {
           const patch: Partial<GameStore> = { state: next, status: "ready" };
           if (!prev) {
             patch.crierSeenDay = ls.num(`a2_crier_${pid}`);
+            try { const seen = JSON.parse(ls.get(`a2_shopseen_${pid}`) || "null"); if (seen && seen.wid === wid && typeof seen.day === "number") patch.shopSeenDay = seen.day; } catch { /* unknown */ }
             try {
               const c = JSON.parse(ls.get(`a2_streak_${pid}`) || "null");
               if (c && typeof c.n === "number" && typeof c.day === "number" && next.world.day - c.day <= 1) {
@@ -615,6 +631,11 @@ export const useGame = create<GameStore>((set, get) => {
               } catch { /* corrupt: unknown */ }
             }
             ls.set(key, JSON.stringify({ wid, day: next.world.day, coins: next.player.coins }));
+          }
+          // Standing in the shop is having seen what it sold overnight.
+          if ((get().place === "shop") && get().shopSeenDay !== next.world.day) {
+            patch.shopSeenDay = next.world.day;
+            ls.set(`a2_shopseen_${pid}`, JSON.stringify({ wid, day: next.world.day }));
           }
           set(patch);
           if (staleToast) { staleToast = false; get().notify({ message: "The town is answering again.", tone: "good", sound: false }); }
@@ -714,7 +735,10 @@ export const useGame = create<GameStore>((set, get) => {
           allDone: !!errands.all_done,
           chest: { claimable: !!errands.chest?.claimable, claimed: !!errands.chest?.claimed,
                    offer: Array.isArray(errands.chest?.offer) && errands.chest.offer.length === 3
-                     ? errands.chest.offer.map((o: any) => ({ kind: String(o?.kind ?? o ?? "coins"), hint: typeof o?.hint === "string" ? o.hint : null, good: typeof o?.good === "string" ? o.good : null })) : undefined },
+                     ? [...errands.chest.offer].sort((a: any, b: any) => (Number(a?.crate) || 0) - (Number(b?.crate) || 0)).map((o: any) => ({
+                         kind: String(o?.kind ?? o ?? "coins"), hint: typeof o?.hint === "string" ? o.hint : null,
+                         good: typeof o?.good_id === "string" ? o.good_id : typeof o?.good === "string" ? o.good : null,
+                         label: typeof o?.label === "string" ? o.label : null, icon: typeof o?.icon === "string" ? o.icon : null })) : undefined },
         };
       }
       if (wars && typeof wars === "object" && typeof wars.status === "string") next.wars = { ...wars, race: Array.isArray(wars.race) ? wars.race : [] };
@@ -723,6 +747,9 @@ export const useGame = create<GameStore>((set, get) => {
                          me: project.me ?? { given: 0, can_give: false, min: 0, max: 0 } };
       }
       set({ signals: next });
+      // The errands are stamped with their day. If the town has moved on and the shell has not, catch up at once
+      // (new errands under yesterday's date, and no dawn, is what a stale shell looked like).
+      if (errands && typeof errands.day === "number" && errands.day > state.world.day && get().state?.world.day === state.world.day) void get().refresh(true);
       detectEvent();
     },
 
@@ -864,13 +891,15 @@ export const useGame = create<GameStore>((set, get) => {
         if (!s.state.dawn?.pending) return false;
         if (ls.get(key) === stamp) return false;       // already played on this device today
       }
-      let raw: any = null, ring: any = null;
+      let raw: any = null, ring: any = null, fund: any = null;
       // Yesterday's carts at the Ring: the dawn names them when it can; until then the Ring's own front page has them.
       const s4 = s.state.badges?.ring != null;
       try {
-        [raw, ring] = await Promise.all([
+        [raw, ring, fund] = await Promise.all([
           api.maybe("GET", `/worlds/${wid}/dawn`),
           s4 ? api.maybe("GET", `/worlds/${wid}/ring`).catch(() => null) : null,
+          // The fund as it stands right now: a dawn read late in the day must not say "last call" over a full fund.
+          s4 && (s.state.world.week ?? 1) >= 5 ? api.maybe("GET", `/worlds/${wid}/project`).catch(() => null) : null,
         ]);
       }
       catch { return false; }
@@ -879,6 +908,31 @@ export const useGame = create<GameStore>((set, get) => {
       if (report && !report.ring && ring) {
         const carts = ringCartsFrom(ring, report.closedDay);
         if (carts.length) { report.ring = { carts }; nameCartHosts(report); }
+      }
+      if (report && !report.prize && ring) { const prize = prizeFrom(ring.prize); if (prize) report.prize = prize; }
+      // The lighthouse fund moved on since the close (the class gave this morning, the Guild matched it).
+      if (report?.project && fund && typeof fund === "object" && fund.exists && !report.project.lit && report.project.news !== "funded" && report.project.news !== "failed") {
+        const now = String(fund.state ?? "");
+        const raised = Number(fund.raised) || 0;
+        if ((now === "funded" || now === "lit" || now === "failed") || raised > report.project.raised) {
+          const hist: any[] = Array.isArray(fund.history) ? fund.history : [];
+          const since = hist.filter((h) => typeof h?.day === "number" && report.closedDay != null && h.day > report.closedDay);
+          report.projectNow = {
+            state: now, raised, target: Number(fund.target) || report.project.target,
+            sinceCoins: Math.max(0, raised - report.project.raised), sinceMatched: since.reduce((n, h) => n + (Number(h?.matched) || 0), 0),
+            lightDay: typeof fund.light_day === "number" ? fund.light_day : null,
+            inDays: typeof fund.light_day === "number" ? Math.max(0, fund.light_day - day) : null,
+          };
+        }
+      }
+      // Yesterday's call, put right against the morning's news (Pip's own helper: a "nothing in the news" that was
+      // not true, a shrug where the Crier had the cause).
+      if (report?.forecast?.prompt) {
+        try {
+          const f = report.forecast;
+          const fixed = resolvedCallNote(s.state.world as any, { day: f.day, good_id: f.goodId, good_name: f.good, prompt: f.prompt, explanation: f.note, base: f.base, actual: f.actualNum });
+          f.prompt = fixed.prompt; if (fixed.note) f.note = fixed.note; f.cause = fixed.headline;
+        } catch { /* the server's own words stand */ }
       }
       // Nothing to show: remember that, so we do not ask again all day. A real report is only
       // marked as seen when it has been watched to the end (see dawnPlayed), so closing the
@@ -896,7 +950,9 @@ export const useGame = create<GameStore>((set, get) => {
         const h = report.headline;
         const live = headlineOf(st, get().signals);
         if (h.event) {
-          h.means = meansFor(h.event, condFor(h.event, st, h.title), st);
+          // The Wars read differently before, during and after (the day-after recap used to say "the Houses are racing").
+          h.means = h.event === "tournament" ? warsMeans(get().signals.wars ?? (report.wars?.final ? { status: "over" } : null), h.title)
+            : meansFor(h.event, condFor(h.event, st, h.title), st);
           const seenKey = `a2_events_${pid}`;
           let seen: string[] = [];
           try { const rawSeen = JSON.parse(ls.get(seenKey) || "[]"); if (Array.isArray(rawSeen)) seen = rawSeen; } catch { /* start over */ }

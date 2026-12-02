@@ -14,12 +14,13 @@ export function Nav() {
   const state = useGame((s) => s.state);
   const signals = useGame((s) => s.signals);
   const crierSeen = useGame((s) => s.crierSeenDay);
+  const shopSeen = useGame((s) => s.shopSeenDay);
   const place = useGame((s) => s.place);
   const pipOpen = useGame((s) => s.pip.open);
   const go = useGame((s) => s.go);
   const resetPlace = useGame((s) => s.resetPlace);
   const openPip = useGame((s) => s.openPip);
-  const badges = badgesOf(state, signals, crierSeen);
+  const badges = badgesOf(state, signals, crierSeen, shopSeen);
   const pulse = usePulse((s) => s.ids);
   const talking = usePerch((s) => !!s.line);
   const pipNews = !!(state?.nudge || state?.check_available);

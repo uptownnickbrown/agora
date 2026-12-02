@@ -76,7 +76,10 @@
 .a2-arr__card.is-hung { animation: a2-arr-swing .9s var(--spring) both; }
 @keyframes a2-arr-swing { 0% { transform: rotate(0); } 20% { transform: rotate(-3deg) translateY(4px); } 50% { transform: rotate(2deg); } 100% { transform: rotate(0); } }
 .a2-arr__card .a2-profile__preview.is-compact b { font-size: 20px; }
-.a2-profile__faces.is-strip { display: grid; grid-auto-flow: column; grid-template-columns: none; grid-template-rows: repeat(2, 56px); grid-auto-columns: 56px; gap: 10px; overflow-x: auto; padding: 4px 2px 8px; scroll-snap-type: x proximity; }
+.a2-profile__faces.is-strip { display: grid; grid-auto-flow: column; grid-template-columns: none; grid-template-rows: repeat(2, auto); grid-auto-columns: calc((100% - 44px) / 4.6); gap: 10px; overflow-x: auto; padding: 4px 2px 8px; scroll-snap-type: x proximity; }
+/* four and a half faces across: the half at the right edge says the row scrolls, and it fades toward more */
+.a2-profile__faces.is-strip { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 34px), rgba(0, 0, 0, .25)); mask-image: linear-gradient(to right, #000 calc(100% - 34px), rgba(0, 0, 0, .25)); scroll-padding-left: 2px; }
+@media (min-width: 760px) { .a2-profile__faces.is-strip { grid-auto-columns: 56px; grid-template-rows: repeat(2, 56px); -webkit-mask-image: none; mask-image: none; } }
 .a2-profile__faces.is-strip .a2-profile__face { scroll-snap-align: start; }
 @media (min-width: 760px) { .a2-profile__faces.is-strip { grid-template-columns: none; } }
 

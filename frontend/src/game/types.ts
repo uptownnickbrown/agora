@@ -66,6 +66,9 @@ export interface Headline {
   over?: string[];
 }
 
+/** A merchant's plaque on the Patrons' Wall, in brief (GET /state `player.patron`, Shop Row rows, GET /profile). */
+export interface PatronBrief { total: number; plaques?: number; first_patron?: boolean; best?: { tier?: string; fixture?: string } | null }
+
 export interface Standing { merchant: string; net_worth: number; you?: boolean; pos?: number; portrait?: string | null; shop_name?: string | null }
 
 /** The hub flags /state carries in v2 (api/student._badges). */
@@ -86,6 +89,8 @@ export interface ServerBadges {
   /** the Auction Ring (stage 4): bells left today, and whether a cart of yours is on the clock */
   ring?: number;
   ring_cart_open?: boolean;
+  /** stage 5: the Caravan's weekly grand order, while it waits for an answer or a delivery */
+  grand_order?: "offered" | "accepted" | string | null;
 }
 
 /** A bell token grant as rush.grant_bell_token returns it. */
@@ -131,6 +136,8 @@ export interface GameState extends PlayerState {
     secs_to_close?: number | null;
     headline?: Headline | null;
     conditions?: { kind: string; title?: string; goods?: string[]; since_day?: number | null; until_day?: number | null; art?: string | null }[];
+    /** stage 5: how much of the term is left (closes still to come, tonight's included) */
+    term?: { last_day?: number; nights_left?: number } | null;
   };
   player: PlayerState["player"] & {
     renown?: number;
@@ -142,6 +149,8 @@ export interface GameState extends PlayerState {
     /** false until the player has chosen it (drive the name-your-shop prompt off this) */
     profile_set?: { shop_name?: boolean; portrait?: boolean } | null;
     net_worth?: number;
+    /** stage 5: the player's standing on the Patrons' Wall (null: no plaque yet) */
+    patron?: PatronBrief | null;
     standing?: { pos: number | null; of: number; ahead?: { merchant: string; gap: number } | null; behind?: { merchant: string; gap: number } | null } | null;
   };
   streaks?: { login?: number; puzzle?: number; login_best?: number; puzzle_best?: number } | null;
@@ -201,8 +210,12 @@ export interface DawnReport {
     rush?: number; overnight?: number;
     /** the rush, as the stage-4 server tells it apart (units sold at the counter, tips) */
     rushUnits?: number; rushTips?: number;
+    /** the Crown's levy on what the shelves sold overnight (stage 5: shop sales pay a per-unit tax in force) */
+    levy?: number;
     /** the landlord's share, taken at the close: a fixed cost of the shop (`short`: what he let go when the purse ran dry) */
-    rent?: { coins: number; due: number; front?: string | null; short?: number };
+    rent?: { coins: number; due: number; front?: string | null; short?: number;
+             /** stage 5, the lease: a fixed part plus a share of yesterday's shop takings ("80 + 8% of 2,329 = 266") */
+             base?: number; sharePct?: number; shareOf?: number; share?: number };
   };
   /** what your works made, and what they cost */
   works?: { items: { name: string; kind?: string; good?: string | null; made?: number; upkeep?: number; idle?: string | null }[]; upkeep?: number;
@@ -213,7 +226,9 @@ export interface DawnReport {
   /** your market stalls: what sold, to whom, what came back */
   stalls?: { earned: number; spent?: number; sold: DawnSale[]; bought?: DawnSale[]; returned?: { good: string; qty: number }[] };
   /** yesterday's biggest price moves and what they did to what you hold */
-  movers?: { items: { good: string; name?: string; from: number; to: number; holding?: number; effect?: number }[] };
+  movers?: { items: { good: string; name?: string; from: number; to: number; holding?: number; effect?: number;
+                      /** `from` and `to` are the day's settled prices (the price of record); `last` is the last trade, when it differs */
+                      settled?: boolean; last?: number }[] };
   /** net worth and where it puts you */
   standing?: {
     netWorth: number; delta?: number;
@@ -248,6 +263,10 @@ export interface DawnReport {
     called?: boolean;
     /** how many classmates got it right */
     rightN?: number;
+    /** the good the question was about, and the two settled prices it was judged on */
+    goodId?: string | null; base?: number; actualNum?: number;
+    /** the news that moved it, when the morning's Crier explains the move (pip/news.ts) */
+    cause?: string | null;
   };
   /** today's three errands */
   errands?: Errand[];
@@ -269,9 +288,37 @@ export interface DawnReport {
   project?: DawnProject;
   /** carts at the Auction Ring on the day that closed: yours, and who won the others */
   ring?: { carts: DawnCart[] };
+  /** The fund as it stands NOW, when that differs from the close's snapshot (a late riser reads the dawn after the
+      class has given): the tile tells the newer truth and never offers a button the Guild would refuse. */
+  projectNow?: { state: string; raised: number; target: number; sinceCoins: number; sinceMatched: number; lightDay?: number | null; inDays?: number | null };
+  /** this morning opens a new week (and what the week opens: model.WEEK_OPENS) */
+  newWeek?: boolean;
+  /** stage 5: the Patrons' Wall on the day that closed, the Caravan's grand order, and the week's prize cart */
+  patrons?: DawnPatrons;
+  order?: DawnOrder;
+  prize?: DawnPrize;
   /** bell tokens handed over on the day that closed (each rings an extra rush), and how many are held now */
-  tokens?: { granted: { reason: string; n: number }[]; held?: number; cap?: number };
+  tokens?: { granted: { reason: string; n: number }[]; held?: number; cap?: number;
+             /** a token that did not fit on the rope and became something else (stage 5) */
+             converted?: string[] };
 }
+
+/** The Patrons' Wall on the day that closed (GET /dawn `patrons`, STAGE5_API section 4): who endowed what, and
+    whether the First Patron's title moved. */
+export interface DawnPatrons {
+  news: { kind: "endowed" | "title" | string; line: string; mine?: boolean; tier?: string; fixture?: string; shop?: string }[];
+  first?: { name: string; shop?: string | null; total?: number } | null;
+}
+
+/** The Caravan's weekly grand order, as the dawn tells it (GET /dawn `caravan_order`, STAGE5_API section 6). */
+export interface DawnOrder {
+  status: "offered" | "accepted" | "filled" | "missed" | "declined" | string;
+  line: string; who?: string; portrait?: string | null; good?: string; goodName?: string;
+  qty?: number; total?: number; held?: number; daysLeft?: number; canDeliver?: boolean;
+}
+
+/** This week's prize cart at the Auction Ring (GET /ring `prize`, STAGE5_API section 5). */
+export interface DawnPrize { status: "soon" | "open" | "won" | "lost" | "gone" | string; line: string; name?: string; icon?: string | null; opensDay?: number; closesDay?: number; worth?: number }
 
 export interface DawnHouse { name: string; short?: string; color?: string; /** the shield's art slot: rank/house_{key}.webp */ key?: string; pos?: number; score?: number; dayScore?: number; you?: boolean; behind?: number; of?: number }
 
@@ -360,9 +407,13 @@ export type Moment = { key?: string } & (
 
 export interface Crate { kind: "coins" | "effort" | "renown" | string; amount: number; label?: string; picked?: boolean; gained?: number;
   /** a good id (a stock crate, a fish) or an art slot, for the picture */
-  good?: string | null; icon?: string | null }
+  good?: string | null; icon?: string | null;
+  /** stage 5: a stock crate's worth at today's price; a kit crate's piece */
+  worth?: number; piece?: { id: string; name: string } | null }
 /** One crate's label before it is opened: the kind is known, the amount is not. */
-export interface CrateOffer { kind: string; hint?: string | null; good?: string | null }
+export interface CrateOffer { kind: string; hint?: string | null; good?: string | null;
+  /** the server's own words for the crate ("A crate of bread") and its art slot ("goods/bread") */
+  label?: string | null; icon?: string | null }
 /** POST /errands/claim */
 export interface CrateResult {
   crate: number;

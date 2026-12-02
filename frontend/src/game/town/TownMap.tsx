@@ -202,6 +202,7 @@ export function TownMap({ variant, badges = {}, pulse = {}, onPick, quiet = [], 
                     onPointerDown={() => { sfx.play("tap", { n: i % 5 }); haptic("tap"); }}
                     onClick={(e) => onPick?.(p.id, e.currentTarget)}>
               <span className={cx("a2-spot__plaque", quiet.includes(p.id) && "is-quiet")} style={{ left: `${lx}%`, top: `${ly}%` }}>
+                <i className="a2-spot__hit" aria-hidden="true" />
                 {p.short}
                 {badge && (
                   <span key={pulse[p.id] || 0} className={cx("a2-spot__badge", pulse[p.id] ? "is-pulse" : null, badge.tone !== "terra" && `a2-spot__badge--${badge.tone}`, badge.count == null && "a2-spot__badge--dot")}>

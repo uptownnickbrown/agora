@@ -5,7 +5,8 @@ import { setToken } from "../../api";
 import type { Me } from "../../api";
 import { sfx, useMuted } from "../../juice";
 import { Art, Btn, Icon, Meter, Paper, Portrait, Sheet, Tag } from "../../ui";
-import { houseOf, portraitUrl, RANKS, rankOf, streakOf } from "../model";
+import { houseOf, patronOf, portraitUrl, RANKS, rankOf, streakOf } from "../model";
+import { BrassPlaque } from "../moments/Dawn";
 import { useGame } from "../store";
 import { honoursCount } from "./honours";
 
@@ -28,6 +29,10 @@ export function MenuSheet({ open, onClose, me, onLeave }: {
   const house = houseOf(state);
   const standing = state.player.standing;
   const streak = streakOf(state, streakCache);
+  // Stage 5: the Patrons' Wall. `player.patron` is null until the first plaque, and absent on an older server.
+  const patron = patronOf(state);
+  const wallKnown = "patron" in (state.player as object);
+  const toWall = () => { onClose(); go("guild", { params: { room: "patrons" } }); };
 
   return (
     <Sheet open={open} onClose={onClose} label="Your merchant">
@@ -48,6 +53,13 @@ export function MenuSheet({ open, onClose, me, onLeave }: {
           </div>
         </div>
       </div>
+
+      {patron && (
+        <button type="button" className="a2-id__plaque" onClick={toWall} aria-label={`Your plaque on the Patrons' Wall: ${patron.best?.fixture ?? "a plaque"}. ${patron.total.toLocaleString()} coppers endowed.`}>
+          <BrassPlaque text={patron.best?.fixture ?? "A plaque on the Patrons' Wall"} sub={patron.first_patron ? "First Patron of Agora" : undefined} first={patron.first_patron} />
+          <span>{patron.total.toLocaleString()} coppers endowed{patron.plaques && patron.plaques > 1 ? ` across ${patron.plaques} plaques` : ""}. The town will not forget it.</span>
+        </button>
+      )}
 
       {rank.known && (
         <Paper pad="tight">
@@ -76,6 +88,12 @@ export function MenuSheet({ open, onClose, me, onLeave }: {
           <button type="button" className="a2-menu__item" onClick={() => { onClose(); setProfileOpen(true); }}>
             <Art src="/assets/places/shop.png" />
             <span>Your sign and your face<small>{state.player.profile_set?.shop_name === false ? "Name your shop and pick a portrait" : "Rename the shop or change your portrait"}</small></span>
+          </button>
+        )}
+        {wallKnown && (
+          <button type="button" className="a2-menu__item" onClick={toWall}>
+            <Art src="/assets/ui/icon_patron_lamp.png" fallback={<img src="/assets/ui/icon_lighthouse.png" alt="" />} />
+            <span>The Patrons' Wall<small>{patron ? (patron.first_patron ? "You hold the title of First Patron" : "Your plaque, and who has endowed the most") : "Put your shop's name on the town, for good"}</small></span>
           </button>
         )}
         <button type="button" className="a2-menu__item" onClick={() => { onClose(); setHonoursOpen(true); }}>

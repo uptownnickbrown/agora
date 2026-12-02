@@ -5,7 +5,7 @@
    optional fields directly. */
 import { artForKind, kindOfTitle, tidyTitle } from "./moments/events";
 import { PlaceId, resolvePlace, TOWN_VARIANTS, TownVariant } from "./places";
-import type { DawnCart, DawnHouse, DawnProject, DawnReport, DawnSale, DawnWars, Errand, FeedItem, GameState, Headline, RankName, Signals, Standing } from "./types";
+import type { DawnCart, DawnHouse, DawnOrder, DawnPrize, DawnProject, DawnReport, DawnSale, DawnWars, Errand, FeedItem, GameState, Headline, PatronBrief, RankName, Signals, Standing } from "./types";
 
 const num = (v: unknown, d = 0): number => (typeof v === "number" && isFinite(v) ? v : d);
 const optNum = (v: unknown): number | undefined => (typeof v === "number" && isFinite(v) ? v : undefined);
@@ -258,7 +258,7 @@ export function errandsOf(state: GameState | null, signals: Signals, crierSeenDa
 
 export type BadgeView = { count?: number; tone: "terra" | "gold" | "forest"; hint: string };
 
-export function badgesOf(state: GameState | null, signals: Signals, crierSeenDay: number | null): Partial<Record<PlaceId, BadgeView>> {
+export function badgesOf(state: GameState | null, signals: Signals, crierSeenDay: number | null, shopSeenDay: number | null = null): Partial<Record<PlaceId, BadgeView>> {
   const out: Partial<Record<PlaceId, BadgeView>> = {};
   if (!state) return out;
   const b = state.badges ?? null;
@@ -275,7 +275,8 @@ export function badgesOf(state: GameState | null, signals: Signals, crierSeenDay
 
   const shopEmpty = b ? !!b.shop_empty : signals.shop ? signals.shop.stocked === 0 : false;
   if (shopEmpty) out.shop = { tone: "terra", hint: "Your shelves are bare" };
-  else if (signals.shop && signals.shop.soldYesterday > 0) out.shop = { count: signals.shop.soldYesterday, tone: "gold", hint: `${signals.shop.soldYesterday} sold yesterday` };   // GET /shop counts the rush too, so not "overnight"
+  // Yesterday's sales are news until the shop has been visited today, not all day long.
+  else if (signals.shop && signals.shop.soldYesterday > 0 && shopSeenDay !== state.world.day) out.shop = { count: signals.shop.soldYesterday, tone: "gold", hint: `${signals.shop.soldYesterday} sold yesterday` };   // GET /shop counts the rush too, so not "overnight"
 
   const stalls = b?.open_stalls ?? state.open_orders.filter((o) => o.side === "sell").length;
   if (stalls > 0) out.market = { count: stalls, tone: "forest", hint: `${stalls} stall${stalls === 1 ? "" : "s"} open` };
@@ -287,7 +288,10 @@ export function badgesOf(state: GameState | null, signals: Signals, crierSeenDay
   if (brimming) out.workshop = { tone: "terra", hint: "Effort will spill over at dawn" };
 
   const caravan = b ? !!b.haggle_open : state.world.week === 1 || state.world.state === "onboarding";
-  if (caravan) out.caravan = { tone: "gold", hint: b ? "A traveller wants a word" : "A trade route is leaving" };
+  // Stage 5: the weekly grand order outranks an ordinary visitor.
+  if (b?.grand_order === "offered") out.caravan = { tone: "terra", hint: "A grand order is waiting for your answer" };
+  else if (b?.grand_order === "accepted") out.caravan = { tone: "terra", hint: "Your grand order is due" };
+  else if (caravan) out.caravan = { tone: "gold", hint: b ? "A traveller wants a word" : "A trade route is leaving" };
 
   // The Auction Ring: a cart of yours on the clock outranks everything; otherwise the carts you may still call today.
   if (b?.ring_cart_open) out.ring = { tone: "terra", hint: "Your cart is on the clock" };
@@ -331,7 +335,7 @@ export function stillOpen(state: GameState | null, signals: Signals): OpenThing[
     const o = wars.objective;
     const left = o.target != null && o.progress != null ? Math.max(0, o.target - o.progress) : null;
     out.unshift({ id: "wars", text: left != null ? `Your house needs ${left} more ${o.unit ?? ""} for today's objective`.replace(/\s+for/, " for") : `Today's house objective: ${o.title}`,
-                  place: warsPlace(o.where), icon: "/assets/ui/icon_banner.png" });
+                  place: warsPlace(o.where), icon: "/assets/ui/icon_banner_wars.png" });
   }
   const proj = signals.project;
   if (proj?.exists && proj.state === "open" && proj.me?.can_give && !proj.me.given) {
@@ -339,6 +343,8 @@ export function stillOpen(state: GameState | null, signals: Signals): OpenThing[
   }
   if (b?.ring_cart_open) out.push({ id: "ring", text: "Your cart is still on the clock at the Ring", place: "ring", icon: "/assets/ui/icon_mallet.png" });
   else if (typeof b?.ring === "number" && b.ring > 0) out.push({ id: "ring", text: b.ring === 1 ? "One cart left to call at the Auction Ring" : `${b.ring} carts left to call at the Auction Ring`, place: "ring", icon: "/assets/ui/icon_mallet.png" });
+  if (b?.grand_order === "offered") out.unshift({ id: "order", text: "A caravan has a grand order for you, and wants an answer today", place: "caravan", icon: "/assets/ui/icon_camel.png" });
+  else if (b?.grand_order === "accepted") out.unshift({ id: "order", text: "Your grand order for the caravan is still to deliver", place: "caravan", icon: "/assets/ui/icon_camel.png" });
   if (b?.haggle_open) out.push({ id: "caravan", text: "The caravan visitor is still in camp", place: "caravan", icon: "/assets/ui/icon_camel.png" });
   if (b?.puzzle_open) out.push({ id: "threads", text: "Today's Common Threads board", place: "tavern", icon: "/assets/ui/icon_book.png" });
   if (b?.check_ready) out.push({ id: "letter", text: "A letter from Pip is on the desk", place: "roost", params: { view: "letter" }, icon: "/assets/ui/letter_sealed.png" });
@@ -368,7 +374,7 @@ export function tonightOf(state: GameState | null, signals: Signals, streak: num
   const wars = signals.wars;
   if (wars?.status === "active" && wars.day != null && wars.of != null) {
     out.push({ id: "wars", text: wars.day >= wars.of ? "Tonight the Guild tallies the last day of the Market Wars and names the champions."
-      : `Tonight the Guild tallies day ${wars.day} of ${wars.of} of the Market Wars.`, icon: "/assets/ui/icon_banner.png", place: "guild" });
+      : `Tonight the Guild tallies day ${wars.day} of ${wars.of} of the Market Wars.`, icon: "/assets/ui/icon_banner_wars.png", place: "guild" });
   }
   const proj = signals.project;
   if (proj?.exists && proj.state === "open" && proj.days_left != null && proj.days_left <= 2) {
@@ -474,14 +480,16 @@ export function normalizeDawn(raw: any, today = 0): DawnReport | null {
     const rushObj = till.rush && typeof till.rush === "object" ? till.rush : null;
     const rentRaw = till.rent && typeof till.rent === "object" ? till.rent : null;
     const rent = rentRaw && (num(rentRaw.coins) > 0 || num(rentRaw.due) > 0)
-      ? { coins: num(rentRaw.coins), due: num(rentRaw.due), front: str(rentRaw.front_name) ?? null, short: optNum(rentRaw.short) || undefined } : undefined;
+      ? { coins: num(rentRaw.coins), due: num(rentRaw.due), front: str(rentRaw.front_name) ?? null, short: optNum(rentRaw.short) || undefined,
+          base: optNum(rentRaw.fixed), sharePct: optNum(rentRaw.share_pct), shareOf: optNum(rentRaw.takings), share: optNum(rentRaw.share) } : undefined;
+    const levy = optNum(till.levy?.coins) || undefined;
     const rushTotal = rushObj ? num(rushObj.total) : 0;
     if (sales.length || total > 0 || walkedList.length || turnedAway || rushTotal > 0 || rent) {
       if (rushObj) {
         out.till = { total: total + rushTotal, sales, walked: walkedList, turnedAway, rush: rushTotal, overnight: total,
-                     rushUnits: optNum(rushObj.units), rushTips: optNum(rushObj.tips) || undefined, rent };
+                     rushUnits: optNum(rushObj.units), rushTips: optNum(rushObj.tips) || undefined, rent, levy };
       } else {
-        out.till = { total, sales, walked: walkedList, turnedAway, rent };
+        out.till = { total, sales, walked: walkedList, turnedAway, rent, levy };
         // How the money was made, when the server says: the rush was watched landing, the overnight shelf was not.
         const tagged = sales.filter((x) => x.via);
         const rush = optNum(till.rush_total) ?? (tagged.length === sales.length && sales.length
@@ -517,11 +525,19 @@ export function normalizeDawn(raw: any, today = 0): DawnReport | null {
     }
   }
 
-  const movers = arr(Array.isArray(src.movers) ? src.movers : src.movers?.items).map((m: any) => ({
-    good: String(m?.good ?? "goods"), name: str(m?.name),
-    from: num(m?.prev ?? m?.from), to: num(m?.close ?? m?.to),
-    holding: optNum(m?.held ?? m?.holding), effect: optNum(m?.value_change ?? m?.effect),
-  })).filter((m) => m.from > 0 && m.to > 0 && m.from !== m.to);
+  // One price of record: when the server sends the day's settled price (what forecasts are judged on) the movers
+  // quote that, and the last trade rides along only where it differs.
+  const movers = arr(Array.isArray(src.movers) ? src.movers : src.movers?.items).map((m: any) => {
+    const dp = optNum(m?.day_price), dpy = optNum(m?.day_price_yesterday);
+    const close = num(m?.close ?? m?.to), prev = num(m?.prev ?? m?.from);
+    const settled = dp != null && dpy != null && dp > 0 && dpy > 0;
+    return {
+      good: String(m?.good ?? "goods"), name: str(m?.name),
+      from: settled ? dpy! : prev, to: settled ? dp! : close,
+      holding: optNum(m?.held ?? m?.holding), effect: optNum(m?.value_change ?? m?.effect),
+      settled: settled || undefined, last: settled && close > 0 && close !== dp ? close : undefined,
+    };
+  }).filter((m) => m.from > 0 && m.to > 0 && m.from !== m.to);
   if (movers.length) out.movers = { items: movers };
 
   const worth = src.worth, st = src.standing, rn = src.renown, house = src.house;
@@ -534,6 +550,10 @@ export function normalizeDawn(raw: any, today = 0): DawnReport | null {
       rank: str(rn?.rank?.name),
       passed: arr<string>(st?.passed).filter((x) => typeof x === "string"),
       passedBy: arr<string>(st?.passed_by).filter((x) => typeof x === "string"),
+      // The neighbours as the close saw them (one snapshot with the rank and the passed list), when the server says.
+      rivals: [st?.ahead, st?.behind].map((x: any, i) => (x && typeof x === "object" && (x.merchant || x.name) && typeof x.gap === "number"
+        ? { name: String(x.merchant ?? x.name), netWorth: num(x.net_worth, worth.now + (i === 0 ? x.gap : -x.gap)), ahead: i === 0, gap: Math.abs(x.gap), portrait: portraitUrl(str(x.portrait)) ?? null } : null))
+        .filter(Boolean) as NonNullable<NonNullable<DawnReport["standing"]>["rivals"]>,
       house: house && typeof house === "object" && house.name
         ? { name: String(house.name), color: str(house.color), place: optNum(house.pos), placeDelta: house.pos != null && house.prev_pos != null ? house.prev_pos - house.pos : undefined, of: optNum(house.of) }
         : undefined,
@@ -594,6 +614,7 @@ export function normalizeDawn(raw: any, today = 0): DawnReport | null {
       splitN: cs ? optNum(cs.n) : undefined,
       good: str(fc.good_name),
       called: "mine" in fc ? !!mine : undefined,
+      goodId: str(fc.good_id) ?? null, base: outc ? optNum(outc.base) : undefined, actualNum: actualNum ?? undefined,
       rightN: cs && outc ? optNum(cs.options.find((o: any) => o.id === outc.option)?.n) : undefined,
     };
   }
@@ -620,15 +641,116 @@ export function normalizeDawn(raw: any, today = 0): DawnReport | null {
   const bt = src.bell_tokens ?? src.tokens;
   if (bt && typeof bt === "object") {
     const granted = arr(bt.granted).map((g: any) => ({ reason: String(g?.reason ?? "gift"), n: num(g?.granted ?? g?.n, 1) })).filter((g) => g.n > 0);
-    if (granted.length) out.tokens = { granted, held: optNum(bt.held ?? bt.tokens), cap: optNum(bt.cap) };
+    const converted = arr(bt.granted).map((g: any) => str(g?.converted?.line)).filter(Boolean) as string[];
+    if (granted.length || converted.length) out.tokens = { granted, held: optNum(bt.held ?? bt.tokens), cap: optNum(bt.cap), converted: converted.length ? converted : undefined };
   }
+
+  // The good yesterday's call was about has ONE pair of prices this morning: the two it was judged on.
+  const f = out.forecast;
+  if (f?.goodId && f.base != null && f.actualNum != null && f.base > 0 && f.actualNum > 0 && str(fc?.unit) === "coppers" && out.movers) {
+    const items = out.movers.items.map((m) => (m.good === f.goodId && !m.settled
+      ? { ...m, from: f.base!, to: f.actualNum!, settled: true, last: m.to !== f.actualNum ? m.to : undefined } : m)).filter((m) => m.from !== m.to);
+    out.movers = items.length ? { items } : undefined;
+  }
+
+  const pt = src.patrons;
+  if (pt && typeof pt === "object") {
+    const news = arr(pt.news).map((n: any) => ({ kind: String(n?.kind ?? "endowed"), line: String(n?.line ?? ""), mine: !!n?.mine, tier: str(n?.tier), fixture: str(n?.fixture), shop: str(n?.shop_name) })).filter((n) => n.line);
+    const fp = pt.first_patron && typeof pt.first_patron === "object" && (pt.first_patron.shop_name || pt.first_patron.name)
+      ? { name: String(pt.first_patron.name ?? pt.first_patron.shop_name), shop: str(pt.first_patron.shop_name) ?? null, total: optNum(pt.first_patron.total) } : null;
+    if (news.length) out.patrons = { news, first: fp };
+  }
+  const order = orderFrom(src.caravan_order);
+  if (order) out.order = order;
+  const prize = prizeFrom(src.prize ?? src.ring?.prize);
+  if (prize) out.prize = prize;
+  // A new week opens on its first morning (weeks run seven days, and day 0 is the cold open's).
+  if (out.day > 0 && out.day % 7 === 0 && (out.week ?? 1) >= 2) out.newWeek = true;
 
   nameCartHosts(out);
   const ps = src.purse;
   if (ps && typeof ps === "object" && typeof ps.before === "number" && typeof ps.after === "number") out.night = { before: ps.before, after: ps.after };
 
-  const hasNews = out.till || out.works || out.stalls || out.movers || out.standing || out.headline || out.forecast || out.wars || out.project || out.ring;
+  const hasNews = out.till || out.works || out.stalls || out.movers || out.standing || out.headline || out.forecast || out.wars || out.project || out.ring || out.patrons || out.order;
   return hasNews || out.errands ? out : null;
+}
+
+/** The Caravan's weekly grand order (`caravan_order` on the dawn, `grand_order` on GET /haggle). Null: none, or over. */
+export function orderFrom(o: any): DawnOrder | null {
+  if (!o || typeof o !== "object" || !o.status) return null;
+  const status = String(o.status);
+  if (status === "declined" || status === "filled") return null;
+  const who = str(o.visitor?.name);
+  const name = str(o.name) ?? str(o.good_id);
+  const line = str(o.line) ?? (who && name && o.qty ? `${who} wants ${o.qty} ${name.toLowerCase()}${o.total ? ` for ${Number(o.total).toLocaleString()} coppers` : ""}.` : "");
+  if (!line) return null;
+  return { status, line, who, portrait: str(o.visitor?.portrait) ?? null, good: str(o.good_id), goodName: name, qty: optNum(o.qty), total: optNum(o.total),
+           held: optNum(o.held), daysLeft: optNum(o.days_left), canDeliver: typeof o.can_deliver === "boolean" ? o.can_deliver : undefined };
+}
+
+/** This week's prize cart (GET /ring `prize`). Null: none this week, or nothing left to say about it. */
+export function prizeFrom(p: any): DawnPrize | null {
+  if (!p || typeof p !== "object" || !p.status) return null;
+  const status = String(p.status);
+  if (status !== "soon" && status !== "open") return null;
+  const name = str(p.piece?.name) ?? str(p.trophy?.name);
+  const line = str(p.line) ?? (name ? `This week's prize cart: ${name}. The price falls until somebody takes it.` : "");
+  if (!line) return null;
+  return { status, line, name, icon: str(p.piece?.icon) ?? (str(p.piece?.layer) ? `shopkit/${p.piece.layer}` : null), opensDay: optNum(p.opens_day), closesDay: optNum(p.closes_day), worth: optNum(p.worth) };
+}
+
+/** `player.patron` (or `me.patron`) off /state: the reader's plaque, in brief. */
+export function patronOf(state: GameState | null): PatronBrief | null {
+  const p = (state?.player as any)?.patron ?? (state as any)?.me?.patron;
+  if (!p || typeof p !== "object" || !(Number(p.total) > 0)) return null;
+  return { total: Number(p.total), plaques: optNum(p.plaques), first_patron: !!p.first_patron,
+           best: p.best && typeof p.best === "object" ? { tier: str(p.best.tier), fixture: str(p.best.fixture) } : null };
+}
+
+/* ───────── a new week ───────── */
+
+/** What each week opens (template.RECIPES and FACILITIES `unlock_week`, mirrored by hand like places.tsx). Only what
+    the calendar itself guarantees is said here: festivals, droughts and decrees are the instructor's to schedule, and
+    they arrive as news. */
+export const WEEK_OPENS: Record<number, { title: string; line: string; goods: string[]; place: PlaceId; cta: string }> = {
+  2: { title: "The finishing benches open", goods: ["bread", "garments"], place: "workshop", cta: "See the new benches",
+       line: "Flour becomes bread and cloth becomes garments at your bench. The first works can be built too: fields, mills, looms, bakeries and tailors." },
+  3: { title: "Medicine and tapestries", goods: ["medicine", "tapestries"], place: "workshop", cta: "See what is new",
+       line: "Two dearer goods join the benches, with herb gardens, apothecaries and ateliers to make them by the cartload." },
+  4: { title: "Iron and tools", goods: ["iron", "tools"], place: "workshop", cta: "See what is new",
+       line: "Ore can be dug and smelted, and tools forged. Mines, smelters and smithies can be built. They smoke." },
+  5: { title: "Glowdye comes to town", goods: ["glowdye"], place: "ring", cta: "See the licences",
+       line: "The dearest good in Agora. Only a merchant with the Crown's licence may make it, and the licences go to the best sealed bids." },
+  6: { title: "Two weeks to the final bell", goods: [], place: "workshop", cta: "Look over your works",
+       line: "Anything you build from here has to earn its keep before the term ends. The Workshop shows what each works would return in the nights left." },
+  7: { title: "The last week", goods: [], place: "guild", cta: "To the Guild Hall",
+       line: "Seven nights to the final bell. The Houses settle it this week, and what you have built is what the town will remember." },
+};
+
+/* ───────── the one thing that changed for me today ───────── */
+
+export type DawnLead =
+  | { kind: "wars" } | { kind: "project" } | { kind: "week"; week: number } | { kind: "patron" } | { kind: "order" }
+  | { kind: "news" } | { kind: "mover"; good: string } | { kind: "prize" };
+
+/** The phone morning has room for ONE piece of "what changed": the Wars in week seven, the lighthouse when it has
+    news, a new week, something the reader did on the Patrons' Wall, a grand order, an event in the Crier, a price move
+    on what they hold. Everything else waits in the ledger underneath. */
+export function dawnLead(r: DawnReport): DawnLead | null {
+  if (r.wars) return { kind: "wars" };
+  if (r.project && (r.project.news || r.projectNow || (r.project.daysLeft != null && r.project.daysLeft <= 1 && !r.project.lit) || r.project.refund > 0)) return { kind: "project" };
+  if (r.newWeek && r.week && WEEK_OPENS[r.week]) return { kind: "week", week: r.week };
+  if (r.order && (r.order.status === "offered" || r.order.status === "accepted" || r.order.status === "missed")) return { kind: "order" };
+  if (r.patrons?.news.some((n) => n.mine || n.kind === "title")) return { kind: "patron" };
+  if (r.headline?.event) return { kind: "news" };
+  if (r.project && r.project.day.mine > 0) return { kind: "project" };
+  const held = [...(r.movers?.items ?? [])].filter((m) => m.holding && m.effect).sort((a, b) => Math.abs(b.effect!) - Math.abs(a.effect!))[0];
+  if (held && r.forecast?.goodId !== held.good) return { kind: "mover", good: held.good };
+  if (r.prize) return { kind: "prize" };
+  if (r.patrons) return { kind: "patron" };
+  if (r.headline) return { kind: "news" };
+  if (r.project) return { kind: "project" };
+  return null;
 }
 
 /** A cart I rang at the Ring fills against a resting order, and the server names that order's owner ("1 iron from
@@ -804,19 +926,38 @@ export function mergedLines(r: DawnReport, cards: string[]): string[] {
   return lines;
 }
 
-export interface FirstMove { place: PlaceId; label: string; why: string }
+export interface FirstMove { place: PlaceId; label: string; why: string;
+  /** what the big button says, when "Go to <place>" would undersell it */
+  cta?: string }
+
+/** The Market Wars morning: which day of the Wars TODAY is (the dawn's block recaps the day that closed). */
+export function warsToday(w: DawnWars | undefined | null): { index: number; of: number; last: boolean } | null {
+  if (!w || w.final) return null;
+  const index = w.opening ? Math.max(1, w.index) : w.index + 1;
+  const of = w.of || 4;
+  if (index > of) return null;
+  return { index, of, last: index === of };
+}
 
 /** The one thing worth doing first today, and where it is. */
 export function firstMove(r: DawnReport, state: GameState | null): FirstMove {
+  // The Market Wars: today's house objective is the day's rallying cry, and it outranks a full effort bar
+  // (the last day of the Wars used to open on "Go to Workshop").
+  const today = r.wars && !r.wars.final ? (r.wars.opening ? r.wars.objective : r.wars.next) : null;
+  if (today?.title) {
+    const place = warsPlace(today.where);
+    const last = warsToday(r.wars)?.last;
+    const verb: Partial<Record<PlaceId, string>> = { shop: "Open your shop", docks: "To the Docks", roost: "To Pip's Roost", market: "To the Market", guild: "To the Guild Hall", ring: "To the Auction Ring", tavern: "To the Tavern", workshop: "To the Workshop", caravan: "To the Caravan" };
+    // The objective's own name is the rallying cry ("Ring the Bells"); a long one falls back to where it sends you.
+    return { place, label: today.title, cta: today.title.length <= 20 ? today.title : verb[place],
+             why: `${last ? "The final day. The bell rings tonight. " : ""}${today.blurb || "Today's house objective. Reach it together and the house earns a bonus."}` };
+  }
   const effort = r.effort?.now ?? state?.player.effort ?? 0;
   const cap = r.effort?.cap ?? state?.effort_cap ?? 40;
   const spare = r.effort?.gained ?? 0;
   if (effort + spare > cap - 5 && effort >= cap * 0.7) {
     return { place: "workshop", label: "Spend your effort", why: `You wake with ${effort} effort, and it spills over at the next dawn if you sit on it.` };
   }
-  // The Market Wars: today's house objective is the day's rallying cry.
-  const today = r.wars && !r.wars.final ? (r.wars.opening ? r.wars.objective : r.wars.next) : null;
-  if (today?.title) return { place: warsPlace(today.where), label: today.title, why: today.blurb || "Today's house objective. Reach it together and the house earns a bonus." };
   const e = (r.errands ?? []).find((x) => !x.done && x.place && resolvePlace(String(x.place)) !== "town");
   if (e) {
     const place = resolvePlace(String(e.place));

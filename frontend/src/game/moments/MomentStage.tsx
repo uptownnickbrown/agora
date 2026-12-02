@@ -9,7 +9,7 @@
    <MomentStage/> (mounted once by the shell) plays the store's queue.
    <MomentView/> plays a single moment from props: the Lab uses it. */
 import { useMomentHold } from "./hold";
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useReducer, useRef } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../juice";
@@ -282,6 +282,28 @@ let seq = 0;
 const ids = new WeakMap<object, number>();
 const idOf = (m: Moment) => { let id = ids.get(m); if (id == null) { id = ++seq; ids.set(m, id); } return id; };
 
+/** A timed game that is on screen right now, or the result card it ends on: a live cart at the Auction Ring (and its
+    verdict), a haggle in mid-parley, anything a place marks `data-moment-hold`. A moment that arrives meanwhile (the
+    nightly close can land in the middle of a cart) waits and plays when the player steps away, so nobody loses a
+    verdict to an achievement. Places can still hold by hand (moments/hold.ts); this catches the ones that do not. */
+const BUSY_SELECTOR = "[data-moment-hold], .a2-rc, .a2-cvp:not(.is-done)";
+const BUSY_MAX_MS = 150_000;   // never a deadlock: after this long the queue plays regardless
+
+function useStageBusy(waiting: boolean): boolean {
+  const [, tick] = useReducer((n: number) => n + 1, 0);
+  const since = useRef(0);
+  useEffect(() => {
+    if (!waiting) { since.current = 0; return; }
+    const t = window.setInterval(tick, 400);
+    return () => window.clearInterval(t);
+  }, [waiting]);
+  // Looked up as the stage renders (not a beat later), so a moment never slips on before the check has run.
+  if (!waiting || typeof document === "undefined") return false;
+  if (!document.querySelector(BUSY_SELECTOR)) { since.current = 0; return false; }
+  if (!since.current) since.current = Date.now();
+  return Date.now() - since.current < BUSY_MAX_MS;
+}
+
 /** Mounted once by the shell: plays the store's queue. */
 export function MomentStage() {
   const moments = useGame((s) => s.moments);
@@ -291,7 +313,12 @@ export function MomentStage() {
   const arriving = useArrival((s) => s.step != null);
   // A place mid-drama (a card still face down, the rush clock) can ask us to wait.
   const held = useMomentHold((s) => s.keys.length > 0);
-  const current = arriving || held ? undefined : moments[0];
+  // Only a moment that has not started yet can be made to wait: one already on stage plays out.
+  const onStage = useRef<Moment | null>(null);
+  const busy = useStageBusy(moments.length > 0 && onStage.current !== moments[0]);
+  const wait = arriving || held || (busy && onStage.current !== moments[0]);
+  const current = wait ? undefined : moments[0];
+  onStage.current = current ?? null;
   return (
     <AnimatePresence mode="wait">
       {current && <MomentView key={current.key ?? idOf(current)} moment={current} onDone={next} queued={moments.length - 1} />}

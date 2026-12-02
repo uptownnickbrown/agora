@@ -29,6 +29,8 @@ import { isVariant, portraitUrl, RANKS } from "../model";
 import { MomentView } from "../moments/MomentStage";
 import { projectFunded, projectLit, projectNew, projectOpen, stage4Moments, state4, warsActive, warsOver, warsSoon } from "./stage4";
 import { Stage4Section } from "./Stage4Section";
+import { patronBrief, patronFirst, stage5Moments } from "./stage5";
+import { Stage5Section } from "./Stage5Section";
 import { MAP_PLACES, PlaceId, PLACES, resolvePlace, TOWN_VARIANTS, TownVariant } from "../places";
 import { PlaceScene } from "../places/PlaceScene";
 import { parseHash, useGame } from "../store";
@@ -110,7 +112,7 @@ function LabPip() {
 }
 
 /** Every moment the Lab can stage: the shared fixtures plus stage 4's (lab/stage4.ts). */
-const ALL_MOMENTS: Record<string, Moment> = { ...fixtureMoments, ...stage4Moments };
+const ALL_MOMENTS: Record<string, Moment> = { ...fixtureMoments, ...stage4Moments, ...stage5Moments };
 
 function LabShell({ q }: { q: URLSearchParams }) {
   const [ready, setReady] = useState(false);
@@ -120,7 +122,10 @@ function LabShell({ q }: { q: URLSearchParams }) {
     const finale = q.get("finale"), proj = q.get("project");
     const wars = finale === "active" ? warsActive : finale === "over" ? warsOver : finale === "soon" ? warsSoon : null;
     const project = proj === "open" ? projectOpen : proj === "funded" ? projectFunded : proj === "lit" ? projectLit : proj === "new" ? projectNew : null;
-    const state = q.get("dev") || q.get("demo") ? { ...base, world: { ...base.world, dev: !!q.get("dev"), demo: !!q.get("demo") } } : base;
+    const state0 = q.get("dev") || q.get("demo") ? { ...base, world: { ...base.world, dev: !!q.get("dev"), demo: !!q.get("demo") } } : base;
+    // Stage 5: a plaque on the Patrons' Wall (`patron=mine|first`).
+    const pat = q.get("patron");
+    const state = pat ? { ...state0, player: { ...state0.player, patron: pat === "first" ? patronFirst : patronBrief } } : state0;
     const variant = q.get("variant");
     const stage = (key: string) => {
       const m = ALL_MOMENTS[key];
@@ -512,6 +517,10 @@ function LabIndex() {
 
         <Section id="stage4" title="Rewards that matter, and the finale" lede="The dawn with rent and a banked rush, the Market Wars race, the lighthouse fund and yesterday's carts; bell tokens in the chest and the crates; rank-ups that say what they open; the hub in week seven.">
           <Stage4Section play={play} />
+        </Section>
+
+        <Section id="stage5" title="Something to want" lede="Stage 5 in the shell: the phone's morning in three beats, rent as a lease, a new week's opening, the last day of the Wars, a fund that filled after the close, the Patrons' Wall, the grand order, the prize cart, and the errand chest as a choice.">
+          <Stage5Section play={play} />
         </Section>
 
         {import.meta.env.DEV && (

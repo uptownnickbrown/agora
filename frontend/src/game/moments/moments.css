@@ -534,3 +534,108 @@
 .a2-crate__label { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; }
 .a2-crate__label b { font: 800 16px/1.1 var(--f-display); color: #FFF6E0; }
 .a2-crate__cap .a2-crate__label small { font: 600 13px/1.2 var(--f-ui); letter-spacing: 0; text-transform: none; color: rgba(255, 246, 224, .78); max-width: 12ch; }
+
+/* ───────── stage 5: the phone's morning in three beats, the lease, a new week, the Patrons' Wall ───────── */
+/* the opening card on a morning that is not ordinary: the last day of the Wars, the first day of a week */
+.a2-dawn-open__banner { display: flex; align-items: center; gap: 10px; max-width: min(92%, 380px); margin-top: 10px; padding: 9px 14px 9px 10px; border-radius: 16px; text-align: left;
+  background: rgba(255, 250, 236, .93); border: 2px solid var(--wood-dd); box-shadow: 0 3px 0 var(--wood-dd), 0 10px 22px rgba(30, 15, 5, .3); font: 600 14.5px/1.35 var(--f-ui); color: var(--ink); }
+.a2-dawn-open__banner img { width: 44px; height: 44px; object-fit: contain; flex: none; }
+.a2-dawn-open__banner b { color: var(--ink-strong); font-weight: 800; }
+.a2-dawn-open__goods { display: inline-flex; flex: none; }
+.a2-dawn-open__goods > * + * { margin-left: -8px; }
+.a2-dawn-open.is-final .a2-dawn-open__eyebrow { color: #7A2E16; }
+.a2-dawn-open.is-final .a2-dawn-open__banner { background: linear-gradient(135deg, #FFF3C4, #F3D683); }
+
+/* the phone page: three tiles and a way to the rest */
+.a2-ledger--beats .a2-ledger__head { margin-bottom: 10px; }
+.a2-ledger--beats .a2-ledger__head h1 { font-size: 34px; }
+.a2-ledger--beats .a2-lg-tile { margin-bottom: 10px; padding: 12px 14px 14px; gap: 8px; }
+.a2-ledger--beats .a2-lg-tile.is-flush { padding: 0; }
+.a2-ledger--beats .a2-d-total { padding: 8px 12px; }
+.a2-ledger--beats .a2-d-total b { font-size: 32px; }
+.a2-ledger--beats .a2-d-total b img { width: 26px; height: 26px; }
+.a2-ledger--beats .a2-d-ledger { margin-top: 0; }
+.a2-d-sold { display: flex; align-items: flex-start; gap: 6px; margin: -2px 2px 0 !important; font: 600 13.5px/1.35 var(--f-ui) !important; color: var(--ink2) !important; }
+.a2-d-sold svg { width: 15px; height: 15px; margin-top: 2px; flex: none; color: var(--sage-d); }
+.a2-d-ledger__row.is-aside { color: var(--ink2); }
+.a2-d-ledger__row.is-aside b { color: var(--ink2); font-size: 15px; }
+.a2-d-ledger__row.is-aside + .a2-d-ledger__row { border-top-style: dashed; }
+/* the standing strip: place, worth, and who you passed; tap for the ladder */
+.a2 .a2-d-strip { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 10px 8px 8px; text-align: left; cursor: pointer;
+  border-radius: 14px; border: 1.5px solid rgba(94, 70, 48, .28); background: rgba(94, 70, 48, .08); }
+.a2 .a2-d-strip.is-up { background: linear-gradient(135deg, rgba(122, 148, 96, .26), rgba(122, 148, 96, .08)); border-color: rgba(84, 112, 62, .5); }
+.a2 .a2-d-strip.is-down { background: linear-gradient(135deg, rgba(196, 99, 62, .16), rgba(196, 99, 62, .05)); border-color: rgba(160, 74, 42, .4); }
+.a2-d-strip__place { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 52px; padding: 5px 6px; border-radius: 10px; background: rgba(255, 250, 236, .8); }
+.a2-d-strip__place b { font: 900 21px/1 var(--f-display); color: var(--ink-strong); letter-spacing: -.02em; }
+.a2-d-strip__place small { font: 700 13px/1.1 var(--f-ui); color: var(--ink2); }
+.a2-d-strip__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.a2-d-strip__main b { display: flex; align-items: center; gap: 6px; font: 900 21px/1 var(--f-display); font-variant-numeric: tabular-nums; color: var(--ink-strong); }
+.a2-d-strip__main b img { width: 20px; height: 20px; }
+.a2-d-strip__main b em { font: 800 13px/1 var(--f-ui); font-style: normal; }
+.a2-d-strip__main small { display: flex; align-items: center; gap: 5px; font: 700 13px/1.25 var(--f-ui); color: var(--ink2); }
+.a2-d-strip.is-up .a2-d-strip__main small { color: var(--sage-d); }
+.a2-d-strip.is-down .a2-d-strip__main small { color: var(--terra-d); }
+.a2-d-strip__main small svg { width: 13px; height: 13px; flex: none; }
+.a2-d-strip__chev { flex: none; display: grid; place-items: center; width: 28px; height: 28px; color: var(--ink2); transform: rotate(90deg); transition: transform .2s var(--out); }
+.a2-d-strip__chev.is-open { transform: rotate(-90deg); }
+.a2-d-strip__chev svg { width: 16px; height: 16px; }
+.a2-d-fold { display: flex; flex-direction: column; gap: 8px; animation: a2-rise .3s var(--out) both; }
+/* the lead of the "today" tile, parted from the first errand by a rule */
+.a2-d-lead { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; margin-bottom: 4px; border-bottom: 2px dashed rgba(94, 70, 48, .28); }
+.a2-d-lead[data-lead="news"] { margin: -12px -14px 4px; padding: 0 0 2px; }
+.a2-d-newslead .a2-lg-art { border-radius: 16px 16px 0 0; }
+.a2-d-newslead .a2-lg-pad { padding: 10px 14px 10px; }
+.a2-ledger--beats .a2-d-race2 { margin: 2px 0 4px; }
+.a2 .a2-d-morebtn { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 52px; margin: 0 0 12px; padding: 8px 14px; text-align: left; cursor: pointer;
+  border-radius: 16px; border: 1.5px dashed rgba(255, 246, 224, .5); background: rgba(15, 29, 21, .45); color: #FFF6E0; }
+.a2-d-morebtn span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.a2-d-morebtn b { font: 800 15px/1.2 var(--f-display); }
+.a2-d-morebtn small { font: 500 13px/1.3 var(--f-ui); color: rgba(255, 246, 224, .8); }
+.a2-d-morebtn svg { width: 18px; height: 18px; flex: none; transform: rotate(90deg); }
+.a2-d-rest { scroll-margin-top: 8px; }
+
+/* a stop press over a headline the town has since answered */
+.a2-d-stoppress { align-self: flex-start; font-size: 14px; transform: rotate(-4deg); margin: 2px 0 -2px; }
+.is-stale > h2 { text-decoration: line-through; text-decoration-color: rgba(160, 74, 42, .55); text-decoration-thickness: 2px; color: var(--ink2); }
+
+/* the Wars, on the morning of the last day */
+.a2-d-finalday { display: flex; align-items: center; gap: 10px; margin: 0 0 6px; padding: 9px 12px; border-radius: 12px; background: linear-gradient(135deg, #F7DC8B, #E9BE57); color: var(--ink-strong); font: 600 14px/1.35 var(--f-ui); box-shadow: inset 0 0 0 1.5px rgba(143, 106, 22, .55); }
+.a2-d-finalday img { width: 38px; height: 38px; object-fit: contain; flex: none; }
+.a2-d-finalday b { font-weight: 800; }
+
+/* a new week */
+.a2-d-week { display: flex; align-items: center; gap: 12px; }
+.a2-d-week__goods { flex: none; display: inline-flex; align-items: center; padding: 6px; border-radius: 16px; background: radial-gradient(circle at 40% 30%, #FFFDF2, #F4E6C8); border: 1.5px solid rgba(94, 70, 48, .3); }
+.a2-d-week__goods .is-b { margin-left: -12px; }
+.a2-d-week__art { width: 58px; height: 58px; object-fit: contain; flex: none; }
+.a2-d-week h2 { margin: 0 0 4px; }
+.a2-d-week p { margin: 0; font: 500 14px/1.4 var(--f-ui); color: var(--ink2); }
+
+/* the Caravan's grand order, and a price on something you hold */
+.a2-d-order { display: flex; align-items: center; gap: 12px; }
+.a2-d-order > :first-child { flex: none; }
+.a2-d-order h2 { margin: 0 0 4px; font-size: 19px; }
+.a2-d-order p { margin: 0; font: 500 14px/1.4 var(--f-ui); color: var(--ink2); }
+.a2-d-prizerow { background: linear-gradient(135deg, rgba(247, 220, 139, .55), rgba(255, 255, 255, .55)); border-color: rgba(143, 106, 22, .4); }
+.a2-d-patronicon { width: 34px; height: 34px; object-fit: contain; flex: none; }
+
+/* a brass plaque: the fixture's name, engraved */
+.a2-brass { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; align-self: center; max-width: 100%; padding: 9px 26px 10px; border-radius: 8px; text-align: center;
+  background: linear-gradient(160deg, #F6E3A1 0%, #D9B354 38%, #B98C2E 62%, #E7C768 100%); border: 1.5px solid #6B4A12;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), inset 0 -2px 0 rgba(90, 60, 10, .35), 0 3px 0 rgba(63, 46, 31, .5), 0 8px 14px rgba(30, 15, 5, .22); }
+.a2-brass b { font: 800 16px/1.2 var(--f-display); letter-spacing: .01em; color: #3F2A07; text-shadow: 0 1px 0 rgba(255, 240, 190, .7); }
+.a2-brass small { font: 700 13px/1.2 var(--f-ui); letter-spacing: .08em; text-transform: uppercase; color: #5A3D0B; }
+.a2-brass > i { position: absolute; top: 50%; width: 7px; height: 7px; margin-top: -3.5px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #FFF3C4, #8A6416); box-shadow: 0 1px 0 rgba(0, 0, 0, .3); }
+.a2-brass > i:first-child { left: 8px; }
+.a2-brass > i:nth-child(2) { right: 8px; }
+.a2-brass.is-first { background: linear-gradient(160deg, #FFF3C4 0%, #F3D683 30%, #D9A93F 62%, #FBE7A4 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), inset 0 -2px 0 rgba(90, 60, 10, .35), 0 3px 0 rgba(63, 46, 31, .5), 0 0 22px rgba(243, 214, 131, .7); }
+.a2-brass.is-sm { padding: 5px 20px 6px; border-radius: 6px; }
+.a2-brass.is-sm b { font-size: 14px; }
+.a2-brass.is-sm > i { width: 5px; height: 5px; margin-top: -2.5px; }
+.a2-brass.is-sm > i:first-child { left: 6px; }
+.a2-brass.is-sm > i:nth-child(2) { right: 6px; }
+@media (prefers-reduced-motion: reduce) { .a2-d-fold { animation: none; } }
+/* the link under a dawn note sits on its own line (inline, its 44px height tore a gap in the sentence above it) */
+.a2 .a2-d-note > .a2-d-link { display: flex; margin: -4px 0 -8px; }
+.a2-d-proj__art { flex: none; width: 96px; height: 96px; object-fit: contain; filter: drop-shadow(0 4px 6px rgba(30, 15, 5, .25)); }
+@media (max-width: 380px) { .a2-d-obj { flex-wrap: wrap; } .a2-d-proj__art { width: 80px; height: 80px; } }

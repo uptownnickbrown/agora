@@ -163,7 +163,8 @@ export function FinalBellMoment({ m, ctx }: { m: Extract<Moment, { kind: "finalb
             <div className="a2-m-eyebrow">{m.day != null ? `Day ${m.day} · ` : ""}the Market Wars</div>
             <div className={cx("a2-fb-bell", !still && "is-tolling")} aria-hidden>
               <span className="a2-fb-bell__ring" /><span className="a2-fb-bell__ring" /><span className="a2-fb-bell__ring" />
-              <img src="/assets/rank/wars_champion.webp" alt="" />
+              {/* a dead heat rings the bell with two crowns (art pass 3) */}
+              <img src={champNames.length > 1 ? "/assets/rank/wars_shared.webp" : "/assets/rank/wars_champion.webp"} alt="" />
             </div>
             <h1 className="a2-m-title">The final bell</h1>
             <p className="a2-m-sub">{m.wars.of || 4} days, {rs.length || 6} houses, and the Guild has counted every point. Coppers bought none of them.</p>

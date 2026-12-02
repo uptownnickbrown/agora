@@ -34,7 +34,7 @@ export function useProfileEditor(active: boolean, onSaved?: (out: Profile) => vo
       // The Lab has no server: a plausible painter, so the scene can be seen.
       const portraits = Array.from({ length: 16 }, (_, i) => `avatars/a${String(i + 1).padStart(2, "0")}`);
       setProfile({ merchant: "Maya Okafor", shop_name: "Maya's", portrait: portraits[6], portraits, limits: { shop_name_min: 2, shop_name_max: 28 } });
-      setName(""); setFace(portraits[6]);
+      setName("Maya's"); setFace(portraits[6]);
       return;
     }
     let live = true;
@@ -43,8 +43,9 @@ export function useProfileEditor(active: boolean, onSaved?: (out: Profile) => vo
       if (!live) return;
       if (!p) { setError("The sign painter is out today. Try again later."); return; }
       setProfile(p);
-      // A name the merchant never chose is only a suggestion: start empty.
-      setName(p.shop_name_custom ? p.shop_name : "");
+      // The field holds a real name from the start: the one already over the door, or the town's suggestion for a
+      // merchant who has not chosen yet. (It used to show the suggestion as grey placeholder text over a dead button.)
+      setName(p.shop_name ?? "");
       setFace(p.portrait);
     }).catch((e: any) => { if (live) setError(e?.message || "The sign painter is out today."); });
     return () => { live = false; };
@@ -52,7 +53,8 @@ export function useProfileEditor(active: boolean, onSaved?: (out: Profile) => vo
 
   const min = profile?.limits?.shop_name_min ?? 2, max = profile?.limits?.shop_name_max ?? 28;
   const trimmed = name.trim();
-  const nameChanged = !!profile && trimmed.length > 0 && trimmed !== (profile.shop_name_custom ? profile.shop_name : "");
+  // A suggested name becomes the merchant's own the moment they hang it, so the button is live before a key is pressed.
+  const nameChanged = !!profile && trimmed.length > 0 && (!profile.shop_name_custom || trimmed !== profile.shop_name);
   const faceChanged = !!profile && face !== profile.portrait;
   const canSave = !!profile && !busy && (nameChanged || faceChanged) && (!nameChanged || trimmed.length >= min);
 
@@ -131,6 +133,7 @@ export function ProfileFields({ ed, aptitude, ideas = true, strip, onEnter }: { 
     <>
       <Field label="Shop name" value={ed.name} maxLength={ed.max} placeholder={profile.shop_name}
              autoComplete="off" spellCheck={false}
+             onFocus={(e) => { if (!profile.shop_name_custom && ed.name === profile.shop_name) e.currentTarget.select(); }}
              onChange={(e) => ed.setName(e.target.value)}
              onKeyDown={(e) => { if (e.key === "Enter") onEnter?.(); }} />
       {ideas && (

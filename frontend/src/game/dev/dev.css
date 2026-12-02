@@ -21,3 +21,4 @@
 .a2-dev__foot { margin: 0; font-size: 13px; color: var(--ink3); }
 .a2-dev__foot a { color: var(--terra-d); font-weight: 700; }
 @media (max-width: 560px) { .a2-dev__week { margin-left: 0; } }
+.a2-dev__note { margin: 6px 0 0; font: 500 13px/1.4 var(--f-ui); color: var(--ink2); }

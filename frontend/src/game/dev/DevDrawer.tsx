@@ -69,7 +69,8 @@ export function DevDrawer() {
     try {
       const out = await api.maybe("POST", `/dev/worlds/${wid}${path}`, body);
       if (out == null) { notify("This server has no playtest kit (it only exists in dev and test).", true); return; }
-      await refresh();
+      // Never settle for a read that left before the world changed (a night passing under an open shell).
+      await refresh(true);
       await refreshSignals(true);
       const said = done?.(out);
       notify({ message: said || "Done.", tone: "good" });
@@ -116,13 +117,19 @@ export function DevDrawer() {
           <div className="a2-dev__presets">
             {presets.map((p) => (
               <button key={p.name} type="button" className="a2-dev__preset" disabled={!!busy}
-                      onClick={() => run(`p:${p.name}`, "/preset", { name: p.name }, () => `You are now: ${p.label || p.name}`)}>
+                      onClick={() => run(`p:${p.name}`, "/preset", { name: p.name }, () => {
+                        // A new merchant has no rush behind them on this device either: the next dawn must not count the old one's till.
+                        const pid = useGame.getState().state?.player.id;
+                        try { if (pid) { localStorage.removeItem(`a2_rush_${pid}`); localStorage.removeItem(`a2_purse_${pid}`); } } catch { /* private mode */ }
+                        return p.min_week && p.min_week > week ? `You are now: ${p.label || p.name}. This preset is meant for week ${p.min_week} or later.` : `You are now: ${p.label || p.name}`;
+                      })}>
                 <b>{p.label || p.name}</b>
                 {p.blurb && <span>{p.blurb}</span>}
                 {busy === `p:${p.name}` && <Tag tone="gold">Working</Tag>}
               </button>
             ))}
           </div>
+          <p className="a2-dev__note">A preset rewrites your merchant and leaves the calendar alone: this world stays in week {week}, day {day}. To judge an early climb, set the week under Time first, in a world nobody else is playing.</p>
         </section>
 
         <Section title="Time" hint="the whole world moves">

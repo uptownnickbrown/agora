@@ -25,14 +25,18 @@ const ICON: Record<string, string> = {
   renown: "/assets/ui/icon_star.png",
   bell_token: "/assets/ui/bell.png",
 };
+const cap1 = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) : t);
 const NOUN: Record<string, string> = { coins: "coppers", effort: "effort", renown: "renown", bell_token: "bell token", stock: "goods", fish: "fish", kit: "piece of shop kit" };
 /** The word on a crate's label, when the Guild marks its crates. */
 const LABEL: Record<string, string> = { coins: "Coppers", effort: "Effort", renown: "Renown", bell_token: "A bell token", stock: "Stock", fish: "A catch", kit: "Shop kit" };
 
 /** The picture for a crate's kind or its contents: a good's own painting when it names one. */
 function iconFor(c: { kind: string; good?: string | null; icon?: string | null }): string {
-  if (c.icon) return /^(https?:)?\//.test(c.icon) ? c.icon : `/assets/${c.icon}${/\.(png|webp)$/.test(c.icon) ? "" : ".png"}`;
+  // What the shell has painted comes first: a good's own picture, then the kind's. The server's slot is the last
+  // resort (its coin and renown slots are not painted, and a missing picture on a crate is worse than a plain one).
   if (c.good) return `/assets/goods/${c.good}.png`;
+  if (ICON[c.kind]) return ICON[c.kind];
+  if (c.icon && c.kind !== "stock" && c.kind !== "fish" && c.kind !== "kit") return /^(https?:)?\//.test(c.icon) ? c.icon : `/assets/${c.icon}${/\.(png|webp)$/.test(c.icon) ? "" : ".png"}`;
   if (c.kind === "fish") return "/assets/goods/fish.png";
   if (c.kind === "stock") return "/assets/ui/icon_basket.png";
   if (c.kind === "kit") return "/assets/places/shop.png";
@@ -43,17 +47,32 @@ function iconFor(c: { kind: string; good?: string | null; icon?: string | null }
 function whyFor(o: CrateOffer, state: GameState | null, heavy: string | null): string {
   if (o.hint) return o.hint;
   const cap = state?.effort_cap || 40, effort = state?.player.effort ?? 0;
+  const goodName = o.good ? (state?.goods?.find((g) => g.id === o.good)?.name ?? o.good).toLowerCase() : null;
+  // A stage-5 chest (the server words its own labels): the coin crate is sized to the reader's own rush.
+  const sized = !!o.label;
   const rank = rankOf(state);
   switch (o.kind) {
-    case "coins": return "for the purse";
+    case "coins": return sized ? "about a quarter of a rush" : "for the purse";
     case "effort": return effort >= cap - 4 ? "your pack is nearly full" : `you have ${effort} of ${cap}`;
     case "renown": return rank.known && rank.next ? `${Math.max(1, rank.next.at - rank.renown)} to ${rank.next.name}` : rank.prestige ? `${rank.prestige.toNext} to a star` : "toward your next rank";
     case "bell_token": return "an extra rush";
-    case "stock": return "goods for the shelf";
-    case "fish": return "from the harbour";
-    case "kit": return "something for the shop";
+    case "stock": return goodName ? `${goodName} for your shelf` : "goods for the shelf";
+    case "fish": return "fresh from the harbour";
+    case "kit": return "a piece you do not own";
     default: return "";
   }
+}
+
+/** A stage-5 claim names a crate's good as `good_id` and a kit crate's piece as `piece`: one shape for the reveal. */
+function tidyCrate<T extends Crate>(c: T): T {
+  const raw = c as T & { good_id?: string | null };
+  const good = c.good ?? raw.good_id ?? (c.kind === "fish" ? "fish" : null);
+  const label = c.label ?? (c.kind === "kit" && c.piece?.name ? c.piece.name : undefined);
+  return { ...c, good, label };
+}
+function tidyResult(r: CrateResult): CrateResult {
+  if (!r || typeof r !== "object" || !r.reward) return r;
+  return { ...r, reward: tidyCrate(r.reward), crates: Array.isArray(r.crates) ? r.crates.map(tidyCrate) : r.crates };
 }
 
 /** "twice", for the week's reward scale (template.REWARD_SCALE_PCT): how much more a reward holds than in week one. */
@@ -130,7 +149,7 @@ function CrateArt({ open, band, n }: { open: boolean; band: string; n: number })
 }
 
 /** Coins, effort or stars thrown up out of the mouth of the chest. Seeded so a re-render never reshuffles them. */
-function Pour({ kind, n }: { kind: string; n: number }) {
+function Pour({ kind, n, src }: { kind: string; n: number; src?: string }) {
   const bits = useMemo(() => Array.from({ length: n }, (_, k) => {
     const r = (m: number) => { const x = Math.sin((k + 1) * m * 12.9898) * 43758.5453; return x - Math.floor(x); };
     return {
@@ -142,7 +161,7 @@ function Pour({ kind, n }: { kind: string; n: number }) {
   return (
     <span className="a2-pour" aria-hidden>
       {bits.map((b, k) => (
-        <img key={k} src={ICON[kind] ?? ICON.coins} alt="" className={cx("a2-pour__bit", kind !== "coins" && "is-big")}
+        <img key={k} src={src ?? ICON[kind] ?? ICON.coins} alt="" className={cx("a2-pour__bit", kind !== "coins" && "is-big")}
              style={{ "--dx": `${b.dx}px`, "--peak": `${b.peak}px`, "--fall": `${b.fall}px`, "--rot": `${b.rot}deg`, "--s": b.s,
                       animationDelay: `${b.delay}ms`, animationDuration: `${b.dur}ms` } as React.CSSProperties} />
       ))}
@@ -283,7 +302,7 @@ export function CratesMoment({ m, ctx }: { m: Extract<Moment, { kind: "crates" }
       else if (m.result) r = { ...m.result, crate: i, crates: reorder(m.result, i) };
       else {
         const { wid } = useGame.getState();
-        r = (await api.post(`/worlds/${wid}/errands/claim`, { crate: i })) as CrateResult;
+        r = tidyResult((await api.post(`/worlds/${wid}/errands/claim`, { crate: i })) as CrateResult);
         // Stage 4 hangs the chest's bell token at the shop door (taken at the next rush): ask the rope whether it fit.
         if (!r.bell_token) {
           const rope = await bellRope();
@@ -347,13 +366,13 @@ export function CratesMoment({ m, ctx }: { m: Extract<Moment, { kind: "crates" }
                             transition={{ duration: 0.85, delay: 0.16 * i, times: [0, 0.5, 0.64, 0.78, 0.9, 1], ease: "easeOut" }}>
                   <button type="button" ref={(el) => { refs.current[i] = el; }}
                           className={cx("a2-crate", mine && stage === "shake" && "is-rattle", mine && opened && "is-lifted", pressed === i && "is-pressed")}
-                          disabled={picked != null || !!failed} aria-label={offer ? `Crate ${i + 1} of 3: ${(LABEL[offer[i].kind] ?? offer[i].kind).toLowerCase()}` : `Crate ${i + 1} of 3`}
+                          disabled={picked != null || !!failed} aria-label={offer ? `Crate ${i + 1} of 3: ${(offer[i].label ?? LABEL[offer[i].kind] ?? offer[i].kind).toLowerCase()}` : `Crate ${i + 1} of 3`}
                           onPointerDown={() => setPressed(i)} onPointerUp={() => setPressed(null)} onPointerLeave={() => setPressed(null)} onPointerCancel={() => setPressed(null)}
                           onClick={() => pick(i)}>
                     <span className={cx("a2-crate__glow", lidOff && "is-on")} aria-hidden />
                     <span className="a2-crate__beam" aria-hidden />
                     <CrateArt open={lidOff} band={BANDS[i % 3]} n={i} />
-                    {mine && opened && reward && <Pour kind={reward.kind} n={reward.kind === "coins" ? 16 : 9} />}
+                    {mine && opened && reward && <Pour kind={reward.kind} src={iconFor(reward)} n={reward.kind === "coins" ? 16 : reward.kind === "kit" ? 3 : 9} />}
                     {offer && !lidOff && (
                       <span className="a2-crate__tag" aria-hidden><img src={iconFor(offer[i])} alt="" /></span>
                     )}
@@ -363,7 +382,7 @@ export function CratesMoment({ m, ctx }: { m: Extract<Moment, { kind: "crates" }
                 <div className="a2-crate__cap" aria-hidden>
                   {offer && !(c && (mine ? opened : others)) && (
                     <span className="a2-crate__label">
-                      <b>{LABEL[offer[i].kind] ?? offer[i].kind}</b>
+                      <b>{offer[i].kind === "stock" && offer[i].good ? cap1(gameState?.goods?.find((g) => g.id === offer[i].good)?.name ?? offer[i].good!) : LABEL[offer[i].kind] ?? offer[i].kind}</b>
                       {picked == null && <small>{whyFor(offer[i], gameState, offer[i].kind === "coins" ? heavy : null)}</small>}
                     </span>
                   )}
@@ -392,6 +411,9 @@ export function CratesMoment({ m, ctx }: { m: Extract<Moment, { kind: "crates" }
               <p className="a2-m-sub">
                 {reward.label ?? `${heroAmount} ${NOUN[reward.kind] ?? reward.kind}`}
                 {reward.kind === "effort" && reward.gained != null && reward.gained < reward.amount ? " (the rest would not fit in your pack)" : ""}
+                {reward.kind === "stock" && reward.worth ? `, worth about ${reward.worth.toLocaleString()} at today's price and already in your pack` : ""}
+                {reward.kind === "fish" && reward.worth ? `, worth about ${reward.worth.toLocaleString()} at today's price` : ""}
+                {reward.kind === "kit" ? " for your shop. It is waiting in Dress" : ""}
                 {result?.bonus_renown ? `, and +${result.bonus_renown} renown for the full set.` : "."}
               </p>
               {result?.bell_token && tokenUp && !done && <div ref={bellRef}><TokenNote t={result.bell_token} from="the Guild" /></div>}

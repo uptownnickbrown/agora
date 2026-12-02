@@ -202,6 +202,13 @@ function PlayerGame({ me, wid, onLeave }: { me: Me; wid: string; onLeave: () => 
     return () => useGame.getState().leave();
   }, [wid]);
 
+  // The Market Wars pulse ("+80 to House Bellows") has to hear a score wherever it is made: a fish put back straight
+  // from the dawn used to meet the house objective in silence, because the pulse only woke once the Guild's code had
+  // loaded. It installs itself once and does nothing outside the Wars.
+  useEffect(() => {
+    import("./places/guild/WarsPulse").then((m) => m.installWarsPulse()).catch(() => {});
+  }, []);
+
   // Arriving from the join form: stage the welcome once the town has loaded.
   const playerId = state?.player.id;
   useEffect(() => {
