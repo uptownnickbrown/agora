@@ -52,7 +52,7 @@ incumbents. Let's start where a professor would — the landing page."
 | Hero + art | Multiplayer: **whole class, one shared economy, real time.** Art's all Gemini pipeline, Wingspan look *(one line, move)* |
 | "Every mechanic is a syllabus concept" | **No gamification bolted on — every mechanic *is* a concept.** Order book = supply/demand · decree = price ceiling · fishery = commons. *Can't play without doing econ.* |
 | "Seven-week arc" *(scroll, don't list all nine)* | **A story, not a sandbox.** Drought → Bread Decree: the class *feels* the shortage. **Can't get that from a problem set.** |
-| OpenStax + assessment *(blow past fast)* | **OpenStax 3e-mapped · 171 items / 30 objectives · Bloom-tagged.** → "real Monday Brief's on the faculty side — let's play." |
+| OpenStax + assessment *(blow past fast)* | **OpenStax 3e-mapped · 172 items / 30 objectives · Bloom-tagged.** → "real Monday Brief's on the faculty side — let's play." |
 
 > → switch to `/?demo=student`.
 
@@ -66,16 +66,16 @@ incumbents. Let's start where a professor would — the landing page."
 
 | SHOW | SAY |
 |---|---|
-| Order book — place one order | Real **double-auction with escrow.** Point at a moved price: **"I didn't set this — the class did."** Hardest thing to teach from a book |
+| Market lane — make one deal | Real **double-auction with escrow.** Point at a moved price: **"I didn't set this — the class did."** Hardest thing to teach from a book |
 | Workshop → your shop | Buy inputs, run a recipe, sell = the supply side. **"Run the second oven today?" *is* fixed vs. variable cost.** Shop's already made sales |
 | Common Threads + Fishing *(don't rush)* | Reasons to **show up every day**: puzzle, fishing, haggling, streaks. **A textbook can't and courseware won't — it was never worth funding. Now it's ~free, so why not.** Fishery's still a commons |
 
-**★ Pip + Study — the centerpiece (~2 min, slow down)**
+**★ Pip + the Roost — the centerpiece (~2 min, slow down)**
 
 | SHOW | SAY |
 |---|---|
 | Open Pip → "why did bread spike this week?" | **Live, on Claude Sonnet.** Socratic, 24/7, knows *this* world — nudges toward the reasoning, doesn't hand over the answer |
-| Study → written check · answer *slightly wrong term* | **Mastery bars move live, on the page.** Grades **the economics, not the jargon** — "marginal utility" for "product" costs ~nothing. Fast, on Haiku |
+| Pip's Roost → written check · answer *slightly wrong term* | **Mastery bars move live, on the page.** Grades **the economics, not the jargon** — "marginal utility" for "product" costs ~nothing. Fast, on Haiku |
 | Refine loop — improve it / ask a clarifying Q | **Revision is rewarded — the score goes up.** Ask a clarifying Q mid-check, grade holds. **Assessment as a conversation** |
 | One MCQ → show the explanation | Wrong answer → **why right is right, why the trap tempts.** Items are **self-contained: economics, not Agora trivia** |
 
