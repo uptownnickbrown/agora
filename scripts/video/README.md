@@ -332,7 +332,7 @@ $PY scripts/video/edit_page.py --stem qa/video/agora_tour_final --title "Agora t
 ### The final capture pass (when the UI has settled)
 
 ```
-$PY scripts/video/capture.py --all --final        # web :5175, API and worlds from scratchpad/integrate4/wids.json, into qa/video/captures_final/
+$PY scripts/video/capture.py --all --final        # web :5175, API and worlds from $AGORA_WIDS (or --wids), into qa/video/captures_final/
 $PY scripts/video/capture.py --sheet --out qa/video/captures_final
 $PY scripts/video/build.py --plan                 # any shot still standing in for a missing re-shoot is named
 ```

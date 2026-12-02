@@ -21,7 +21,7 @@ legible after the film is scaled down for the web and push-ins stay sharp), `wid
 
 The app must already be running (the Vite dev server, which also serves the Lab harnesses,
 and the API). Defaults: web http://localhost:5175, and the API named in the integration's
-wids.json (scratchpad/integrate4/wids.json, read at capture time because a reseed rewrites it;
+wids.json (AGORA_WIDS or --wids, default qa/wids.json; read at capture time because a reseed rewrites it;
 --wids to point elsewhere, --base/--api to override). Nothing here restarts a server. When the
 UI changes, fix the selectors in the one shot that broke and re-run just that shot.
 
@@ -37,6 +37,7 @@ import argparse
 import base64
 import json
 import shutil
+import os
 import sys
 import time
 import urllib.error
@@ -48,7 +49,9 @@ from common import CAPTURES, OUT, load_tour
 
 BASE = "http://localhost:5175"
 API = "http://localhost:8002"
-WIDS = Path("/private/tmp/claude-501/-Users-nbrown-Desktop-agora/4836d492-458d-48bd-8dbe-768f5d2266a3/scratchpad/integrate4/wids.json")
+# World ids of the seeded stack to shoot: {"worlds": {"demo": {"world_id", "prefix", ...}, ...}}.
+# Set AGORA_WIDS or pass --wids; a reseed rewrites the file, so it is read at capture time.
+WIDS = Path(os.environ.get("AGORA_WIDS", "qa/wids.json"))
 WORLDS: dict = {}            # from wids.json at run time: {"demo": {"world_id", "prefix", ...}, "w4": {...}}
 PASSWORD = "agora-qa"
 EMAIL_DOMAIN = "agora-u.edu"
