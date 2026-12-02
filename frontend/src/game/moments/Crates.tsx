@@ -95,7 +95,8 @@ export function TokenNote({ t, from }: { t: BellToken; from: string }) {
         <b>{got ? `And a bell token${t.granted > 1 ? `, times ${t.granted}` : ""}!` : "Your bell rope is full"}</b>
         <small>{got
           ? `Ring it at your shop for an extra rush today.${t.tokens != null && t.cap != null ? ` You hold ${t.tokens} of ${t.cap}.` : ""}`
-          : `You already hold ${t.tokens ?? t.cap ?? 3}, so ${from} kept this one. Spend one on a rush and the next will fit.`}</small>
+          : t.converted?.line ? t.converted.line
+          : `You already hold ${t.tokens ?? t.cap ?? 3}, so when you next open the shop this one turns into effort or renown instead.`}</small>
       </span>
     </motion.div>
   );

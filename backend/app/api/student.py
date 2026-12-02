@@ -37,6 +37,7 @@ from ..services import dawn as dawn_svc
 from ..services import errands as errands_svc
 from ..services import fun as fun_svc
 from ..services import licenses as lic_svc
+from ..services import patron as patron_svc
 from ..services import production as prod_svc
 from ..services import profile as profile_svc
 from ..services import renown as renown_svc
@@ -118,7 +119,15 @@ async def _badges(db, world, player, *, orders, loan, check, errands, dawn) -> d
         # The Auction Ring: "ring" = bells left today, "ring_cart_open" = a
         # cart of yours is on the clock.
         **(await ring_svc.badge(db, world, player)),
+        # The Caravan's weekly grand order, while it wants an answer or a delivery.
+        "grand_order": await _grand_order_badge(db, world, player),
     }
+
+
+async def _grand_order_badge(db, world, player) -> str | None:
+    view = await caravan_svc.grand_order_view(db, world, player)
+    status = (view or {}).get("status")
+    return status if status in ("offered", "accepted") else None
 
 
 @router.get("/worlds/{world_id}/state")
@@ -206,6 +215,8 @@ async def world_state(db: DB, world: WorldDep, player: CurrentPlayer):
                    "profile_set": {"shop_name": player.shop_name is not None,
                                    "portrait": player.portrait is not None},
                    "net_worth": standing["net_worth"],
+                   # the reader's plaque on the Patrons' Wall, or None
+                   "patron": await patron_svc.brief(db, world, player),
                    "standing": {"pos": standing["pos"], "of": standing["of"],
                                 "ahead": standing["ahead"],
                                 "behind": standing["behind"]}},

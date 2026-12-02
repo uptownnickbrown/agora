@@ -45,6 +45,9 @@ HINTS: dict[str, str] = {
     "monopolist": "Hold a Crown licence to make a good.",
     # The finale: the lighthouse fund (weeks 5 and 6) and the Market Wars (week 7).
     "lighthouse_patron": "Give your fair share or more to the lighthouse fund, and see it lit.",
+    # The Patrons' Wall (services/patron.py).
+    "patron": "Endow a street lamp on the Patrons' Wall in the Guild Hall.",
+    "first_patron": "Hold the title of First Patron: endow more than any shop in town.",
     "lighthouse_founder": "Be the largest giver to the lighthouse fund when the lamp is lit.",
     "market_wars_champion": "Be in the house that tops the Market Wars at the final bell.",
     "wars_best_rush": "Take the most in a single Shop Rush during the Market Wars.",

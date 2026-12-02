@@ -1195,6 +1195,12 @@ async def next_check(db: AsyncSession, world: World, player: Player,
     if not lo_pool:
         return None
     fresh = [q for q in lo_pool if q.id not in answered and q.id not in cooling]
+    # Practice holds back today's unanswered letter while it has anything else
+    # fresh: answering it here would spend the letter from the Study.
+    daily = await daily_question(db, world, player)
+    if daily is not None and len(fresh) > 1 and any(q.id == daily.id for q in fresh) \
+            and not await _attempted_today(db, world, player, daily.id):
+        fresh = [q for q in fresh if q.id != daily.id]
     if not fresh:
         # The hand-written pool is spent: Pip writes a new one, grounded in the
         # objective and the textbook. Falls back to repeats.

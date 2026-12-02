@@ -965,6 +965,8 @@ async def test_the_ledger_balances_through_pushes_pairs_and_tips(game):
         acts = cust["actions"]
         action = rng.choice(acts)
         more = {"price": rng.choice(list(cust["opening"]["push"].values()))} if action == "push" else {}
+        if action == "lower":                       # Stage 5: the rescue names its new tag
+            more = {"price": cust["opening"]["lower"]["suggest"]}
         body = await _act(game, alice, sid, cust["i"], action, **more)
         cust = body["customer"]
         if body["done"]:

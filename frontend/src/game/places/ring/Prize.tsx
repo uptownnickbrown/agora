@@ -61,7 +61,7 @@ export function PrizeCard({ prize, onRun }: { prize: Prize; onRun: (run: PrizeRu
         {prize.piece?.perk && st !== "lost" && st !== "gone" && <p className="a2-pz-card__perk">{cap(prize.piece.perk)}.</p>}
         {st === "soon" && <p>{inDays != null && inDays > 0 ? `It rolls in ${inDays === 1 ? "tomorrow" : `in ${inDays} days`}.` : "It rolls in soon."} One piece, and the price falls until somebody takes it. Save up.</p>}
         {st === "open" && (
-          <p>{prize.openPrice != null ? <>Opens at <b>{prize.openPrice.toLocaleString()}</b> and falls.</> : "The price falls until somebody takes it."}{prize.worth != null ? <> The kit maker asks <b>{prize.worth.toLocaleString()}</b>.</> : null} Two rivals want it.{leftDays != null && leftDays >= 0 ? ` ${leftDays === 0 ? "Last day." : leftDays === 1 ? "Gone after tomorrow." : `Here ${leftDays} more days.`}` : ""}</p>
+          <p>{prize.openPrice != null ? <>Opens at <b>{prize.openPrice.toLocaleString()}</b> and falls.</> : "The price falls until somebody takes it."}{prize.worth != null ? <> The kit maker asks <b>{prize.worth.toLocaleString()}</b>.</> : null} Rivals want it too.{leftDays != null && leftDays >= 0 ? ` ${leftDays === 0 ? "Last day." : leftDays === 1 ? "Gone after tomorrow." : `Here ${leftDays} more days.`}` : ""}</p>
         )}
         {st === "won" && <p>You took it at the Ring. It is waiting in Dress, in your shop.</p>}
         {st === "lost" && <p>A rival took it this week. A new prize is cried next week.</p>}

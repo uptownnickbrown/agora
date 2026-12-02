@@ -121,7 +121,9 @@ ACHIEVEMENT_NAMES: dict[str, str] = {
 _EVENT_KINDS = ("renown", "rush_finished", "errand_done", "forecast_reward",
                 "forecast_called", "fishing_release")
 # Renown that was handed out, not earned: never scores.
-_SKIP_REASONS = frozenset({"seed", "demo_furnish", "dev", "dev_grant", "dev_preset"})
+# patron and bell_overflow renown is already granted unscored; listed as belt and braces.
+_SKIP_REASONS = frozenset({"seed", "demo_furnish", "dev", "dev_grant", "dev_preset",
+                           "patron", "bell_overflow"})
 
 
 # =============================================================================

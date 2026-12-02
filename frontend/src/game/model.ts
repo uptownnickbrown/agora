@@ -422,7 +422,9 @@ export function feedOf(state: GameState | null, signals: Signals): FeedItem[] {
   const out: FeedItem[] = [];
   for (const p of signals.crier?.posts ?? []) {
     if (out.length >= 6) break;
-    out.push({ id: `c${p.day}-${p.title}`, kind: p.kind, text: tidyTitle(p.title.replace(/^Day \d+ Market Close:\s*/i, "")), day: p.day, place: "crier" });
+    const id = `c${p.day}-${p.title}`;
+    if (out.some((o) => o.id === id)) continue;     // a headline posted twice in a day (a title that changed hands twice) shows once
+    out.push({ id, kind: p.kind, text: tidyTitle(p.title.replace(/^Day \d+ Market Close:\s*/i, "")), day: p.day, place: "crier" });
   }
   return out;
 }
@@ -657,7 +659,7 @@ export function normalizeDawn(raw: any, today = 0): DawnReport | null {
   if (pt && typeof pt === "object") {
     const news = arr(pt.news).map((n: any) => ({ kind: String(n?.kind ?? "endowed"), line: String(n?.line ?? ""), mine: !!n?.mine, tier: str(n?.tier), fixture: str(n?.fixture), shop: str(n?.shop_name) })).filter((n) => n.line);
     const fp = pt.first_patron && typeof pt.first_patron === "object" && (pt.first_patron.shop_name || pt.first_patron.name)
-      ? { name: String(pt.first_patron.name ?? pt.first_patron.shop_name), shop: str(pt.first_patron.shop_name) ?? null, total: optNum(pt.first_patron.total) } : null;
+      ? { name: String(pt.first_patron.name ?? pt.first_patron.shop_name), shop: str(pt.first_patron.shop_name) ?? null, total: optNum(pt.first_patron.total), mine: !!pt.first_patron.mine } : null;
     if (news.length) out.patrons = { news, first: fp };
   }
   const order = orderFrom(src.caravan_order);

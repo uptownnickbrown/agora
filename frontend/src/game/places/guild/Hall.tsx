@@ -330,7 +330,8 @@ function NoticeBoard({ data, reload }: { data: ErrandsData | null; reload: () =>
     } catch (e) { game().notify(say(e), true); }
     setBusy(false);
   }
-  const openChest = () => game().pushMoment({ kind: "crates", key: `crates:${day}` });
+  // The store's opener carries the labelled crates (GET /errands chest.offer) into the moment.
+  const openChest = () => game().openChest();
 
   return (
     <div className={cx("a2-gh-board", `is-${chestState}`)} ref={root}>

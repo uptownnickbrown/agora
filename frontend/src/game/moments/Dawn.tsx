@@ -887,8 +887,11 @@ export function BrassPlaque({ text, sub, first, small }: { text: string; sub?: s
 
 /** The Patrons' Wall this morning: plaques hung yesterday, and the First Patron's title when it moved. */
 function PatronCard({ r, onGo }: { r: DawnPatrons; onGo?: () => void }) {
-  const title = r.news.find((n) => n.kind === "title");
-  const mine = r.news.find((n) => n.mine && n.kind !== "title");
+  // The day's news is in order: the LAST title line is who holds it this morning (it can move twice in a day).
+  const last = <T,>(xs: T[]) => xs[xs.length - 1];
+  const held = last(r.news.filter((n) => n.kind === "title"));
+  const title = held ? { ...held, mine: r.first?.mine ?? held.mine } : undefined;
+  const mine = last(r.news.filter((n) => n.mine && n.kind !== "title"));
   const lead = title ?? mine ?? r.news[0];
   useEffect(() => { if (!(title?.mine || mine)) return; const t = window.setTimeout(() => sfx.play("stamp"), 450); return () => window.clearTimeout(t); }, [title, mine]);
   return (
@@ -897,7 +900,7 @@ function PatronCard({ r, onGo }: { r: DawnPatrons; onGo?: () => void }) {
       <h2>{title ? (title.mine ? "You are First Patron of Agora" : "The First Patron's title has moved") : mine ? "Your plaque is on the wall" : "A new plaque on the wall"}</h2>
       {(mine?.fixture || lead.fixture) && <BrassPlaque text={(mine ?? lead).fixture!} sub={title?.mine ? "First Patron of Agora" : undefined} first={!!title?.mine} />}
       <div className="a2-d-rows">
-        {r.news.slice(0, 3).map((n, i) => (
+        {r.news.slice(-3).map((n, i) => (
           <Row key={i} i={i} className={n.mine ? "is-you" : undefined}
                icon={<Art className="a2-d-patronicon" src={`/assets/${TIER_ICON[n.tier ?? ""] ?? "ui/icon_medal_gold"}.png`} fallback={<img className="a2-d-patronicon" src={n.kind === "title" ? "/assets/ui/icon_medal_gold.png" : "/assets/ui/icon_lighthouse.png"} alt="" />} />}
                main={n.line} />

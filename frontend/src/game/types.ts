@@ -94,7 +94,9 @@ export interface ServerBadges {
 }
 
 /** A bell token grant as rush.grant_bell_token returns it. */
-export interface BellToken { granted: number; tokens?: number; cap?: number; capped?: boolean; reason?: string }
+export interface BellToken { granted: number; tokens?: number; cap?: number; capped?: boolean; reason?: string;
+  /** a token that would not fit on a full rope became effort or renown (STAGE5_API section 7) */
+  converted?: { kind?: string; amount?: number; line?: string } | null }
 
 /** A house as profile.house_view sends it. */
 export interface HouseFace { id?: string; key?: string; name: string; short?: string; color?: string }
@@ -307,7 +309,7 @@ export interface DawnReport {
     whether the First Patron's title moved. */
 export interface DawnPatrons {
   news: { kind: "endowed" | "title" | string; line: string; mine?: boolean; tier?: string; fixture?: string; shop?: string }[];
-  first?: { name: string; shop?: string | null; total?: number } | null;
+  first?: { name: string; shop?: string | null; total?: number; mine?: boolean } | null;
 }
 
 /** The Caravan's weekly grand order, as the dawn tells it (GET /dawn `caravan_order`, STAGE5_API section 6). */

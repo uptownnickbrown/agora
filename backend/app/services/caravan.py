@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import random
 import re
@@ -660,7 +661,9 @@ async def _deal(db: AsyncSession, world: World, player: Player, slot: int,
         return pool[int(face_draw * len(pool)) % len(pool)]
 
     def lot_of(ref: int) -> int:
-        return max(1, min(lot_cap, round(lot_value / ref)))
+        # Rounded up: the lot is worth at least the share drawn, so a cheap draw
+        # on a dear good is still a lot of several units, never two.
+        return max(1, min(lot_cap, math.ceil(lot_value / ref - 1e-9)))
 
     # Only a lot that matters: what the visitor could take of a holding must be
     # worth a real share of their purse, or they have come to sell instead.

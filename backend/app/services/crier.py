@@ -461,7 +461,10 @@ async def _gather(db: AsyncSession, world: World, day: int) -> dict:
     # scripted beats: the instructor's and the game's own announcements
     posts = (await db.scalars(
         select(CrierPost).where(CrierPost.world_id == world.id, CrierPost.world_day == day,
-                                CrierPost.kind.in_(("event", "news"))))).all()
+                                CrierPost.kind.in_(("event", "news")))
+        .order_by(CrierPost.created_at.desc()))).all()
+    # Stable: newest first among equals, as the dawn headline does (a title that
+    # changed hands twice in a day leads with whoever holds it now).
     posts = sorted(posts, key=dawn_svc._lead_key)
     beat = None
     if posts:
