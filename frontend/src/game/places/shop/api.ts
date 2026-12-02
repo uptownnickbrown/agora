@@ -48,7 +48,24 @@ export function normRegular(r: any): Regular {
 
 const frontId = (v: unknown): FrontId => (v === "front_fine" || v === "front_grand" ? v : "front_base");
 
-const normSuggest = (s: any): Suggest | null => (s && typeof s === "object" && num(s.tag) > 0 ? { tag: num(s.tag), can_pay_pct: num(s.can_pay_pct, 60), qty: num(s.qty), line: str(s.line) } : null);
+/* The one tag recommendation, in either server shape: `suggest {tag, basis, confidence, line...}` or `rec {suggest, basis, confidence}`.
+   "too_few" is kept even with no tag: it is the server saying no sweet spot can be claimed. */
+const CONF = ["steady", "lead", "too_few", "good", "rough"] as const;
+const normSuggest = (s: any, rec?: any): Suggest | null => {
+  const r = rec && typeof rec === "object" ? rec : null;
+  const o = s && typeof s === "object" ? s : r ? { tag: r.suggest, line: r.basis, basis: r.basis, confidence: r.confidence } : null;
+  if (!o) return typeof s === "number" && s > 0 ? { tag: s, can_pay_pct: 60, qty: 0, line: "" } : null;
+  const confidence = CONF.includes(o.confidence ?? r?.confidence) ? (o.confidence ?? r?.confidence) : null;
+  const tag = num(o.tag ?? r?.suggest);
+  if (tag <= 0 && confidence !== "too_few") return null;
+  const basis = o.basis ?? r?.basis;
+  return { tag, can_pay_pct: num(o.can_pay_pct, 60), qty: num(o.qty), line: str(o.line ?? basis), basis: basis ? str(basis) : null, confidence, why: o.why ? str(o.why) : null, crowd: o.crowd != null ? num(o.crowd) : null };
+};
+/** The two live Market numbers (null when nobody stands there, or an older server that does not send them). */
+const mkt = (s: any): { market_pays: number | null; market_asks: number | null } => {
+  const one = (k: string) => { const v = s?.[k] ?? s?.rec?.[k]; return v != null && num(v) > 0 ? num(v) : null; };
+  return { market_pays: one("market_pays"), market_asks: one("market_asks") };
+};
 const normGrades = (g: any): Record<string, number> => (g && typeof g === "object" ? Object.fromEntries(Object.entries(g).map(([k, v]) => [k, Math.max(0, Math.min(2, num(v)))]).filter(([, v]) => (v as number) > 0)) : {});
 export const normPatron = (p: any): Patron | null => (p && typeof p === "object" && num(p.total) > 0
   ? { total: num(p.total), plaques: num(p.plaques, 1), first_patron: !!p.first_patron, best: p.best && typeof p.best === "object" ? { tier: str(p.best.tier), fixture: str(p.best.fixture) } : null } : null);
@@ -84,7 +101,7 @@ function normShelf(s: any): Shelf {
   const y = s?.yesterday;
   return {
     good_id: str(s?.good_id ?? s?.good), price: num(s?.price), qty: num(s?.qty ?? s?.stock_qty), sold_total: num(s?.sold_total),
-    going: num(s?.going ?? s?.going_price), suggest: normSuggest(s?.suggest),
+    going: num(s?.going ?? s?.going_price), suggest: normSuggest(s?.suggest, s?.rec), ...mkt(s),
     rivals: arr(s?.rivals).map((r) => ({ name: str(r?.name ?? r?.merchant, "A classmate"), portrait: r?.portrait ?? null, price: num(r?.price) })).filter((r) => r.price > 0),
     yesterday: y && (num(y.sold) || num(y.walked)) ? { sold: num(y.sold), walked: num(y.walked ?? y.turned_away), price: num(y.price, num(s?.price)) } : null,
   };
@@ -107,7 +124,7 @@ export function normFront(raw: any): Front {
     slots: normSlots(o.slots, arr(o.equipped).length),
     perks: normPerks(o.perks),
     shelves: arr(o.shelves).map(normShelf).filter((s) => s.good_id),
-    stockable: arr(o.stockable).map((s) => ({ good_id: str(s?.good_id ?? s?.good), held: num(s?.held ?? s?.qty), going: num(s?.going), suggest: normSuggest(s?.suggest) })).filter((s) => s.good_id),
+    stockable: arr(o.stockable).map((s) => ({ good_id: str(s?.good_id ?? s?.good), held: num(s?.held ?? s?.qty), going: num(s?.going), suggest: normSuggest(s?.suggest, s?.rec), ...mkt(s) })).filter((s) => s.good_id),
     rush: {
       available: rush.available !== false, reason: rush.reason ? str(rush.reason) : null, used_today: num(rush.used_today), limit: num(rush.limit, 1),
       open_session_id: rush.open_session_id != null ? String(rush.open_session_id) : null,
@@ -120,6 +137,8 @@ export function normFront(raw: any): Front {
       grand_opening: !!rush.grand_opening, encore: !!rush.encore, regulars: arr(rush.regulars).map(normRegular),
       open_remaining_s: rush.open_remaining_s != null ? num(rush.open_remaining_s) : null,
       consignment: normConsignment(rush.consignment),
+      // the oldest post-rush question still waiting (server); absent on an older server, so the till falls back to this device's book
+      ...("question_waiting" in rush ? { question_waiting: rush.question_waiting?.session_id ? { session_id: String(rush.question_waiting.session_id), day: rush.question_waiting.day != null ? num(rush.question_waiting.day) : null } : null } : {}),
     },
     rent: normRent(o.rent),
     history,
@@ -157,7 +176,7 @@ export function normCustomer(c: any): Customer | null {
 /** Seconds left on the server's clock, whatever it calls them. */
 const left = (r: any): number | null => (r?.time_left_s != null ? num(r.time_left_s) : r?.remaining_s != null ? num(r.remaining_s) : null);
 
-const normRushShelves = (v: unknown): RushShelf[] => arr(v).map((s) => ({ good_id: str(s?.good_id ?? s?.good), price: num(s?.price), qty: num(s?.qty) }));
+const normRushShelves = (v: unknown): RushShelf[] => arr(v).map((s) => ({ good_id: str(s?.good_id ?? s?.good), price: num(s?.price), qty: num(s?.qty), ...mkt(s) }));
 
 export function normStart(r: any): RushStart {
   return {
@@ -177,7 +196,7 @@ export function normAct(r: any): ActResponse {
       sold, qty: num(x.qty, sold ? 1 : 0), price: num(x.price), coins: num(x.coins, num(x.price) * num(x.qty, 1)),
       mood: x.mood === "steal" || x.mood === "happy" || x.mood === "grumble" ? x.mood : sold ? "happy" : "walk", line: str(x.line), tip: num(x.tip),
       push: pushHow(x.push), asked: x.asked != null ? num(x.asked) : null, extra: num(x.extra), upsell: upsellHow(x.upsell), streak_broken: !!x.streak_broken,
-      timed_out: !!x.timed_out, levy: x.levy && typeof x.levy === "object" && num(x.levy.coins) > 0 ? { per_unit: num(x.levy.per_unit), coins: num(x.levy.coins) } : null,
+      timed_out: !!x.timed_out, callback: x.callback === "took" || x.callback === true ? "took" : x.callback === "refused" ? "refused" : null, levy: x.levy && typeof x.levy === "object" && num(x.levy.coins) > 0 ? { per_unit: num(x.levy.per_unit), coins: num(x.levy.coins) } : null,
     } : null,
     streak: num(r?.streak), stars: num(r?.stars), star: typeof (x?.star ?? r?.star) === "boolean" ? !!(x?.star ?? r?.star) : undefined,
     shelves: normRushShelves(r?.shelves), customer: normCustomer(r?.customer), done: !!r?.done || !r?.customer,
@@ -194,7 +213,10 @@ export function normReveal(r: any): Reveal {
       sweet_spot: { price: num(c.sweet_spot?.price), revenue: num(c.sweet_spot?.revenue) }, your_revenue: num(c.your_revenue),
       beat_single_tag: !!c.beat_single_tag, your_units: c.your_units != null ? num(c.your_units) : undefined,
       market_unit: c.market_unit != null && num(c.market_unit) > 0 ? num(c.market_unit) : null, going: c.going != null ? num(c.going) : null,
-      suggest_next: c.suggest_next != null && num(c.suggest_next) > 0 ? num(c.suggest_next) : null,
+      suggest_next: c.suggest_next && typeof c.suggest_next === "object" ? normSuggest(c.suggest_next) : c.suggest_next != null && num(c.suggest_next) > 0 ? num(c.suggest_next) : null,
+      ...("sweet" in c ? { sweet: c.sweet && typeof c.sweet === "object" ? { price: num(c.sweet.price), revenue: num(c.sweet.revenue) } : c.sweet != null && num(c.sweet) > 0 ? num(c.sweet) : null } : {}),
+      ...("sweet_reason" in c ? { sweet_reason: c.sweet_reason ? str(c.sweet_reason) : null } : {}),
+      shelf_qty: c.shelf_qty != null ? num(c.shelf_qty) : c.stock_start != null ? num(c.stock_start) : c.stocked != null ? num(c.stocked) : null, ...mkt(c),
     };
   }
   const q = r?.question;
@@ -247,7 +269,7 @@ export function normPays(r: any): Pays | null {
   return {
     goods: arr(r.goods).map((g) => ({
       good_id: str(g?.good_id), going: num(g?.going), tag: g?.tag != null ? num(g.tag) : null, on_shelf: num(g?.on_shelf), held: num(g?.held),
-      suggest: num(g?.suggest), can_pay_pct: num(g?.can_pay_pct), tag_can_pay_pct: g?.tag_can_pay_pct != null ? num(g.tag_can_pay_pct) : null,
+      suggest: num(g?.suggest && typeof g.suggest === "object" ? (g.suggest.confidence === "too_few" ? 0 : g.suggest.tag) : g?.suggest), can_pay_pct: num(g?.can_pay_pct ?? (g?.suggest && typeof g.suggest === "object" ? g.suggest.can_pay_pct : 0)), tag_can_pay_pct: g?.tag_can_pay_pct != null ? num(g.tag_can_pay_pct) : null,
       market_one: num(g?.market?.one ?? g?.market_one), edge_pct: g?.edge_pct != null ? num(g.edge_pct) : null, line: str(g?.line),
     })).filter((g) => g.good_id && g.suggest > 0),
     yours: y && typeof y === "object" && num(y.market_would_pay) > 0

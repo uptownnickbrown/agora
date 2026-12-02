@@ -137,6 +137,13 @@ export function noteSkipped(sid: string) {
   write({ ...old, skipped: [...(old.skipped ?? []).slice(-11), sid] });
 }
 export const wasSkipped = (sid: string | null | undefined) => !!sid && (read().skipped ?? []).includes(sid);
+/** Pip's question for this rush was put to the player before (so coming back to it puts it again, whatever came since). */
+export const wasAsked = (sid: string | null | undefined) => !!sid && (read().asked ?? []).some((a) => a.sid === sid);
+/** The oldest question put today or yesterday on another rush and not yet answered on this device: a deferred one. */
+export function deferredQuestion(except: string | null | undefined, today: number | null | undefined): string | null {
+  const m = read();
+  return (m.asked ?? []).find((a) => a.sid !== except && !m.answers[a.sid] && (today == null || a.day >= today - 1))?.sid ?? null;
+}
 
 export const dotsFor = (good: string): GoodDots | null => read().dots[good] ?? null;
 export const hasSeen = (sessionId: string) => read().seen.includes(sessionId);

@@ -51,7 +51,7 @@ const BUY: Bank = {
     { t: "I may pick up a second thing while I am here. {n} to begin.", cue: "jingle" },
   ],
   shopper: [
-    "I looked around, and yours is the one. {n}, please.", "Good tag. I did ask three other shops, you know.", "You are cheaper than the Market today. I noticed.",
+    "I looked around, and yours is the one. {n}, please.", "Good tag. I did ask three other shops, you know.", "I have priced it all over town. {tag} will do.",
     "I have walked the whole Row. {tag} is the number to beat, and nobody beat it.", "Right. I have compared. {n}.", "Your tag wins this morning. Do not let it go to your head.",
     "I keep a list of prices. You are at the top of it today. {n}.",
   ],

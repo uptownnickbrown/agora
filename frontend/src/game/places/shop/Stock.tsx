@@ -8,7 +8,7 @@ import { game } from "../../store";
 import { errorLine, shopApi } from "./api";
 import { useShopMemory } from "./memory";
 import { tagRange, TagRuler, TagStepper, useHold } from "./TagRuler";
-import { crowdToday, recommend, tagVerdict } from "./verdict";
+import { crowdToday, marketFor, marketWords, recommend, tagVerdict } from "./verdict";
 import type { Front, Shelf } from "./types";
 import { count, goodIcon, goodName, snap, stepFor, unit } from "./words";
 
@@ -82,7 +82,7 @@ function NoneLeft({ line, onBack }: { line: Line; onBack: () => void }) {
         <img src="/assets/ui/icon_basket.png" alt="" width={44} height={44} draggable={false} />
         <span className="a2-grow">
           <b>Buy {name} at the Market</b>
-          <small>{line.going > 0 ? <>Going price about <Coin size={13} /> {line.going}. Walk-ins pay more than that at your counter.</> : "See what the stalls are asking today."}</small>
+          <small>{marketFor(line.good_id)?.asks != null ? <>Stalls sell at <Coin size={13} /> {marketFor(line.good_id)!.asks} right now. Walk-ins pay more than that at your counter.</> : "See what the stalls are asking today."}</small>
         </span>
         <Icon.chevron />
       </button>
@@ -114,17 +114,20 @@ function Editor({ line, front, onDone }: { line: Line; front: Front; onDone: (sa
   // the one recommended tag for this many units (shop/verdict.ts): the sheet, the look-over and the shelf row all read it
   const rec = recommend({ good: line.good_id, going: line.going, qty, dots, today });
   const crowd = crowdToday(dots, line.going, today);
+  const mk = marketFor(line.good_id);
+  // the ruler is scaled around live numbers only: the Market's two prices, Pip's tag, the classmates' tags and the shop's own
+  const anchor = mk?.asks ?? mk?.pays ?? rec?.price ?? line.price ?? line.going;
   const range = useMemo(
-    () => tagRange(line.going, [line.price ?? 0, recommend({ good: line.good_id, going: line.going, qty: startQty, dots, today })?.price ?? 0, rec?.bold ?? 0, ...(line.shelf?.rivals ?? []).map((r) => r.price), ...history.map((h) => h.price)]),
+    () => tagRange(anchor, [line.price ?? 0, rec?.price ?? 0, mk?.pays ?? 0, mk?.asks ?? 0, ...(line.shelf?.rivals ?? []).map((r) => r.price), ...history.map((h) => h.price)]),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [line.good_id],
   );
-  // a new shelf starts at the recommended tag, else at the going price
-  const start = line.price ?? rec?.price ?? snap(line.going || 10, stepFor(line.going || 10));
+  // a new shelf starts at Pip's tag, else at what a stall sells for
+  const start = line.price ?? rec?.price ?? snap(anchor || 10, stepFor(anchor || 10));
   const [price, setPrice] = useState(start);
   const [busy, setBusy] = useState(false);
   const foot = useRef<HTMLDivElement>(null);
-  const ctx = { good: line.good_id, going: line.going, rivals: line.shelf?.rivals ?? [], history, today, crowd: crowd?.map(([b]) => b), suggest: rec?.basis === "town" ? rec.price : null };
+  const ctx = { good: line.good_id, going: line.going, rivals: line.shelf?.rivals ?? [], history, today, crowd: crowd?.map(([b]) => b), suggest: rec?.basis === "town" ? rec.price : null, pays: mk?.pays ?? null };
   const hint = tagVerdict({ good: line.good_id, price, going: line.going, rivals: ctx.rivals, qty, history, dots, today, grand: !!front.rush.grand_opening });
   // the chip moves the tag or the pile, never both, and never to a tag the stepper cannot reach
   const fixTo = hint.fix?.price != null && hint.fix.price >= range.lo && hint.fix.price <= range.hi ? hint.fix.price : null;
@@ -155,7 +158,7 @@ function Editor({ line, front, onDone }: { line: Line; front: Front; onDone: (sa
       <div className="a2-stock__tag">
         <div className="a2-stock__head">
           <span className="a2-shoplabel">Your {goodName(line.good_id).toLowerCase()} tag</span>
-          {line.going > 0 && <span className="a2-small">Going price about <Coin size={13} /> <b>{line.going}</b> around town</span>}
+          {mk && marketWords(line.good_id, mk) && <span className="a2-small">{marketWords(line.good_id, mk).replace(/^t/, "T")}</span>}
         </div>
         <TagStepper good={line.good_id} value={price} onChange={setPrice} {...range} />
         <TagRuler ctx={ctx} value={price} onChange={setPrice} {...range} />
@@ -169,7 +172,8 @@ function Editor({ line, front, onDone }: { line: Line; front: Front; onDone: (sa
             <button type="button" className="a2-stock__fix" onClick={() => { sfx.play("plop"); haptic("tick"); setQty(fixQty); }}>{hint.fix!.label}</button>
           ) : null}
         </div>
-        {hint.aside && <p className="a2-small a2-stock__aside">{hint.aside}</p>}
+        {/* the Market's two numbers already head this sheet: the aside only says something new */}
+        {hint.aside && !hint.aside.startsWith("Right now") && <p className="a2-small a2-stock__aside">{hint.aside}</p>}
         {y && <p className="a2-small a2-stock__y">Yesterday at <b>{y.price}</b>: {y.sold} sold{y.walked ? `, ${y.walked} walked away` : ""}.</p>}
       </div>
       <div className="a2-stock__foot" ref={foot}>
@@ -223,7 +227,7 @@ export function StockSheet({ open, onClose, front, focus, onSaved }: {
               <GoodIcon good={l.good_id} size={44} />
               <span className="a2-grow">
                 <b>{goodName(l.good_id)}</b>
-                <small>{l.held} in your pack{l.going ? `, going for about ${l.going}` : ""}</small>
+                <small>{l.held} in your pack{marketFor(l.good_id)?.pays != null ? `; the Market pays ${marketFor(l.good_id)!.pays}` : ""}</small>
               </span>
               <span className="a2-stockrow__add">Put out</span>
             </button>

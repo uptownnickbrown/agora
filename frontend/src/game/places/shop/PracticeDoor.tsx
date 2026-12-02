@@ -49,7 +49,7 @@ export function PracticeDoor({ reveal, tags, going, again, busy, onGo, className
                 <b>{goodName(g)}</b>
                 <small>{c.budgets.length === 1 ? "One buyer is not a pattern yet." : `${c.budgets.length} wanted it.`} Your tag at the bell: {fmt(c.your_tag)}.</small>
               </span>
-              {sweetTo > 0 && sweetTo !== mine[g] && sweetTo !== c.your_tag && c.budgets.length >= 3 && (
+              {sweetTo > 0 && sweetTo !== mine[g] && sweetTo !== c.your_tag && c.budgets.length >= 5 && (
                 <button type="button" className="a2-dry__try" onClick={() => { sfx.play("stamp"); haptic("tick"); setMine((m) => ({ ...m, [g]: sweetTo })); }}>
                   <Coin size={15} />Try {fmt(sweetTo)}
                 </button>

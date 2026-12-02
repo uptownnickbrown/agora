@@ -8,7 +8,16 @@ import React, { useState } from "react";
 import { sfx } from "../../../juice";
 import { Coin, cx, GoodIcon, Icon, Sheet } from "../../../ui";
 import type { Pays, PaysGood } from "./types";
+import { marketFor, suggestFor } from "./verdict";
 import { fmt, goodName, unit } from "./words";
+
+/* One number per good, the same as every other shop screen: the shelf's own recommendation when the town sent one (the pays
+   route's figure only when it did not), and the Market's live best buyer when known. */
+const one = (g: PaysGood): PaysGood => {
+  const s = suggestFor(g.good_id), m = marketFor(g.good_id);
+  const tag = s && s.confidence !== "too_few" && s.tag > 0 ? s.tag : g.suggest;
+  return { ...g, suggest: tag, market_one: m ? m.pays ?? 0 : g.market_one, line: s?.basis || g.line };
+};
 
 const pct = (n: number | null | undefined) => (n == null ? "" : `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n)}%`);
 
@@ -34,7 +43,8 @@ export function Bars({ counter, market, counterLabel, marketLabel }: { counter: 
 /** The good the card leads with: whatever is on the shelves in the greatest number, else the biggest pile in the pack. */
 const lead = (p: Pays): PaysGood | null => [...p.goods].sort((a, b) => b.on_shelf - a.on_shelf || b.held - a.held)[0] ?? null;
 
-function Row({ g, onPick }: { g: PaysGood; onPick?: (good: string) => void }) {
+function Row({ g: raw, onPick }: { g: PaysGood; onPick?: (good: string) => void }) {
+  const g = one(raw), s = suggestFor(g.good_id);
   const tagOff = g.tag != null && g.tag_can_pay_pct != null;
   return (
     <button type="button" className="a2-pays__row" onClick={() => onPick?.(g.good_id)} disabled={!onPick}>
@@ -43,12 +53,12 @@ function Row({ g, onPick }: { g: PaysGood; onPick?: (good: string) => void }) {
         <b>{goodName(g.good_id)}</b>
         {g.edge_pct != null && <em className={cx("a2-pays__edge", g.edge_pct > 0 ? "is-up" : g.edge_pct < 0 ? "is-down" : "")}>{pct(g.edge_pct)}</em>}
       </span>
-      <Bars counter={g.suggest} market={g.market_one} counterLabel={`Walk-ins, a ${unit(g.good_id)}`} marketLabel="The Market, right now" />
+      <Bars counter={g.suggest} market={g.market_one} counterLabel={`Pip's tag, a ${unit(g.good_id)}`} marketLabel="The Market pays, right now" />
       <span className="a2-pays__rowfoot">
         <span>
           {tagOff
             ? <>Your tag is <b>{fmt(g.tag!)}</b>: about <b>{Math.max(0, Math.min(10, Math.round(g.tag_can_pay_pct! / 10)))} in 10</b> walk-ins can pay it.</>
-            : <>About <b>{Math.round(g.can_pay_pct / 10)} in 10</b> walk-ins can pay <b>{fmt(g.suggest)}</b>.</>}
+            : s?.basis ? <>{s.basis}</> : <>About <b>{Math.round(g.can_pay_pct / 10)} in 10</b> walk-ins can pay <b>{fmt(g.suggest)}</b>.</>}
         </span>
         {onPick && <Icon.chevron />}
       </span>
@@ -58,7 +68,7 @@ function Row({ g, onPick }: { g: PaysGood; onPick?: (good: string) => void }) {
 
 export function PaysCard({ pays, onPick }: { pays: Pays; /** open the tag sheet for a good */ onPick?: (good: string) => void }) {
   const [open, setOpen] = useState(false);
-  const y = pays.yours, g = lead(pays);
+  const y = pays.yours, l = lead(pays), g = l ? one(l) : null;
   if (!y && !g) return null;
   const edge = y ? y.edge_pct : g!.edge_pct;
   const tone = edge == null ? "" : edge > 0 ? "is-up" : edge < 0 ? "is-down" : "";

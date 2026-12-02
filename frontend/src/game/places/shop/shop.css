@@ -2056,3 +2056,15 @@
 @media (min-width: 900px) { .a2 .a2-reveal__more { grid-column: 2; } }
 @media (prefers-reduced-motion: reduce) { .a2 .a2-reveal__more { transition: none; } .a2 .a2-encore__what b { animation: none; } }
 .a2 .a2-encore__chip .a2-coin, .a2 .a2-encore__chip > img { width: 18px; height: 18px; flex: none; }
+/* trust round (fix-shophome): rungs that would add nothing, and the till's question pointer */
+.a2 .a2-krung.is-idle { opacity: .78; }
+.a2 .a2-krung.is-idle .a2-krung__art img { filter: grayscale(.5); }
+.a2 .a2-kladder--idle { margin-top: 10px; }
+.a2 .a2-gradebar__cap { display: block; margin-top: 3px; font: 700 13px/1.2 var(--f-ui); color: #71331B; }
+/* trust round (fix-shoprush): the stars named for what they are, the thin-shelf ask before a bell token, an earlier question */
+.a2 .a2-reveal__starword { margin-left: 6px; font: 700 13px/1 var(--f-ui); color: #7A5A12; letter-spacing: .02em; }
+.a2 .a2-reveal__q--earlier { border-style: dashed; }
+/* short phones: the shopfront gives up a little height so the shelves show above the doors */
+@media (max-width: 899px) and (max-height: 700px) { .a2 .a2-shop__stage { height: clamp(224px, 40svh, 288px); } }
+.a2 .a2-rush__odds.is-under { color: #9A2E16; font-weight: 800; }
+.a2 .a2-encore__why { display: block; margin-top: 2px; font-style: italic; color: #5D430A; }

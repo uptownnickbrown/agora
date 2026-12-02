@@ -1,5 +1,5 @@
 /* The price tag control: a chunky stepper around the tag itself, and under it
-   a ruler that puts the number in context: the going price as a notch,
+   a ruler that puts the number in context: what the Market pays as a notch,
    classmates' tags as portrait pins, your own past days as dots (greener
    means more of the people who looked paid), and a row of pips for the
    nearest price you have actually tried. Drag the knob or hold a button. */
@@ -66,7 +66,7 @@ export function TagStepper({ good, value, onChange, lo, hi, step, size = "lg", n
   );
 }
 
-export interface TagContext { good: string; going: number; rivals: Rival[]; history: HistoryDay[]; today?: number; /** what each of the last rush crowd would have paid */ crowd?: number[]; /** the tag most walk-ins can pay, when the town says */ suggest?: number | null }
+export interface TagContext { good: string; going: number; rivals: Rival[]; history: HistoryDay[]; today?: number; /** what each of the last rush crowd would have paid */ crowd?: number[]; /** Pip's one recommended tag, when the town is sure enough to give one */ suggest?: number | null; /** what the Market's best buyer pays right now (live) */ pays?: number | null }
 
 /** The nearest price this shop has actually tried, with how it went. */
 export function nearestTried(history: HistoryDay[], value: number): HistoryDay | null {
@@ -139,13 +139,15 @@ export function TagRuler({ ctx, value, onChange, lo, hi, step }: {
           {(() => {
             // The Market mark and the walk-ins mark share one line under the rail. When they sit close together they
             // share one label, so the two words never stack on each other (or on the line of text below the rail).
+            // only live numbers are marked: what the Market pays right now, and Pip's one tag (never a close or a "going price")
             const folk = ctx.suggest && ctx.suggest > lo && ctx.suggest < hi ? ctx.suggest : null;
-            const close = folk != null && ctx.going > 0 && Math.abs(pct(folk) - pct(ctx.going)) < 26;
+            const pays = ctx.pays && ctx.pays > lo && ctx.pays < hi ? ctx.pays : 0;
+            const close = folk != null && pays > 0 && Math.abs(pct(folk) - pct(pays)) < 26;
             return (<>
-              {ctx.going > 0 && <span className="a2-tagruler__going" style={{ left: `${close ? (pct(ctx.going) + pct(folk!)) / 2 : pct(ctx.going)}%` }}>
-                {!close && <i />}<em>{close ? `going ${ctx.going} · walk-ins ${folk}` : `going price ${ctx.going}`}</em></span>}
-              {close && <span className="a2-tagruler__going a2-tagruler__going--tick" style={{ left: `${pct(ctx.going)}%` }}><i /></span>}
-              {folk != null && <span className={cx("a2-tagruler__going a2-tagruler__going--folk", close && "a2-tagruler__going--tick")} style={{ left: `${pct(folk)}%` }}><i />{!close && <em>walk-ins {folk}</em>}</span>}
+              {pays > 0 && <span className="a2-tagruler__going" style={{ left: `${close ? (pct(pays) + pct(folk!)) / 2 : pct(pays)}%` }}>
+                {!close && <i />}<em>{close ? `Market pays ${pays} · Pip ${folk}` : `Market pays ${pays}`}</em></span>}
+              {close && <span className="a2-tagruler__going a2-tagruler__going--tick" style={{ left: `${pct(pays)}%` }}><i /></span>}
+              {folk != null && <span className={cx("a2-tagruler__going a2-tagruler__going--folk", close && "a2-tagruler__going--tick")} style={{ left: `${pct(folk)}%` }}><i />{!close && <em>Pip {folk}</em>}</span>}
             </>);
           })()}
           <span className="a2-tagruler__you" style={{ left: `${pct(value)}%` }}>YOU</span>

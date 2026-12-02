@@ -20,7 +20,14 @@ export interface Perks {
 export interface Rival { name: string; portrait?: string | null; price: number }
 
 /** The town's one recommended tag for a shelf, for the units actually on it. */
-export interface Suggest { tag: number; can_pay_pct: number; qty: number; line: string }
+export interface Suggest { tag: number; can_pay_pct: number; qty: number; line: string;
+  /** the one-line reason for the tag (the server's words; screens show it as sent) */ basis?: string | null;
+  /** how far the tag can be trusted: "too_few" means no sweet spot is claimed and `tag` is a live Market number */
+  confidence?: "steady" | "lead" | "too_few" | "good" | "rough" | null; why?: string | null; crowd?: number | null }
+/** The two live Market numbers for a good (prices.quotes): what its best buyer pays now, and its cheapest stall. null: nobody stands there. */
+export interface MarketNow { market_pays?: number | null; market_asks?: number | null }
+/** The recommendation in the backend builder's shape (`rec`), read the same as `suggest`. */
+export interface ShelfRec extends MarketNow { suggest: number | null; basis: string; confidence: "good" | "rough" | "too_few" | "steady" | "lead" }
 
 /* ───────── rent as a lease: a fixed part and a share of the day's takings ───────── */
 export interface RentDay { day: number; takings: number; rent: number }
@@ -43,8 +50,9 @@ export interface Patron { total: number; plaques: number; first_patron: boolean;
 export interface Consignment { supplier: { name: string; portrait?: string | null }; good_id: string; qty: number; wholesale: number; suggest_tag: number; owed_if_all_sell: number; line: string; tag?: number | null }
 export interface ConsignmentSettled { supplier: { name: string; portrait?: string | null }; good_id: string; qty: number; sold: number; returned: number; wholesale: number; owed: number; paid: number; kept: number; line: string }
 
-export interface Shelf {
+export interface Shelf extends MarketNow {
   suggest?: Suggest | null;
+  rec?: ShelfRec | null;
   good_id: string;
   price: number;
   qty: number;
@@ -55,12 +63,14 @@ export interface Shelf {
   yesterday?: { sold: number; walked: number; price: number } | null;
 }
 
-export interface Stockable { good_id: string; held: number; going: number; suggest?: Suggest | null }
+export interface Stockable extends MarketNow { good_id: string; held: number; going: number; suggest?: Suggest | null; rec?: ShelfRec | null }
 
 export interface HistoryDay { day: number; price: number; sold: number; walked: number }
 
 export interface RushSummary {
   session_id?: string | null; revenue: number; units: number; walked?: number; stars: number; best_streak?: number; renown?: number;
+  /** what the shop kept of the takings (a consignment crate's supplier took the rest) */
+  kept?: number | null;
   /** false while Pip's question is still waiting */
   answered?: boolean;
   /** this was the tutored first rush */
@@ -85,6 +95,8 @@ export type Standing = "fond" | "warm" | "wary" | "new";
 
 export interface RushStatus {
   available: boolean; reason?: string | null; used_today: number; limit: number; open_session_id: string | null; last: RushSummary | null;
+  /** the oldest rush whose question Pip put and is still waiting on (null: none waiting; absent on an older server) */
+  question_waiting?: { session_id: string; day?: number | null } | null;
   /** free rushes left today (null on a server that does not say) */
   free_left: number | null;
   /** the free rushes are spent and the next one rings a bell token */
@@ -178,7 +190,7 @@ export interface Customer {
   closing?: boolean;
 }
 
-export interface RushShelf { good_id: string; price: number; qty: number }
+export interface RushShelf extends MarketNow { good_id: string; price: number; qty: number }
 
 export interface RushStart {
   session_id: string;
@@ -225,6 +237,8 @@ export interface ActResult {
   timed_out?: boolean;
   /** a levy in force on this good, taken from the sale */
   levy?: { per_unit: number; coins: number } | null;
+  /** a callback price: "took" settled on the spot at exactly that price, "refused" lost the customer (the tag never moves) */
+  callback?: "took" | "refused" | null;
 }
 
 export interface ActResponse {
@@ -277,7 +291,14 @@ export interface Curve {
   market_unit?: number | null;
   going?: number | null;
   /** the town's recommended tag for this shelf next time (the same number the tag sheet shows) */
-  suggest_next?: number | null;
+  suggest_next?: number | Suggest | null;
+  /** the sweet spot the server will stand behind: null (with `sweet_reason`) when the crowd or the shelf was too small to claim one */
+  sweet?: { price: number; revenue: number } | number | null;
+  /** present (even null) when the server gates the sweet spot itself: then `sweet_spot.price` 0 means none is claimed */
+  sweet_reason?: string | null;
+  /** the shelf held this many when the bell rang */
+  shelf_qty?: number | null;
+  market_pays?: number | null; market_asks?: number | null;
 }
 
 export interface Question {
@@ -380,6 +401,8 @@ export interface Piece {
   grade: number; grade_name?: string | null; max_grade: number;
   /** the plain piece's perk (`perk` is the piece at its grade) */
   base_perk?: Perk | null;
+  /** the small second perk a graded bunting or weather vane carries */
+  grade_perk?: Perk | null;
   next_grade?: { grade: number; name: string; price: number; affordable: boolean; short: number; perk?: Perk | null; perk_text?: string | null } | null;
   grades?: { grade: number; name: string; price: number; perk_text?: string | null }[];
 }

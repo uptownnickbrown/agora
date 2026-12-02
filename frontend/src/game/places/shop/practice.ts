@@ -8,6 +8,7 @@ import { bestFor } from "./memory";
 import { HAGGLE_TELLS, PURSE_TELLS, pushPrices, roomOf, TEMPER_TELLS, upsellPrice } from "./tells";
 import type { ActResponse, Customer, CustomerType, Opening, Perks, Reveal, RevealCustomer, Rival, RushAction, RushShelf, RushStart, ShopApi, Tell } from "./types";
 import { goodName, TYPE_LABEL, unit } from "./words";
+import { marketFor } from "./verdict";
 
 export type RushDriver = Pick<ShopApi, "rushStart" | "rushAct" | "rushFinish">;
 
@@ -171,7 +172,8 @@ export function practiceRush(setup: PracticeSetup): { start: RushStart; driver: 
   const dealt: Dealt[] = order.map((c, i) => {
     const r = rng(hash(`${c.name}:${c.good_id}:${c.budget}`));
     const pick = ([lo, hi]: [number, number]) => lo + r() * (hi - lo);
-    const mkt = setup.going[c.good_id] ?? 0, near = (setup.rivals[c.good_id] ?? [])[0];
+    // a shopper quotes the cheapest stall, live, or no Market price at all (never a close or the shoppers' reference)
+    const mkt = marketFor(c.good_id)?.asks ?? 0, near = (setup.rivals[c.good_id] ?? [])[0];
     const rival = c.type !== "shopper" ? null : near && (!mkt || near.price < mkt) ? { name: near.name, price: near.price, portrait: near.portrait } : mkt > 0 ? { name: "the Market stalls", price: Math.round(mkt) } : null;
     return {
       c, i, haggle: r() < HAGGLE_P[c.type] && c.name !== "Lord Pettibone", lowball: pick(LOWBALL[c.type]), stretch: pick(STRETCH[c.type]) + (perks.charm || 0) / 100,
