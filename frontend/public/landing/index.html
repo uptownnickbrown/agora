@@ -271,6 +271,7 @@
   .split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; align-items: start; }
   @media (min-width: 900px) { .split { grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: 30px; } }
   .side { display: grid; gap: 18px; }
+  .week { margin-bottom: clamp(22px, 3vw, 30px); }
   .feature-list li { display: flex; gap: 14px; margin-bottom: 20px; }
   .feature-list li:last-child { margin-bottom: 0; }
   .feature-list .fico { flex: 0 0 52px; width: 52px; height: 52px; object-fit: contain; }
@@ -433,7 +434,7 @@
         <a class="zoom" href="/landing/shots/ring-2x.webp">
           <img src="/landing/shots/ring.webp" width="600" height="1298"
                srcset="/landing/shots/ring-sm.webp 400w, /landing/shots/ring.webp 600w" sizes="(min-width: 760px) 250px, 66vw" loading="lazy" decoding="async"
-               alt="The Auction Ring. A dial shows the price of a fish cart falling to 48 coppers, one under the cheapest stall at the Market. A classmate has just grabbed a fish at 49 and others are close to jumping. A button reads Grab a fish, 48.">
+               alt="The Auction Ring. A dial shows the price of a fish cart falling to 48 coppers, one under the cheapest stall at the Market. A classmate has just grabbed a fish at 49 and three rivals could empty the cart. A button reads Grab 5 fish, 5 at 48 each.">
         </a>
         <figcaption>The Auction Ring: a cart’s price falls on a clock until somebody grabs.</figcaption>
       </figure>
@@ -441,7 +442,7 @@
         <a class="zoom" href="/landing/shots/lighthouse-2x.webp">
           <img src="/landing/shots/lighthouse.webp" width="600" height="1298"
                srcset="/landing/shots/lighthouse-sm.webp 400w, /landing/shots/lighthouse.webp 600w" sizes="(min-width: 760px) 250px, 66vw" loading="lazy" decoding="async"
-               alt="The lighthouse fund in the Guild Hall: 2,210 of 2,400 coppers raised with seven days left. If it is funded, every shop gets a fuller harbour, more effort each dawn and more walk-in customers. A note says six merchants have not put in a copper, and the light would shine on their shops just the same.">
+               alt="The lighthouse fund in the Guild Hall: 2,210 of 2,400 coppers raised, and the fund closes at the bell on day 47. If it is funded, every shop gets a fuller harbour, more effort each dawn and more walk-in customers. A note says six merchants have not put in a copper, and the light would shine on their shops just the same.">
         </a>
         <figcaption>The lighthouse fund: every gift is public, and the light shines on every shop.</figcaption>
       </figure>
@@ -458,8 +459,8 @@
       <div class="browser-frame"><div class="bar"><i></i><i></i><i></i></div>
         <a class="zoom" href="/landing/shots/heatmap-2x.webp">
           <picture>
-            <source media="(max-width: 640px)" srcset="/landing/shots/heatmap-grid-900.webp" width="900" height="622">
-            <img src="/landing/shots/heatmap-1600.webp" width="1600" height="1000"
+            <source media="(max-width: 640px)" srcset="/landing/shots/heatmap-grid-900.webp" width="900" height="719">
+            <img src="/landing/shots/heatmap-1600.webp" width="1600" height="1071"
                  srcset="/landing/shots/heatmap-1600.webp 1600w, /landing/shots/heatmap-2x.webp 2240w" sizes="(min-width: 1190px) 1100px, calc(100vw - 44px)" loading="lazy" decoding="async"
                  alt="The mastery heatmap in the instructor console: twelve students down the side, eighteen objectives across the top grouped by week, each cell a percentage coloured green, amber or red. The panel names the objectives that need lecture time and counts the evidence so far by source. A side panel opens one objective in full, with the students worth a check-in and two questions from the bank.">
           </picture>
@@ -492,14 +493,14 @@
           <a class="zoom" href="/landing/shots/rush-2x.webp">
             <img src="/landing/shots/rush.webp" width="600" height="1298"
                  srcset="/landing/shots/rush-sm.webp 400w, /landing/shots/rush.webp 600w" sizes="(min-width: 760px) 240px, 66vw" loading="lazy" decoding="async"
-                 alt="A Shop Rush with under a minute on the clock. A customer called Nan Sorrel stands at the counter and offers 130 coppers for a loaf tagged at 160. Three buttons: Take it at 130, Meet halfway at 145, Hold firm at 160.">
+                 alt="A Shop Rush with under a minute on the clock. A customer called Nan Sorrel asks for one loaf, tagged at 160 coppers. Three buttons: Ring it up at 160, Ask a little more at 170, Push your luck at 189.">
           </a>
         </figure>
         <figure class="phone">
           <a class="zoom" href="/landing/shots/reveal-2x.webp">
             <img src="/landing/shots/reveal.webp" width="600" height="1298"
                  srcset="/landing/shots/reveal-sm.webp 400w, /landing/shots/reveal.webp 600w" sizes="(min-width: 760px) 240px, 66vw" loading="lazy" decoding="async"
-                 alt="The card after the rush, headed What each of them would have paid. Nine customers wanted bread. A chart plots each one's budget from keenest to least keen, with the student's tag of 160 and the best single tag of 210 drawn across it. The student took 2,245 coppers and a steady 210 would have taken 2,520. Under the chart, Pip has one question: what would a tag of 210 have taken?">
+                 alt="The card after the rush, headed What each of them would have paid. Ten customers wanted bread. A chart plots each one's budget from keenest to least keen, with the student's tag of 160 and the best single tag of 165 drawn across it. The student took 2,294 coppers and a steady 165 would have taken 2,310. Under the chart, Pip has one question: what would a tag of 165 have taken?">
           </a>
         </figure>
       </div>
@@ -912,19 +913,7 @@
       </div>
     </div>
 
-    <figure class="below reveal">
-      <div class="browser-frame"><div class="bar"><i></i><i></i><i></i></div>
-        <a class="zoom" href="/landing/shots/gradebook-2x.webp">
-          <picture>
-            <source media="(max-width: 640px)" srcset="/landing/shots/gradebook-800.webp" width="800" height="479">
-            <img src="/landing/shots/gradebook-1600.webp" width="1600" height="653"
-                 srcset="/landing/shots/gradebook-1600.webp 1600w, /landing/shots/gradebook-2x.webp 2240w" sizes="(min-width: 1190px) 1100px, calc(100vw - 44px)" loading="lazy" decoding="async"
-                 alt="The gradebook: one row per student with participation, mastery, grade, objectives assessed and the count of evidence behind the mastery figure. The panel says in-game wealth is never graded.">
-          </picture>
-        </a>
-      </div>
-      <figcaption>You and your students can both watch that mastery build, objective by objective, and grades sync back to your LMS gradebook.</figcaption>
-    </figure>
+    <p class="depth-note reveal">You and your students can both watch that mastery build, objective by objective, and grades sync back to your LMS gradebook.</p>
   </div>
 </section>
 
@@ -936,6 +925,19 @@
       <h2>You don’t play the game. You run the world.</h2>
       <p>Everything important is push-based, every lever is one click, and it asks <strong class="gold">about half an hour a week</strong>, most of it reading a report we wrote for you.</p>
     </div>
+    <figure class="week reveal">
+      <div class="browser-frame"><div class="bar"><i></i><i></i><i></i></div>
+        <a class="zoom" href="/landing/shots/thisweek-2x.webp">
+          <picture>
+            <source media="(max-width: 640px)" srcset="/landing/shots/thisweek-800.webp" width="800" height="795">
+            <img src="/landing/shots/thisweek-1600.webp" width="1600" height="765"
+                 srcset="/landing/shots/thisweek-1600.webp 1600w, /landing/shots/thisweek-2x.webp 2240w" sizes="(min-width: 1190px) 1100px, calc(100vw - 44px)" loading="lazy" decoding="async"
+                 alt="The This week card that opens the instructor console: Week 4, about 32 minutes. Four items, each with rough minutes. Read the Monday Brief for week 3, about 8 minutes. Run the one-click lesson on a per-unit tax, about 5. Check in with three named students, about 9, with the reason for each and a link to email them. Give lecture time to budget constraints, where the class average is 61%, about 10.">
+          </picture>
+        </a>
+      </div>
+      <figcaption>The console opens on this card: what is worth your time this week, and about how long each item takes.</figcaption>
+    </figure>
     <div class="split">
       <div class="panel reveal">
         <ul class="feature-list">
@@ -950,7 +952,7 @@
             <img class="fico" src="/landing/art/icon-crier.webp" alt="" width="52" height="52" loading="lazy" decoding="async">
             <div>
               <h4>One-click diegetic interventions</h4>
-              <p>Sixteen kinds, from droughts and ceilings to Pigouvian taxes and antitrust suits, previewable and schedulable, plus four ready-made lessons that chain them. Students never see a settings change. They see the Crier announce that the Royal Granary has spoken.</p>
+              <p>Sixteen kinds, from droughts and ceilings to Pigouvian taxes and antitrust suits, previewable and schedulable, plus five ready-made lessons that chain them. Students never see a settings change. They see the Crier announce that the Royal Granary has spoken.</p>
             </div>
           </li>
           <li>
@@ -983,10 +985,10 @@
       <div class="browser-frame"><div class="bar"><i></i><i></i><i></i></div>
         <a class="zoom" href="/landing/shots/lesson-2x.webp">
           <picture>
-            <source media="(max-width: 640px)" srcset="/landing/shots/lesson-800.webp" width="800" height="635">
-            <img src="/landing/shots/lesson-1600.webp" width="1600" height="653"
+            <source media="(max-width: 640px)" srcset="/landing/shots/lesson-800.webp" width="800" height="783">
+            <img src="/landing/shots/lesson-1600.webp" width="1600" height="815"
                  srcset="/landing/shots/lesson-1600.webp 1600w, /landing/shots/lesson-2x.webp 2240w" sizes="(min-width: 1190px) 1100px, calc(100vw - 44px)" loading="lazy" decoding="async"
-                 alt="The Lessons panel of the instructor console with four lessons: a price ceiling that binds, a price floor that binds, a per-unit tax and who bears it, and the commons. The ceiling lesson is open and lists its steps, what to watch and three debrief questions, above a Start this lesson button.">
+                 alt="The Lessons panel of the instructor console, with five lessons. Shortage by nightfall is open. Its preview says one click makes both parts take effect at once: a drought cuts the grain supply, and a ceiling holds bread at 137 coppers, its price before the drought. For the rest of the day fewer loaves are offered at the legal price than the town wants, and tonight's close records the unfilled demand as a shortage. The ceiling is repealed three days later. Below are what to watch, three debrief questions and a Start this lesson button.">
           </picture>
         </a>
       </div>
@@ -1001,15 +1003,15 @@
     <div class="pair reveal">
       <figure class="sheet sheet--top">
         <a class="zoom" href="/landing/shots/brief-top.webp">
-          <img src="/landing/shots/brief-top-800.webp" width="800" height="594"
+          <img src="/landing/shots/brief-top-800.webp" width="800" height="869"
                srcset="/landing/shots/brief-top-800.webp 800w, /landing/shots/brief-top.webp 1040w" sizes="(min-width: 860px) 530px, calc(100vw - 44px)" loading="lazy" decoding="async"
-               alt="The top of a Monday Brief email for Econ 101, week 3. The sixty-second version gives the week's biggest price move, participation and mastery for the class, and the weakest objective. Under it, the week in one paragraph: a drought, the price of bread climbing, the Crown's cap on bread, the shortage that followed and the repeal.">
+               alt="The top of a Monday Brief email for Econ 101, week 3. The sixty-second version gives the week's biggest price move, participation and mastery for the class, and the weakest objective. A Check in with list names three students and why, such as days played and grade against the class median. Under it, the week in one paragraph: a drought, the price of bread climbing, the Crown's cap on bread, the shortage that followed and the repeal.">
         </a>
-        <figcaption>It opens with a sixty-second version: the week’s biggest price move, participation and mastery, and the weakest objective.</figcaption>
+        <figcaption>It opens with a sixty-second version: the week’s biggest price move, participation and mastery, the weakest objective, and who needs a nudge.</figcaption>
       </figure>
       <figure class="sheet sheet--mid">
         <a class="zoom" href="/landing/shots/brief-questions.webp">
-          <img src="/landing/shots/brief-questions-800.webp" width="800" height="686"
+          <img src="/landing/shots/brief-questions-800.webp" width="800" height="715"
                srcset="/landing/shots/brief-questions-800.webp 800w, /landing/shots/brief-questions.webp 1040w" sizes="(min-width: 860px) 530px, calc(100vw - 44px)" loading="lazy" decoding="async"
                alt="Further down the same email: five discussion questions that quote the class's own figures, such as how many loaves sold under the price ceiling and how much demand went unfilled, then the four objectives with the lowest class mastery and the misconception behind each.">
         </a>
@@ -1039,9 +1041,9 @@
       </div>
       <figure class="cut">
         <a class="zoom" href="/landing/shots/chat-2x.webp">
-          <img src="/landing/shots/chat.webp" width="600" height="1054"
+          <img src="/landing/shots/chat.webp" width="600" height="918"
                srcset="/landing/shots/chat-sm.webp 400w, /landing/shots/chat.webp 600w" sizes="320px" loading="lazy" decoding="async"
-               alt="A student asks Pip: How do I know if my shop prices are too high? Pip answers with what to watch for during a rush, then compares the price tags on that student's own shelves with the day's Market prices.">
+               alt="A student asks Pip: How do I know if my shop prices are too high? Pip says to compare what sold at each tag and whether the takings went up or down, then works it through with that student's own sales of cloth and wool on two days, and points to the Revenue test seal in the ledger.">
         </a>
       </figure>
     </div>
@@ -1065,7 +1067,7 @@
         <a class="zoom" href="/landing/shots/rank-2x.webp">
           <img src="/landing/shots/rank.webp" width="600" height="1298"
                srcset="/landing/shots/rank-sm.webp 400w, /landing/shots/rank.webp 600w" sizes="(min-width: 760px) 250px, 66vw" loading="lazy" decoding="async"
-               alt="The Guild Hall. The student is a Trader with 1,140 renown, 60 short of the next rank, Merchant, which opens a sixth spot to dress the shop.">
+               alt="The Guild Hall. The student is a Merchant with 1,140 renown, 360 short of the top rank, Magnate, which opens two more spots to dress the shop.">
         </a>
         <figcaption>Renown climbs six ranks, from Peddler to Magnate. It never counts toward a grade.</figcaption>
       </figure>
@@ -1081,7 +1083,7 @@
         <a class="zoom" href="/landing/shots/dress-2x.webp">
           <img src="/landing/shots/dress.webp" width="600" height="1298"
                srcset="/landing/shots/dress-sm.webp 400w, /landing/shots/dress.webp 600w" sizes="(min-width: 760px) 250px, 66vw" loading="lazy" decoding="async"
-               alt="Dressing the shop. The Woolly Ledger's shopfront has a striped awning and a cat on the step. Below it are the next pieces to save for, each with its price and what it does for trade.">
+               alt="Dressing the shop. The Woolly Ledger's shopfront has a striped awning and a cat on the step, with three of four spots dressed. Below are tonight's rent and the next pieces to save for: a Gilded Market Stall within reach at 2,400 coppers, and the Grand Front at 7,500.">
         </a>
         <figcaption>Coppers buy a better shopfront, and each piece changes how the shop trades.</figcaption>
       </figure>

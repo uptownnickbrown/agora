@@ -68,9 +68,11 @@ CARAVAN = "/src/game/places/caravan/lab.html"
 QUESTION = {"lo": "ch3-deadweight", "prompt": "Rina values a loaf", "tap": "coins stay in town"}
 # What the visitor asks Pip. The answer is the model's, from the visitor's own shop.
 CHAT_QUESTION = "How do I know if my shop prices are too high?"
-# The first lesson on the console's Interventions tab (the price ceiling), and its opened preview.
-LESSON_TILE = '.panel:has(h3:text-is("Lessons")) .place-tile >> nth=0'
-LESSON_OPEN = '.panel:has(h3:text-is("Lessons")) table'
+# A lesson on the console's Interventions tab, opened to its preview. The shot only reads: it never presses "Start this lesson".
+THIS_WEEK = '.panel:has(h3:text-is("This week"))'   # the first card on the console's Dashboard tab
+LESSON = "Shortage by nightfall"                 # the one-click lesson the page's Thursday paragraph describes
+LESSON_TILE = f'.panel:has(h3:text-is("Lessons")) [role="button"]:has(b:text-is("{LESSON}"))'
+LESSON_OPEN = '.panel:has(h3:text-is("Lessons")) ol'
 
 # ───────────────────────── the table ─────────────────────────
 # who:      the account the shot is taken as
@@ -123,6 +125,14 @@ SHOTS: list[dict] = [
          clip=("email", "Discussion questions", "Where this week's evidence came from"),
          out=[("brief-questions.webp", 1040), ("brief-questions-800.webp", 800)], quality=80),
 
+    # ── "about half an hour a week": the console's own card for the week ──
+    dict(name="thisweek", who="instructor", url="/#/{wid}", viewport=DESK,
+         steps=[("wait_for", THIS_WEEK), ("wait", 900)],
+         clip=("panels", ["This week"], 16), out=[("thisweek-1600.webp", 1600), ("thisweek-2x.webp", 2240)], quality=80),
+    dict(name="thisweek-m", who="instructor", url="/#/{wid}", viewport=(840, 900),
+         steps=[("wait_for", THIS_WEEK), ("wait", 1200)],
+         clip=("panels", ["This week"], 12), out=[("thisweek-800.webp", 800)], quality=82),
+
     # ── one-click lessons ──
     dict(name="lesson", who="instructor", url="/#/{wid}", viewport=DESK,
          steps=[("tab", "Interventions"), ("click", LESSON_TILE), ("wait_for", LESSON_OPEN), ("wait", 700)],
@@ -151,13 +161,13 @@ SHOTS: list[dict] = [
     dict(name="heatmap-grid", who="instructor", url="/#/{wid}", viewport=DESK,
          steps=[("tab", "Mastery"), ("wait_text", "Class average"), ("wait", 900)],
          clip=("css", ".panel.grow", 14), out=[("heatmap-grid-900.webp", 900)], quality=80),
-    dict(name="gradebook", who="instructor", url="/#/{wid}", viewport=DESK,
-         steps=[("tab", "Gradebook"), ("wait_text", "Export CSV"), ("wait", 700)],
-         clip=("panels", ["Gradebook"], 16), out=[("gradebook-1600.webp", 1600), ("gradebook-2x.webp", 2240)], quality=80),
-
-    dict(name="gradebook-m", who="instructor", url="/#/{wid}", viewport=(840, 900),
-         steps=[("tab", "Gradebook"), ("wait_text", "Export CSV"), ("wait", 1200)],
-         clip=("panels", ["Gradebook"], 12), out=[("gradebook-800.webp", 800)], quality=82),
+    # The gradebook is not on the page at present (the "This week" card took its place). To bring it back, restore:
+    #   dict(name="gradebook", who="instructor", url="/#/{wid}", viewport=DESK,
+    #   steps=[("tab", "Gradebook"), ("wait_text", "Export CSV"), ("wait", 700)],
+    #   clip=("panels", ["Gradebook"], 16), out=[("gradebook-1600.webp", 1600), ("gradebook-2x.webp", 2240)], quality=80),
+    #   dict(name="gradebook-m", who="instructor", url="/#/{wid}", viewport=(840, 900),
+    #   steps=[("tab", "Gradebook"), ("wait_text", "Export CSV"), ("wait", 1200)],
+    #   clip=("panels", ["Gradebook"], 12), out=[("gradebook-800.webp", 800)], quality=82),
 
     # ── why students come back ──
     dict(name="morning", who="lab", url="/?lab=shell&variant=day&moment=dawn", viewport=PHONE,
@@ -368,8 +378,10 @@ def run_steps(page: Page, steps: list[tuple]) -> None:
             page.locator(args[0]).nth(args[1]).click()
         elif kind == "tap":
             page.mouse.click(args[0], args[1])
-        elif kind == "tab":                         # an instructor console tab
-            page.get_by_role("button", name=args[0], exact=True).click()
+        elif kind == "tab":                         # an instructor console tab (role="tab"; a button in older builds)
+            tab = page.get_by_role("tab", name=args[0], exact=True)
+            page.wait_for_selector('[role="tab"], button', timeout=30_000)
+            (tab if tab.count() else page.get_by_role("button", name=args[0], exact=True)).first.click()
         elif kind == "scroll_to":                   # put an element `pad` px under the top of its scroller
             page.evaluate(
                 """([expr, pad]) => { const el = eval(expr); let sc = el.parentElement;
