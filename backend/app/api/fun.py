@@ -124,6 +124,23 @@ async def haggle_offer(body: OfferIn, db: DB, world: WorldDep, player: CurrentPl
     return await caravan_svc.flavoured(db, world, player, out)
 
 
+# -- the weekly grand order (stage 5; STAGE5_API.md section 6) ---------------------------
+
+@router.post("/worlds/{world_id}/haggle/order/accept")
+async def haggle_order_accept(db: DB, world: WorldDep, player: CurrentPlayer):
+    return await caravan_svc.order_accept(db, world, player)
+
+
+@router.post("/worlds/{world_id}/haggle/order/decline")
+async def haggle_order_decline(db: DB, world: WorldDep, player: CurrentPlayer):
+    return await caravan_svc.order_decline(db, world, player)
+
+
+@router.post("/worlds/{world_id}/haggle/order/deliver")
+async def haggle_order_deliver(db: DB, world: WorldDep, player: CurrentPlayer):
+    return await caravan_svc.order_deliver(db, world, player)
+
+
 @router.post("/worlds/{world_id}/haggle/walk")
 async def haggle_walk(db: DB, world: WorldDep, player: CurrentPlayer):
     out = await fun_svc.haggle_walk(db, world, player)

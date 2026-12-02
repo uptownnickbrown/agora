@@ -15,6 +15,7 @@ from .api import guildhall as guildhall_api
 from .api import finale as finale_api
 from .api import ring as ring_api
 from .api import followups as followups_api
+from .api import patrons as patrons_api
 from .config import get_settings
 from .services.common import GameError
 
@@ -104,6 +105,7 @@ app.include_router(guildhall_api.router)
 app.include_router(finale_api.router)
 app.include_router(ring_api.router)
 app.include_router(followups_api.router)
+app.include_router(patrons_api.router)
 # Playtest kit: mounted only when AGORA_DEV_TOOLS=true AND env is dev or test.
 DEV_TOOLS_MOUNTED = dev_api.mount(app)
 

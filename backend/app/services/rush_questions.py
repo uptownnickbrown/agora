@@ -47,6 +47,10 @@ SHAPES = {
     "second_unit": "ch2-marginal-thinking",
     "demand_dots": "ch3-demand-vs-qd",
     "dressing_differentiation": "ch10-differentiation",
+    # Stage 5: stock left because few people came (not because of the tag),
+    # and the grand opening's plain recall of who paid and who would not.
+    "few_buyers": "ch3-demand-vs-qd",
+    "counter_recall": "ch3-demand-vs-qd",
 }
 # Asked only when no shape built from this rush's own decisions is ready.
 FALLBACK_SHAPES = ("demand_dots", "dressing_differentiation")
@@ -394,16 +398,29 @@ def left_on_shelf(facts: dict, rng: random.Random) -> dict | None:
     # short, stock is left because time ran out, not because of the tag.
     if left <= 0 or qd >= qs or int(facts.get("unmet") or 0) > 0:
         return None
+    # ... and only when a lower tag really would have sold more: somebody who
+    # came was priced out. If every customer who walked in could already pay,
+    # the stock is left because few people came, and "cut the tag" would be a
+    # wrong lesson drawn from the game's own numbers (`few_buyers` asks that).
+    met = _met(facts, good)
+    most = max((wanted(met, p) for p in range(1, tag)), default=qd)
+    if most <= qd:
+        return None
+    clears = most >= qs
+    remedy = "would clear it" if clears else "would sell more of it"
     name = _name(facts, good)
     return {
         "prompt": (f"You brought {qs} {name} and ended with {left} still on the shelf. At your "
                    f"{tag} tag, the customers who came wanted only {qd} units. What does that mean?"),
-        "choices": ["A surplus at your price: you supplied more than they wanted, and a lower tag would clear it",
+        "choices": [f"A surplus at your price: you supplied more than they wanted, and a lower tag {remedy}",
                     "A shortage at your price: they wanted more than you supplied",
                     "Equilibrium: nothing needs to change",
                     "Perfectly inelastic demand"],
         "explanation": (f"Quantity supplied ({qs}) was above quantity demanded ({qd}) at {tag}: "
-                        "a surplus, which pushes a seller to cut the tag."),
+                        "a surplus, which pushes a seller to cut the tag."
+                        + ("" if clears else
+                           f" Here the customers you met would have taken {most} at most, so a "
+                           "lower tag sells more without emptying the shelf.")),
         "why_wrong": ["",
                       "A shortage sends buyers home empty-handed. Here it was goods that were left "
                       "over. Compare what they wanted with what you brought.",
@@ -413,6 +430,103 @@ def left_on_shelf(facts: dict, rng: random.Random) -> dict | None:
                       "Nothing here tests that: the question sets what was wanted against what you "
                       "brought, at one tag."],
         "context": {"good_id": good, "tag": tag, "demanded": qd, "supplied": qs, "left": left},
+    }
+
+
+def few_buyers(facts: dict, rng: random.Random) -> dict | None:
+    """Stock left over although everyone who came could pay: the limit was the
+    number of buyers, not the tag. The surplus question's honest twin."""
+    n = _shelf_numbers(facts)
+    if not n:
+        return None
+    good, tag, qd, qs, left = n
+    if left <= 0 or qd >= qs or int(facts.get("unmet") or 0) > 0:
+        return None
+    met = _met(facts, good)
+    most = max((wanted(met, p) for p in range(1, tag)), default=qd)
+    if most > qd or qd <= 0:
+        return None                      # somebody was priced out: `left_on_shelf` asks
+    came = len(met)
+    name = _name(facts, good)
+    return {
+        "prompt": (f"{came} people came in for {name} and every one of them could pay your "
+                   f"{tag} tag. You brought {qs} and {left} are still on the shelf. Would a "
+                   "lower tag have sold the rest?"),
+        "choices": ["No: everyone who came already bought. A lower tag changes how much the people in the shop buy, not how many people walk in",
+                    "Yes: a low enough tag always empties the shelf",
+                    "Yes: stock left over is a shortage, and a lower tag ends a shortage",
+                    "No: because demand for it is perfectly elastic"],
+        "explanation": (f"The dots on the card are the {came} people who came for {name}, and all "
+                        f"of them could pay {tag}. Cutting the tag would have given them a "
+                        "bargain and sold no more. The shelf was too full for the day's crowd: "
+                        "that is about how many buyers there were, not about the price."),
+        "why_wrong": ["",
+                      "A lower tag only helps when somebody was put off by the price. Look at the "
+                      "card: nobody who came was.",
+                      "A shortage is when buyers go home empty-handed. Here it was goods that "
+                      "were left over, and nobody went without.",
+                      "Perfectly elastic demand would mean buyers vanish the moment the tag "
+                      "rises by a copper. Nothing here tests that. Count the people who came "
+                      "against the units you brought."],
+        "context": {"good_id": good, "tag": tag, "demanded": qd, "supplied": qs, "left": left,
+                    "came": came},
+    }
+
+
+def counter_recall(facts: dict, rng: random.Random) -> dict | None:
+    """The grand opening's question: a plain recall of what just happened at
+    the counter, read as willingness to pay. No arithmetic, no chart."""
+    served = [c for c in _served(facts) if c.get("kind") in ("buy", "walk", "offer", "rival")]
+    paid_tag = [c for c in served if c["outcome"] == "bought" and c.get("kind") == "buy"
+                and c.get("sold_qty") and c["paid"] // max(1, c["sold_qty"]) >= c["tag"]]
+    if not paid_tag:
+        return None
+    a = paid_tag[0]
+    good, tag = a["good_id"], int(a["tag"])
+    name = _name(facts, good)
+    balked = [c for c in served if c["good_id"] == good and c["tag"] == tag
+              and c.get("kind") in ("walk", "offer", "rival") and c["name"] != a["name"]]
+    if balked:
+        b = balked[0]
+        return {
+            "prompt": (f"{a['name']} paid your {tag} tag for {name}. {b['name']} looked at the "
+                       "same tag and would not. What is the simplest reading of that?"),
+            "choices": [f"{name.capitalize()} was worth {tag} or more to {a['name']}, and less than {tag} to {b['name']}",
+                        f"{b['name']} wanted it more than {a['name']} did",
+                        f"It was worth exactly {tag} to both of them",
+                        "The tag had nothing to do with who bought"],
+            "explanation": ("Each customer has their own most-they-would-pay. A tag sells to "
+                            "everyone whose number is at or above it and loses everyone below "
+                            "it. That line of customers, sorted by their number, is your "
+                            "demand curve."),
+            "why_wrong": ["",
+                          "Wanting it more shows up as being willing to pay more, and the one "
+                          "who paid is the one who was.",
+                          "If it were worth exactly the tag to both, both would have done the "
+                          "same thing. One paid and one did not.",
+                          "The tag is exactly what sorted them: one was at or above it, the "
+                          "other below."],
+            "context": {"good_id": good, "tag": tag, "paid": a["name"], "balked": b["name"]},
+        }
+    n = sum(1 for c in paid_tag if c["good_id"] == good and c["tag"] == tag)
+    return {
+        "prompt": (f"{a['name']} paid your {tag} tag for {name} without a murmur"
+                   + (f", and so did {n - 1} more" if n > 1 else "")
+                   + ". What does that tell you about the tag?"),
+        "choices": [f"It was at or below what each of them would pay, so a slightly higher tag might still have sold",
+                    "It was above what they wanted to pay",
+                    "It was exactly the most anyone in town would pay",
+                    "Nothing: a tag and what people will pay are unrelated"],
+        "explanation": ("Someone who pays without a murmur was willing to pay at least the tag, "
+                        "and maybe more. The only way to find where their limit is: ask a "
+                        "little more and watch who stays."),
+        "why_wrong": ["",
+                      "People do not pay a tag that is above what the thing is worth to them. "
+                      "They paid.",
+                      "A sale tells you the tag was not too high. It cannot tell you it was the "
+                      "highest that would have worked.",
+                      "A tag decides who buys: everyone whose own limit is at or above it."],
+        "context": {"good_id": good, "tag": tag, "paid": a["name"], "balked": None},
     }
 
 
@@ -607,6 +721,7 @@ _BUILDERS = {
     "walkout_substitutes": walkout_substitutes,
     "sold_out_cheap": sold_out_cheap,
     "left_on_shelf": left_on_shelf,
+    "few_buyers": few_buyers,
     "willingness_to_pay": willingness_to_pay,
     "second_unit": second_unit,
     "demand_dots": demand_dots,
@@ -628,22 +743,30 @@ def ready_shapes(facts: dict, seed: str = "") -> list[tuple[str, dict]]:
 
 
 def build_question(facts: dict, seed: str, session_key: str,
-                   avoid: str | None = None) -> dict | None:
+                   avoid: str | None = None, grand: bool = False) -> dict | None:
     """The one question for this rush, with the answer key, or None if the rush
     was too thin to ask anything honest (fewer than three customers at the
-    counter, or no shape whose inputs hold up)."""
+    counter, or no shape whose inputs hold up). `grand` is a merchant's first,
+    tutored rush: its question is a plain recall of what happened at the
+    counter (`counter_recall`), never a chart or a sum."""
+    rng = random.Random(f"q:{seed}")
+    recall = (counter_recall(facts, rng)
+              if grand and len(_served(facts)) >= MIN_MET else None)
     ready = ready_shapes(facts, seed)
-    if not ready:
+    if recall is None and not ready:
         return None
     rng = random.Random(f"q:{seed}")
-    main = [r for r in ready if r[0] not in FALLBACK_SHAPES]
-    spare = [r for r in ready if r[0] in FALLBACK_SHAPES]
-    # A shape built from this rush's own decisions first, then a sound
-    # question about the card, and never the same shape twice in a row
-    # while there is another to ask.
-    pool = ([r for r in main if r[0] != avoid] or [r for r in spare if r[0] != avoid]
-            or main or spare)
-    shape, item = pool[rng.randrange(len(pool))]
+    if recall is not None:
+        shape, item = "counter_recall", recall
+    else:
+        main = [r for r in ready if r[0] not in FALLBACK_SHAPES]
+        spare = [r for r in ready if r[0] in FALLBACK_SHAPES]
+        # A shape built from this rush's own decisions first, then a sound
+        # question about the card, and never the same shape twice in a row
+        # while there is another to ask.
+        pool = ([r for r in main if r[0] != avoid] or [r for r in spare if r[0] != avoid]
+                or main or spare)
+        shape, item = pool[rng.randrange(len(pool))]
     correct_text = item["choices"][0]
     order = list(range(len(item["choices"])))
     rng.shuffle(order)

@@ -286,6 +286,109 @@ def facility_output(fac: Facility, fdef: T.FacilityDef, smog: int) -> int:
     return base
 
 
+def chain_depth(good_id: str, _seen: tuple = ()) -> int:
+    """0 for a good no recipe makes, else one more than its deepest input."""
+    recipe = T.RECIPES.get(good_id)
+    if recipe is None or good_id in _seen:
+        return 0
+    return 1 + max((chain_depth(g, _seen + (good_id,)) for g in recipe.inputs), default=0)
+
+
+def _built_key(fac: Facility) -> tuple:
+    made = getattr(fac, "created_at", None)
+    return (made.isoformat() if made is not None else "", str(fac.id))
+
+
+# -- the end of term (stage 5) --------------------------------------------------------------
+# Testers found that from day 39 almost nothing pays back before the bell, so a
+# builder had nothing worth building in the last fortnight. Two things answer
+# that: every works now says what it returns in the nights that are left, and
+# at the final bell each works pays its owner a scrap value, so a late works
+# is a smaller bet and never a dead loss.
+
+TERM_LAST_DAY = T.DAYS_PER_WEEK * 7 - 1          # world_day of the term's last close
+SCRAP_PCT = 30                                    # of what the works' tiers cost
+
+
+def nights_left(world: World) -> int:
+    """Closes left in the term, tonight's included (0 once the term is over)."""
+    return max(0, TERM_LAST_DAY - int(world.world_day) + 1)
+
+
+def net_a_night(kind: str, tier: int) -> int:
+    """What a works of this tier clears a night at ANCHOR prices, crew aside:
+    its output, less the inputs it eats, less upkeep. The figure the build
+    costs were set against (BALANCE.md 3.4)."""
+    fdef = T.FACILITIES[kind]
+    t = max(1, min(int(tier), fdef.max_tier)) - 1
+    units = int(fdef.output_per_day[t])
+    recipe = T.RECIPES.get(fdef.output)
+    inputs = sum(T.GOODS[g].anchor * n for g, n in recipe.inputs.items()) if recipe else 0
+    return units * (T.GOODS[fdef.output].anchor - inputs) - int(fdef.upkeep[t])
+
+
+def scrap_value(kind: str, tier: int, scrubber: bool = False) -> int:
+    from .stats import works_cost     # late: stats imports half the town
+
+    return works_cost(kind, tier, scrubber) * SCRAP_PCT // 100
+
+
+def works_term(world: World, kind: str, tier: int) -> dict:
+    """What buying THIS tier today returns before the term ends, at anchor
+    prices: {"nights_left", "cost", "net_a_night", "returns", "scrap",
+    "pays_back", "line"}. `returns` counts the nights left after tonight's
+    build (a works runs from the close of the day it is built) plus the scrap
+    this tier adds at the final bell."""
+    fdef = T.FACILITIES[kind]
+    t = max(1, min(int(tier), fdef.max_tier))
+    cost = int(fdef.build_cost[t - 1])
+    nights = nights_left(world)
+    gain = net_a_night(kind, t) - (net_a_night(kind, t - 1) if t > 1 else 0)
+    scrap = cost * SCRAP_PCT // 100
+    returns = max(0, gain) * nights + scrap
+    word = "night" if nights == 1 else "nights"
+    line = (f"{nights} {word} left: about {returns:,} back on {cost:,}, "
+            f"{scrap:,} of it scrap at the final bell.")
+    return {"nights_left": nights, "cost": cost, "net_a_night": gain, "returns": returns,
+            "scrap": scrap, "pays_back": returns >= cost, "line": line}
+
+
+def term_view(world: World) -> dict:
+    """`world.term` for /state: the nights left and, for every works and
+    tier, what building it today returns before the bell."""
+    week = int(world.current_week or 1)
+    works = {kind: [works_term(world, kind, t + 1) for t in range(fdef.max_tier)]
+             for kind, fdef in T.FACILITIES.items() if fdef.unlock_week <= week}
+    return {"last_day": TERM_LAST_DAY, "nights_left": nights_left(world),
+            "scrap_pct": SCRAP_PCT, "works": works}
+
+
+async def scrap_works(db: AsyncSession, world: World) -> dict:
+    """The final bell: every merchant's works pay their scrap value, once, at
+    the close of the term's last day. Through the ledger helper, one
+    `works_scrapped` event per works. Call with the human rows held (the
+    close does)."""
+    if int(world.world_day) != TERM_LAST_DAY:
+        return {"paid": 0, "works": 0}
+    paid = n = 0
+    rows = list((await db.scalars(select(Facility).where(Facility.world_id == world.id))).all())
+    rows.sort(key=lambda f: (str(f.player_id), _built_key(f)))
+    for fac in rows:
+        player = await db.get(Player, fac.player_id)
+        if player is None or player.is_npc:
+            continue
+        coins = scrap_value(fac.kind, fac.tier, bool(fac.scrubber))
+        if coins <= 0:
+            continue
+        adjust_coins(player, coins)
+        paid += coins
+        n += 1
+        await emit(db, world, "works_scrapped",
+                   {"kind": fac.kind, "facility": str(fac.id), "tier": int(fac.tier),
+                    "coins": coins, "pct": SCRAP_PCT}, actor=player.id)
+    return {"paid": paid, "works": n}
+
+
 async def run_daily_production(db: AsyncSession, world: World) -> dict:
     """Daily close: every active facility produces; upkeep + wages charged;
     smog emitted. Owners are read under the close's locks (close.enter_close
@@ -294,11 +397,18 @@ async def run_daily_production(db: AsyncSession, world: World) -> dict:
     consumed) when its inputs are missing or its owner cannot cover the
     running cost: the shut-down decision of spec §6 wk4. Either way an event
     says why, so the dawn report can."""
-    facilities = (
+    facilities = list((
         await db.scalars(
             select(Facility).where(Facility.world_id == world.id, Facility.active)
         )
-    ).all()
+    ).all())
+    # Stage 5: in CHAIN ORDER, by construction. Raw works first, then what is
+    # made from them, ties in build order, so a mine's ore reaches the smelter
+    # the same night whatever order the database returns the rows in (on
+    # Postgres an UPDATE moves a row, so the unordered select could flip from
+    # one night to the next). The Workshop forecasts exactly this order.
+    facilities.sort(key=lambda f: (chain_depth(T.FACILITIES[f.kind].output),
+                                   str(f.player_id), _built_key(f)))
     total_emissions = 0
     produced: dict[str, int] = {}
     idle = 0

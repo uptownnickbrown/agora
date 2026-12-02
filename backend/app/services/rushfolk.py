@@ -58,11 +58,35 @@ PERSONA_TYPE = {
     "folk:tourist": "flush", "folk:merchant": "flush", "folk:nobleman": "flush",
     "folk:scholar": "flush",
     "folk:farmer": "shopper", "folk:fishwife": "shopper", "folk:weaver": "shopper",
+    # art pass 3 (stage 5): two more of each kind but the caravans
+    "folk:lamplighter": "regular", "folk:stable_lad": "regular",
+    "folk:mother": "thrifty", "folk:ratcatcher": "thrifty",
+    "folk:clockmaker": "flush", "folk:dandy": "flush",
+    "folk:beekeeper": "shopper", "folk:painter": "shopper",
     "caravan:tam": "caravan", "caravan:mirela": "caravan", "caravan:sable": "caravan",
     "caravan:alms": "caravan", "caravan:vex": "caravan",
 }
 NO_HAGGLE = {"folk:nobleman"}                 # "will not haggle"
 EXACT_CHANGE = {"folk:child"}                 # a small purse, spent exactly
+
+
+# What the eight new faces come in for. The lanes keep template.GOOD_BUYERS
+# (who bids at the Market); a counter also sees these.
+NEW_FOLK_BUYS = {
+    "folk:beekeeper": ("herbs", "wood", "cloth", "tools"),
+    "folk:lamplighter": ("bread", "fish", "iron", "tools"),
+    "folk:mother": ("bread", "flour", "medicine", "cloth"),
+    "folk:painter": ("glowdye", "cloth", "lumber", "tapestries"),
+    "folk:stable_lad": ("iron", "tools", "grain", "bread"),
+    "folk:ratcatcher": ("fish", "bread", "wood", "herbs"),
+    "folk:clockmaker": ("iron", "ore", "tools", "medicine"),
+    "folk:dandy": ("garments", "tapestries", "glowdye", "cloth"),
+}
+RUSH_BUYERS: dict[str, tuple[str, ...]] = {
+    g: tuple(T.GOOD_BUYERS.get(g, ())) + tuple(p for p, goods in NEW_FOLK_BUYS.items()
+                                               if g in goods)
+    for g in T.GOODS
+}
 
 
 def personas_of(typ: str) -> list[str]:
@@ -71,7 +95,7 @@ def personas_of(typ: str) -> list[str]:
 
 def pick_persona(rng: random.Random, typ: str, good_id: str, used: set[str]) -> T.Persona:
     pool = personas_of(typ)
-    likes = [p for p in pool if p in T.GOOD_BUYERS.get(good_id, ())]
+    likes = [p for p in pool if p in RUSH_BUYERS.get(good_id, ())]
     fresh = [p for p in (likes or pool) if p not in used] or [p for p in pool if p not in used]
     pid = rng.choice(fresh or likes or pool)
     return T.FOLK[pid]
@@ -122,12 +146,33 @@ def budget_median(ref: float, typ: str, mood: dict | None = None,
     return m
 
 
+# Stage 5: a named townsperson keeps ONE purse character for each good from day
+# to day (Big Osk is always easy about bread and tight about tools), so
+# learning the street pays off. The crowd's spread is unchanged: it is split
+# into a lasting part (the character, dealt once per world from its secret)
+# and a small daily wobble, whose variances add up to the old single draw.
+CHARACTER_SHARE = 0.86     # of the spread that is who they are
+DAILY_SHARE = 0.51         # ... and what is left for the day (0.86^2 + 0.51^2 = 1)
+
+
+def purse_character(secret: str, persona_id: str, good_id: str, typ: str) -> float:
+    """This persona's lasting multiplier on the median purse for this good."""
+    rng = random.Random(f"purse:{secret}:{persona_id}:{good_id}")
+    return math.exp(rng.gauss(0.0, sigma_for(good_id) * TYPE_SIGMA[typ] * CHARACTER_SHARE))
+
+
 def draw_budget(rng: random.Random, ref: float, good_id: str, typ: str,
                 mood: dict | None = None, bonus: float = 1.0,
-                premium: float | None = None) -> int:
-    """One customer's per-unit budget in whole coppers (at least 1)."""
+                premium: float | None = None, character: float | None = None) -> int:
+    """One customer's per-unit budget in whole coppers (at least 1). With a
+    `character` (a named face's lasting purse for this good) the day only
+    wobbles it a little; without one it is a single draw from the whole spread."""
     sigma = sigma_for(good_id) * TYPE_SIGMA[typ]
-    b = budget_median(ref, typ, mood, premium) * bonus * math.exp(rng.gauss(0.0, sigma))
+    if character is None:
+        b = budget_median(ref, typ, mood, premium) * bonus * math.exp(rng.gauss(0.0, sigma))
+    else:
+        b = (budget_median(ref, typ, mood, premium) * bonus * character
+             * math.exp(rng.gauss(0.0, sigma * DAILY_SHARE)))
     return max(1, int(round(b)))
 
 
@@ -168,6 +213,33 @@ def sensible_tag(ref: float, good_id: str, mood: dict | None = None) -> int:
     while p + 1 <= top and share_who_can_pay(p + 1, ref, good_id, mood) >= SENSIBLE_SHARE:
         p += 1
     return p
+
+
+def recommend_tag(ref: float, good_id: str, mood: dict | None = None,
+                  units: int | None = None, crowd: float | None = None) -> dict:
+    """THE tag recommendation, for a shelf of `units` facing about `crowd`
+    customers who want this good: {"tag", "can_pay_pct", "why"}. One function
+    for the shelf sheet, the pre-open check, GET /shop/pays and the reveal, so
+    they can never disagree.
+
+    With plenty on the shelf it is the sensible tag (the dearest that about
+    six walk-ins in ten can pay). With FEWER units than buyers the shelf only
+    needs its `units` keenest customers, so the tag climbs to the dearest
+    price that still leaves about that many able to pay (never fewer than one
+    walk-in in three: the crowd is a draw). Never under the sensible tag."""
+    base = sensible_tag(ref, good_id, mood)
+    out = {"tag": base, "why": "most"}
+    if units and crowd and crowd > 0 and units < crowd * SENSIBLE_SHARE:
+        need = max(0.33, min(SENSIBLE_SHARE, units / crowd))
+        refp = max(1.0, float(ref))
+        p, top = base, int(math.ceil(refp * 3)) + 1
+        while p + 1 <= top and share_who_can_pay(p + 1, refp, good_id, mood) >= need:
+            p += 1
+        if p > base:
+            out = {"tag": p, "why": "scarce"}
+    out["can_pay_pct"] = int(round(100 * share_who_can_pay(out["tag"], max(1.0, float(ref)),
+                                                           good_id, mood)))
+    return out
 
 
 # -- lines ---------------------------------------------------------------------------
@@ -277,7 +349,97 @@ PERSONA_LINES = {
     ("caravan:vex", "open_offer"): ["Grandmother Vex is old, not foolish. {offer} each."],
     ("caravan:alms", "open_offer"): ["Brother Alms asks only for a kind price. {offer}?"],
     ("caravan:vex", "walked"): ["Hmph. Vex will remember this."],
+    # Stage 5: every named face has two or three lines nobody else says.
+    ("folk:docker", "open_buy"): ["Shift's over and I could eat a horse. The {good}, quick as you like.",
+                                  "Big Osk pays his way. {tag}, was it? Here."],
+    ("folk:docker", "sold_happy"): ["Good. That'll see me through to the night tide."],
+    ("folk:docker", "open_walk"): ["Not on a docker's wage. I'll come back when my purse is feeling braver."],
+    ("folk:thrifty", "open_buy"): ["Old Fennick has been saving for this since the spring. One {good}."],
+    ("folk:thrifty", "open_offer"): ["{tag}? In my day that bought the shop. {offer}, and be glad of it."],
+    ("folk:thrifty", "sold_grumble"): ["Robbery. Polite robbery, but robbery."],
+    ("folk:farmer", "open_buy"): ["Marta's been up since four. The {good}, and no chat."],
+    ("folk:farmer", "sold_happy"): ["Fair's fair. I'll tell them at the gate you're honest."],
+    ("folk:apprentice", "open_buy"): ["Master sent me for the {good}. I think. Yes. The {good}."],
+    ("folk:apprentice", "sold_happy"): ["Thanks! If it's the wrong one I was never here."],
+    ("folk:apprentice", "open_walk"): ["Oh. Master only gave me so much. I'd better ask."],
+    ("folk:child", "sold_steal"): ["I have a copper LEFT. I am going to be rich."],
+    ("folk:minstrel", "open_buy"): ["A {good} for a song? No? Coppers, then. Finch pays in both."],
+    ("folk:minstrel", "sold_happy"): ["You'll be in the next verse. A flattering one."],
+    ("folk:minstrel", "open_walk"): ["Alas, the purse of a poet. I'll write you a sad one instead."],
+    ("folk:tourist", "sold_happy"): ["Wait until they hear about this at home. So authentic!"],
+    ("folk:merchant", "open_buy"): ["Master Aldous knows a sound {good} when he sees one. Ring it up."],
+    ("folk:merchant", "open_offer"): ["I buy and sell for a living, friend. {offer}, between colleagues."],
+    ("folk:merchant", "sold_happy"): ["A clean trade. I may send my clerk round."],
+    ("folk:baker", "open_buy"): ["The ovens are waiting and so am I. The {good}, dear."],
+    ("folk:baker", "sold_happy"): ["Bless you. There's a bun in it for you tomorrow."],
+    ("folk:baker", "open_offer"): ["I know what {good} costs to the copper, dear. {offer}."],
+    ("folk:fishwife", "open_buy"): ["Bess Brine wants the {good} and wants it now, before the catch turns."],
+    ("folk:fishwife", "sold_grumble"): ["Fine! But I'm telling the whole quay what you charge."],
+    ("folk:herbalist", "open_buy"): ["Just the {good}, dear. It is for a poultice, not for me."],
+    ("folk:herbalist", "sold_happy"): ["Kind of you. Drink something hot tonight, you look tired."],
+    ("folk:miner", "open_buy"): ["Dusty Col. Mind the boots. The {good}, and I'll be out of your way."],
+    ("folk:miner", "sold_happy"): ["Solid. Like good rock."],
+    ("folk:miner", "open_walk"): ["That's a seam too deep for me. Another day."],
+    ("folk:monk", "open_buy"): ["A {good} for the abbey table. The brothers will remember you at supper."],
+    ("folk:monk", "sold_happy"): ["Go in peace. And keep the shelf stocked on feast days."],
+    ("folk:nobleman", "open_buy"): ["Lord Pettibone does not ask the price. He is told it. {tag}? Very well."],
+    ("folk:nobleman", "sold_happy"): ["Have it sent up to the house. No, I shall carry it. How novel."],
+    ("folk:scholar", "sold_happy"): ["Fascinating. I must write down what I paid. Now, where is my pen."],
+    ("folk:scholar", "open_offer"): ["By my reckoning, and I have reckoned, it is worth {offer}."],
+    ("folk:weaver", "open_buy"): ["Master Thrum can tell good work with his eyes shut. The {good}."],
+    ("folk:weaver", "open_rival"): ["{rival} has the same weave at {rival_price}. I counted the threads."],
+    ("folk:weaver", "sold_grumble"): ["Tight as a good warp. Done."],
+    # the eight faces of art pass 3
+    ("folk:beekeeper", "open_buy"): ["Now that is a fair {good}, honey. {tag} it is."],
+    ("folk:beekeeper", "open_offer"): ["Bees work all summer for what you're asking, dear. {offer}?"],
+    ("folk:beekeeper", "open_rival"): ["{rival} has it at {rival_price}, honey. I do like you better, mind."],
+    ("folk:lamplighter", "open_buy"): ["Evening, or is it morning... a {good}, if you please. {tag}, very good."],
+    ("folk:lamplighter", "open_walk"): ["Too dear for a man who works by candlelight. Good night."],
+    ("folk:lamplighter", "sold_happy"): ["Much obliged. I'll leave your lamp lit a little longer."],
+    ("folk:mother", "open_buy"): ["Shh, he's asleep. One {good}, quickly please. {tag}."],
+    ("folk:mother", "open_offer"): ["I have counted it twice. {offer}, and not a copper more."],
+    ("folk:mother", "sold_happy"): ["Thank you. Quietly. Thank you."],
+    ("folk:painter", "open_buy"): ["Oh, the colour of that {good}! Like wet ochre. {tag}? Yes."],
+    ("folk:painter", "open_rival"): ["{rival} has {good} for {rival_price}, though theirs is a duller shade."],
+    ("folk:painter", "sold_happy"): ["I shall paint it before I use it. Possibly instead."],
+    ("folk:stable_lad", "open_buy"): ["Morning, missus! The farrier wants a {good}. {tag}, he said that'd be about right."],
+    ("folk:stable_lad", "sold_happy"): ["Thanks! I'll run it straight back, honest."],
+    ("folk:stable_lad", "open_walk"): ["Oh no. He only gave me so much. I'll have to run back and ask!"],
+    ("folk:ratcatcher", "open_offer"): ["Between you and me, Pepper thinks {offer} is generous. Don't you, Pepper?"],
+    ("folk:ratcatcher", "walked"): ["Come on, Pepper. We know where we're not wanted."],
+    ("folk:ratcatcher", "open_buy"): ["Pepper says the {good}. Pepper's never wrong. {tag}, then."],
+    ("folk:clockmaker", "open_buy"): ["Eleven minutes past. A {good}, please. {tag} exactly? Good."],
+    ("folk:clockmaker", "open_walk"): ["I have spent ninety seconds here. That is quite enough."],
+    ("folk:clockmaker", "sold_happy"): ["Precisely what I came for. Good day, to the minute."],
+    ("folk:dandy", "open_buy"): ["Divine. Simply divine. Wrap the {good}, I shan't look at the tag."],
+    ("folk:dandy", "open_walk"): ["Dreary. I'd sooner wear a sack. Good day."],
+    ("folk:dandy", "sold_happy"): ["It suits me. Everything does, but this especially."],
 }
+
+# One customer a rush notices something the shopkeeper did (stage 5). {shop},
+# {piece}, {front}, {grade} and {fixture} are filled by services/rush.py.
+NOTICE_LINES = {
+    "name": ["So this is {shop}! The name is all over town. The {good}, please.",
+             "{shop}. I like the sound of it. I'll take the {good}."],
+    "piece": ["Is that a new {piece}? It suits the place. The {good}, please.",
+              "I came in to look at the {piece}, if I'm honest. I'll take the {good} while I'm here."],
+    "front": ["The {front}! You've come up in the world. The {good}, please.",
+              "I nearly walked past. It's the {front} now, is it? Very grand. The {good}."],
+    "grade": ["A {grade} {piece}, no less. Somebody is doing well. The {good}, please.",
+              "They said your {piece} had gone {grade}. They were right. The {good}."],
+    "plaque": ["I saw your name on {fixture} this morning. Good of you. The {good}, please.",
+               "{fixture}. My mother sat there yesterday. I'll take the {good}."],
+}
+NOTICE_KINDS = tuple(NOTICE_LINES)
+
+
+def notice_line(kind: str, seed: str, **fmt) -> str:
+    rng = random.Random(f"{seed}:notice")
+    text = rng.choice(NOTICE_LINES[kind])
+    try:
+        return text.format(**fmt)
+    except (KeyError, IndexError):
+        return text
 
 
 # -- pushing, upselling and memory -----------------------------------------------------
@@ -386,7 +548,18 @@ PURSE_TELLS_BY_TYPE = {
     ("flush", "deep"): [("fat_purse", "A purse the size of a loaf, and a servant to carry it.")],
     ("caravan", "plenty"): [("ledger_out", "Has a ledger out and a pencil that is not worried.")],
     ("caravan", "tight"): [("ledger_frown", "Frowns at a ledger with very little left on the page.")],
+    # Stage 5: the chip never contradicts the hands. A penny-pincher with room
+    # in the purse still looks like a penny-pincher, and a big spender on a
+    # thin day still looks like one: the cue says both things at once.
+    ("thrifty", "plenty"): [("purse_deeper_than_it_looks",
+                             "A very small purse, and it clinks more than a small purse should.")],
+    ("thrifty", "deep"): [("eyeing_dear_shelf",
+                           "Keeps glancing at your dearest shelf. That purse is not as thin as it looks.")],
+    ("flush", "tight"): [("light_pocket",
+                          "Pats a pocket and frowns. The big purse stayed at home today.")],
 }
+# For these the typed cue is always used (a generic one would contradict the chip).
+TYPED_ONLY = {("thrifty", "plenty"), ("thrifty", "deep"), ("flush", "tight")}
 HAGGLE_TELLS = {
     # how close an over-budget customer is to paying what you ask
     "firm": [("still_reaching", "Still has a hand on the goods."),
@@ -435,7 +608,8 @@ def purse_tell(typ: str, persona_id: str, bucket: str, seed: str,
         near = [j for j in (k - 1, k + 1) if 0 <= j < len(ROOM_NAMES)]
         shown = ROOM_NAMES[rng.choice(near)]
     pool = PURSE_TELLS_BY_TYPE.get((typ, shown)) or PURSE_TELLS[shown]
-    if (typ, shown) in PURSE_TELLS_BY_TYPE and rng.random() < 0.4:
+    if ((typ, shown) in PURSE_TELLS_BY_TYPE and (typ, shown) not in TYPED_ONLY
+            and rng.random() < 0.4):
         pool = PURSE_TELLS[shown]
     cue, text = rng.choice(pool)
     return {"id": cue, "about": "purse", "text": text}

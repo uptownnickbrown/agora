@@ -156,10 +156,15 @@ def achievement_renown(achievement_id: str) -> int:
 
 
 async def award(db: AsyncSession, world: World, player: Player, amount: int,
-                reason: str) -> dict:
+                reason: str, *, scores: bool = True) -> dict:
     """Grant renown and log it. Returns what changed so a caller can stage the
     moment: {"amount", "reason", "renown", "rank", "rank_up"} where rank_up is
     None or {"from": {...}, "to": {...}}.
+
+    `scores=False` is renown that was BOUGHT, not played for (the Patrons'
+    Wall): it lifts rank and prestige like any other, but the event carries
+    `amount: 0` and the figure under `unscored`, because the event's `amount`
+    is what the Market Wars count. Standing can be bought; the Wars cannot.
 
     NPCs hold no renown; a zero or negative amount is a no-op (renown never
     goes down: a rank, once earned, is kept)."""
@@ -177,6 +182,8 @@ async def award(db: AsyncSession, world: World, player: Player, amount: int,
                    "to": {"id": new.id, "name": new.name, "slots": new.slots,
                           "perk": new.perk}}
     payload = {"amount": amount, "reason": reason, "total": after}
+    if not scores:
+        payload = {"amount": 0, "unscored": amount, "reason": reason, "total": after}
     if rank_up:
         payload["rank_up"] = new.id
     stars_before, stars = prestige_stars(before), prestige_stars(after)

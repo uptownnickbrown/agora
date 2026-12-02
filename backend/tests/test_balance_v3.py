@@ -136,8 +136,9 @@ def test_every_painted_piece_is_in_the_registry_with_a_perk():
             "stall_blue", "stall_gold"} <= set(shopkit.PIECES)
     # earned stays earned: the keepsakes, the Trophy Shelf and the Wars banner are never sold
     earned = {pid for pid, p in shopkit.PIECES.items() if p["earned_by"]}
+    # stage 5 adds the Ring's own keepsake, sold only by the last week's prize cart
     assert earned == {"trophy_shelf", "hat_wayfarer", "rod_gilded", "cloak_royal",
-                      "quill_sage", "banner_wars"}
+                      "quill_sage", "banner_wars", "bell_ring"}
     assert shopkit.PIECES["banner_wars"]["earned_by"] == "market_wars_champion"
 
 
@@ -162,13 +163,14 @@ def test_perks_stay_bounded_when_every_spot_is_filled():
     assert everything["streak_start"] >= shopkit.STREAK_START_FLOOR == 2
     # The stated maximum (BALANCE.md): what the caps are, and that the rush's
     # own ceiling holds whatever the dressing says.
-    assert caps == {"walk_ins": 8, "flush": 2, "regulars": 3, "caravan": 2, "patience": 8,
-                    "duration": 15, "stretch_pct": 6, "tip_pct": 25, "overnight_pct": 40,
-                    "charm": 8}
+    # Stage 5 raised every cap by a quarter so the last grades still count.
+    assert caps == {"walk_ins": 10, "flush": 3, "regulars": 4, "caravan": 3, "patience": 10,
+                    "duration": 20, "stretch_pct": 8, "tip_pct": 31, "overnight_pct": 50,
+                    "charm": 10}
     assert caps["tip_pct"] == T.RETAIL["tip_pct_cap"]
     most = (rush_svc.BASE_CUSTOMERS + caps["walk_ins"] + caps["flush"] + caps["regulars"]
             + caps["caravan"])
-    assert most > rush_svc.CUSTOMER_CAP == 18          # so the hard ceiling is what binds
+    assert most > rush_svc.CUSTOMER_CAP == 24          # so the hard ceiling is what binds
     # The best LEGAL dressing: ten spots (Magnate's eight and the Grand Front's
     # two), one piece to a slot. Greedy by perk kind; never past a cap.
     by_slot: dict[str, list[str]] = {}
@@ -286,14 +288,17 @@ async def test_rent_is_charged_at_the_close_whether_or_not_the_shop_sold(game):
     assert (await _row(game, bob)).coins == before[bob["player_id"]] - 35
     assert (await _row(game, carol)).coins == before[carol["player_id"]]
     paid = {e.actor_player_id: e.payload for e in await _events(game, "rent_paid")}
-    assert paid[uuid.UUID(alice["player_id"])] == {"coins": 10, "due": 10,
-                                                  "front": "front_base", "short": 0}
+    assert paid[uuid.UUID(alice["player_id"])] == {
+        "coins": 10, "due": 10, "front": "front_base", "short": 0,
+        "fixed": 10, "share_pct": 0, "takings": 0, "share": 0}
     assert paid[uuid.UUID(bob["player_id"])]["front"] == "front_fine"
     assert uuid.UUID(carol["player_id"]) not in paid
     # ... and the dawn report shows it as its own line in the till
     d = await _get(game, alice, "dawn")
     assert d["till"]["rent"] == {"coins": 10, "due": 10, "front": "front_base",
-                                 "front_name": "Humble Front", "short": 0}
+                                 "front_name": "Humble Front", "short": 0,
+                                 "fixed": 10, "share_pct": 0, "takings": 0, "share": 0,
+                                 "line": "Rent: 10"}
     assert (await _get(game, carol, "dawn"))["till"]["rent"] is None
 
 
@@ -305,7 +310,8 @@ async def test_rent_never_takes_a_purse_below_zero_and_skips_a_shuttered_shop(ga
     await _close(game)
     assert (await _row(game, alice)).coins == 0
     last = (await _events(game, "rent_paid", alice))[-1].payload
-    assert last == {"coins": 4, "due": 10, "front": "front_base", "short": 6}
+    assert last == {"coins": 4, "due": 10, "front": "front_base", "short": 6,
+                    "fixed": 10, "share_pct": 0, "takings": 0, "share": 0}
     # nobody home for RENT_GRACE_DAYS: no bill (a student away for a week does
     # not come back to an emptied purse)
     coins = (await _row(game, bob)).coins

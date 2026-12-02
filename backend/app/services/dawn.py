@@ -499,7 +499,15 @@ async def world_extras(db: AsyncSession, world: World) -> dict:
         "headline": await headline(db, world),
         "conditions": active,
         "ended_conditions": await ended_conditions(db, world),
+        # Stage 5: the nights left in the term and what each works returns in them.
+        "term": _term(world),
     }
+
+
+def _term(world: World) -> dict:
+    from . import production as production_svc     # late: production imports the market
+
+    return production_svc.term_view(world)
 
 
 # -- the Dawn Report ---------------------------------------------------------------
@@ -613,10 +621,15 @@ async def _till(db: AsyncSession, world: World, player: Player, day: int) -> dic
     sales, walked, saw_walkout = [], 0, False
     bare, to_rival = 0, 0
     rush = {"total": 0, "units": 0, "tips": 0}
+    levy = {"coins": 0, "rush": 0}
     for kind, p in await _events(db, world, player, day,
                                  ("shop_sale", *_WALKOUT_KINDS)):
         if kind == "shop_sale":
             qty, price = int(p.get("qty") or 0), int(p.get("price") or 0)
+            # The Crown's levy on a taxed good: `coins` is what the night's
+            # sales paid (it is why the purse rose by less than `total`),
+            # `rush` what yesterday's rush already paid at the counter.
+            levy["rush" if p.get("via") == "rush" else "coins"] += int(p.get("tax") or 0)
             if p.get("via") == "rush":
                 # Rush money was banked on the spot, yesterday, and the player
                 # watched it land: the morning till is what sold AFTER they
@@ -648,6 +661,8 @@ async def _till(db: AsyncSession, world: World, player: Player, day: int) -> dic
             "lost_to_rival": to_rival if saw_walkout else None,
             # already in the purse before the close (shown for the record only)
             "rush": rush,
+            # what the Crown's levy took of shop sales (None when nothing was taxed)
+            "levy": levy if (levy["coins"] or levy["rush"]) else None,
             # the fixed cost of the shop, taken at the close (None: no rent that night)
             "rent": await rent_line(db, world, player, day)}
 
@@ -834,6 +849,16 @@ async def _movers(db: AsyncSession, world: World, player: Player, day: int,
         else:
             prev_close[good] = close   # ordered by day: the last one wins
     held = await _holdings(db, world, player) if is_latest else {}
+    # One price of record (stage 5, services/prices.py): the day price Call It
+    # is judged on rides along on every row, for the day and the day before,
+    # so the morning's movers and the Roost never show two "yesterdays".
+    record: dict = {}
+    try:
+        from . import prices as prices_svc    # late: prices imports the market
+
+        record = await prices_svc.record(db, world, max(0, day - 14), day)
+    except Exception:  # noqa: BLE001 - a second figure, never a reason to lose the dawn
+        record = {}
     rows = []
     for good in set(today_close) | set(held):
         if good not in T.GOODS:
@@ -846,9 +871,13 @@ async def _movers(db: AsyncSession, world: World, player: Player, day: int,
         change = close - prev if prev else 0
         pct = round(100 * change / prev, 1) if prev else 0.0
         qty = held.get(good, 0)
+        days = record.get(good) or {}
+        before = [d for d in days if d < day]
         rows.append({"good": good, "name": T.GOODS[good].name, "close": close,
                      "prev": prev, "change": change, "change_pct": pct,
-                     "held": qty, "value_change": qty * change, "traded": traded})
+                     "held": qty, "value_change": qty * change, "traded": traded,
+                     "day_price": (days.get(day) or {}).get("price"),
+                     "day_price_yesterday": (days[max(before)]["price"] if before else None)})
     top = sorted((r for r in rows if r["change"] != 0),
                  key=lambda r: -abs(r["change_pct"]))[:4]
     keep = {r["good"] for r in top} | {r["good"] for r in rows if r["held"] > 0}
@@ -1003,7 +1032,7 @@ def _empty_report(world: World) -> dict:
         "day": None, "week": world.current_week, "today": world.world_day,
         "latest": True, "seen": True,
         "till": {"sales": [], "total": 0, "units": 0, "walked": None,
-                 "rush": {"total": 0, "units": 0, "tips": 0}, "rent": None},
+                 "rush": {"total": 0, "units": 0, "tips": 0}, "levy": None, "rent": None},
         "works": {"produced": [], "upkeep": 0, "idle": []},
         "stalls": {"sold": [], "more": 0, "returned": [], "refunded": 0,
                    "total": 0, "units": 0},
@@ -1017,7 +1046,7 @@ def _empty_report(world: World) -> dict:
                    "rank_up": None},
         "streak": None, "teaser": None, "errands": None, "effort": None,
         "forecast": None, "edition": None, "call": None, "harbour": None,
-        "tournament": None, "project": None,
+        "tournament": None, "project": None, "patrons": None, "caravan_order": None,
     }
 
 
@@ -1069,7 +1098,8 @@ async def report(db: AsyncSession, world: World, player: Player,
         # grant) is history, not something yesterday earned.
         if p.get("reason") in ("seed", "demo_furnish", "dev", "dev_grant", "dev_preset"):
             continue
-        renown_earned += int(p.get("amount") or 0)
+        # `unscored` is renown bought on the Patrons' Wall (renown.award)
+        renown_earned += int(p.get("amount") or 0) + int(p.get("unscored") or 0)
         ranked_up = p.get("rank_up") or ranked_up
     renown_block = {"earned": renown_earned, "total": int(player.renown or 0),
                     "rank": renown_svc.rank_view(player.renown or 0),
@@ -1116,7 +1146,24 @@ async def report(db: AsyncSession, world: World, player: Player,
         # a day they did not touch (services/tournament.py, services/project.py).
         "tournament": await _finale_block("tournament", db, world, player, day),
         "project": await _finale_block("project", db, world, player, day),
+        # Stage 5: yesterday on the Patrons' Wall (None on a quiet day).
+        "patrons": await _patrons_block(db, world, player, day),
+        # The Caravan's weekly grand order: arrived, due today, or missed last night.
+        "caravan_order": await _caravan_order(db, world, player) if is_latest else None,
     }
+
+
+async def _caravan_order(db: AsyncSession, world: World, player: Player) -> dict | None:
+    from . import caravan as caravan_svc     # late: caravan imports half the town
+
+    return await caravan_svc.order_dawn(db, world, player)
+
+
+async def _patrons_block(db: AsyncSession, world: World, player: Player,
+                         day: int) -> dict | None:
+    from . import patron as patron_svc      # late: patron imports profile and renown
+
+    return await patron_svc.dawn_block(db, world, player, day)
 
 
 async def _finale_block(which: str, db: AsyncSession, world: World, player: Player,

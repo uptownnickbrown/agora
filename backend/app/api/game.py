@@ -16,6 +16,7 @@ from ..models import CrierPost, EconEvent, Team
 from ..services import crier as crier_svc
 from ..services import dawn as dawn_svc
 from ..services import errands as errands_svc
+from ..services import patron as patron_svc
 from ..services import profile as profile_svc
 from ..services import renown as renown_svc
 from ..services.common import emit
@@ -32,11 +33,13 @@ class ProfileIn(BaseModel):
     portrait: str | None = Field(default=None, max_length=60)
 
 
-async def _profile(db, player, changed: dict | None = None) -> dict:
+async def _profile(db, player, changed: dict | None = None, world=None) -> dict:
     team = await db.get(Team, player.team_id) if player.team_id else None
     out = profile_svc.profile_view(player, team)
     out["renown"] = int(player.renown or 0)
     out["rank"] = renown_svc.rank_view(player.renown or 0)
+    # The plaque line: what this merchant has endowed on the Patrons' Wall.
+    out["patron"] = await patron_svc.brief(db, world, player) if world is not None else None
     if changed is not None:
         out["changed"] = sorted(changed)
     return out
@@ -44,7 +47,7 @@ async def _profile(db, player, changed: dict | None = None) -> dict:
 
 @router.get("/worlds/{world_id}/profile")
 async def get_profile(db: DB, world: WorldDep, player: CurrentPlayer):
-    return await _profile(db, player)
+    return await _profile(db, player, world=world)
 
 
 @router.post("/worlds/{world_id}/profile")
@@ -52,7 +55,7 @@ async def set_profile(body: ProfileIn, db: DB, world: WorldDep, player: CurrentP
     changed = await profile_svc.set_profile(db, world, player,
                                             shop_name=body.shop_name,
                                             portrait=body.portrait)
-    return await _profile(db, player, changed)
+    return await _profile(db, player, changed, world=world)
 
 
 @router.get("/worlds/{world_id}/ranks")

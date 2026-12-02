@@ -139,7 +139,9 @@ async def test_front_is_pure_and_complete(game):
         assert await db.scalar(select(func.count()).select_from(EconEvent)) == before
     assert front == again
     assert front["front"] == "front_base" and front["equipped"] == []
-    assert front["slots"] == {"open": 2, "used": 0}
+    assert front["slots"] == {"open": 2, "used": 0, "rank": 2, "front": 0, "bought": 0,
+                              "max": 10, "next_spot": {"n": 1, "price": 2000,
+                                                       "affordable": False, "short": 1800}}
     sh = front["shelves"][0]
     assert sh["good_id"] == "bread" and sh["qty"] == 20 and sh["going"]
     assert sh["yesterday"] == {"sold": 0, "walked": 0, "price": None}
@@ -348,23 +350,40 @@ async def test_time_cap_closes_the_rush(game, monkeypatch):
     await _stock(game, alice, price=150)
     s = await _post(game, alice, "shop/rush")
     real = rush_svc._now
+    # Stage 5: on a grand opening the clock stands still while a coached
+    # customer waits (up to HOLD_MAX_S), so the cap falls that much later.
+    assert s["customer"]["hold_clock"] is True
     monkeypatch.setattr(rush_svc, "_now",
                         lambda: real() + __import__("datetime").timedelta(seconds=60 + 9))
+    held = await _get(game, alice, f"shop/rush/{s['session_id']}")
+    assert held["time_left_s"] == 60 and not held.get("done")       # the clock has not run
+    monkeypatch.setattr(rush_svc, "_now", lambda: real() + __import__("datetime").timedelta(
+        seconds=60 + 9 + rush_svc.HOLD_MAX_S))
     r = await _post(game, alice, "shop/rush/act",
                     {"session_id": s["session_id"], "i": 0, "action": "ring"})
     assert r["done"] and r["reason"] == "bell" and r["result"] is None
     reveal = await _post(game, alice, "shop/rush/finish", {"session_id": s["session_id"]})
     assert reveal["units"] == 0 and reveal["reason"] == "bell"
+    # a grand opening that timed out with nobody served is void, never "counted" as zero
+    assert reveal["void"] is True and "doors are still open" in reveal["void_line"]
+    assert reveal["question"] is None
+    assert (await _get(game, alice, "shop/front"))["rush"]["grand_opening"] is True
     # inside the grace window an action still counts
     monkeypatch.setattr(rush_svc, "_now", real)
     await _grant(game, game["students"][1], goods={"bread": 5})
     bob = game["students"][1]
     await _post(game, bob, "shop", {"good_id": "bread", "price": 150, "qty": 5})
     s2 = await _post(game, bob, "shop/rush")
+    r2 = s2
+    for i in range(3):          # the three coached customers, answered at once
+        assert r2["customer"]["hold_clock"] is True
+        r2 = await _post(game, bob, "shop/rush/act",
+                         {"session_id": s2["session_id"], "i": i, "action": "next"})
+    assert r2["customer"]["hold_clock"] is False
     monkeypatch.setattr(rush_svc, "_now",
                         lambda: real() + __import__("datetime").timedelta(seconds=60 + 5))
     r2 = await _post(game, bob, "shop/rush/act",
-                     {"session_id": s2["session_id"], "i": 0, "action": "next"})
+                     {"session_id": s2["session_id"], "i": 3, "action": "next"})
     assert r2["result"] is not None and r2["time_left_s"] == 0
 
 
@@ -382,10 +401,16 @@ async def test_an_expired_open_session_is_closed_by_the_next_start(game, monkeyp
     assert r["reveal"]["session_id"] == s["session_id"]
     row = await _session_row(game, s["session_id"])
     assert row.status == "finished"
-    # the old one is spent; on a first day one more is free (the encore), then no more
-    encore = await _post(game, alice, "shop/rush")
-    assert encore["session_id"] != s["session_id"] and not encore["grand_opening"]
+    # Stage 5: nobody was served before the clock ran out, so that grand opening
+    # is void (the merchant stepped away) and the next rush is the grand opening
+    # again; then the first day's encore; then no more.
+    assert row.reason == rush_svc.VOID and r["reveal"]["void"] is True
+    opening = await _post(game, alice, "shop/rush")
+    assert opening["session_id"] != s["session_id"] and opening["grand_opening"]
     monkeypatch.setattr(rush_svc, "_now", real)
+    await _post(game, alice, "shop/rush/finish", {"session_id": opening["session_id"]})
+    encore = await _post(game, alice, "shop/rush")
+    assert not encore["grand_opening"]
     await _post(game, alice, "shop/rush/finish", {"session_id": encore["session_id"]})
     again = await _post(game, alice, "shop/rush", expect=400)
     assert "rush" in again["detail"].lower()
@@ -465,7 +490,9 @@ async def test_kit_buy_equip_slots_and_swaps(game):
     kit = await _get(game, alice, "shop/kit")
     ids = {p["id"] for p in kit["pieces"]}
     assert {"awning_striped", "sign_gilt", "fountain_small", "peacock", "hat_wayfarer"} <= ids
-    assert kit["slots"] == {"open": 2, "used": 0}
+    assert {k: kit["slots"][k] for k in ("open", "used", "rank", "front", "bought", "max")} == {
+        "open": 2, "used": 0, "rank": 2, "front": 0, "bought": 0, "max": 10}
+    assert kit["slots"]["next_spot"]["price"] == 2000
     bought = await _post(game, alice, "shop/kit/buy", {"id": "awning_striped"})
     # balance v3 price ladder: the Striped Awning is 280 (was 80)
     assert bought["auto_equipped"] and bought["coins"] == 200 + 5000 - 280
@@ -553,7 +580,11 @@ async def test_perks_change_the_customers_dealt(game):
     assert s["duration_s"] == 70
     row = await _session_row(game, s["session_id"])
     kinds = [c["type"] for c in row.customers]
-    assert len(kinds) == 10 + 4 + 1 + 1 + 0            # walk-ins, flush, caravan (regulars none)
+    # walk-ins, flush, caravan (regulars none), and (stage 5) the lantern's ten
+    # seconds bring two closing-time customers, seated last
+    assert len(kinds) == 10 + 4 + 1 + 1 + 0 + 2
+    assert [bool(c.get("closing")) for c in row.customers] == [False] * 16 + [True] * 2
+    assert s["closing_customers"] == 2
     assert kinds.count("flush") >= 1 and kinds.count("caravan") >= 1
     assert all(c["qty"] >= 3 for c in row.customers if c["type"] == "caravan")
 

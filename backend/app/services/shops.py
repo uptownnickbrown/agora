@@ -76,6 +76,11 @@ async def set_listing(
                         "near that")
     if stock_qty < 0:
         raise GameError("stock cannot be negative")
+    from . import rush as rush_svc     # late: the rush imports this module
+
+    if await rush_svc.consigned_good(db, world, player) == good_id:
+        raise GameError("That crate is the supplier's until the rush is over. Finish the "
+                        "rush and what did not sell goes back.")
     listing = await db.scalar(
         select(ShopListing).where(
             ShopListing.world_id == world.id,
@@ -330,16 +335,22 @@ async def run_retail_demand(db: AsyncSession, world: World, rng: random.Random |
             if s.sold <= 0 and not (s.turned_away or s.lost_to_rival or s.sold_out):
                 continue
             player = owners[l.player_id]
+            levy = 0
             if s.sold > 0:
                 l.qty -= s.sold
                 l.sold_total += s.sold
-                adjust_coins(player, l.price * s.sold)
+                # a per-unit levy is paid on overnight sales as on any other
+                per_unit = int(((world.market_rules or {}).get("taxes") or {}).get(good_id, 0) or 0)
+                levy = max(0, min(l.price * s.sold, per_unit * s.sold))
+                adjust_coins(player, l.price * s.sold - levy)
                 total_sold += s.sold
-            await emit(db, world, "shop_sale",
-                       {"good": good_id, "qty": s.sold, "price": l.price, "via": "overnight",
-                        "turned_away": s.turned_away, "lost_to_rival": s.lost_to_rival,
-                        "sold_out": s.sold_out},
-                       actor=player.id)
+            sale = {"good": good_id, "qty": s.sold, "price": l.price, "via": "overnight",
+                    "turned_away": s.turned_away, "lost_to_rival": s.lost_to_rival,
+                    "sold_out": s.sold_out}
+            if levy:
+                sale["tax"] = sale["levy"] = levy
+                sale["tax_per_unit"] = per_unit
+            await emit(db, world, "shop_sale", sale, actor=player.id)
     return total_sold
 
 
@@ -389,6 +400,63 @@ def edge_pct(price: float, against: float) -> int | None:
     return int(round((price - against) * 100.0 / against))
 
 
+async def suggest_for(db: AsyncSession, world: World, player: Player,
+                      units: dict[str, int], ctx: dict | None = None) -> dict[str, dict]:
+    """THE tag recommendation for this merchant's shelves, per good:
+    {"tag", "can_pay_pct", "qty", "why", "line"}. `units[good]` is how many
+    are (or would be) on that shelf. One function for the shelf sheet, the
+    pre-open check, GET /shop/pays and the reveal's "next time", so the
+    screens cannot disagree, and it knows the shelf: with fewer units out than
+    people who will want them, the tag it names is dearer (rushfolk.recommend_tag).
+    `qty` is about one rush's worth of the good for this shop. A pure read."""
+    from . import rush as rush_svc
+    from . import shopkit
+
+    goods = [g for g in units if g in T.GOODS]
+    if not goods:
+        return {}
+    ctx = ctx or await retail_context(db, world)
+    perks = (await shopkit.dressing(db, player))["perks"]
+    closing = int(perks.get("duration", 0)) // rush_svc.CLOSING_EVERY_S
+    crowd = min(rush_svc.CUSTOMER_CAP,
+                rush_svc.BASE_CUSTOMERS + int(perks["walk_ins"]) + int(perks["flush"])
+                + int(perks["regulars"]) + int(perks["caravan"]) + closing)
+    shelved = {l.good_id for l in (await db.scalars(
+        select(ShopListing).where(ShopListing.world_id == world.id,
+                                  ShopListing.player_id == player.id,
+                                  ShopListing.qty > 0))).all()}
+    first = await rush_svc._first_rush_day(db, world, player) is None
+    out: dict[str, dict] = {}
+    for g in goods:
+        ref = ref_of(ctx, g)
+        mood = rushfolk.mood_of(ctx["conditions"], g)
+        # who comes for THIS good: the crowd is shared between the shelves
+        on = shelved | {g}
+        weights = {x: T.flow_spec(x).demand_q ** 0.6 for x in on}
+        mine = crowd * weights[g] / sum(weights.values())
+        n = int(units.get(g) or 0)
+        rec = rushfolk.recommend_tag(ref, g, mood, units=n or None, crowd=mine)
+        name = T.GOODS[g].name.lower()
+        pct = rec["can_pay_pct"]
+        if first:
+            # The grand opening's first three customers are coached, friendly
+            # ones who can pay any sensible tag: the first-day crowd is kinder.
+            easy = min(3.0, mine)
+            pct = int(round((easy * 100 + max(0.0, mine - easy) * pct) / max(1.0, mine)))
+        if rec["why"] == "scarce":
+            line = (f"Only {n} out for about {round(mine)} who will want {name}: you can ask "
+                    f"{rec['tag']}.")
+        elif first:
+            line = (f"On your grand opening about {max(1, round(pct / 10))} in 10 walk-ins "
+                    f"can pay {rec['tag']}: the first three are easy ones.")
+        else:
+            line = f"About {max(1, round(pct / 10))} in 10 walk-ins can pay {rec['tag']}."
+        out[g] = {"tag": int(rec["tag"]), "can_pay_pct": pct, "why": rec["why"],
+                  "qty": max(2, int(math.ceil(mine * 1.3)) + 1),
+                  "crowd": int(round(mine)), "line": line}
+    return out
+
+
 async def pays_view(db: AsyncSession, world: World, player: Player) -> dict:
     """GET /shop/pays: for every good on the player's shelves or in their
     pack, the Market's instant price, the tag most walk-ins can pay and the
@@ -405,11 +473,17 @@ async def pays_view(db: AsyncSession, world: World, player: Player) -> dict:
     goods = sorted(g for g in set(shelves) | set(held) if g in ctx["going"])
     wants = {g: max(1, (shelves[g].qty if g in shelves else 0) + held.get(g, 0)) for g in goods}
     quotes = await market_quotes(db, world, player, wants)
+    # One recommendation per shelf, from one function (stage 5), for the units
+    # actually on it (a good only in the pack is advised as a full shelf).
+    tips = await suggest_for(
+        db, world, player,
+        {g: (int(shelves[g].qty) if g in shelves and shelves[g].qty > 0 else 0) for g in goods},
+        ctx)
     rows = []
     for g in goods:
         ref = ref_of(ctx, g)
         mood = rushfolk.mood_of(ctx["conditions"], g)
-        suggest = rushfolk.sensible_tag(ref, g, mood)
+        suggest = tips[g]["tag"]
         q = quotes[g]
         market_one = q["best"] or 0
         tag = int(shelves[g].price) if g in shelves else None
@@ -427,7 +501,8 @@ async def pays_view(db: AsyncSession, world: World, player: Player) -> dict:
         rows.append({
             "good_id": g, "name": name, "going": ref, "tag": tag,
             "on_shelf": int(shelves[g].qty) if g in shelves else 0, "held": held.get(g, 0),
-            "suggest": suggest,
+            "suggest": suggest, "suggest_why": tips[g]["why"], "suggest_line": tips[g]["line"],
+            "suggest_qty": tips[g]["qty"],
             "can_pay_pct": int(round(100 * rushfolk.share_who_can_pay(suggest, ref, g, mood))),
             "tag_can_pay_pct": (int(round(100 * rushfolk.share_who_can_pay(tag, ref, g, mood)))
                                 if tag else None),

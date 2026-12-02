@@ -57,11 +57,11 @@ async def history(db: AsyncSession, world: World, player: Player) -> dict[str, l
     return out
 
 
-def _owner(player: Player, dress: dict) -> dict:
+def _owner(player: Player, dress: dict, patron: dict | None = None) -> dict:
     return {"name": player.merchant_name, "shop_name": profile_svc.shop_name_of(player),
             "portrait": profile_svc.portrait_of(player),
             "rank": renown_svc.rank_brief(player.renown or 0),
-            "renown": int(player.renown or 0)}
+            "renown": int(player.renown or 0), "patron": patron}
 
 
 async def front_view(db: AsyncSession, world: World, player: Player) -> dict:
@@ -71,6 +71,17 @@ async def front_view(db: AsyncSession, world: World, player: Player) -> dict:
     rivals = await rush_svc.classmate_rivals(db, world, player, [l.good_id for l in listings])
     hist = await history(db, world, player)
     yday = world.world_day - 1
+    held = (await db.execute(
+        select(Inventory.good_id, Inventory.qty).where(
+            Inventory.world_id == world.id, Inventory.player_id == player.id,
+            Inventory.qty > 0))).all()
+    # One tag recommendation per shelf, from one function (shops.suggest_for):
+    # for what is on the shelf, and for a pack good as if a rush's worth went out.
+    from .shops import suggest_for
+
+    tips = await suggest_for(
+        db, world, player,
+        {**{g: 0 for g, _q in held if g in goings}, **{l.good_id: int(l.qty) for l in listings}})
     shelves = []
     for l in listings:
         rows = hist.get(l.good_id, [])
@@ -83,14 +94,13 @@ async def front_view(db: AsyncSession, world: World, player: Player) -> dict:
                        for r in rivals.get(l.good_id, [])],
             "yesterday": ({"sold": y["sold"], "walked": y["walked"], "price": y["price"]}
                           if y else {"sold": 0, "walked": 0, "price": None}),
+            "suggest": tips.get(l.good_id),
         })
     on_shelf = {l.good_id for l in listings}
-    held = (await db.execute(
-        select(Inventory.good_id, Inventory.qty).where(
-            Inventory.world_id == world.id, Inventory.player_id == player.id,
-            Inventory.qty > 0))).all()
     stockable = [{"good_id": g, "name": T.GOODS[g].name, "held": int(q),
-                  "going": (goings.get(g) or {}).get("going")}
+                  "going": (goings.get(g) or {}).get("going"),
+                  "suggest": ({**tips[g], "qty": min(int(q), tips[g]["qty"])}
+                              if g in tips else None)}
                  for g, q in sorted(held) if g in T.GOODS and g in goings]
     forecast: list[dict] = []
     if dress["perks"]["forecast"]:
@@ -98,14 +108,17 @@ async def front_view(db: AsyncSession, world: World, player: Player) -> dict:
             ch = (goings.get(g) or {}).get("change_pct", 0.0)
             forecast.append({"good_id": g,
                              "mood": "up" if ch > 3 else "down" if ch < -3 else "flat"})
+    from . import patron as patron_svc      # late: patron imports renown and profile
+
     return {
-        "owner": _owner(player, dress), "front": dress["front"], "equipped": dress["equipped"],
+        "owner": _owner(player, dress, await patron_svc.brief(db, world, player)),
+        "front": dress["front"], "equipped": dress["equipped"],
+        "grades": dress["grades"],
         "slots": dress["slots"], "perks": dress["perks"], "shelves": shelves,
         "stockable": stockable, "rush": await rush_svc.status(db, world, player, listings),
         "history": hist, "forecast": forecast,
-        # the fixed cost of keeping this front open, charged at every close
-        "rent": {"per_day": rent_of(dress["front"]), "front": dress["front"],
-                 "starts": "when the shop first has goods on a shelf"},
+        # what keeping this front open costs, charged at every close
+        "rent": await rent_view(db, world, player, dress["front"]),
     }
 
 
@@ -132,6 +145,9 @@ async def row_view(db: AsyncSession, world: World, me: Player) -> list[dict]:
     teams = await profile_svc.teams_by_id(db, world)
     goings = await going_map(db, world)
     traded = await pair_units_today(db, world, me, ids)
+    from . import patron as patron_svc      # late: patron imports renown and profile
+
+    patrons = await patron_svc.briefs(db, world)
 
     def limits(owner: Player, rows: list[ShopListing]) -> dict:
         # What visit_buy will stamp for THIS viewer at this shop: the units left
@@ -154,6 +170,7 @@ async def row_view(db: AsyncSession, world: World, me: Player) -> list[dict]:
             "rank": renown_svc.rank_brief(p.renown or 0),
             "house": profile_svc.house_view(teams.get(p.team_id)),
             "front": shopkit.front_of(own), "equipped": shopkit.equipped_ids(own),
+            "grades": shopkit.grades_of(own), "patron": patrons.get(p.id),
             "me": p.id == me.id, "open": any(l.qty > 0 for l in rows),
             "renown": int(p.renown or 0),
             "shelves": [{"good_id": l.good_id, "name": T.GOODS[l.good_id].name,
@@ -259,8 +276,11 @@ async def visit_buy(db: AsyncSession, world: World, buyer: Player, seller_id: st
             + (f"have {left} left today." if left else "have used today's. Try another "
                "shop, or come back tomorrow."))
     total = price * qty
+    # A per-unit levy on this good is the seller's to pay on a Shop Row sale too.
+    per_unit = int(((world.market_rules or {}).get("taxes") or {}).get(good_id, 0) or 0)
+    levy = max(0, min(total, per_unit * qty))
     adjust_coins(buyer, -total)                       # raises if the buyer is short
-    adjust_coins(seller, total)
+    adjust_coins(seller, total - levy)
     listing.qty -= qty
     listing.sold_total += qty
     await adjust_goods(db, world.id, buyer, good_id, qty)
@@ -269,7 +289,8 @@ async def visit_buy(db: AsyncSession, world: World, buyer: Player, seller_id: st
                    "portrait": profile_svc.portrait_of(seller)}
     buyer_face = {"buyer": buyer.merchant_name, "buyer_portrait": profile_svc.portrait_of(buyer)}
     await emit(db, world, "shop_sale",
-               {"good": good_id, "qty": qty, "price": price, "via": "visit", **buyer_face},
+               {"good": good_id, "qty": qty, "price": price, "via": "visit", **buyer_face,
+                **({"tax": levy, "levy": levy, "tax_per_unit": per_unit} if levy else {})},
                actor=seller.id)
     await emit(db, world, "shop_visit_sale",
                {"good": good_id, "qty": qty, "price": price, "total": total, **buyer_face,
@@ -288,13 +309,27 @@ async def visit_buy(db: AsyncSession, world: World, buyer: Player, seller_id: st
             "shelf": {"good_id": good_id, "price": price, "qty": listing.qty}}
 
 
-# -- rent (balance v3) --------------------------------------------------------------------
-# A small fixed cost by shopfront tier, charged at every close whether or not
-# the shop sold a thing: the fixed-cost lesson, in the dawn report every
-# morning. Numbers and reasoning: template.SHOP_RENT, S/design/BALANCE.md.
+# -- rent (balance v3; a lease share from stage 5) ------------------------------------------
+# A fixed part by shopfront tier, charged at every close whether or not the
+# shop sold a thing (the fixed-cost lesson), plus a share of that day's shop
+# takings (the variable part: a grander front costs more the better the day).
+# Numbers and reasoning: template.SHOP_RENT / SHOP_RENT_SHARE_PCT, BALANCE.md.
+
+TAKINGS_VIA = ("rush", "overnight")     # never tips, never a Shop Row sale to a classmate
+COMPARE_DAYS = 3
+
 
 def rent_of(front: str) -> int:
+    """The fixed part of a night's rent."""
     return int(T.SHOP_RENT.get(front, T.SHOP_RENT["front_base"]))
+
+
+def rent_sentence(r: dict) -> str:
+    """The sum the dawn till prints: "Rent: 80 + 8% of 2,329 = 266"."""
+    if not int(r.get("share_pct") or 0):
+        return f"Rent: {int(r.get('fixed') or r.get('due') or 0):,}"
+    return (f"Rent: {int(r['fixed']):,} + {int(r['share_pct'])}% of {int(r['takings']):,} "
+            f"= {int(r['due']):,}")
 
 
 def shuttered(world: World, player: Player) -> bool:
@@ -312,33 +347,69 @@ async def opened_shops(db: AsyncSession, world: World) -> set[uuid.UUID]:
         ShopListing.world_id == world.id).distinct())).all())
 
 
+async def takings_by_day(db: AsyncSession, world: World, days: list[int],
+                         player: Player | None = None) -> dict[uuid.UUID, dict[int, int]]:
+    """{player id: {day: shop takings}} over `days`: what the rush rang up and
+    what the overnight shoppers paid, at the price paid. A pure read."""
+    if not days:
+        return {}
+    q = select(EconEvent.actor_player_id, EconEvent.world_day, EconEvent.payload).where(
+        EconEvent.world_id == world.id, EconEvent.kind == "shop_sale",
+        EconEvent.world_day.in_(days))
+    if player is not None:
+        q = q.where(EconEvent.actor_player_id == player.id)
+    out: dict[uuid.UUID, dict[int, int]] = {}
+    for actor, day, payload in (await db.execute(q)).all():
+        p = payload or {}
+        if p.get("via") not in TAKINGS_VIA:
+            continue
+        coins = int(p.get("qty") or 0) * int(p.get("price") or 0)
+        if coins > 0:
+            mine = out.setdefault(actor, {})
+            mine[day] = mine.get(day, 0) + coins
+    return out
+
+
 async def charge_rent(db: AsyncSession, world: World) -> dict:
     """The daily close, after the overnight shoppers: every OPEN shop owes its
     front's rent (open = it has had goods on a shelf at some point and its
-    keeper has been in within RENT_GRACE_DAYS). Runs under the close's locks (every human row is
+    keeper has been in within RENT_GRACE_DAYS): the fixed part plus the front's
+    share of today's takings. Runs under the close's locks (every human row is
     held), pays through the ledger helper and emits one `rent_paid` per
-    merchant: {coins, due, front, short}. Rent never takes a purse below zero:
-    a merchant who cannot cover it pays what is in the till and `short` says
-    how much the landlord let go (no debt carries over)."""
+    merchant: {coins, due, front, short, fixed, share_pct, takings, share}.
+    A merchant who moved fronts today is billed at the grandest one the shop
+    stood under. Rent never takes a purse below zero: a merchant who cannot
+    cover it pays what is in the till and `short` says how much the landlord
+    let go (no debt carries over)."""
     players = (await db.scalars(select(Player).where(
         Player.world_id == world.id, Player.is_npc.is_(False)))).all()
     if not players:
         return {"paid": 0, "merchants": 0}
+    order = shopkit.FRONT_ORDER
     fronts: dict[uuid.UUID, str] = {}
-    for pid, cid in (await db.execute(
-            select(PlayerCosmetic.player_id, PlayerCosmetic.cosmetic_id).where(
+    for pid, cid, on in (await db.execute(
+            select(PlayerCosmetic.player_id, PlayerCosmetic.cosmetic_id,
+                   PlayerCosmetic.equipped).where(
                 PlayerCosmetic.world_id == world.id,
-                PlayerCosmetic.cosmetic_id.in_(shopkit.FRONT_ORDER[1:])))).all():
-        if shopkit.FRONT_ORDER.index(cid) > shopkit.FRONT_ORDER.index(
-                fronts.get(pid, "front_base")):
+                PlayerCosmetic.cosmetic_id.in_(order[1:])))).all():
+        if on is not False and order.index(cid) > order.index(fronts.get(pid, "front_base")):
             fronts[pid] = cid
+    for pid, payload in (await db.execute(
+            select(EconEvent.actor_player_id, EconEvent.payload).where(
+                EconEvent.world_id == world.id, EconEvent.world_day == world.world_day,
+                EconEvent.kind == "front_moved"))).all():
+        for fid in ((payload or {}).get("from"), (payload or {}).get("to")):
+            if fid in order and order.index(fid) > order.index(fronts.get(pid, "front_base")):
+                fronts[pid] = fid
     opened = await opened_shops(db, world)
+    took = await takings_by_day(db, world, [world.world_day])
     total = merchants = 0
     for p in players:
         if p.id not in opened or shuttered(world, p):
             continue
         front = fronts.get(p.id, "front_base")
-        due = rent_of(front)
+        bill = shopkit.rent_for(front, took.get(p.id, {}).get(world.world_day, 0))
+        due = bill["due"]
         if due <= 0:
             continue
         paid = max(0, min(due, int(p.coins or 0)))
@@ -347,15 +418,18 @@ async def charge_rent(db: AsyncSession, world: World) -> dict:
         total += paid
         merchants += 1
         await emit(db, world, "rent_paid",
-                   {"coins": paid, "due": due, "front": front, "short": due - paid},
+                   {"coins": paid, "due": due, "front": front, "short": due - paid,
+                    "fixed": bill["fixed"], "share_pct": bill["share_pct"],
+                    "takings": bill["takings"], "share": bill["share"]},
                    actor=p.id)
     return {"paid": total, "merchants": merchants}
 
 
 async def rent_line(db: AsyncSession, world: World, player: Player, day: int) -> dict | None:
     """What the landlord took at the close of `day`, for the dawn report:
-    {"coins", "due", "front", "front_name", "short"} or None (no rent that
-    night: shutters down, or a day from before rent existed)."""
+    {"coins", "due", "front", "front_name", "short", "fixed", "share_pct",
+    "takings", "share", "line"} or None (no rent that night: shutters down, or
+    a day from before rent existed)."""
     row = (await db.execute(
         select(EconEvent.payload).where(
             EconEvent.world_id == world.id, EconEvent.actor_player_id == player.id,
@@ -365,6 +439,41 @@ async def rent_line(db: AsyncSession, world: World, player: Player, day: int) ->
         return None
     p = row[0] or {}
     front = p.get("front") if p.get("front") in shopkit.FRONTS else "front_base"
-    return {"coins": int(p.get("coins") or 0), "due": int(p.get("due") or 0),
-            "front": front, "front_name": shopkit.FRONTS[front]["name"],
-            "short": int(p.get("short") or 0)}
+    due = int(p.get("due") or 0)
+    out = {"coins": int(p.get("coins") or 0), "due": due,
+           "front": front, "front_name": shopkit.FRONTS[front]["name"],
+           "short": int(p.get("short") or 0),
+           # a night billed before the lease share existed was all fixed
+           "fixed": int(p.get("fixed") if p.get("fixed") is not None else due),
+           "share_pct": int(p.get("share_pct") or 0),
+           "takings": int(p.get("takings") or 0), "share": int(p.get("share") or 0)}
+    out["line"] = rent_sentence(out)
+    return out
+
+
+async def rent_view(db: AsyncSession, world: World, player: Player, front: str) -> dict:
+    """The `rent` block of GET /shop/front: tonight's terms, last night's bill
+    and, for every front, what rent would have been on the player's last three
+    closed days of real takings (so keeping a grander front is a decision made
+    on their own numbers). A pure read."""
+    terms = shopkit.rent_terms(front)
+    owned = await shopkit.owned_rows(db, player)
+    have = set(shopkit.fronts_owned(owned))
+    days = [d for d in range(world.world_day - COMPARE_DAYS, world.world_day) if d >= 0]
+    took = (await takings_by_day(db, world, days, player)).get(player.id, {})
+    compare = []
+    for fid in shopkit.FRONT_ORDER:
+        t = shopkit.rent_terms(fid)
+        rows = [{"day": d, "takings": int(took.get(d, 0)),
+                 "rent": shopkit.rent_for(fid, took.get(d, 0))["due"]} for d in days]
+        compare.append({"front": fid, "name": shopkit.FRONTS[fid]["name"],
+                        "fixed": t["fixed"], "share_pct": t["share_pct"], "text": t["text"],
+                        "owned": fid in have, "current": fid == front,
+                        "days": rows, "total": sum(r["rent"] for r in rows)})
+    last = await rent_line(db, world, player, world.world_day - 1) if world.world_day >= 1 else None
+    return {"per_day": terms["fixed"], "front": front,
+            "starts": "when the shop first has goods on a shelf",
+            "fixed": terms["fixed"], "share_pct": terms["share_pct"], "text": terms["text"],
+            "last": ({"day": world.world_day - 1, **{k: last[k] for k in
+                      ("coins", "fixed", "share", "takings", "due", "front")}} if last else None),
+            "compare": compare, "can_move": len(have) > 1}

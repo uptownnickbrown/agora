@@ -11,6 +11,7 @@ are set from this table (BALANCE.md quotes it).
     python -m sim.income                    # 24 students, 49 days, the table
     python -m sim.income --n 12 --days 25   # a shorter look
     python -m sim.income --no-spend         # income only: nobody buys anything
+    python -m sim.income --skilled 2        # two of the class play like the playtesters
 
 Operating income for a day = the change in the purse + what was spent that
 day on things that last (kit, fronts, works, scrubbers, licences, the town
@@ -43,6 +44,7 @@ from tests.bots import PERSONAS, Bot, class_day, form_cartel
 CAPITAL_EVENTS = {
     "kit_bought": "price", "facility_built": "cost", "facility_upgraded": "cost",
     "scrubber_fitted": "cost", "license_granted": "price", "project_contribution": "coins",
+    "kit_graded": "price", "patron_endowed": "coins", "ring_prize_won": "paid",
 }
 # Coins that arrived from outside the market, by faucet (for the breakdown).
 FAUCET_EVENTS = {
@@ -52,7 +54,10 @@ FAUCET_EVENTS = {
 ENGAGEMENT = ("top", "engaged", "engaged", "casual")     # dealt round-robin
 
 
-async def build(n: int, seed: str, *, shopkeeper: bool = True):
+TIER_ORDER = ("casual", "engaged", "top", "skilled")
+
+
+async def build(n: int, seed: str, *, shopkeeper: bool = True, skilled: int = 0):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -77,6 +82,11 @@ async def build(n: int, seed: str, *, shopkeeper: bool = True):
                 if hasattr(bot, "engagement"):
                     bot.engagement = ENGAGEMENT[(i // len(PERSONAS) + i) % len(ENGAGEMENT)]
                 bots.append(bot)
+            # The skilled players take seats spread through the class (one of
+            # each specialty first), so they are not all bakers.
+            step = max(1, n // max(1, skilled)) if skilled else 0
+            for k in range(min(skilled, n)):
+                bots[(k * step + 1) % n].engagement = "skilled"
             tycoons = [b for b in bots if b.persona == "tycoon"]
             if tycoons:
                 tycoons[0].auction = "glowdye-1"
@@ -87,10 +97,14 @@ async def build(n: int, seed: str, *, shopkeeper: bool = True):
 
 
 async def run(n: int = 24, days: int = 49, seed: str = "income-curve", *,
-              spend: bool = True, shopkeeper: bool = True, each=None) -> dict:
+              spend: bool = True, shopkeeper: bool = True, each=None,
+              skilled: int = 0) -> dict:
     """Play `days` days. Returns {"days": [{pid: {"coins", "income", "capital",
     "faucets": {...}}}], "bots": [...], "final": {pid: {...}}}."""
-    engine, factory, world_id, bots = await build(n, seed, shopkeeper=shopkeeper)
+    from sim.wants import wants as wants_of
+
+    engine, factory, world_id, bots = await build(n, seed, shopkeeper=shopkeeper,
+                                                  skilled=skilled)
     for b in bots:
         if hasattr(b, "spender"):
             b.spender = spend
@@ -147,6 +161,11 @@ async def run(n: int = 24, days: int = 49, seed: str = "income-curve", *,
                         f["chest"] = f.get("chest", 0) + int(payload.get("gained") or 0)
                 for pid, r in rec.items():
                     r["income"] = r["coins"] - before.get(pid, 0) + r["capital"]
+                # What is left to want, for the skilled players (section A's
+                # acceptance test): read after the close, like the morning after.
+                for b in bots:
+                    if b.engagement == "skilled":
+                        rec[b.player_id]["wants"] = await wants_of(db, world, after[b.player_id])
                 out_days.append(rec)
     final = {}
     async with factory() as db:
@@ -176,8 +195,7 @@ def table(result: dict) -> str:
     purse distribution on the seeded days (weeks 2, 4 and 6)."""
     days, by_pid = result["days"], result["by_pid"]
     tiers = sorted({getattr(b, "engagement", "engaged") for b in by_pid.values()},
-                   key=lambda t: ("casual", "engaged", "top").index(t)
-                   if t in ("casual", "engaged", "top") else 9)
+                   key=lambda t: TIER_ORDER.index(t) if t in TIER_ORDER else 9)
     lines = ["INCOME PER DAY (median student of each tier; coppers, capital spending added back)",
              "week  " + "  ".join(f"{t:>8}" for t in tiers) + "   class median   class p90"]
     weeks = sorted({next(iter(d.values()))["week"] for d in days})
@@ -223,6 +241,75 @@ def table(result: dict) -> str:
         f"d{day}: {_pct([r['renown'] for r in days[day - 1].values()], .5)}"
         f"/{max(r['renown'] for r in days[day - 1].values())}"
         for day in (7, 14, 21, 28, 35, 42, 49) if day <= len(days)))
+    sk = skilled_table(result)
+    if sk:
+        lines += ["", sk]
+    return "\n".join(lines)
+
+
+def skilled_stats(result: dict) -> list[dict]:
+    """Per week, for the skilled players: rush takings a day (median and
+    best day), income a day, the purse at the week's last close, and the
+    stage-5 acceptance test (things wanted and out of reach; things within two
+    days' reach)."""
+    days, by_pid = result["days"], result["by_pid"]
+    pids = [pid for pid, b in by_pid.items() if b.engagement == "skilled"]
+    if not pids:
+        return []
+    out = []
+    weeks = sorted({next(iter(d.values()))["week"] for d in days})
+    for w in weeks:
+        idx = [i for i, d in enumerate(days) if next(iter(d.values()))["week"] == w]
+        rush, income, purse, cannot, reach, fails, strict = [], [], [], [], [], 0, 0
+        for i in idx:
+            for pid in pids:
+                r = days[i][pid]
+                f = r["faucets"]
+                rush.append(f.get("rush", 0) + f.get("tips", 0))
+                income.append(r["income"])
+                recent = [days[j][pid]["income"] for j in range(max(0, i - 2), i + 1)]
+                per_day = max(0, sum(recent) / len(recent))
+                wants = r.get("wants") or []
+                c = sum(1 for x in wants if x["price"] > r["coins"])
+                k = sum(1 for x in wants if x["price"] <= r["coins"] + 2 * per_day)
+                cannot.append(c)
+                reach.append(k)
+                if i + 1 >= 8 and (c < 2 or k < 1):
+                    fails += 1
+                # the stricter reading: only things buyable today in one tap
+                # (the NEXT grade, the NEXT fixture), nothing further up a ladder
+                c1 = sum(1 for x in wants if x.get("next") and x["price"] > r["coins"])
+                if i + 1 >= 8 and (c1 < 2 or k < 1):
+                    strict += 1
+        renown = []
+        for pid in pids:
+            purse.append(days[idx[-1]][pid]["coins"])
+            renown.append(days[idx[-1]][pid]["renown"])
+        out.append({"week": w, "rush_median": statistics.median(rush), "rush_best": max(rush),
+                    "renown_max": max(renown),
+                    "income_median": statistics.median(income),
+                    "purse_median": statistics.median(purse), "purse_max": max(purse),
+                    "cannot_min": min(cannot), "cannot_median": statistics.median(cannot),
+                    "reach_min": min(reach), "fail_days": fails, "fail_days_strict": strict,
+                    "player_days": len(idx) * len(pids)})
+    return out
+
+
+def skilled_table(result: dict) -> str:
+    rows = skilled_stats(result)
+    if not rows:
+        return ""
+    lines = ["THE SKILLED PLAYER (tags at the sweet spot, reads tells, rings every bell)",
+             "week  rush/day median   best day  income/day   purse median      max"
+             "   wants out of reach (min/median)  within 2 days (min)  days failing"
+             "  (next steps only)  renown"]
+    for r in rows:
+        lines.append(
+            f"{r['week']:>4}  {r['rush_median']:15.0f}  {r['rush_best']:9.0f}  "
+            f"{r['income_median']:10.0f}  {r['purse_median']:13.0f}  {r['purse_max']:7.0f}"
+            f"   {r['cannot_min']:>10} / {r['cannot_median']:<6.0f}              "
+            f"{r['reach_min']:>8}          {r['fail_days']:>3} of {r['player_days']}"
+            f"     {r['fail_days_strict']:>3}           {r['renown_max']:>6}")
     return "\n".join(lines)
 
 
@@ -233,9 +320,11 @@ def main(argv: list[str]) -> None:
     ap.add_argument("--seed", default="income-curve")
     ap.add_argument("--no-spend", action="store_true")
     ap.add_argument("--no-shops", action="store_true")
+    ap.add_argument("--skilled", type=int, default=0,
+                    help="how many of the class play like the playtesters")
     a = ap.parse_args(argv)
     result = asyncio.run(run(a.n, a.days, a.seed, spend=not a.no_spend,
-                             shopkeeper=not a.no_shops))
+                             shopkeeper=not a.no_shops, skilled=a.skilled))
     print(table(result))
 
 

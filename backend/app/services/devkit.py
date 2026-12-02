@@ -239,6 +239,9 @@ PRESETS: dict[str, dict] = {
         # followups: the Docks' catch book and Pip's Roost history of a merchant this far in
         "catch_book": {"species": 3, "released": 1, "trophies": 0},
         "forecast_history": {"days": 3, "skill": 0.5},
+        # stage 5: a bell token on the rope (ring it with bare shelves for a
+        # supplier's crate) and two rushes behind them, so stakes are sized
+        "tokens": 1, "rushes": [260, 340],
     },
     "shopkeeper": {
         "label": "Shopkeeper",
@@ -263,6 +266,10 @@ PRESETS: dict[str, dict] = {
         "shop_name": "Thimble & Thread", "portrait": "avatars/a09", "license": False,
         "catch_book": {"species": 6, "released": 3, "trophies": 1},
         "forecast_history": {"days": 8, "skill": 0.65},
+        # stage 5: two Fine pieces, a street lamp on the Patrons' Wall, a token,
+        # and a rush history that makes a Ring cart worth about 300
+        "grades": {"awning_gold": 1, "lantern": 1}, "patron": (1, 0),
+        "tokens": 1, "rushes": [980, 1240, 1110],
     },
     "tycoon": {
         "label": "Tycoon",
@@ -296,6 +303,15 @@ PRESETS: dict[str, dict] = {
         # every species in the book, every trophy, a fortnight of calls
         "catch_book": {"species": "*", "released": 12, "trophies": "*"},
         "forecast_history": {"days": 14, "skill": 0.8},
+        # Stage 5: a tycoon still has things to want. The whole wardrobe is
+        # owned, but only three pieces are raised (one Gilded, two Fine), so
+        # there are two dozen grades left to buy, most of them out of a 6,000
+        # purse's reach; the Patrons' Wall stands at the well, with the clock
+        # (9,000) and the statue (15,000) ahead and the title to defend; and
+        # the rushes behind them take about 4,600, so a Ring cart is worth
+        # well over a thousand.
+        "grades": {"awning_gold": 2, "sign_gilt": 1, "fountain_small": 1},
+        "patron": (3, 0), "tokens": 2, "rushes": [4310, 4643, 4890],
     },
 }
 
@@ -447,6 +463,35 @@ async def seed_forecast_history(db: AsyncSession, world: World, player: Player,
     return {"calls": made, "right": right, "days": days}
 
 
+async def seed_rush_history(db: AsyncSession, world: World, player: Player,
+                            takings: list[int]) -> list[int]:
+    """Finished rushes on the days just gone that took `takings` (newest
+    last), so the Ring, the Caravan and the chest size their stakes to a shop
+    with a history (stats.avg_rush) and nobody mid-course is offered a
+    tutored grand opening. Bookkeeping only: no coppers move and no sale is
+    logged. Returns the takings actually written."""
+    from datetime import datetime, timezone
+
+    from ..models import RushSession
+
+    written: list[int] = []
+    for back, coins in enumerate(reversed([int(t) for t in takings if int(t) > 0]), start=1):
+        day = world.world_day - back
+        if day < 0:
+            break
+        db.add(RushSession(
+            world_id=world.id, player_id=player.id, world_day=day, ordinal=1,
+            status="finished", started_at=datetime.now(timezone.utc),
+            finished_at=datetime.now(timezone.utc), duration_s=60,
+            seed=f"history:{player.id}:{day}", perks={}, customers=[], results=[],
+            stock_start={}, tag_log=[], context={"history": True}, idx=0, streak=0,
+            best_streak=0, stars=1, revenue=coins, units=max(1, coins // 120), walked=0,
+            tips=0, renown=0, reason="no_more"))
+        written.append(coins)
+    await db.flush()
+    return list(reversed(written))
+
+
 def presets_catalog() -> list[dict]:
     out = []
     for name, p in PRESETS.items():
@@ -514,10 +559,16 @@ async def apply_preset(db: AsyncSession, world: World, player: Player, name: str
     ).all()
     for order in open_orders:
         await market_svc.cancel_order(db, world, player, order.id)
+    from ..models import GrandOrder, PatronEndowment, RingPrize, RushSession, ShopBell
+
     for model in (ShopListing, Facility, GuildLoan, PlayerCosmetic,
-                  PlayerAchievement, MasteryEstimate, Streak):
+                  PlayerAchievement, MasteryEstimate, Streak,
+                  # stage 5: plaques, the week's prize cart and grand order, and
+                  # the rush history the stakes are sized from
+                  PatronEndowment, RingPrize, GrandOrder, RushSession):
         await db.execute(delete(model).where(model.world_id == world.id,
                                              model.player_id == player.id))
+    await db.execute(delete(ShopBell).where(ShopBell.player_id == player.id))
     await db.execute(delete(License).where(License.world_id == world.id,
                                            License.player_id == player.id))
     await db.execute(delete(DailyErrand).where(
@@ -601,8 +652,22 @@ async def apply_preset(db: AsyncSession, world: World, player: Player, name: str
     await db.flush()
     dressed = await shopkit.outfit(
         db, world, player, own=[c for c in cosmetics if c in shopkit.PIECES],
-        hang=list(wanted), front=preset.get("front"))
+        hang=list(wanted), front=preset.get("front"),
+        grades=preset.get("grades"), spots=int(preset.get("spots") or 0))
     equipped = dressed["equipped"]
+    # -- stage 5: plaques, a rush history and a bell token ---------------------------------
+    from . import patron as patron_svc
+
+    player.shop_name = preset["shop_name"]            # the brass is cast with the shop's name
+    tiers, stone = preset.get("patron") or (0, 0)
+    endowed = await patron_svc.seed_endow(db, world, player, tiers, stone) if tiers else 0
+    rushes = await seed_rush_history(db, world, player, preset.get("rushes") or [])
+    tokens = 0
+    if preset.get("tokens"):
+        from . import rush as rush_svc   # late: rush imports half the game
+
+        tokens = (await rush_svc.grant_bell_token(
+            db, world, player, "dev_preset", n=int(preset["tokens"])))["tokens"]
     achievements = (known_achievements() if preset["achievements"] == "*"
                     else preset["achievements"])
     earned_day = max(0, world.world_day - 1)
@@ -661,6 +726,8 @@ async def apply_preset(db: AsyncSession, world: World, player: Player, name: str
         "facilities": built, "shop": stocked,
         "cosmetics": list(cosmetics), "equipped": list(equipped),
         "front": dressed["front"], "slots": dressed["slots"],
+        "grades": dressed.get("grades") or {}, "patron_total": endowed,
+        "rush_history": rushes, "bell_tokens": tokens,
         "achievements": list(achievements),
         "licenses": licensed,
         "streaks": {k: v[0] for k, v in (preset["streaks"] or {}).items()},

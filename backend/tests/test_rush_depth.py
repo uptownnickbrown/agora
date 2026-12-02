@@ -305,8 +305,9 @@ async def test_no_hidden_number_reaches_the_client_before_the_reveal(game):
     for body in seen:
         res = body.get("result") if isinstance(body, dict) else None
         if res:
+            # stage 5 adds `levy`: what the Crown took of a sale of a taxed good
             assert set(res) == {"sold", "qty", "price", "coins", "mood", "line", "tip", "star",
-                                "push", "asked", "extra", "upsell", "streak_broken"}
+                                "push", "asked", "extra", "upsell", "streak_broken", "levy"}
     # Pip is not told an open rush's numbers either
     async with game["session_factory"]() as db:
         world = await db.get(__import__("app.models", fromlist=["World"]).World,
@@ -1129,7 +1130,21 @@ def test_degenerate_rushes_get_a_sound_question_or_none():
     # the bell cut the queue short: stock is left because time ran out, not because of the tag
     cut = [_cust(i, b) for i, b in enumerate((210, 190, 175, 160))]
     assert rq.left_on_shelf(_facts(cut, stock=20, unmet=6, reason="bell"), random.Random(1)) is None
-    assert rq.left_on_shelf(_facts(cut, stock=20), random.Random(1)) is not None
+    # Stage 5 (the professor's finding): all four who came could pay the tag, so
+    # the 16 left over are there because few people came, and "a lower tag
+    # would clear it" would be false by the card's own numbers. The surplus
+    # question is not asked; its honest twin about the number of buyers is.
+    assert rq.left_on_shelf(_facts(cut, stock=20), random.Random(1)) is None
+    few = rq.few_buyers(_facts(cut, stock=20), random.Random(1))
+    assert few and few["context"]["came"] == 4 and few["context"]["left"] == 16
+    assert few["choices"][0].startswith("No: everyone who came already bought")
+    # somebody WAS priced out: now a lower tag would have sold more, and it says so
+    priced_out = cut + [_cust(4, 120, "walked"), _cust(5, 110, "walked")]
+    q = rq.left_on_shelf(_facts(priced_out, stock=20), random.Random(1))
+    assert q and "a lower tag would sell more of it" in q["choices"][0]
+    assert rq.few_buyers(_facts(priced_out, stock=20), random.Random(1)) is None
+    assert rq.left_on_shelf(_facts(priced_out, stock=6), random.Random(1)
+                            )["choices"][0].endswith("a lower tag would clear it")
     # the tag moved mid-rush: "at your tag" has no single meaning
     assert rq.left_on_shelf(_facts(cut, tags=(180, 150), stock=20), random.Random(1)) is None
     assert rq.sold_out_cheap(_facts(cut, tags=(120, 150), stock=2, left=0), random.Random(1)) is None

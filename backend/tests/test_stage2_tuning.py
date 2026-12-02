@@ -105,7 +105,9 @@ async def test_outfit_follows_the_real_slot_rules(game):
             coins = p.coins
             # A Peddler: two slots, the humble front, only pieces with no rank bar.
             out = await shopkit.outfit(db, world, p, rng=random.Random(1))
-            assert out["front"] == "front_base" and out["slots"] == {"open": 2, "used": 2}
+            # stage 5: the slots say where they come from (rank, front, bought)
+            assert out["front"] == "front_base" and out["slots"] == {
+                "open": 2, "used": 2, "rank": 2, "front": 0, "bought": 0, "max": 10}
             assert all(shopkit.PIECES[pid]["rank"] in (None, "peddler")
                        for pid in out["equipped"])
             # Again: nothing doubles, nothing is taken down.
@@ -120,7 +122,8 @@ async def test_outfit_follows_the_real_slot_rules(game):
             assert shopkit.best_front_for(p, budget=shopkit.seed_budget(5)) == "front_base"
             out = await shopkit.outfit(db, world, p, front="front_fine",
                                        rng=random.Random(3))
-            assert out["front"] == "front_fine" and out["slots"] == {"open": 5, "used": 5}
+            assert out["front"] == "front_fine" and out["slots"] == {
+                "open": 5, "used": 5, "rank": 4, "front": 1, "bought": 0, "max": 10}
             slots = [shopkit.PIECES[pid]["slot"] for pid in out["equipped"]]
             assert len(slots) == len(set(slots))
             # An explicit wardrobe: owns all of it, hangs only what fits.

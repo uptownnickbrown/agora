@@ -33,7 +33,7 @@ from app.services import worlds as worlds_svc
 from app.services.close import run_daily_close
 from app.services.common import GameError
 from app.services import devkit
-from app.services.demo_seed import dress_classmates, open_for_business
+from app.services.demo_seed import dress_classmates, open_for_business, stage5_touches
 from app.services.npc import refresh_npc_orders
 from tests.bots import PERSONAS, Bot, class_day, form_cartel, rally_to_finish
 
@@ -255,7 +255,12 @@ async def main(days: int, suffix: str, demo: bool = False,
                 world = await db.get(World, world_id)
                 dressed = await dress_classmates(db, world)
                 street = await open_for_business(db, world)
+                # Stage 5: a few patrons on the wall, graded pieces on the Row,
+                # a bell token on the first seats' ropes.
+                s5 = await stage5_touches(db, world)
         print(f"  dressed {dressed} classmates (shop names, portraits, renown, kit)")
+        print(f"  stage 5: {s5['patrons']} patrons on the wall, {s5['graded']} shops with "
+              f"graded pieces, {s5['tokens']} ropes with a token")
         print(f"  open for business: {street['stalls']} stalls in "
               f"{street['lanes']} lanes, {street['shops']} stocked shops")
 

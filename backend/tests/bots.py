@@ -10,7 +10,7 @@ import random
 import uuid
 from dataclasses import dataclass, field
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import template as T
@@ -51,6 +51,11 @@ class Bot:
     #   engaged  most days, the rush most days, some errands and the chest
     #   top      every day, every rush the bell allows, every errand, spends
     #            every last effort
+    #   skilled  a real player who has learned the game (stage 5): stocks the
+    #            dearest goods the shop can make or buy, deep enough for the
+    #            whole queue, tags at the reveal's sweet spot, reads the tells
+    #            (pushes on a deep purse, offers two for less), rings every
+    #            free rush and every bell token while there is stock
     # The seeders and sim/income.py deal casual / engaged / top so a seeded
     # class has a real spread of purses.
     engagement: str = "steady"
@@ -60,6 +65,9 @@ class Bot:
     # curve is measured both ways).
     spender: bool = True
     rng: random.Random = field(default_factory=lambda: random.Random(0))
+    # What a skilled player remembers between days (tag ratios learned from the
+    # reveal's sweet spot), keyed by good.
+    memo: dict = field(default_factory=dict)
 
 
 PERSONAS = ["trader", "producer", "angler", "tycoon", "cartelist", "tycoon",
@@ -141,7 +149,7 @@ async def class_day(db: AsyncSession, world: World, bots: list["Bot"], day: int,
 
 
 # Share of days a student of each kind plays at all.
-ATTENDANCE = {"casual": 0.5, "engaged": 0.88, "top": 1.0}
+ATTENDANCE = {"casual": 0.5, "engaged": 0.88, "top": 1.0, "skilled": 1.0}
 
 
 def _turns_up(bot: "Bot", day: int) -> bool:
@@ -400,6 +408,9 @@ async def keep_shop(db: AsyncSession, world: World, bot: Bot, player: Player,
     from app.services import shopkit
 
     rng = bot.rng
+    if bot.engagement == "skilled":
+        await keep_shop_skilled(db, world, bot, player, week)
+        return
     await make_for_window(db, world, bot, player, week)
     invs = (await db.scalars(select(Inventory).where(
         Inventory.world_id == world.id, Inventory.player_id == player.id,
@@ -461,6 +472,181 @@ async def keep_shop(db: AsyncSession, world: World, bot: Bot, player: Player,
                 await _try(rush_svc.answer(db, world, player, sid, choice))
 
 
+# -- the skilled player (stage 5, section A) ---------------------------------------------
+# What the playtesters did that the class bots never do. Measured by
+# sim/income.py beside the casual, engaged and top curves; BALANCE.md section 10.
+
+# Purse tells, by how much room they promise above the tag (rushfolk.PURSE_TELLS).
+TELL_DEEP = {"fat_purse", "no_glance", "coins_spilling"}
+TELL_PLENTY = {"jingling_purse", "eyes_wandering", "purse_open", "ledger_out"}
+TELL_SOME = {"weighing_purse", "second_look"}
+TELL_TOUCHY = {"foot_tapping", "one_eye_on_door", "chin_up"}
+TELL_FIRM = {"still_reaching", "has_not_left"}
+TELL_MIDDLE = {"half_reaching", "chewing_lip"}
+SKILLED_SHELVES = 2          # the two dearest goods, stocked deep
+SKILLED_DEPTH = 16           # units a shelf, enough for a dressed shop's queue
+SKILLED_STOCK_SHARE = 0.7    # of the purse a skilled player will put into stock
+
+
+def skilled_action(cust: dict) -> tuple[str, int | None]:
+    """(action, price) for one customer, read from what the counter shows:
+    the opening, the tells and the offers. Never anything hidden."""
+    op = cust["opening"]
+    kind = op["kind"]
+    tells = {t["id"] for t in cust.get("tells") or []}
+    acts = cust.get("actions") or []
+    if kind == "buy":
+        touchy = bool(tells & TELL_TOUCHY)
+        push = op.get("push") or {}
+        if "push" in acts and push:
+            if tells & TELL_DEEP or op.get("mood") == "steal":
+                return "push", int(push["nudge"] if touchy else push["bold"])
+            if tells & TELL_PLENTY and not touchy:
+                return "push", int(push["nudge"])
+        if "upsell" in acts and op.get("upsell"):
+            return "upsell", None
+        if "push" in acts and push and tells & TELL_SOME and not touchy:
+            return "push", int(push["nudge"])
+        return "ring", None
+    if kind == "offer":
+        if tells & TELL_FIRM:
+            return "firm", None
+        return ("halfway" if tells & TELL_MIDDLE or not tells else "take"), None
+    if kind == "rival":
+        if tells & TELL_FIRM:
+            return "firm", None
+        return ("halfway" if tells & TELL_MIDDLE else "match"), None
+    return "next", None
+
+
+async def _buy_now(db, world, player, good: str, qty: int, limit: int) -> int:
+    """Buy up to `qty` from whoever is selling at `limit` or better, right
+    now; nothing is left resting. Returns the units bought."""
+    if qty <= 0 or limit <= 0:
+        return 0
+    qty = min(qty, max(0, player.coins // max(1, limit)))
+    if qty <= 0:
+        return 0
+    out = await _try(market_svc.place_order(db, world, player, good, "buy", qty, limit,
+                                            ttl_days=1))
+    if not out:
+        return 0
+    if out.get("order_id"):
+        await _try(market_svc.cancel_order(db, world, player, uuid.UUID(out["order_id"])))
+    return int(out.get("filled_qty") or 0)
+
+
+async def stock_like_a_pro(db: AsyncSession, world: World, bot: "Bot", player: Player,
+                           week: int) -> dict[str, int]:
+    """Fill the two dearest shelves the shop can fill: make what the day's
+    effort allows from inputs held or bought in the lane, then buy finished
+    goods outright while the lane's ask still leaves a retail margin. Returns
+    {good: units ready to shelve}."""
+    from app.models import ShopListing
+
+    going = await shops_svc.going_map(db, world)
+    shelves = {l.good_id: l for l in (await db.scalars(select(ShopListing).where(
+        ShopListing.world_id == world.id, ShopListing.player_id == player.id))).all()}
+
+    async def have(good: str) -> int:
+        return await _inv(db, world, player.id, good) + (
+            shelves[good].qty if good in shelves else 0)
+
+    wanted = []
+    for g, info in going.items():
+        good = T.GOODS[g]
+        if good.tier == "raw" or good.license_required:
+            continue
+        wanted.append((int(info["going"]), g))
+    wanted.sort(reverse=True)
+    budget = int(player.coins * SKILLED_STOCK_SHARE)
+    purse_before = int(player.coins)
+    ready: dict[str, int] = {}
+    for price, g in wanted:
+        if len(ready) >= SKILLED_SHELVES:
+            break
+        short = SKILLED_DEPTH - await have(g)
+        recipe = T.RECIPES.get(g)
+        # 1. make it: inputs from the pack, topped up in the lane
+        if short > 0 and recipe and recipe.unlock_week <= week:
+            runs = min(short, player.effort // recipe.effort)
+            for inp, need in recipe.inputs.items():
+                lack = runs * need - await _inv(db, world, player.id, inp)
+                if lack > 0 and inp in going:
+                    cap = round(going[inp]["going"] * 1.2)
+                    spend = min(lack, budget // max(1, cap))
+                    got = await _buy_now(db, world, player, inp, spend, cap)
+                    budget -= got * cap
+                runs = min(runs, await _inv(db, world, player.id, inp) // need)
+            if runs > 0 and await _try(prod_svc.craft(db, world, player, g, runs)):
+                short -= runs
+        # 2. buy it outright while the ask leaves a margin under the tag
+        if short > 0:
+            cap = round(price * 1.12)
+            got = await _buy_now(db, world, player, g, min(short, budget // max(1, cap)), cap)
+            budget -= got * cap
+        n = await have(g)
+        if n >= 3:
+            ready[g] = n
+    # A skilled player keeps a float for tomorrow's stock before treating the
+    # purse as spending money (spend_like_a_student reads it).
+    spent = max(0, purse_before - int(player.coins))
+    bot.memo["float"] = max(spent, int(bot.memo.get("float", 0) * 0.7))
+    return ready
+
+
+async def keep_shop_skilled(db: AsyncSession, world: World, bot: "Bot", player: Player,
+                            week: int) -> None:
+    from app.services import rush as rush_svc
+    from app.services import rushfolk
+    from app.services.dawn import conditions
+
+    ready = await stock_like_a_pro(db, world, bot, player, week)
+    if not ready:
+        return
+    going = await shops_svc.going_map(db, world)
+    conds = await conditions(db, world)
+    for g, n in ready.items():
+        ref = int(going[g]["going"])
+        suggest = rushfolk.sensible_tag(ref, g, rushfolk.mood_of(conds, g))
+        ratio = bot.memo.get(("tag", g))
+        tag = max(suggest, round(ref * ratio)) if ratio else suggest
+        await _try(shops_svc.set_listing(db, world, player, g, max(2, tag), n))
+    for _ in range(6):                        # free rushes first, then bell tokens
+        out = await _try(rush_svc.start(db, world, player))
+        if not out:
+            out = await _try(rush_svc.start(db, world, player, use_token=True))
+        if not out or out.get("done"):
+            break
+        sid = out.get("session_id")
+        guard = 0
+        while out and not out.get("done") and out.get("customer") and guard < 80:
+            guard += 1
+            cust = out["customer"]
+            action, price = skilled_action(cust)
+            nxt = await _try(rush_svc.act(db, world, player, sid, cust["i"], action,
+                                          price=price))
+            if nxt is None:
+                nxt = await _try(rush_svc.act(db, world, player, sid, cust["i"], "next"))
+            out = nxt
+        reveal = await _try(rush_svc.finish_session(db, world, player, sid))
+        for g, cv in ((reveal or {}).get("curves") or {}).items():
+            sweet, ref = (cv.get("sweet_spot") or {}).get("price"), cv.get("going")
+            if sweet and ref:
+                old = bot.memo.get(("tag", g))
+                bot.memo[("tag", g)] = (sweet / ref) if old is None else (old + sweet / ref) / 2
+        q = (reveal or {}).get("question")
+        if q and (reveal or {}).get("answered") is None:
+            session = await rush_svc.get_session(db, world, player, sid)
+            await _try(rush_svc.answer(db, world, player, sid, int(session.question["answer"])))
+        from app.models import ShopListing
+
+        left = int(await db.scalar(select(func.coalesce(func.sum(ShopListing.qty), 0)).where(
+            ShopListing.world_id == world.id, ShopListing.player_id == player.id)) or 0)
+        if left <= 0:
+            break
+
+
 # -- spending like a student (balance v3) -----------------------------------------------
 
 # What each specialty builds, in order: the field that feeds the chain, the
@@ -470,8 +656,13 @@ WORKS_PLAN = {"grain": ("farm", "mill", "bakery", "herb_garden", "apothecary"),
               "wool": ("pasture", "loom", "tailor", "atelier"),
               "wood": ("woodlot", "mine", "smelter", "smithy")}
 # Coppers a student keeps back for stock and tomorrow's rent before buying.
-RESERVE = {"casual": 80, "engaged": 150, "top": 250}
-SHOP_URGE = {"casual": 0.45, "engaged": 0.7, "top": 0.9}
+RESERVE = {"casual": 80, "engaged": 150, "top": 250, "skilled": 400}
+SHOP_URGE = {"casual": 0.45, "engaged": 0.7, "top": 0.9, "skilled": 1.0}
+# Chance, on a day they shop, that a student looks at the Patrons' Wall (a
+# status good: the keen and the rich care, the casual do not).
+PATRON_TASTE = {"casual": 0.0, "engaged": 0.2, "top": 0.5, "skilled": 0.8}
+# Purchases a day: a skilled player with a full purse does not stop at two.
+BUYS_A_DAY = {"skilled": 4}
 
 
 async def _wishes(db: AsyncSession, world: World, bot: Bot, player: Player,
@@ -511,6 +702,35 @@ async def _wishes(db: AsyncSession, world: World, bot: Bot, player: Player,
             return out
 
         wishes.append({"what": pid, "price": piece["price"], "buy": buy_piece})
+    # Stage 5: the rungs past the ladder. A grade on a piece that is hanging, the
+    # next dressing spot once every spot is full, and (for the students with a
+    # taste for standing) the next fixture on the Patrons' Wall.
+    grades = dress.get("grades") or {}
+    for pid in dress["equipped"]:
+        piece = shopkit.PIECES[pid]
+        g = int(grades.get(pid, 0))
+        if g < shopkit.max_grade(piece):
+            wishes.append({"what": f"{pid}:grade{g + 1}",
+                           "price": shopkit.grade_price(piece, g + 1),
+                           "buy": lambda pid=pid: shopkit.grade_up(db, world, player, pid)})
+    spot = dress["slots"].get("next_spot")
+    if spot and free <= 0:
+        wishes.append({"what": f"spot_{spot['n']}", "price": int(spot["price"]),
+                       "buy": lambda: shopkit.buy_spot(db, world, player)})
+    if bot.rng.random() < PATRON_TASTE.get(bot.engagement, 0.0):
+        from app.services import patron as patron_svc
+
+        nxt = await patron_svc.next_for(db, world, player)
+        if nxt:
+            if nxt["tier"] == patron_svc.STONE:
+                steps = max(1, min(5, (player.coins - RESERVE.get(bot.engagement, 150)) // 4000))
+                wishes.append({"what": "patron:stone", "price": steps * patron_svc.STONE_STEP,
+                               "buy": lambda steps=steps: patron_svc.endow(
+                                   db, world, player, coins=steps * patron_svc.STONE_STEP)})
+            else:
+                wishes.append({"what": f"patron:{nxt['tier']}", "price": int(nxt["price"]),
+                               "buy": lambda t=nxt["tier"]: patron_svc.endow(
+                                   db, world, player, tier=t)})
     plan = WORKS_PLAN.get(player.aptitude_good or "", ())
     if bot.persona in FACILITY_PLANS or not plan:
         plan = ()                    # producers and tycoons build to their own plan
@@ -543,9 +763,9 @@ async def spend_like_a_student(db: AsyncSession, world: World, bot: Bot, player:
     rng = bot.rng
     if rng.random() > SHOP_URGE.get(bot.engagement, 0.7):
         return
-    reserve = RESERVE.get(bot.engagement, 150)
+    reserve = max(RESERVE.get(bot.engagement, 150), int(bot.memo.get("float", 0) * 1.5))
     await give_to_the_town(db, world, bot, player, reserve)
-    for _ in range(2):
+    for _ in range(BUYS_A_DAY.get(bot.engagement, 2)):
         wishes = await _wishes(db, world, bot, player, week)
         purse = player.coins - reserve
         can = [w for w in wishes if w["price"] <= purse]
@@ -563,7 +783,7 @@ async def spend_like_a_student(db: AsyncSession, world: World, bot: Bot, player:
 
 # Share of students who put something in the town project on a day it is open
 # (a public good: the keen give, the casual mostly ride free).
-PUBLIC_SPIRIT = {"casual": 0.05, "engaged": 0.15, "top": 0.3}
+PUBLIC_SPIRIT = {"casual": 0.05, "engaged": 0.15, "top": 0.3, "skilled": 0.3}
 
 
 # A fund in sight of its target on its last days pulls a class together: the
@@ -656,6 +876,8 @@ async def work_the_day_out(db: AsyncSession, world: World, bot: Bot, player: Pla
     """A top student leaves no effort on the table (the rest of the specialty
     gathered and sold), and nobody lets made goods pile up past what the
     window holds: the overflow goes to the Market."""
+    if bot.engagement == "skilled":
+        return                       # a skilled player spent the effort on the shop
     if bot.engagement == "top" and player.aptitude_good and player.effort >= 4:
         await _try(prod_svc.gather(db, world, player, player.aptitude_good,
                                    player.effort - 1))
@@ -672,7 +894,7 @@ async def work_the_day_out(db: AsyncSession, world: World, bot: Bot, player: Pla
             await sell(db, world, player, inv.good_id, inv.qty - 12, bot.rng)
 
 
-ERRAND_HABIT = {"casual": 0.25, "engaged": 0.6, "top": 1.0}
+ERRAND_HABIT = {"casual": 0.25, "engaged": 0.6, "top": 1.0, "skilled": 1.0}
 
 
 async def run_errands(db: AsyncSession, world: World, bot: Bot, player: Player) -> None:

@@ -60,3 +60,28 @@ async def cart_grab(cart_id: str, body: DealIn, db: DB, world: WorldDep,
 async def cart_sell(cart_id: str, body: DealIn, db: DB, world: WorldDep,
                     player: CurrentPlayer):
     return await ring_svc.act(db, world, player, cart_id, "sell", body.qty, body.price)
+
+
+# -- the weekly prize cart (stage 5; STAGE5_API.md section 5) ----------------------------
+# The merchant against the town: only the acting player's rows are written, so
+# these run under the shared gate and the player's own lock.
+
+class PrizeGrabIn(BaseModel):
+    price: int | None = Field(default=None, ge=1, le=10_000_000)   # the price on the screen
+
+
+@router.post("/worlds/{world_id}/ring/prize")
+async def prize_bell(db: DB, world: WorldDep, player: CurrentPlayer):
+    return await ring_svc.prize_bell(db, world, player)
+
+
+@router.get("/worlds/{world_id}/ring/prize/{cart_id}")
+async def prize_cart(cart_id: str, db: DB, world: WorldDep, player: CurrentPlayer):
+    return await ring_svc.prize_cart_view(db, world, player, cart_id)
+
+
+@router.post("/worlds/{world_id}/ring/prize/{cart_id}/grab")
+async def prize_grab(cart_id: str, db: DB, world: WorldDep, player: CurrentPlayer,
+                     body: PrizeGrabIn | None = None):
+    return await ring_svc.prize_grab(db, world, player, cart_id,
+                                     body.price if body else None)

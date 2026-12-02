@@ -37,7 +37,7 @@ from ..models import (
     World,
 )
 from . import renown as renown_svc
-from .common import GameError, adjust_coins, emit
+from .common import GameError, adjust_coins, adjust_goods, emit
 from .worlds import seed_root
 
 ERRANDS_PER_DAY = 3
@@ -48,6 +48,24 @@ CHEST_EFFORT = 5
 # in steps of 5. `crates` scales it by the week the chest is opened in.
 CHEST_COINS = tuple(T.REWARDS["chest_coins"])
 CHEST_RENOWN = (15, 20, 25, 30)
+# Stage 5: the chest is a choice. Three crates of three DIFFERENT kinds, each
+# labelled with what is in it and none with how much: one is always coppers,
+# the other two are drawn from these (the weights are how often each turns up).
+CHEST_OTHER = {"effort": 4, "renown": 4, "stock": 4, "fish": 2, "kit": 1}
+CHEST_EFFORTS = (6, 8, 10)
+CHEST_FISH = (3, 5)
+# The coin crate is worth about a quarter of the merchant's average rush (the
+# old week-scaled amount is its floor), and a stock crate about a fifth of one
+# at today's price: worth opening for a merchant whose rush takes thousands.
+CHEST_COIN_SHARE = (0.20, 0.30)
+CHEST_STOCK_SHARE = (0.15, 0.25)
+CHEST_STOCK_UNITS = (1, 24)      # one set of tools is a crate; so are two dozen sheaves
+CHEST_KIT_MAX_PRICE = 720
+CHEST_LABEL = {"coins": "A purse of coppers", "effort": "A hot supper and a rest",
+               "renown": "A good word in the Guild", "kit": "Something for the shop",
+               "fish": "A basket of fish"}
+CHEST_ICON = {"coins": "ui/coin", "effort": "ui/effort_token", "renown": "ui/icon_star",
+              "kit": "ui/crate_3", "fish": "goods/fish"}
 # An errand is a day's honest work, so it cannot be finished by trading with
 # yourself or a second account at a silly price: a trade counts toward a
 # market errand only when it is at a price near what the town itself would
@@ -432,7 +450,8 @@ def describe(item: dict) -> tuple[str, str]:
                 "Tags on, door open. Empty shelves sell nothing overnight.")
     if k == "trade_both":
         return ("Make one purchase and one sale",
-                "Buy one thing, sell another. That is the whole trade, really.")
+                "Buy one thing, sell another, at the Market, on Shop Row or over your own "
+                "counter. That is the whole trade, really.")
     if k == "visit" and item.get("alt"):
         return ("Buy something on Shop Row or at the Market",
                 "The Row is bare today, so a Market purchase counts just the same.")
@@ -505,7 +524,10 @@ def progress_of(item: dict, led: DayLedger) -> int:
     if k == "shop":
         return led.shelf_total
     if k == "trade_both":
-        return (1 if led.sold_qty else 0) + (1 if led.bought_qty else 0)
+        # A sale over the shop counter is a sale, and a purchase on Shop Row a
+        # purchase (playtest: seventeen counter sales did not tick "one sale").
+        return ((1 if led.sold_qty or led.shop_sold else 0)
+                + (1 if led.bought_qty or led.visits else 0))
     if k == "visit":
         # With `alt` (nothing for sale on the Row) a Market purchase counts too.
         return led.visits + (min(1, led.bought_qty) if item.get("alt") else 0)
@@ -533,31 +555,131 @@ def progress_of(item: dict, led: DayLedger) -> int:
 
 # -- the chest --------------------------------------------------------------------
 
-def _label(kind: str, amount: int) -> str:
+def _label(kind: str, amount: int, good_id: str | None = None, piece: str | None = None) -> str:
+    """What an OPENED crate held, amount and all."""
     if kind == "coins":
         return f"{amount} coppers"
     if kind == "effort":
         return f"+{amount} effort"
+    if kind in ("stock", "fish") and good_id in T.GOODS:
+        name = T.GOODS[good_id].name.lower()
+        return f"One lot of {name}" if int(amount) == 1 else f"{amount} {name}"
+    if kind == "kit" and piece:
+        return piece
     return f"+{amount} renown"
 
 
+def _chain_good(world: World, player: Player) -> str | None:
+    """The good a stock crate holds for this merchant: the dearest thing their
+    specialty makes that is traded this week (never a licensed good)."""
+    from .caravan import CHAINS      # late: the caravan imports half the town
+
+    week = int(world.current_week or 1)
+    goods = [g for g in CHAINS.get(player.aptitude_good or "", ())
+             if g in T.GOODS and T.GOODS[g].unlock_week <= week
+             and (g not in T.RECIPES or T.RECIPES[g].unlock_week <= week)]
+    return max(goods, key=lambda g: (T.GOODS[g].anchor, g)) if goods else None
+
+
 def crates(world: World, player: Player, day: int) -> list[dict]:
-    """What today's three crates hold. Seeded, so it is fixed before the
-    player chooses and the same on every read."""
+    """The PLAN for today's three crates: three different kinds, one of them
+    always coppers. Seeded, so it is fixed before the player chooses and the
+    same on every read. `amount` is the crate's size where the seed alone
+    decides it (effort, renown, fish, and the coin crate's floor); the crates
+    sized to the merchant (coppers against their rush, stock at today's
+    price, which kit piece) are filled in by `fill` when one is opened."""
     rng = random.Random(_seed(world, player, day, "chest"))
-
-    def coins() -> dict:
-        lo, hi = CHEST_COINS
-        base = rng.randrange(lo // 5, hi // 5 + 1) * 5
-        return {"kind": "coins", "amount": T.scaled(base, world.current_week)}
-
-    out = [coins(),
-           {"kind": "effort", "amount": CHEST_EFFORT} if rng.random() < 0.7 else coins(),
-           ({"kind": "renown", "amount": rng.choice(CHEST_RENOWN)}
-            if rng.random() < 0.7 else coins())]
+    lo, hi = CHEST_COINS
+    base = rng.randrange(lo // 5, hi // 5 + 1) * 5
+    good = _chain_good(world, player)
+    pool = {k: w for k, w in CHEST_OTHER.items() if k != "stock" or good}
+    kinds = ["coins"]
+    while len(kinds) < CRATES:
+        left = [k for k in pool if k not in kinds]
+        kinds.append(rng.choices(left, weights=[pool[k] for k in left])[0])
+    draws = {"coin_share": rng.uniform(*CHEST_COIN_SHARE),
+             "stock_share": rng.uniform(*CHEST_STOCK_SHARE),
+             "effort": rng.choice(CHEST_EFFORTS), "renown": rng.choice(CHEST_RENOWN),
+             "fish": rng.randint(*CHEST_FISH)}
+    out = []
+    for kind in kinds:
+        c: dict = {"kind": kind}
+        if kind == "coins":
+            c.update(amount=T.scaled(base, world.current_week), share=round(draws["coin_share"], 4))
+        elif kind == "effort":
+            c["amount"] = draws["effort"]
+        elif kind == "renown":
+            c["amount"] = draws["renown"]
+        elif kind == "fish":
+            c.update(amount=draws["fish"], good_id="fish")
+        elif kind == "stock":
+            c.update(amount=CHEST_STOCK_UNITS[0], good_id=good,
+                     share=round(draws["stock_share"], 4))
+        else:
+            c["amount"] = 1
+        out.append(c)
     rng.shuffle(out)
-    for c in out:
-        c["label"] = _label(c["kind"], c["amount"])
+    return out
+
+
+def offer(world: World, player: Player, day: int) -> list[dict]:
+    """What the three shut crates say on their labels: the kind, never the
+    amount ("A crate of bread", not "8 bread")."""
+    out = []
+    for i, c in enumerate(crates(world, player, day)):
+        kind, good = c["kind"], c.get("good_id")
+        label = (f"A crate of {T.GOODS[good].name.lower()}" if kind == "stock"
+                 else CHEST_LABEL[kind])
+        row = {"crate": i, "kind": kind, "label": label,
+               "icon": f"goods/{good}" if kind == "stock" else CHEST_ICON[kind]}
+        if good:
+            row["good_id"] = good
+        out.append(row)
+    return out
+
+
+async def fill(db: AsyncSession, world: World, player: Player, day: int) -> list[dict]:
+    """The three crates with their amounts, sized to this merchant right now:
+    the coin crate against their average rush, the stock crate at today's
+    price, the kit crate as a piece they do not own. A pure read (the chest is
+    paid by `claim`). A kit crate with nothing left to give holds coppers."""
+    from . import shopkit
+    from . import stats
+    from .shops import going_map
+
+    plan = crates(world, player, day)
+    avg = await stats.avg_rush(db, world, player)
+    out = []
+    for c in plan:
+        c = dict(c)
+        kind = c["kind"]
+        if kind == "coins":
+            sized = int(round(avg * float(c.pop("share", 0.25)) / 5.0)) * 5
+            c["amount"] = max(int(c["amount"]), sized)
+        elif kind == "stock":
+            going = int(((await going_map(db, world)).get(c["good_id"]) or {}).get("going")
+                        or T.GOODS[c["good_id"]].anchor)
+            value = max(3 * T.scaled(CHEST_COINS[0], world.current_week),
+                        avg * float(c.pop("share", 0.2)))
+            c["amount"] = max(CHEST_STOCK_UNITS[0],
+                              min(CHEST_STOCK_UNITS[1], int(round(value / max(1, going)))))
+            c["worth"] = c["amount"] * going
+        elif kind == "kit":
+            owned = await shopkit.owned_rows(db, player)
+            pick = next((pid for pid, p in sorted(
+                shopkit.PIECES.items(), key=lambda kv: (-(kv[1]["price"] or 0), kv[0]))
+                if pid not in owned and not p["earned_by"] and p["price"] is not None
+                and p["price"] <= CHEST_KIT_MAX_PRICE
+                and shopkit._locked(player, p, False) is None), None)
+            if pick is None:
+                c = {"kind": "coins", "amount": T.scaled(CHEST_COINS[1], world.current_week),
+                     "was": "kit"}
+            else:
+                c["piece"] = {"id": pick, "name": shopkit.PIECES[pick]["name"]}
+                c["worth"] = int(shopkit.PIECES[pick]["price"])
+        c["label"] = _label(c["kind"], c["amount"], c.get("good_id"),
+                            (c.get("piece") or {}).get("name"))
+        out.append(c)
     return out
 
 
@@ -770,7 +892,10 @@ async def view(db: AsyncSession, world: World, player: Player,
     items = [_item_view(i, led) for i in stored]
     all_done = bool(items) and all(i["done"] for i in items)
     claimed = bool(row and row.chest_claimed)
-    dealt = crates(world, player, day)
+    stored = dict(row.chest_reward or {}) if claimed else {}
+    # After the pick: the three crates as they were filled when it was opened
+    # (kept on the row; a row from before stage 5 is filled again on the read).
+    dealt = stored.get("crates") or (await fill(db, world, player, day) if claimed else [])
     return {
         "day": day,
         "items": items,
@@ -785,10 +910,13 @@ async def view(db: AsyncSession, world: World, player: Player,
             "crates": CRATES,
             "bonus_renown": FULL_SET_RENOWN,
             "picked": row.chest_crate if claimed else None,
-            "reward": row.chest_reward if claimed else None,
+            "reward": ({k: v for k, v in stored.items() if k != "crates"} if claimed else None),
             # The other crates stay shut until one is opened.
             "reveal": ([{**c, "picked": i == row.chest_crate}
                         for i, c in enumerate(dealt)] if claimed else None),
+            # Stage 5: what the three shut crates say on their labels (three
+            # different kinds, no amounts). None once one has been opened.
+            "offer": None if claimed else offer(world, player, day),
         },
     }
 
@@ -866,7 +994,7 @@ async def claim(db: AsyncSession, world: World, player: Player, crate: int) -> d
     bonus = await renown_svc.award(db, world, player, FULL_SET_RENOWN, "errand_chest")
     rank_up = bonus["rank_up"] or rank_up
 
-    dealt = crates(world, player, row.world_day)
+    dealt = await fill(db, world, player, row.world_day)
     reward = dict(dealt[crate])
     if reward["kind"] == "coins":
         adjust_coins(player, reward["amount"])
@@ -876,6 +1004,17 @@ async def claim(db: AsyncSession, world: World, player: Player, crate: int) -> d
         gained = max(0, min(reward["amount"], cap - player.effort))
         player.effort += gained
         reward["gained"] = gained
+    elif reward["kind"] in ("stock", "fish"):
+        # Goods from the Guild's own stores (never from the harbour's stock):
+        # they land in the pack through the ledger helper, with the event below.
+        await adjust_goods(db, world.id, player, reward["good_id"], int(reward["amount"]))
+        reward["gained"] = int(reward["amount"])
+    elif reward["kind"] == "kit":
+        from . import shopkit
+
+        got = await shopkit.award_piece(db, world, player, reward["piece"]["id"], 0, "chest")
+        reward["gained"] = 1
+        reward["piece"] = {**reward["piece"], "equipped": bool(got.get("equipped"))}
     else:
         grant = await renown_svc.award(db, world, player, reward["amount"],
                                        "errand_crate")
@@ -884,11 +1023,12 @@ async def claim(db: AsyncSession, world: World, player: Player, crate: int) -> d
 
     row.chest_claimed = True
     row.chest_crate = crate
-    row.chest_reward = reward
+    row.chest_reward = {**reward, "crates": dealt}
     player.last_active_day = world.world_day
     await emit(db, world, "errand_chest",
                {"day": row.world_day, "crate": crate, "kind": reward["kind"],
-                "amount": reward["amount"], "gained": reward["gained"]},
+                "amount": reward["amount"], "gained": reward["gained"],
+                "good": reward.get("good_id"), "piece": (reward.get("piece") or {}).get("id")},
                actor=player.id)
     return {
         "crate": crate,

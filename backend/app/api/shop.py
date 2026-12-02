@@ -55,6 +55,7 @@ class ActIn(BaseModel):
 
 class StartIn(BaseModel):
     use_token: bool = False           # ring a bell token when the free rushes are used
+    consign: bool = False             # bare shelves: ring a token for a supplier's crate
 
 
 class SessionIn(BaseModel):
@@ -69,7 +70,8 @@ class AnswerIn(BaseModel):
 @router.post("/worlds/{world_id}/shop/rush")
 async def rush_start(db: DB, world: WorldDep, player: CurrentPlayer,
                      body: StartIn | None = None):
-    return await rush_svc.start(db, world, player, use_token=bool(body and body.use_token))
+    return await rush_svc.start(db, world, player, use_token=bool(body and body.use_token),
+                                consign=bool(body and body.consign))
 
 
 @router.get("/worlds/{world_id}/shop/rush/{session_id}")
@@ -126,6 +128,31 @@ async def kit_equip(body: EquipIn, db: DB, world: WorldDep, player: CurrentPlaye
 @router.post("/worlds/{world_id}/shop/front")
 async def front_buy(body: PieceIn, db: DB, world: WorldDep, player: CurrentPlayer):
     done = await shopkit.buy_front(db, world, player, body.id)
+    await db.flush()
+    return {**await shopkit.kit_view(db, player), **done}
+
+
+@router.post("/worlds/{world_id}/shop/front/move")
+async def front_move(body: PieceIn, db: DB, world: WorldDep, player: CurrentPlayer):
+    """Trade down (or back up) to a front already owned (stage 5: rent is a
+    lease share, so which front to keep is a decision)."""
+    done = await shopkit.move_front(db, world, player, body.id)
+    await db.flush()
+    return {**await shopkit.kit_view(db, player), **done}
+
+
+@router.post("/worlds/{world_id}/shop/kit/grade")
+async def kit_grade(body: PieceIn, db: DB, world: WorldDep, player: CurrentPlayer):
+    """Raise an owned piece one grade: Plain, Fine, Gilded."""
+    done = await shopkit.grade_up(db, world, player, body.id)
+    await db.flush()
+    return {**await shopkit.kit_view(db, player), **done}
+
+
+@router.post("/worlds/{world_id}/shop/kit/spot")
+async def kit_spot(db: DB, world: WorldDep, player: CurrentPlayer):
+    """Buy the next extra dressing spot."""
+    done = await shopkit.buy_spot(db, world, player)
     await db.flush()
     return {**await shopkit.kit_view(db, player), **done}
 

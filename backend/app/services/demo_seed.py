@@ -519,3 +519,70 @@ async def open_for_business(db: AsyncSession, world: World, *, skip=()) -> dict:
         ShopListing.qty > 0).distinct())).all()
     return {"stalls": len(open_stalls), "lanes": len({g for (g,) in open_stalls}),
             "shops": len(stocked)}
+
+
+# -- stage 5: what a seeded class shows of the new things ------------------------------------
+
+async def stage5_touches(db: AsyncSession, world: World) -> dict:
+    """Make sure a seeded mid-course world SHOWS stage 5, whatever the class
+    happened to buy for itself: a few patrons on the wall (the keenest three,
+    with the brass recast under the shop names the class was just given),
+    some graded pieces on Shop Row, and a bell token on the first seats' ropes
+    (ring it with bare shelves for a supplier's crate). The Ring's prize cart
+    needs nothing: the week deals it. Like `dress_classmates` this dresses a
+    life that is meant to look already lived: nothing is charged, no renown is
+    paid, and anything a student bought for themselves is kept. Idempotent.
+    Call after `dress_classmates`. A day-0 world is left bare."""
+    from ..models import PatronEndowment, PlayerCosmetic
+    from . import patron as patron_svc
+    from . import rush as rush_svc
+    from . import shopkit
+
+    out = {"patrons": 0, "graded": 0, "tokens": 0}
+    if int(world.world_day) < 8:
+        return out
+    players = list((await db.scalars(select(Player).where(
+        Player.world_id == world.id, ~Player.is_npc, ~Player.is_visitor)
+        .order_by(Player.created_at, Player.merchant_name))).all())
+    if not players:
+        return out
+    # the brass says what the shop is called NOW (the class was named after it gave)
+    by_id = {p.id: p for p in players}
+    plaques = (await db.scalars(select(PatronEndowment).where(
+        PatronEndowment.world_id == world.id))).all()
+    for row in plaques:
+        owner = by_id.get(row.player_id)
+        if owner is not None:
+            row.fixture = patron_svc.fixture_name(owner, row.tier)
+    keen = sorted(players, key=lambda p: (-int(p.renown or 0), p.merchant_name))
+    have = {row.player_id for row in plaques}
+    # a few patrons: the three keenest, by how far into the term the world is
+    if int(world.world_day) >= 14:
+        depth = 1 + (int(world.world_day) >= 21) + (int(world.world_day) >= 35)
+        for rank, p in enumerate(keen[:3]):
+            if p.id not in have:
+                tiers = max(1, depth - rank)
+                await patron_svc.seed_endow(db, world, p, tiers, day=max(0, world.world_day - 2 - rank))
+        out["patrons"] = len(have | {p.id for p in keen[:3]})
+    # graded pieces: the four keenest shops each have a Fine piece out front,
+    # and the keenest of all a Gilded one
+    for rank, p in enumerate(keen[:4]):
+        owned = await shopkit.owned_rows(db, p)
+        hung = [pid for pid in shopkit.equipped_ids(owned)
+                if shopkit.max_grade(shopkit.PIECES[pid])]
+        if not hung:
+            continue
+        hung.sort(key=lambda pid: (shopkit.PIECES[pid]["where"] != "front",
+                                   -(shopkit.PIECES[pid]["price"] or 0)))
+        want = 2 if rank == 0 and int(world.world_day) >= 28 else 1
+        row = owned[hung[0]]
+        if int(row.grade or 0) < want:
+            row.grade = want
+        out["graded"] += 1
+    # a consignment-ready token: the first three seats hold at least one
+    for p in players[:3]:
+        if (await rush_svc.bell_tokens(db, p))["held"] <= 0:
+            await rush_svc.grant_bell_token(db, world, p, "seed", key="seed:stage5")
+        out["tokens"] += 1
+    await db.flush()
+    return out

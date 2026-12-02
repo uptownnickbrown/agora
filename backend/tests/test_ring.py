@@ -49,6 +49,17 @@ def four_units(monkeypatch):
     monkeypatch.setattr(ring_svc, "units_for", lambda rng, kind, going: 4)
 
 
+@pytest.fixture(autouse=True)
+def lane_only(monkeypatch):
+    """These are the stage-4 stories: a cart of a known size walking through a
+    lane whose every order the test placed. Stage 5 also sizes a cart to its
+    ringer and deals townsfolk rivals with hidden prices; both are dealt
+    numbers like the units above, pinned off here and tested on their own in
+    test_stage5.py."""
+    monkeypatch.setattr(ring_svc, "stake_for", lambda *a, **k: None)
+    monkeypatch.setattr(ring_svc, "deal_rivals", lambda *a, **k: [])
+
+
 # -- helpers ----------------------------------------------------------------------------
 
 def url(game, tail=""):
@@ -189,8 +200,9 @@ async def test_a_bell_deals_a_cart_and_hides_what_must_stay_hidden(rich, clock):
     assert cart["price"] == clk["open"] == c.open_price and clk["k"] == 0 and clk["dir"] == -1
     assert clk["open"] > cart["going"] > c.limit_price >= clk["end"]
     assert ring_svc.STEP_MS_MIN <= clk["step_ms"] <= ring_svc.STEP_MS_MAX
-    # the walk to the hidden limit plus last call lasts about a quarter of a minute
-    assert 6_000 <= c.n_steps * c.step_ms + c.last_call_ms <= 17_000
+    # stage 5: the walk to the hidden limit takes 15 to 25 seconds (it was about
+    # seven for a shallow limit), and then last call
+    assert ring_svc.WALK_MS_MIN <= c.n_steps * c.step_ms <= ring_svc.WALK_MS_MAX + c.step_ms
     # nothing hidden leaves the server while the cart is open
     assert not {"limit", "limit_price", "n_steps", "seed"} & keys_deep(cart)
     assert cart["reveal"] is None
@@ -253,7 +265,12 @@ def test_every_dealt_schedule_stays_inside_the_band_and_the_law():
                 assert s["open"] < s["limit"] <= s["end"]
                 assert s["limit"] >= going
             assert s["step"] >= 1 and s["n_steps"] >= 1
-            assert s["n_steps"] * s["step_ms"] <= ring_svc.DIAL_MS + ring_svc.STEP_MS_MAX
+            walk = s["n_steps"] * s["step_ms"]
+            assert ring_svc.STEP_MS_MIN <= s["step_ms"] <= ring_svc.STEP_MS_MAX
+            # long enough to read a tell and decide, never a minute of waiting
+            assert walk <= ring_svc.WALK_MS_MAX + s["step_ms"], (kind, going, s)
+            if s["n_steps"] * ring_svc.STEP_MS_MAX >= ring_svc.WALK_MS_MIN:
+                assert walk >= ring_svc.WALK_MS_MIN - s["step_ms"], (kind, going, s)
     # a ceiling under the going price leaves a falling cart nowhere to start
     assert ring_svc.deal_schedule(random.Random(1), "buy", 100, (30, 250),
                                   {"ceiling": 80, "floor": 79}) is None
@@ -608,7 +625,12 @@ async def test_a_sell_call_climbs_fills_resting_stalls_and_buys_from_the_ringer(
     clock.add(120_000)
     v = await tick(game, ann, cart["id"])
     assert v["status"] == "done" and v["reveal"]["limit"] == c.limit_price
-    assert v["reveal"]["stars"] == 3 and v["reveal"]["ref"]["kind"] == "limit"
+    # Stage 5: stars only for beating a rival to it or beating the Market. Here
+    # nobody else was selling to her and the lane had no bid to measure against,
+    # so the timing (`nerve`) was perfect and there are still no stars in it.
+    assert v["reveal"]["ref"]["kind"] == "limit" and v["reveal"]["nerve"] == 3
+    assert v["reveal"]["stars"] == 0 and v["reveal"]["beat_rival"] is False
+    assert v["reveal"]["beat_market"] is False and "no stars" in v["reveal"]["verdict_line"]
     assert v["mine"]["qty"] == 2 and v["mine"]["coins"] == offer + c.limit_price
     async with game["session_factory"]() as db:
         town = await db.scalar(select(Player).where(
@@ -943,7 +965,7 @@ async def test_the_front_page_lists_bells_carts_and_the_licence_auction(rich, cl
     game, ann = rich, rich["students"][0]
     front = (await game["client"].get(url(game), headers=hdr(ann["token"]))).json()
     assert set(front) == {"day", "open", "bells", "limits", "cart", "recent", "around",
-                          "offers", "barred", "licence_auctions"}
+                          "offers", "barred", "licence_auctions", "prize", "stake"}
     assert front["open"] is True and front["licence_auctions"] == []
     assert front["limits"]["max_units"] == ring_svc.MAX_UNITS
     cart = await bell(game, ann, "buy", "grain")

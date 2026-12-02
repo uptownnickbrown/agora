@@ -191,8 +191,20 @@ async def test_preset_apprentice(game):
     front = (await client.get(f"/worlds/{wid}/shop/front", headers=hdr(bob["token"]))).json()
     assert front["front"] == "front_base"
     assert set(front["equipped"]) == {"awning_striped", "sign_plain", "doormat"}
-    assert front["slots"] == {"open": 3, "used": 3}
-    assert out["front"] == "front_base" and out["slots"] == front["slots"]
+    # stage 5: the slots say where they come from, and what the next one costs
+    assert front["slots"] == {"open": 3, "used": 3, "rank": 3, "front": 0, "bought": 0,
+                              "max": 10, "next_spot": {"n": 1, "price": 2000,
+                                                       "affordable": False, "short": 1580}}
+    assert out["front"] == "front_base"
+    assert out["slots"] == {k: v for k, v in front["slots"].items() if k != "next_spot"}
+    # a bell token on the rope; the rush history is written on the days already
+    # gone (none on a world's first day), and with one nobody is offered a
+    # tutored grand opening mid-course
+    # (`held` on the shop screen also counts the streak's token waiting at the door)
+    tokens = front["rush"]["tokens"]
+    assert out["bell_tokens"] == 1 and tokens["held"] == 1 + len(tokens["waiting"])
+    assert out["rush_history"] in ([], [340], [260, 340])
+    assert front["rush"]["grand_opening"] is (out["rush_history"] == [])
     assert {a["id"] for a in state["achievements"]} == {"traveling_merchant", "first_trade"}
     assert state["streaks"]["login"] == 3 and state["streaks"]["puzzle"] == 2
     assert state["daily_bonus"] is None            # the streak is already counted today
@@ -224,10 +236,18 @@ async def test_preset_shopkeeper(game):
                for l in shop.values())
     # A dressed shop: the Fine Front and all five of its slots hung.
     front = (await client.get(f"/worlds/{wid}/shop/front", headers=hdr(alice["token"]))).json()
-    assert front["front"] == "front_fine" and front["slots"] == {"open": 5, "used": 5}
+    assert front["front"] == "front_fine"
+    assert front["slots"] == {"open": 5, "used": 5, "rank": 4, "front": 1, "bought": 0,
+                              "max": 10, "next_spot": {"n": 1, "price": 2000,
+                                                       "affordable": False, "short": 600}}
+    # stage 5: two Fine pieces, a street lamp on the Patrons' Wall, a rush history
+    assert front["grades"] == {"awning_gold": 1, "lantern": 1}
+    assert front["owner"]["patron"]["total"] == 1200
+    assert front["owner"]["patron"]["best"]["fixture"] == "Thimble & Thread Street Lamp"
     assert set(front["equipped"]) == {"awning_gold", "sign_gilt", "bunting", "lantern",
                                       "window_box"}
-    assert front["perks"]["walk_ins"] >= 4 and front["perks"]["duration"] == 10
+    # the lantern is Fine in this preset (stage 5): fifteen seconds, not ten
+    assert front["perks"]["walk_ins"] >= 4 and front["perks"]["duration"] == 15
     assert {"front_fine", "cat", "awning_striped"} <= set(state["cosmetics"])
     ids = {a["id"] for a in state["achievements"]}
     assert len(ids) == 6 and any(i.startswith("trophy:") for i in ids)
@@ -270,7 +290,23 @@ async def test_preset_tycoon_and_a_night_of_it(game):
                                                                        "front_grand"}
     assert set(shopkit.PIECES) <= set(devkit.known_cosmetics())
     front = (await client.get(f"/worlds/{wid}/shop/front", headers=h)).json()
-    assert front["front"] == "front_grand" and front["slots"] == {"open": 10, "used": 10}
+    assert front["front"] == "front_grand"
+    assert front["slots"] == {"open": 10, "used": 10, "rank": 8, "front": 2, "bought": 0,
+                              "max": 10, "next_spot": None}
+    # Stage 5: the tycoon still has things to want. Three pieces raised, two
+    # dozen grades left to buy, most of them out of this purse's reach; the
+    # clock and the statue ahead on the Patrons' Wall.
+    assert front["grades"] == {"awning_gold": 2, "sign_gilt": 1, "fountain_small": 1}
+    kit = (await client.get(f"/worlds/{wid}/shop/kit", headers=h)).json()
+    left = [p["next_grade"] for p in kit["pieces"] if p["next_grade"]]
+    assert len(left) >= 24
+    # four next grades cost more than the 6,000 purse (7,000 to 15,000) ...
+    assert sorted(g["price"] for g in left if not g["affordable"]) == [7000, 8400, 13000, 15000]
+    # ... and plenty are within it
+    assert sum(1 for g in left if g["affordable"]) >= 8
+    wall = (await client.get(f"/worlds/{wid}/patrons", headers=h)).json()
+    assert wall["me"]["total"] == 8700 and wall["me"]["next"]["tier"] == "clock"
+    assert wall["me"]["next"]["affordable"] is False
     places = [shopkit.PIECES[pid]["slot"] for pid in front["equipped"]]
     assert len(places) == len(set(places)) == 10
     assert {"awning_gold", "peacock", "fountain_small"} <= set(front["equipped"])
@@ -474,3 +510,22 @@ async def test_dev_router_is_absent_outside_dev(game, monkeypatch):
         assert {"/dev/presets", "/dev/worlds/{world_id}/grant",
                 "/dev/worlds/{world_id}/preset", "/dev/worlds/{world_id}/close",
                 "/dev/worlds/{world_id}/tick", "/dev/worlds/{world_id}/week"} <= paths
+
+
+async def test_a_preset_mid_course_has_a_rush_history_and_no_grand_opening(game):
+    """Stage 5: on a world with days behind it a preset writes finished rushes
+    on those days, so stakes are sized (stats.avg_rush) and a mid-course
+    shopkeeper is not offered a tutored grand opening (playtest finding)."""
+    client, wid = game["client"], game["world_id"]
+    alice = game["students"][0]
+    await _dev(game, alice, "close", {"days": 3})
+    out = await _preset(game, alice, "shopkeeper")
+    assert out["rush_history"] == [980, 1240, 1110] and out["patron_total"] == 1200
+    h = hdr(alice["token"])
+    front = (await client.get(f"/worlds/{wid}/shop/front", headers=h)).json()
+    assert front["rush"]["grand_opening"] is False
+    r = await client.post(f"/worlds/{wid}/ring/carts", headers=h, json={"kind": "buy"})
+    assert r.status_code == 200, r.text
+    stake = r.json()["stake"]
+    assert stake["avg_rush"] == (980 + 1240 + 1110) // 3
+    assert stake["value"] >= 0.18 * stake["avg_rush"]

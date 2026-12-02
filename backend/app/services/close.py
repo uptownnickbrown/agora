@@ -103,12 +103,39 @@ async def run_daily_close(db: AsyncSession, world: World) -> dict:
     from . import ring as ring_svc
 
     await ring_svc.settle_for_close(db, world)
+    # Stage 5: a grand order promised to a caravan and not delivered by tonight
+    # is missed (its own savepoint: the Caravan can never stop a close).
+    from . import caravan as caravan_svc
+
+    try:
+        async with db.begin_nested():
+            await caravan_svc.settle_orders_for_close(db, world)
+    except Exception:  # noqa: BLE001 - the close must go on
+        log.exception("caravan: settling grand orders failed for world %s", world.id)
     # Again after the beats: a beat that failed was rolled back to its
     # savepoint, which expires the players it had touched.
     humans = await locking.lock_world_humans(db, world)   # noqa: F841
     unfilled = await expire_orders(db, world)
     await snapshot_day(db, world, unfilled)
     production = await run_daily_production(db, world)
+    # Stage 5: at the final bell every works pays its scrap value (a no-op on
+    # every other night; its own savepoint).
+    from . import production as production_svc
+
+    try:
+        async with db.begin_nested():
+            await production_svc.scrap_works(db, world)
+    except Exception:  # noqa: BLE001 - the close must go on
+        log.exception("production: scrap values failed for world %s", world.id)
+    # Stage 5: a consignment rush left open is settled first, so a supplier's
+    # crate never sells overnight as if it were the shop's own stock.
+    from . import rush as rush_svc
+
+    try:
+        async with db.begin_nested():
+            await rush_svc.settle_consignments_for_close(db, world)
+    except Exception:  # noqa: BLE001 - the close must go on
+        log.exception("rush: settling consignment crates failed for world %s", world.id)
     retail = await run_retail_demand(db, world)
     from .shopfront import charge_rent   # balance v3: the fixed cost of a shop
     rent = await charge_rent(db, world)

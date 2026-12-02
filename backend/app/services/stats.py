@@ -103,8 +103,9 @@ def works_cost(kind: str, tier: int, scrubber: bool = False) -> int:
 
 
 def business_cost(cosmetic_ids, works) -> int:
-    """The shop (front + bought kit, at list price) and the works (at build
-    cost). `works` is an iterable of (kind, tier, scrubber)."""
+    """The shop (front + bought kit at list price, grades and bought spots at
+    cost) and the works (at build cost). `cosmetic_ids` is an iterable of ids
+    or a {id: grade} mapping; `works` an iterable of (kind, tier, scrubber)."""
     from . import shopkit   # late: shopkit imports fun, which imports half the town
 
     return shopkit.list_price(cosmetic_ids) + sum(
@@ -161,12 +162,14 @@ async def world_net_worths(db: AsyncSession, world: World,
             worth[pid] -= int(owed or 0)
     # The business at cost: buying a front, a piece of kit or a works moves
     # coppers from one line of net worth to another, never off the board.
-    kit: dict[uuid.UUID, list[str]] = {}
-    for pid, cid in (
-        await db.execute(select(PlayerCosmetic.player_id, PlayerCosmetic.cosmetic_id)
+    # {cosmetic id: grade}: a graded piece counts at what its grades cost too
+    kit: dict[uuid.UUID, dict[str, int]] = {}
+    for pid, cid, grade in (
+        await db.execute(select(PlayerCosmetic.player_id, PlayerCosmetic.cosmetic_id,
+                                PlayerCosmetic.grade)
                          .where(PlayerCosmetic.world_id == world.id))
     ).all():
-        kit.setdefault(pid, []).append(cid)
+        kit.setdefault(pid, {})[cid] = int(grade or 0)
     works: dict[uuid.UUID, list[tuple]] = {}
     for pid, kind, tier, scrubber in (
         await db.execute(select(Facility.player_id, Facility.kind, Facility.tier,
@@ -176,7 +179,7 @@ async def world_net_worths(db: AsyncSession, world: World,
         works.setdefault(pid, []).append((kind, tier, scrubber))
     for pid in worth:
         if pid in kit or pid in works:
-            worth[pid] += business_cost(kit.get(pid, ()), works.get(pid, ()))
+            worth[pid] += business_cost(kit.get(pid, {}), works.get(pid, ()))
     return worth
 
 
@@ -216,8 +219,9 @@ async def net_worth(db: AsyncSession, world: World, player: Player,
             GuildLoan.world_id == world.id, GuildLoan.player_id == player.id,
             GuildLoan.outstanding > 0)
     )
-    kit = (await db.scalars(select(PlayerCosmetic.cosmetic_id).where(
-        PlayerCosmetic.player_id == player.id))).all()
+    kit = {cid: int(grade or 0) for cid, grade in (await db.execute(
+        select(PlayerCosmetic.cosmetic_id, PlayerCosmetic.grade).where(
+            PlayerCosmetic.player_id == player.id))).all()}
     works = (await db.execute(select(Facility.kind, Facility.tier, Facility.scrubber).where(
         Facility.world_id == world.id, Facility.player_id == player.id))).all()
     return total - int(owed or 0) + business_cost(kit, works)
@@ -404,3 +408,23 @@ async def leaderboards(db: AsyncSession, world: World,
             "puzzle_streaks": _board(streaks, viewer_id, SHORT_BOARD_ROWS),
             "biggest_catch": _board(anglers, viewer_id, SHORT_BOARD_ROWS),
             "houses": houses}
+
+
+# -- stage 5: what a rush is worth to this merchant ----------------------------------------
+
+async def avg_rush(db: AsyncSession, world: World, player: Player, days: int = 3) -> int:
+    """Average takings of the merchant's finished rushes today and over the
+    `days` days before it, tips left out; 0 when there has been none. The one
+    yardstick the Ring's carts, the Caravan's lots and the errand chest's coin
+    crate are sized against, so "a third of a rush" means the same everywhere.
+    A pure read."""
+    from ..models import RushSession
+
+    row = (await db.execute(
+        select(func.count(), func.coalesce(func.sum(RushSession.revenue), 0)).where(
+            RushSession.world_id == world.id, RushSession.player_id == player.id,
+            RushSession.status == "finished", RushSession.units > 0,
+            RushSession.world_day >= world.world_day - int(days),
+            RushSession.world_day <= world.world_day))).first()
+    n, total = int(row[0] or 0), int(row[1] or 0)
+    return total // n if n else 0

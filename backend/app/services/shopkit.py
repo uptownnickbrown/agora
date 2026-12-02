@@ -30,12 +30,15 @@ from .fun import COSMETICS
 FRONTS: dict[str, dict] = {
     "front_base": {"name": "Humble Front", "price": 0, "rank": "peddler",
                    "slots": 0, "walk_ins": 0, "rent": T.SHOP_RENT["front_base"],
+                   "rent_share_pct": T.SHOP_RENT_SHARE_PCT["front_base"],
                    "blurb": "Plank door, one good window and a lot of promise."},
     "front_fine": {"name": "Fine Front", "price": 1800, "rank": "hawker",
                    "slots": 1, "walk_ins": 1, "rent": T.SHOP_RENT["front_fine"],
+                   "rent_share_pct": T.SHOP_RENT_SHARE_PCT["front_fine"],
                    "blurb": "Fresh paint, a proper cornice and room for one more piece."},
     "front_grand": {"name": "Grand Front", "price": 7500, "rank": "shopkeeper",
                     "slots": 2, "walk_ins": 2, "rent": T.SHOP_RENT["front_grand"],
+                    "rent_share_pct": T.SHOP_RENT_SHARE_PCT["front_grand"],
                     "blurb": "Carved stone and brass. The whole street looks up."},
 }
 FRONT_ORDER = ("front_base", "front_fine", "front_grand")
@@ -47,24 +50,25 @@ PERK_ZERO = {"walk_ins": 0, "patience": 0, "duration": 0, "tip_pct": 0, "streak_
              "overnight_pct": 0, "charm": 0, "flush": 0, "stretch_pct": 0, "regulars": 0,
              "caravan": 0, "forecast": False}
 
-# The most any dressing can add, however many spots are open (Magnate's eight
-# plus the Grand Front's two is ten pieces, one per spot). `perks_of` clamps to
-# these, so the rush and the overnight shoppers never see more. With the base
-# rush of 10 customers and its hard ceiling of 18 this is, at the very most:
-# 8 more walk-ins, 2 big spenders, 3 regulars and 2 caravan traders dealt into
-# at most 18 customers; 8 seconds more patience; 15 seconds on the clock;
-# shoppers stretching 6% further; tips of 25%; 40% more overnight shoppers who
-# see the tag 8% cheaper than it is.
-PERK_CAPS = {"walk_ins": 8, "flush": 2, "regulars": 3, "caravan": 2, "patience": 8,
-             "duration": 15, "stretch_pct": 6, "tip_pct": T.RETAIL["tip_pct_cap"],
-             "overnight_pct": 40, "charm": 8}
+# The most any dressing can add, however many spots are open (ten pieces at
+# most, one per spot). `perks_of` clamps to these, so the rush and the
+# overnight shoppers never see more. Stage 5 raised each cap by a quarter so
+# the last grades still count (a Gilded piece does about twice what a Plain
+# one does): at the very most 10 more walk-ins, 3 big spenders, 4 regulars and
+# 3 caravan traders dealt into a queue of at most 24; 10 seconds more
+# patience; 20 seconds on the clock (four closing-time customers); shoppers
+# stretching 8% further; tips of 31%; 50% more overnight shoppers who see the
+# tag 10% cheaper than it is.
+PERK_CAPS = {"walk_ins": 10, "flush": 3, "regulars": 4, "caravan": 3, "patience": 10,
+             "duration": 20, "stretch_pct": 8, "tip_pct": T.RETAIL["tip_pct_cap"],
+             "overnight_pct": 50, "charm": 10}
 STREAK_START_FLOOR = 2
 
 _PERK_TEXT = {
     "walk_ins": "+{v} walk-ins every rush",
     "flush": "+{v} big spender every rush",
     "patience": "customers wait {v} seconds longer",
-    "duration": "+{v} seconds on the rush clock",
+    "duration": "+{v} seconds on the rush clock, and {c} closing-time customer{cs}",
     "stretch_pct": "shoppers stretch {v}% further",
     "streak_start": "streaks earn stars from {v} sales",
     "forecast": "shows tomorrow's mood in town",
@@ -188,6 +192,13 @@ PIECES: dict[str, dict] = {
         _p("quill_sage", _EARNED["quill_sage"][1], "quill", "duration", 5, layer=None,
            where="owner", icon="cosmetics/quill_sage", earned_by="puzzle_week",
            blurb="Tally faster. Five more seconds on the clock."),
+        # The Auction Ring's own trophy (stage 5): the last week's prize cart
+        # carries it and nothing else sells it. A keepsake, drawn from `icon`.
+        _p("bell_ring", "Ringmaster's Bell", "bell", "caravan", 1, layer=None,
+           where="owner", icon="ui/bell", earned_by="ring_prize",
+           earn_hint="Take the prize cart at the Auction Ring in the last week",
+           blurb="The bell that opens the Ring. The caravans know its sound, and one "
+                 "more of them stops at your door."),
         # Market Wars (services/tournament.py hands it to the winning house at
         # the final bell). It has no shopfront layer yet, so the frontend draws
         # it from `icon` like the keepsakes; the perk works either way.
@@ -215,9 +226,80 @@ def register_piece(pid: str, name: str, slot: str, perk_kind: str, perk_value, *
     return PIECES[pid]
 
 
-def perk_text(piece: dict) -> str:
+# -- grades (stage 5) ------------------------------------------------------------------
+# Every piece that is for sale can be raised twice. A grade belongs to the
+# piece (player_cosmetics.grade) and is kept when it is taken down. Fine costs
+# twice the list price and Gilded five times, so a full gilded shop of ten is
+# well over 100,000 coppers: nobody finishes, everybody has a next rung.
+GRADE_NAMES = ("Plain", "Fine", "Gilded")
+GRADE_COST_MULT = (1, 2, 5)
+MAX_GRADE = 2
+# Two pieces carry a perk that cannot grow (stars from two sales is the floor;
+# the vane either shows tomorrow or does not), so their grades add a small
+# second perk of a kind the caps already bound: (kind, (at Fine, at Gilded)).
+GRADE_PERKS = {"bunting": ("patience", (1, 2)), "weather_vane": ("charm", (2, 4))}
+# Bought dressing spots (stage 5): two, for coppers, on top of rank and front,
+# never past the ten spots the art supports. Owned as player_cosmetics rows.
+SPOT_PRICES = (2000, 5000)
+SPOT_IDS = tuple(f"spot_{n}" for n in range(1, len(SPOT_PRICES) + 1))
+MAX_SLOTS = 10
+
+
+def graded_value(value: int, grade: int) -> int:
+    """A perk's size at a grade: about 1.5x at Fine and 2x at Gilded, and
+    always at least one more than the grade below (so +1 goes 1, 2, 3)."""
+    value, grade = int(value), max(0, min(MAX_GRADE, int(grade or 0)))
+    if grade == 0:
+        return value
+    fine = max(value + 1, -(-value * 3 // 2))
+    return fine if grade == 1 else max(fine + 1, value * 2)
+
+
+def max_grade(piece: dict) -> int:
+    return 0 if piece.get("earned_by") or piece.get("price") is None else MAX_GRADE
+
+
+def grade_price(piece: dict, grade: int) -> int:
+    """What raising `piece` TO `grade` costs (grade 0 is the list price)."""
+    return int(piece["price"] or 0) * GRADE_COST_MULT[max(0, min(MAX_GRADE, int(grade)))]
+
+
+def perk_at(piece: dict, grade: int = 0) -> dict:
+    """The piece's own perk at a grade."""
     kind, value = piece["perk"]["kind"], piece["perk"]["value"]
-    return _PERK_TEXT[kind].format(v=value)
+    if kind in ("forecast", "streak_start") or grade <= 0:
+        return {"kind": kind, "value": value}
+    return {"kind": kind, "value": graded_value(value, grade)}
+
+
+def grade_perk_at(piece_id: str, grade: int) -> dict | None:
+    """The small second perk a graded bunting or weather vane carries."""
+    extra = GRADE_PERKS.get(piece_id)
+    if not extra or grade <= 0:
+        return None
+    return {"kind": extra[0], "value": extra[1][min(MAX_GRADE, int(grade)) - 1]}
+
+
+def _text(kind: str, value) -> str:
+    c = int(value) // 5 if kind == "duration" else 0
+    return _PERK_TEXT[kind].format(v=value, c=c, cs="" if c == 1 else "s")
+
+
+def perk_text(piece: dict, grade: int = 0) -> str:
+    perk = perk_at(piece, grade)
+    text = _text(perk["kind"], perk["value"])
+    extra = grade_perk_at(piece["id"], grade)
+    return f"{text}, and {_text(extra['kind'], extra['value'])}" if extra else text
+
+
+def grades_of(owned: dict) -> dict[str, int]:
+    """{piece id: 1 | 2} for owned pieces above Plain."""
+    return {pid: int(row.grade or 0) for pid, row in owned.items()
+            if pid in PIECES and int(getattr(row, "grade", 0) or 0) > 0}
+
+
+def spots_bought(owned: dict | set | list) -> int:
+    return sum(1 for sid in SPOT_IDS if sid in owned)
 
 
 def rank_index(rank_id: str) -> int:
@@ -237,28 +319,77 @@ async def owned_rows(db: AsyncSession, player: Player) -> dict[str, PlayerCosmet
 
 
 def front_of(owned: dict[str, PlayerCosmetic] | set[str]) -> str:
-    """The best shopfront owned (tiers only ever go up)."""
+    """The shopfront in use: the grandest one owned that the merchant has not
+    moved out of (stage 5: `move_front` trades down to a front already owned by
+    clearing the `equipped` flag on the grander rows). A bare set of ids means
+    "everything owned is in use"."""
     for fid in reversed(FRONT_ORDER):
         if fid in owned:
-            return fid
+            row = owned[fid] if isinstance(owned, dict) else None
+            if row is None or getattr(row, "equipped", True) is not False:
+                return fid
     return "front_base"
+
+
+def fronts_owned(owned: dict | set | list) -> list[str]:
+    """Every front the merchant has paid for (the Humble Front is everyone's)."""
+    return [fid for fid in FRONT_ORDER if fid == "front_base" or fid in owned]
+
+
+def rent_terms(front: str) -> dict:
+    """{"fixed", "share_pct", "text"}: what a night under this front costs."""
+    f = FRONTS.get(front) or FRONTS["front_base"]
+    fixed, pct = int(f["rent"]), int(f["rent_share_pct"])
+    text = (f"{fixed} a night, plus {pct}% of the day's takings" if pct
+            else f"{fixed} a night, whatever the day took")
+    return {"fixed": fixed, "share_pct": pct, "text": text}
+
+
+def rent_for(front: str, takings: int) -> dict:
+    """{"fixed", "share_pct", "takings", "share", "due"} for one night. Integer
+    coppers throughout; the share rounds down."""
+    t = rent_terms(front)
+    takings = max(0, int(takings or 0))
+    share = takings * t["share_pct"] // 100
+    return {"fixed": t["fixed"], "share_pct": t["share_pct"], "takings": takings,
+            "share": share, "due": t["fixed"] + share}
 
 
 def equipped_ids(owned: dict[str, PlayerCosmetic]) -> list[str]:
     return [pid for pid in PIECES if pid in owned and owned[pid].equipped]
 
 
-def slots_of(player: Player, front: str, equipped: list[str]) -> dict:
+def slots_of(player: Player, front: str, equipped: list[str],
+             owned: dict | set | list | None = None) -> dict:
+    """Dressing spots: rank + front + bought, never more than MAX_SLOTS. Pass
+    `owned` so bought spots count (without it only rank and front do)."""
     rank = renown_svc.rank_of(int(player.renown or 0))
-    return {"open": RANK_SLOTS[rank.id] + FRONTS[front]["slots"], "used": len(equipped)}
+    by_rank, by_front = RANK_SLOTS[rank.id], FRONTS[front]["slots"]
+    bought = spots_bought(owned) if owned is not None else 0
+    return {"open": min(MAX_SLOTS, by_rank + by_front + bought), "used": len(equipped),
+            "rank": by_rank, "front": by_front, "bought": bought, "max": MAX_SLOTS}
 
 
-def perks_of(equipped: list[str], front: str = "front_base") -> dict:
-    """What the dressing adds, clamped to PERK_CAPS (the stated maximum)."""
+def next_spot(player: Player, slots: dict) -> dict | None:
+    """The next spot for sale, or None (both bought, or the shop has ten)."""
+    n = int(slots.get("bought") or 0)
+    if n >= len(SPOT_PRICES) or slots["open"] >= MAX_SLOTS:
+        return None
+    price = SPOT_PRICES[n]
+    return {"n": n + 1, "price": price, "affordable": player.coins >= price,
+            "short": max(0, price - int(player.coins or 0))}
+
+
+def perks_of(equipped: list[str], front: str = "front_base",
+             grades: dict[str, int] | None = None) -> dict:
+    """What the dressing adds, clamped to PERK_CAPS (the stated maximum).
+    `grades` is {piece id: grade} for the pieces above Plain."""
     out = dict(PERK_ZERO)
     out["walk_ins"] += FRONTS[front]["walk_ins"]
+    grades = grades or {}
     for pid in equipped:
-        perk = PIECES[pid]["perk"]
+        g = int(grades.get(pid, 0) or 0)
+        perk = perk_at(PIECES[pid], g)
         kind, value = perk["kind"], perk["value"]
         if kind == "forecast":
             out["forecast"] = True
@@ -266,6 +397,9 @@ def perks_of(equipped: list[str], front: str = "front_base") -> dict:
             out["streak_start"] = max(STREAK_START_FLOOR, min(out["streak_start"], value))
         else:
             out[kind] += value
+        extra = grade_perk_at(pid, g)
+        if extra:
+            out[extra["kind"]] += extra["value"]
     for kind, cap in PERK_CAPS.items():
         out[kind] = min(out[kind], cap)
     return out
@@ -280,18 +414,37 @@ def list_price(owned: dict | set | list) -> int:
     for cid in owned:
         if cid in FRONTS:
             total += int(FRONTS[cid]["price"])
+        elif cid in SPOT_IDS:
+            total += SPOT_PRICES[SPOT_IDS.index(cid)]
         elif cid in PIECES and not PIECES[cid]["earned_by"]:
             total += int(PIECES[cid]["price"] or 0)
+            # grades are counted at cost too (a mapping knows them: its values
+            # are the rows, or plain grade numbers)
+            row = owned[cid] if isinstance(owned, dict) else None
+            top = row if isinstance(row, int) else int(getattr(row, "grade", 0) or 0)
+            for g in range(1, min(MAX_GRADE, int(top or 0)) + 1):
+                total += grade_price(PIECES[cid], g)
     return total
 
 
+def full_gilded_price(spots: int = MAX_SLOTS) -> int:
+    """What the ten dearest pieces for sale cost, bought and gilded: the far
+    end of the ladder, quoted on the kit screen so the top is in sight."""
+    dear = sorted((int(p["price"]) for p in PIECES.values()
+                   if p["price"] is not None and not p["earned_by"]), reverse=True)[:spots]
+    return sum(dear) * sum(GRADE_COST_MULT)
+
+
 async def dressing(db: AsyncSession, player: Player) -> dict:
-    """{"front", "equipped", "perks", "slots"} for a player (pure read)."""
+    """{"front", "equipped", "grades", "perks", "slots"} for a player (pure read)."""
     owned = await owned_rows(db, player)
     front = front_of(owned)
     eq = equipped_ids(owned)
-    return {"front": front, "equipped": eq, "perks": perks_of(eq, front),
-            "slots": slots_of(player, front, eq)}
+    grades = grades_of(owned)
+    slots = slots_of(player, front, eq, owned)
+    slots["next_spot"] = next_spot(player, slots)
+    return {"front": front, "equipped": eq, "grades": grades,
+            "perks": perks_of(eq, front, grades), "slots": slots}
 
 
 # -- views -------------------------------------------------------------------------------
@@ -307,19 +460,39 @@ def _locked(player: Player, piece: dict, owned: bool) -> str | None:
     return None
 
 
+def _grade_ladder(piece: dict) -> list[dict]:
+    return [{"grade": g, "name": GRADE_NAMES[g], "price": grade_price(piece, g),
+             "perk_text": perk_text(piece, g)} for g in range(max_grade(piece) + 1)]
+
+
 async def kit_view(db: AsyncSession, player: Player) -> dict:
     owned = await owned_rows(db, player)
     front = front_of(owned)
     eq = equipped_ids(owned)
+    grades = grades_of(owned)
+    coins = int(player.coins or 0)
     pieces = []
     for pid, p in PIECES.items():
         is_owned = pid in owned
+        g = int(grades.get(pid, 0))
+        top = max_grade(p)
+        nxt = None
+        if is_owned and g < top:
+            cost = grade_price(p, g + 1)
+            nxt = {"grade": g + 1, "name": GRADE_NAMES[g + 1], "price": cost,
+                   "affordable": coins >= cost, "short": max(0, cost - coins),
+                   "perk": perk_at(p, g + 1), "perk_text": perk_text(p, g + 1)}
         pieces.append({
             "id": pid, "name": p["name"], "slot": p["slot"], "layer": p["layer"],
             "icon": p["icon"], "where": p["where"], "place": p["place"],
             "price": p["price"], "earned_by": p["earned_by"],
             "earn_hint": p.get("earn_hint"), "rank": p["rank"],
-            "perk": p["perk"], "perk_text": perk_text(p), "blurb": p["blurb"],
+            # the piece at ITS grade (the plain piece is `base_perk`)
+            "perk": perk_at(p, g), "perk_text": perk_text(p, g), "base_perk": p["perk"],
+            "grade": g, "grade_name": GRADE_NAMES[g], "max_grade": top,
+            "grade_perk": grade_perk_at(pid, g), "next_grade": nxt,
+            "grades": _grade_ladder(p),
+            "blurb": p["blurb"],
             "owned": is_owned, "equipped": pid in eq,
             "affordable": p["price"] is not None and player.coins >= p["price"],
             "locked": _locked(player, p, is_owned),
@@ -338,14 +511,20 @@ async def kit_view(db: AsyncSession, player: Player) -> dict:
         if f["walk_ins"]:
             bits.append(f"+{f['walk_ins']} walk-in" + ("s" if f["walk_ins"] > 1 else ""))
         fronts.append({"id": fid, "name": f["name"], "price": f["price"], "rank": f["rank"],
-                       "rent": f["rent"],
+                       "rent": f["rent"], "rent_share_pct": f["rent_share_pct"],
+                       "rent_text": rent_terms(fid)["text"],
                        "owned": has, "current": fid == front, "locked": locked,
                        "affordable": player.coins >= f["price"],
                        "perk_text": ", ".join(bits) or "where everyone starts",
                        "blurb": f["blurb"]})
-    return {"pieces": pieces, "slots": slots_of(player, front, eq), "front": front,
-            "fronts": fronts, "equipped": eq, "perks": perks_of(eq, front),
-            "perk_caps": dict(PERK_CAPS), "rent": FRONTS[front]["rent"]}
+    slots = slots_of(player, front, eq, owned)
+    slots["next_spot"] = next_spot(player, slots)
+    return {"pieces": pieces, "slots": slots, "front": front,
+            "fronts": fronts, "equipped": eq, "grades": grades,
+            "perks": perks_of(eq, front, grades),
+            "perk_caps": dict(PERK_CAPS), "rent": FRONTS[front]["rent"],
+            "rent_terms": rent_terms(front),
+            "kit_value": {"spent": list_price(owned), "full_gilded": full_gilded_price()}}
 
 
 # -- actions -----------------------------------------------------------------------------
@@ -372,7 +551,7 @@ async def buy(db: AsyncSession, world: World, player: Player, piece_id: str) -> 
     eq = equipped_ids(owned)
     auto = False
     clash = [e for e in eq if PIECES[e]["slot"] == piece["slot"]]
-    if not clash and len(eq) < slots_of(player, front, eq)["open"]:
+    if not clash and len(eq) < slots_of(player, front, eq, owned)["open"]:
         row.equipped = True
         auto = True
     player.last_active_day = world.world_day
@@ -401,7 +580,7 @@ async def equip(db: AsyncSession, world: World, player: Player, piece_id: str,
             owned[clash[0]].equipped = False
             swapped = clash[0]
             eq = [e for e in eq if e != clash[0]]
-        if len(eq) >= slots_of(player, front, eq)["open"]:
+        if len(eq) >= slots_of(player, front, eq, owned)["open"]:
             if swapped:                    # undo: the refusal must not half-apply
                 owned[swapped].equipped = True
             raise GameError("All your dressing slots are full. Take something down first.")
@@ -435,6 +614,79 @@ async def buy_front(db: AsyncSession, world: World, player: Player, front_id: st
     return {"bought": front_id, "coins": player.coins}
 
 
+async def grade_up(db: AsyncSession, world: World, player: Player, piece_id: str) -> dict:
+    """Raise an owned piece one grade: Plain to Fine (2x list), Fine to Gilded
+    (5x list). The grade stays with the piece when it is taken down."""
+    piece = PIECES.get(piece_id)
+    if piece is None:
+        raise GameError("That is not in your kit.")
+    owned = await owned_rows(db, player)
+    row = owned.get(piece_id)
+    if row is None:
+        raise GameError("You do not own that yet.")
+    if max_grade(piece) == 0:
+        raise GameError("That one is earned, and stays as it is.")
+    g = int(row.grade or 0)
+    if g >= MAX_GRADE:
+        raise GameError("It is already gilded. There is no finer.")
+    price = grade_price(piece, g + 1)
+    adjust_coins(player, -price)
+    row.grade = g + 1
+    player.last_active_day = world.world_day
+    await emit(db, world, "kit_graded",
+               {"id": piece_id, "name": piece["name"], "grade": g + 1,
+                "grade_name": GRADE_NAMES[g + 1], "price": price}, actor=player.id)
+    return {"graded": piece_id, "grade": g + 1, "grade_name": GRADE_NAMES[g + 1],
+            "paid": price, "coins": player.coins}
+
+
+async def buy_spot(db: AsyncSession, world: World, player: Player) -> dict:
+    """Buy the next extra dressing spot (two for sale, never past ten spots)."""
+    owned = await owned_rows(db, player)
+    front = front_of(owned)
+    slots = slots_of(player, front, equipped_ids(owned), owned)
+    nxt = next_spot(player, slots)
+    if nxt is None:
+        raise GameError("Your shop has every spot the street allows.")
+    price = int(nxt["price"])
+    adjust_coins(player, -price)
+    sid = SPOT_IDS[nxt["n"] - 1]
+    db.add(PlayerCosmetic(world_id=world.id, player_id=player.id, cosmetic_id=sid,
+                          equipped=False))
+    player.last_active_day = world.world_day
+    await emit(db, world, "kit_bought", {"id": sid, "price": price, "spot": True},
+               actor=player.id)
+    return {"bought_spot": nxt["n"], "paid": price, "coins": player.coins}
+
+
+async def move_front(db: AsyncSession, world: World, player: Player, front_id: str) -> dict:
+    """Trade down (or back up) to a front the merchant already owns. Nothing
+    is bought or refunded; the dressing must fit the smaller front first. The
+    landlord bills a day at the grandest front the shop stood under that day
+    (services/shopfront.charge_rent reads the `front_moved` events), so a move
+    just before the close saves nothing tonight."""
+    if front_id not in FRONTS:
+        raise GameError("There is no such shopfront.")
+    owned = await owned_rows(db, player)
+    if front_id != "front_base" and front_id not in owned:
+        raise GameError(f"You do not own the {FRONTS[front_id]['name']} yet.")
+    was = front_of(owned)
+    if front_id == was:
+        raise GameError(f"Your shop is already under the {FRONTS[front_id]['name']}.")
+    eq = equipped_ids(owned)
+    room = slots_of(player, front_id, eq, owned)["open"]
+    if len(eq) > room:
+        raise GameError(f"Take a piece down first: the {FRONTS[front_id]['name']} has room "
+                        f"for {room}.")
+    target = FRONT_ORDER.index(front_id)
+    for fid in FRONT_ORDER[1:]:
+        if fid in owned:
+            owned[fid].equipped = FRONT_ORDER.index(fid) <= target
+    player.last_active_day = world.world_day
+    await emit(db, world, "front_moved", {"from": was, "to": front_id}, actor=player.id)
+    return {"moved": front_id, "from": was}
+
+
 async def grant_piece(db: AsyncSession, world: World, player: Player, piece_id: str,
                       reason: str) -> dict | None:
     """Hand a player an EARNED piece (a keepsake, the Trophy Shelf, a house
@@ -453,12 +705,35 @@ async def grant_piece(db: AsyncSession, world: World, player: Player, piece_id: 
     front = front_of(owned)
     eq = equipped_ids(owned)
     clash = [e for e in eq if PIECES[e]["slot"] == piece["slot"]]
-    if not clash and len(eq) < slots_of(player, front, eq)["open"]:
+    if not clash and len(eq) < slots_of(player, front, eq, owned)["open"]:
         row.equipped = True
     await emit(db, world, "kit_earned",
                {"id": piece_id, "name": piece["name"], "reason": reason,
                 "equipped": bool(row.equipped)}, actor=player.id)
     return {"id": piece_id, "name": piece["name"], "equipped": bool(row.equipped)}
+
+
+async def award_piece(db: AsyncSession, world: World, player: Player, piece_id: str,
+                      grade: int, reason: str) -> dict:
+    """Hand over a piece AT A GRADE (the Ring's prize cart): a piece not owned
+    arrives at that grade, hung when its slot and a spot are free; a piece
+    already owned is raised to it (never lowered). Nothing is charged here:
+    the caller has already been paid through the ledger."""
+    piece = PIECES[piece_id]
+    owned = await owned_rows(db, player)
+    row = owned.get(piece_id)
+    if row is None:
+        await grant_piece(db, world, player, piece_id, reason)
+        await db.flush()
+        row = (await owned_rows(db, player))[piece_id]
+    grade = max(0, min(max_grade(piece), int(grade)))
+    if grade > int(row.grade or 0):
+        row.grade = grade
+        await emit(db, world, "kit_graded",
+                   {"id": piece_id, "name": piece["name"], "grade": grade,
+                    "grade_name": GRADE_NAMES[grade], "price": 0, "reason": reason},
+                   actor=player.id)
+    return {"id": piece_id, "grade": int(row.grade or 0), "equipped": bool(row.equipped)}
 
 
 # -- seeds and the dev kit: a believable kit without a shopping trip -------------------------
@@ -509,7 +784,8 @@ def best_front_for(player: Player, budget: int | None = None) -> str:
 async def outfit(db: AsyncSession, world: World, player: Player, *,
                  own: list[str] | None = None, hang: list[str] | None = None,
                  front: str | None = None, rng=None, fill: float = 1.0,
-                 budget: int | None = None) -> dict:
+                 budget: int | None = None, grades: dict[str, int] | None = None,
+                 spots: int = 0) -> dict:
     """Give a player kit and hang it, for seeds, the demo visitor and dev
     presets. Nothing is charged: this dresses a life that is meant to look
     already lived, it is not a purchase.
@@ -522,8 +798,15 @@ async def outfit(db: AsyncSession, world: World, player: Player, *,
     `budget` (coppers; see `seed_budget`) makes the default wardrobe one the
     merchant could have paid for: the front comes out of it first (when
     `front` is not named) and each piece hung must fit in what is left.
-    Safe to call again; pieces already owned are kept."""
+    `grades` ({piece id: 1 | 2}) raises owned pieces; `spots` owns that many
+    bought dressing spots. Safe to call again; pieces already owned are kept."""
     owned = await owned_rows(db, player)
+    for sid in SPOT_IDS[:max(0, int(spots))]:
+        if sid not in owned:
+            row = PlayerCosmetic(world_id=world.id, player_id=player.id, cosmetic_id=sid,
+                                 equipped=False)
+            db.add(row)
+            owned[sid] = row
     rank_id = renown_svc.rank_of(int(player.renown or 0)).id
     if front is None and budget is not None:
         front = best_front_for(player, budget)
@@ -549,7 +832,7 @@ async def outfit(db: AsyncSession, world: World, player: Player, *,
     own = [pid for pid in own if pid in PIECES]
     wanted = [pid for pid in (hang if hang is not None else own) if pid in PIECES]
     eq = equipped_ids(owned)
-    room = slots_of(player, front, eq)["open"]
+    room = slots_of(player, front, eq, owned)["open"]
     if hang is None:
         room = max(1, round(room * fill)) if own else room
         own_hung: list[str] = []
@@ -597,5 +880,9 @@ async def outfit(db: AsyncSession, world: World, player: Player, *,
         taken.add(PIECES[pid]["slot"])
     await db.flush()
     eq = equipped_ids(owned)
+    for pid, g in (grades or {}).items():
+        if pid in owned and pid in PIECES:
+            owned[pid].grade = max(int(owned[pid].grade or 0), min(max_grade(PIECES[pid]), int(g)))
+    await db.flush()
     return {"front": front, "owned": [pid for pid in PIECES if pid in owned], "equipped": eq,
-            "slots": slots_of(player, front, eq)}
+            "grades": grades_of(owned), "slots": slots_of(player, front, eq, owned)}

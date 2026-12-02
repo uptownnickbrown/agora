@@ -51,7 +51,9 @@ def test_the_migration_chain_is_linear_with_the_stage4_order():
     downs = [d for d in chain.values() if d]
     assert len(downs) == len(set(downs)), "two revisions share a parent (a branch)"
     heads = set(chain) - set(downs)
-    assert heads == {"d6f2b4c8e0a3"}
+    # stage 5 adds one revision on top of the stage-4 chain
+    assert chain.get("e7a3c5d9f1b4") == "d6f2b4c8e0a3"
+    assert heads == {"e7a3c5d9f1b4"}
     # every revision reaches the base
     for rev in chain:
         seen, cur = set(), rev

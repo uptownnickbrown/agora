@@ -63,7 +63,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import template as T
-from ..models import HaggleSession, Inventory, Player, World
+from ..models import Facility, GrandOrder, HaggleSession, Inventory, Player, ShopListing, World
 from . import caravan_lines as lines
 from .common import GameError, adjust_coins, adjust_goods, emit
 from .worlds import seed_root
@@ -87,6 +87,17 @@ PURSE_PER_WEEK = 100
 LOT_SHARE = (0.35, 1.0)
 LOT_MAX = 20
 MIN_HELD = 2                  # a merchant with one of something is not asked for it
+# Stage 5: a haggle plays for real money. Once a merchant has a rush to their
+# name the lot is worth 20 to 35% of their average rush (three days), when
+# that is more than the purse rule above gives, and may run past LOT_MAX.
+STAKE_SHARE = (0.20, 0.35)
+STAKE_DAYS = 3
+LOT_MAX_STAKED = 60
+# What each specialty makes, first step to last: the goods a visitor comes
+# asking for, and (all but the last) what a selling visitor brings.
+CHAINS = {"grain": ("grain", "flour", "bread"),
+          "wool": ("wool", "cloth", "garments", "tapestries"),
+          "wood": ("wood", "lumber", "tools")}
 # Where the opening sits when the reservation would put it somewhere silly:
 # a buyer never opens under 85% of the Market, a seller never over 120%.
 OPEN_FLOOR_BUY = 0.85
@@ -341,6 +352,8 @@ def _reveal(session: HaggleSession, terms: Terms) -> dict:
         "surplus": {"total": surplus, "yours": 0, "theirs": 0, "your_share_pct": None,
                     "below_market": False},
         "left_on_table": None, "vs_market": None, "verdict": None,
+        # coppers a unit the visitor would still have moved past the price struck
+        "room_left": None,
     }
     price = session.accepted_price
     if session.state != "accepted" or price is None:
@@ -358,6 +371,7 @@ def _reveal(session: HaggleSession, terms: Terms) -> dict:
     out["surplus"].update({
         "yours": mine, "theirs": theirs, "your_share_pct": share, "below_market": mine < 0})
     out["left_on_table"] = theirs
+    out["room_left"] = abs(limit - price)
     out["vs_market"] = mine
     out["verdict"] = ("below_market" if mine < 0
                       else "silver_tongue" if share is not None and share >= SILVER_TONGUE_SHARE
@@ -470,6 +484,10 @@ def _view(world: World, player: Player, session: HaggleSession, *, held: int,
         "stances": stances,
         "memory": meta.get("memory"),
         "condition": meta.get("condition"),
+        # Stage 5: what the lot is worth at today's price, against the
+        # merchant's average rush, and the one number "the Market pays" means.
+        "stake": meta.get("stake"), "market_ref": terms.going,
+        "in_chain": bool(meta.get("in_chain")),
         "you_hold": held, "purse": player.coins, "can_cover": can_cover,
         "most_you_can_pay": None if buys else player.coins // max(1, session.qty),
         "talk": talk,
@@ -488,6 +506,7 @@ async def view(db: AsyncSession, world: World, player: Player, session: HaggleSe
     out = _view(world, player, session,
                 held=await _held(db, world, player, session.good_id),
                 seen=len(await sessions_today(db, world, player)))
+    out["grand_order"] = await grand_order_view(db, world, player)
     out.update(extra)
     return out
 
@@ -531,6 +550,27 @@ def _condition_note(side: str, good_id: str, kinds: list[str], lean: str) -> str
             else f"With the {cause}, visitors will let {good} go cheaper.")
 
 
+async def chain_of(db: AsyncSession, world: World, player: Player) -> tuple[set[str], set[str]]:
+    """(makes, needs) for this merchant: the goods of their own chain (their
+    specialty's ladder, what their works turn out, what is on their shelves)
+    and the inputs those goods are made from. A pure read."""
+    makes = set(CHAINS.get(player.aptitude_good or "", ()))
+    for kind in (await db.scalars(select(Facility.kind).where(
+            Facility.world_id == world.id, Facility.player_id == player.id))).all():
+        fdef = T.FACILITIES.get(kind)
+        if fdef:
+            makes.add(fdef.output)
+    makes.update((await db.scalars(select(ShopListing.good_id).where(
+        ShopListing.world_id == world.id, ShopListing.player_id == player.id,
+        ShopListing.qty > 0))).all())
+    needs: set[str] = set()
+    for g in makes:
+        recipe = T.RECIPES.get(g)
+        if recipe and recipe.unlock_week <= int(world.current_week or 1):
+            needs.update(recipe.inputs)
+    return makes, needs
+
+
 async def _deal(db: AsyncSession, world: World, player: Player, slot: int,
                 earlier: list[HaggleSession]) -> HaggleSession:
     """Today's visitor for this merchant: who, what, how many, their hidden
@@ -545,20 +585,27 @@ async def _deal(db: AsyncSession, world: World, player: Player, slot: int,
     board = await going_map(db, world)
 
     def ref_for(good_id: str, selling: bool) -> int:
-        # The traveller knows what the square is paying TODAY, not only where
-        # it closed last night: after a crash a buyer who still paid over
-        # yesterday's price would be free money for anyone who restocked at
-        # dawn. Two figures, both held inside the town's ladder band: the last
-        # settled day and the board's live price. A buying visitor reasons from
-        # the LOWER of the two and a selling one from the HIGHER, so a print a
-        # student makes can only ever move the visitor against that student.
+        # The traveller anchors on what the square is paying TODAY, inside the
+        # town's ladder band, never on where it closed last night (after a
+        # crash a buyer who still paid over yesterday's price was free money
+        # for anyone who restocked at dawn). A BUYING visitor reasons from the
+        # day's reference price (`going`: it follows the board down at once and
+        # up only a tenth over the last settled day, so one print cannot talk
+        # them up) and never from more than the board's live price. A SELLING
+        # visitor reasons from the higher of the live price and the last
+        # settled day, so a merchant who dumps a few units to crash the board
+        # does not get their lot cheaper for it. Either way a print a student
+        # makes can only move the visitor against that student.
         info = board.get(good_id) or {}
         lo, hi = info.get("band") or (1, 10 ** 9)
         anchor = T.GOODS[good_id].anchor
         live = max(lo, min(hi, int(info.get("market") or anchor)))
+        today = max(lo, min(hi, int(info.get("going") or live)))
+        if not selling:
+            return max(1, min(today, live))
         settle = int(info.get("settle") or info.get("last_close") or live)
         settle = max(lo, min(hi, settle))
-        return max(1, max(settle, live) if selling else min(settle, live))
+        return max(1, settle, live)
 
     async def going(good_id: str, selling: bool = False) -> int:
         return ref_for(good_id, selling)
@@ -575,6 +622,18 @@ async def _deal(db: AsyncSession, world: World, player: Player, slot: int,
     sellable = [g for g in sellable if g not in seen_goods] or sellable
     purse = PURSE_BASE + PURSE_PER_WEEK * max(1, int(world.current_week or 1))
     lot_share = LOT_SHARE[0] + rng.random() * (LOT_SHARE[1] - LOT_SHARE[0])
+    # Stage 5: the stake. The same draw that sizes the lot against the purse
+    # places it between 20 and 35% of the merchant's average rush; the lot is
+    # worth the larger of the two.
+    from . import stats
+
+    makes, needs = await chain_of(db, world, player)
+    avg_rush = await stats.avg_rush(db, world, player, STAKE_DAYS)
+    stake_share = STAKE_SHARE[0] + ((lot_share - LOT_SHARE[0]) / (LOT_SHARE[1] - LOT_SHARE[0])
+                                    ) * (STAKE_SHARE[1] - STAKE_SHARE[0])
+    stake_value = round(avg_rush * stake_share)
+    lot_value = max(purse * lot_share, stake_value)
+    lot_cap = LOT_MAX_STAKED if stake_value > purse * lot_share else LOT_MAX
     draw = rng.random()          # where in their range the limit falls
     open_draw = rng.random()     # where in the persona's range the opening falls
     face_draw = rng.random()
@@ -601,7 +660,7 @@ async def _deal(db: AsyncSession, world: World, player: Player, slot: int,
         return pool[int(face_draw * len(pool)) % len(pool)]
 
     def lot_of(ref: int) -> int:
-        return max(1, min(LOT_MAX, round(purse * lot_share / ref)))
+        return max(1, min(lot_cap, round(lot_value / ref)))
 
     # Only a lot that matters: what the visitor could take of a holding must be
     # worth a real share of their purse, or they have come to sell instead.
@@ -613,7 +672,9 @@ async def _deal(db: AsyncSession, world: World, player: Player, slot: int,
         side = "npc_buys"
         # Drawn to the merchant's best lot: the more a holding is worth (up to
         # a purse), the likelier it is the thing they came for.
-        worth = [min(purse, refs[g] * min(held[g], LOT_MAX)) for g in sellable]
+        # ... and to the merchant's own chain: what they make counts threefold.
+        worth = [min(max(purse, lot_value), refs[g] * min(held[g], lot_cap))
+                 * (3 if g in makes else 1) for g in sellable]
         good = rng.choices(sellable, weights=worth)[0]
         ref = refs[good]
         mult, cond = limit_mult(*BUY_RANGE, good)
@@ -623,7 +684,10 @@ async def _deal(db: AsyncSession, world: World, player: Player, slot: int,
     else:
         side = "npc_sells"
         pool = [g for g in unlocked if g not in seen_goods] or unlocked
-        good = pool[rng.randrange(len(pool))]
+        # A selling visitor brings what this merchant's chain is made from,
+        # when there is such a thing on the wagons today.
+        inputs = [g for g in pool if g in needs]
+        good = (inputs or pool)[rng.randrange(len(inputs or pool))]
         ref = await going(good, selling=True)
         mult, cond = limit_mult(*SELL_RANGE, good)
         reservation = max(3, round(ref * mult))
@@ -668,7 +732,11 @@ async def _deal(db: AsyncSession, world: World, player: Player, slot: int,
         opening=opening, current=opening, patience=patience, going=ref,
         talk=[], meta={},
     )
-    meta: dict = {"patience_max": patience}
+    meta: dict = {"patience_max": patience,
+                  "stake": {"value": int(ref * qty), "avg_rush": int(avg_rush),
+                            "share_pct": (max(1, round(ref * qty * 100 / avg_rush))
+                                          if avg_rush else None)},
+                  "in_chain": bool(good in makes or good in needs)}
     if cond:
         meta["condition"] = {**cond, "note": _condition_note(side, good, cond["kinds"],
                                                               cond["lean"])}
@@ -714,11 +782,13 @@ async def state(db: AsyncSession, world: World, player: Player, *,
         return await view(db, world, player, session)
     if not deal:
         return {"state": "none", "waiting": True,
-                "visitors": {"seen": 0, "limit": visitor_limit(player), "more": True}}
+                "visitors": {"seen": 0, "limit": visitor_limit(player), "more": True},
+                "grand_order": await grand_order_view(db, world, player)}
     preview = await _deal(db, world, player, 0, [])
     out = _view(world, player, preview,
                 held=await _held(db, world, player, preview.good_id), seen=0)
     out["waiting"] = True
+    out["grand_order"] = await grand_order_view(db, world, player)
     return out
 
 
@@ -994,6 +1064,244 @@ async def legacy_offer(db: AsyncSession, world: World, player: Player, price: in
 
 
 # -- a model-written line (optional flavour) -----------------------------------------------
+
+# -- the weekly grand order (stage 5) -------------------------------------------------------
+# Once a week a caravan asks for a wagonload: "twenty garments by tomorrow's
+# close, at 221 each". It is real money with a visible deadline, and the
+# question it puts is a production one: can the shop make (or buy in) that
+# many in time, and is it worth more here than over the counter?
+#
+# The order is worked out from the world's secret, the merchant's chain and
+# today's price, and is only STORED when the merchant answers it (accept or
+# decline), so GET /haggle stays a pure read. Coppers and goods move once, in
+# `order_deliver`, through services/common.py with a `grand_order_filled`
+# event. An accepted order that is not delivered by the close of its deadline
+# day is missed (the close marks it): it costs the order and nothing else.
+
+ORDER_FROM_WEEK = 2
+ORDER_OFFER_DAYS = (1, 2, 3, 4)       # day of the week it arrives (0 is the first day)
+ORDER_VALUE = (1.0, 1.5)              # of an average rush
+ORDER_VALUE_FLOOR = (400, 600, 900, 1200, 1600, 2200)      # by rank index
+ORDER_PREMIUM = (1.18, 1.32)          # over today's price
+ORDER_QTY = (6, 40)
+ORDER_RENOWN = 10
+ORDER_HOSTS = ("mirela", "tam", "alms", "sable", "vex")
+
+
+def _order_rng(world: World, player: Player, week: int) -> random.Random:
+    return random.Random(f"grand-order:{seed_root(world)}:{player.id}:{week}")
+
+
+def _order_week_start(world: World) -> int:
+    return int(world.world_day) - int(world.world_day) % T.DAYS_PER_WEEK
+
+
+async def _order_row(db: AsyncSession, world: World, player: Player, week: int,
+                     *, lock: bool = False) -> GrandOrder | None:
+    q = select(GrandOrder).where(GrandOrder.world_id == world.id,
+                                 GrandOrder.player_id == player.id, GrandOrder.week == week)
+    if lock:
+        q = q.with_for_update()
+    return await db.scalar(q)
+
+
+async def _order_terms(db: AsyncSession, world: World, player: Player) -> dict | None:
+    """This week's order as it stands right now for a merchant who has not yet
+    answered it: None before it arrives, after its deadline, in week 1, or
+    when nothing the merchant makes is traded yet."""
+    from . import renown as renown_svc
+    from . import stats
+    from .shops import going_map
+
+    week = int(world.current_week or 1)
+    if week < ORDER_FROM_WEEK or player.is_npc:
+        return None
+    rng = _order_rng(world, player, week)
+    offered = _order_week_start(world) + rng.choice(ORDER_OFFER_DAYS)
+    deadline = offered + 1
+    host = PERSONAS[rng.choice(ORDER_HOSTS)]
+    value_share = rng.uniform(*ORDER_VALUE)
+    premium = rng.uniform(*ORDER_PREMIUM)
+    pick = rng.random()
+    if not offered <= world.world_day <= deadline:
+        return None
+    makes, _needs = await chain_of(db, world, player)
+    board = await going_map(db, world)
+    made = sorted((g for g in makes if g in board and g in T.RECIPES
+                   and not T.GOODS[g].license_required
+                   and T.RECIPES[g].unlock_week <= week),
+                  key=lambda g: (-int(board[g]["going"]), g))
+    if not made:
+        return None
+    good = made[min(len(made) - 1, int(pick * min(2, len(made))))]   # one of the two dearest
+    info = board[good]
+    going = int(info["going"])
+    lo, hi = info.get("band") or (1, 10 ** 9)
+    unit = max(going + 1, min(int(hi), round(going * premium)))
+    rank = int(renown_svc.rank_view(int(player.renown or 0))["index"])
+    floor = ORDER_VALUE_FLOOR[max(0, min(len(ORDER_VALUE_FLOOR) - 1, rank))]
+    avg = await stats.avg_rush(db, world, player, STAKE_DAYS)
+    value = max(floor, round(avg * value_share))
+    qty = max(ORDER_QTY[0], min(ORDER_QTY[1], round(value / max(1, unit))))
+    return {"week": week, "visitor": host.id, "good_id": good, "qty": int(qty),
+            "unit": int(unit), "market_unit": going, "offered_day": int(offered),
+            "deadline_day": int(deadline)}
+
+
+def _order_public(world: World, o: dict, status: str, held: int, row_id=None) -> dict:
+    host = PERSONAS.get(o["visitor"]) or PERSONAS["tam"]
+    name = T.GOODS[o["good_id"]].name
+    total = int(o["qty"]) * int(o["unit"])
+    left = int(o["deadline_day"]) - int(world.world_day)
+    closes = "tonight's close" if left <= 0 else "tomorrow's close"
+    live = status in ("offered", "accepted")
+    if status == "filled":
+        line = (f"{host.name} took all {o['qty']} {name.lower()} and paid {total:,} coppers. "
+                "The wagons are loaded.")
+    elif status == "missed":
+        line = (f"{host.name} waited for {o['qty']} {name.lower()} and left without them. "
+                "The order is gone.")
+    elif status == "declined":
+        line = f"You sent {host.name} on. Another caravan will ask next week."
+    else:
+        line = (f"{host.name} wants {o['qty']} {name.lower()} by {closes}, at {o['unit']:,} "
+                f"each: {total:,} coppers for the lot.")
+    return {
+        "id": str(row_id) if row_id else None, "status": status, "week": int(o["week"]),
+        "visitor": {"id": f"caravan:{host.id}", "name": host.name, "portrait": host.art},
+        "good_id": o["good_id"], "name": name, "qty": int(o["qty"]), "unit": int(o["unit"]),
+        "total": total, "market_unit": int(o["market_unit"]),
+        "premium_pct": (round((int(o["unit"]) - int(o["market_unit"])) * 100
+                              / max(1, int(o["market_unit"])))),
+        "offered_day": int(o["offered_day"]), "deadline_day": int(o["deadline_day"]),
+        "days_left": max(0, left) if live else 0, "closes": closes if live else None,
+        "held": int(held), "can_deliver": status == "accepted" and held >= int(o["qty"]),
+        "line": line,
+    }
+
+
+def _order_of(row: GrandOrder) -> dict:
+    return {"week": row.week, "visitor": row.visitor, "good_id": row.good_id, "qty": row.qty,
+            "unit": row.unit, "market_unit": row.market_unit or row.unit,
+            "offered_day": row.offered_day, "deadline_day": row.deadline_day}
+
+
+async def grand_order_view(db: AsyncSession, world: World, player: Player) -> dict | None:
+    """The `grand_order` block every haggle payload carries. A pure read."""
+    week = int(world.current_week or 1)
+    row = await _order_row(db, world, player, week)
+    if row is not None:
+        status = row.status
+        if status == "accepted" and world.world_day > row.deadline_day:
+            status = "missed"            # the close will write it; the clock already says so
+        return _order_public(world, _order_of(row), status,
+                             await _held(db, world, player, row.good_id), row.id)
+    terms = await _order_terms(db, world, player)
+    if terms is None:
+        return None
+    return _order_public(world, terms, "offered",
+                         await _held(db, world, player, terms["good_id"]))
+
+
+async def _order_answer(db: AsyncSession, world: World, player: Player, status: str) -> dict:
+    week = int(world.current_week or 1)
+    row = await _order_row(db, world, player, week, lock=True)
+    if row is not None:
+        if row.status == status:
+            return {"grand_order": await grand_order_view(db, world, player)}
+        raise GameError("You have already answered this week's order.")
+    terms = await _order_terms(db, world, player)
+    if terms is None:
+        raise GameError("No caravan has a grand order for you today.")
+    row = GrandOrder(world_id=world.id, player_id=player.id, status=status, **terms)
+    try:
+        async with db.begin_nested():
+            db.add(row)
+            await db.flush()
+    except IntegrityError:
+        raise GameError("You have already answered this week's order.") from None
+    player.last_active_day = world.world_day
+    host = PERSONAS.get(row.visitor) or PERSONAS["tam"]
+    await emit(db, world, f"grand_order_{status}",
+               {"good": row.good_id, "qty": row.qty, "unit": row.unit,
+                "total": row.qty * row.unit, "deadline_day": row.deadline_day,
+                "visitor": host.name}, actor=player.id)
+    return {"grand_order": await grand_order_view(db, world, player)}
+
+
+async def order_accept(db: AsyncSession, world: World, player: Player) -> dict:
+    """POST /haggle/order/accept. No coppers move: it is a promise."""
+    return await _order_answer(db, world, player, "accepted")
+
+
+async def order_decline(db: AsyncSession, world: World, player: Player) -> dict:
+    return await _order_answer(db, world, player, "declined")
+
+
+async def order_deliver(db: AsyncSession, world: World, player: Player) -> dict:
+    """POST /haggle/order/deliver: hand over the whole lot from the pack and
+    be paid for it. The one place a grand order moves coppers or goods."""
+    from . import renown as renown_svc
+
+    week = int(world.current_week or 1)
+    row = await _order_row(db, world, player, week, lock=True)
+    if row is None or row.status in ("offered", "declined"):
+        raise GameError("Say yes to the order first, then bring the goods.")
+    host = PERSONAS.get(row.visitor) or PERSONAS["tam"]
+    if row.status == "filled":
+        raise GameError(f"{host.name} already has the lot, and you have been paid.")
+    if row.status == "missed" or world.world_day > row.deadline_day:
+        raise GameError(f"{host.name} has gone. The order closed with day {row.deadline_day}.")
+    held = await _held(db, world, player, row.good_id)
+    name = T.GOODS[row.good_id].name.lower()
+    if held < row.qty:
+        raise GameError(f"{host.name} wants all {row.qty} at once. You hold {held} "
+                        f"{name} in your pack"
+                        + (" (what is on your shelf does not count: take it down first)."
+                           if held < row.qty else "."))
+    total = int(row.qty) * int(row.unit)
+    await adjust_goods(db, world.id, player, row.good_id, -int(row.qty))
+    adjust_coins(player, total)
+    row.status = "filled"
+    row.settled_day = world.world_day
+    grant = await renown_svc.award(db, world, player, ORDER_RENOWN, "grand_order")
+    player.last_active_day = world.world_day
+    await emit(db, world, "grand_order_filled",
+               {"good": row.good_id, "qty": row.qty, "unit": row.unit, "total": total,
+                "market_unit": row.market_unit, "visitor": host.name}, actor=player.id)
+    return {"grand_order": await grand_order_view(db, world, player), "paid": total,
+            "coins": player.coins, "renown_gained": int(grant["amount"]),
+            "rank_up": grant["rank_up"]}
+
+
+async def settle_orders_for_close(db: AsyncSession, world: World) -> int:
+    """The daily close: an accepted order whose deadline is today and that was
+    not delivered is missed. Nothing is charged. Returns how many."""
+    rows = (await db.scalars(select(GrandOrder).where(
+        GrandOrder.world_id == world.id, GrandOrder.status == "accepted",
+        GrandOrder.deadline_day <= world.world_day))).all()
+    for row in rows:
+        row.status = "missed"
+        row.settled_day = world.world_day
+        host = PERSONAS.get(row.visitor) or PERSONAS["tam"]
+        await emit(db, world, "grand_order_missed",
+                   {"good": row.good_id, "qty": row.qty, "unit": row.unit,
+                    "visitor": host.name}, actor=row.player_id)
+    return len(rows)
+
+
+async def order_dawn(db: AsyncSession, world: World, player: Player) -> dict | None:
+    """The dawn report's `caravan_order`: an order that arrived this morning,
+    is due today, or was missed last night. None otherwise. A pure read."""
+    view = await grand_order_view(db, world, player)
+    if view is None:
+        return None
+    if view["status"] in ("offered", "accepted"):
+        return view
+    if view["status"] == "missed" and view["deadline_day"] == world.world_day - 1:
+        return view
+    return None
+
 
 FLAVOUR_TIMEOUT_S = 2.5   # the caravan_line route in pedagogy/llm.py uses this bound
 FLAVOUR_MAX_CHARS = 220

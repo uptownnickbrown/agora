@@ -209,18 +209,24 @@ MEAL_GOODS = ("bread", "fish")
 # a fifth more per unit than the lane, for the minute the rush takes. The
 # overnight shoppers are the bargain hunters who are left: they and the Shop
 # Row band keep the thin `overnight_premium`. Tips come from the kit only
-# today (olive tree, peacock, gilded rod) and never pass `tip_pct_cap`;
+# today (olive tree, peacock, gilded rod) and never pass `tip_pct_cap` (25
+# until stage 5 raised every kit cap by a quarter so grades still count);
 # `tip_pct_base` is what a kit-less tip would be if the rush ever pays one
 # (it does not yet: the number is here so it is set against the curve).
-RETAIL = {"premium": 1.40, "overnight_premium": 1.12, "tip_pct_base": 4, "tip_pct_cap": 25}
+RETAIL = {"premium": 1.40, "overnight_premium": 1.12, "tip_pct_base": 4, "tip_pct_cap": 31}
 
-# Rent: a small FIXED cost by shopfront tier, charged at each close whether or
-# not the shop sold anything (the fixed-cost lesson, shown at dawn). A grander
-# front brings more walk-ins and more dressing spots and costs more to keep.
-# About 2%, 5% and 12% of a mid-course day's income. Rent starts the day a
-# shop first has goods on a shelf; a shop that is shuttered (its keeper away
-# for RENT_GRACE_DAYS) owes nothing; and rent never takes the purse below zero.
+# Rent (stage 5: a lease share). Each front owes a FIXED part every night it
+# is open, whether or not it sold a thing, plus a SHARE of that day's shop
+# takings (rush sales and the overnight shoppers; never tips, never a sale to
+# a classmate on Shop Row). Balance v3 charged the fixed part alone, and a
+# player whose rush takes 3,000 never felt 80 a night: now the Grand Front
+# costs a skilled player 300 to 450 a night and a quiet day costs the same 80,
+# so which front to keep is a real fixed-against-variable decision. Rent
+# starts the day a shop first has goods on a shelf; a shop that is shuttered
+# (its keeper away for RENT_GRACE_DAYS) owes nothing; and rent never takes the
+# purse below zero. Numbers: S/design/BALANCE.md section 10.
 SHOP_RENT = {"front_base": 10, "front_fine": 35, "front_grand": 80}
+SHOP_RENT_SHARE_PCT = {"front_base": 0, "front_fine": 4, "front_grand": 8}
 RENT_GRACE_DAYS = 2
 
 # Rewards scale with the week so a chest in week 6 is worth opening: income
@@ -375,6 +381,16 @@ FOLK: dict[str, Persona] = {
         Persona("folk:nobleman", "Lord Pettibone", "townsfolk", "folk/nobleman"),
         Persona("folk:scholar", "Professor Inkwell", "townsfolk", "folk/scholar"),
         Persona("folk:weaver", "Master Thrum", "townsfolk", "folk/weaver"),
+        # Art pass 3 (stage 5): eight more faces for the Shop Rush. They shop
+        # at counters, not in the lanes: rushfolk.RUSH_BUYERS says for what.
+        Persona("folk:beekeeper", "Auntie Clover", "townsfolk", "folk/beekeeper"),
+        Persona("folk:lamplighter", "Old Wick", "townsfolk", "folk/lamplighter"),
+        Persona("folk:mother", "Meera Swift", "townsfolk", "folk/mother"),
+        Persona("folk:painter", "Lin Ochre", "townsfolk", "folk/painter"),
+        Persona("folk:stable_lad", "Kit Tolley", "townsfolk", "folk/stable_lad"),
+        Persona("folk:ratcatcher", "Ferris Nip", "townsfolk", "folk/ratcatcher"),
+        Persona("folk:clockmaker", "Master Tock", "townsfolk", "folk/clockmaker"),
+        Persona("folk:dandy", "Sir Percival Fopp", "townsfolk", "folk/dandy"),
         Persona("caravan:tam", "Old Tam", "caravan", "npc/caravan_tam"),
         Persona("caravan:mirela", "Mirela", "caravan", "npc/caravan_mirela"),
         Persona("caravan:sable", "Sable", "caravan", "npc/caravan_sable"),
@@ -424,6 +440,18 @@ GOOD_SELLERS: dict[str, tuple[str, ...]] = {
     "tapestries": ("caravan:mirela", "caravan:sable", "caravan:vex"),
     "tools": ("caravan:tam", "caravan:mirela", "caravan:alms"),
     "glowdye": ("caravan:sable", "caravan:mirela", "caravan:vex"),
+}
+
+# The Auction Ring's weekly prize cart (stage 5): the kit piece it carries at
+# Fine grade, by week (services/ring.py; a merchant who already has it at Fine
+# is offered another). The last week's cart carries the Ringmaster's Bell, a
+# keepsake nothing else sells. (id, the name the Crier prints.)
+RING_PRIZES: dict[int, str] = {2: "lantern", 3: "cat", 4: "olive_tree", 5: "sign_gilt",
+                               6: "fountain_small", 7: "bell_ring"}
+RING_PRIZE_NAMES: dict[str, str] = {
+    "lantern": "a Fine Brass Lantern", "cat": "Biscuit the Shop Cat, with a Fine collar",
+    "olive_tree": "a Fine Olive Tree", "sign_gilt": "a Fine Gilt Shop Sign",
+    "fountain_small": "a Fine Courtyard Fountain", "bell_ring": "the Ringmaster's Bell",
 }
 
 # The seven-week arc: scripted beats created at world launch (spec §6).
@@ -505,4 +533,15 @@ def standard_script(n_students: int) -> list[dict]:
                     "headline": "The town means to build a lighthouse"}},
         {"world_day": day(6, 5), "kind": "project_deadline", "params": {}},
         {"world_day": day(6, 7), "kind": "project_light", "params": {}},
+        # Stage 5: the Auction Ring's prize cart, announced on the last night
+        # of each week so the town reads it on the first morning of the next.
+        *[{"world_day": day(week - 1, 6), "kind": "announce",
+           "params": {"title": "A prize cart rolls into the Auction Ring",
+                      "body": (f"This week the Ring is selling {RING_PRIZE_NAMES[piece]}"
+                               + (", a keepsake no shop in town stocks. "
+                                  if piece == "bell_ring" else ". ")
+                               + "The price starts high and falls until somebody takes it, "
+                               "and the well-off of the town have their eye on it too. "
+                               "Every merchant gets one go.")}}
+          for week, piece in sorted(RING_PRIZES.items())],
     ]

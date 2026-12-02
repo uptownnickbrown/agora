@@ -700,6 +700,9 @@ ACHIEVEMENTS = {
     "puzzle_week": "Ledger Sage",
     "silver_tongue": "Silver Tongue",
     "harbour_steward": "Friend of the Harbour",
+    # The Patrons' Wall (services/patron.py)
+    "patron": "Patron of the Town",
+    "first_patron": "First Patron of Agora",
 }
 
 

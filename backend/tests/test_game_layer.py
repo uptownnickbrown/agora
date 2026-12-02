@@ -396,9 +396,18 @@ async def test_errands_are_dealt_deterministically(game):
     assert first == await _errands(game, alice)
     assert first["day"] == 0 and first["of"] == 3 and first["done"] == 0
     assert not first["all_done"] and first["collectable"] == 0
-    assert first["chest"] == {"claimable": False, "claimed": False, "crates": 3,
-                              "bonus_renown": errands_svc.FULL_SET_RENOWN,
-                              "picked": None, "reward": None, "reveal": None}
+    chest = dict(first["chest"])
+    offer = chest.pop("offer")
+    assert chest == {"claimable": False, "claimed": False, "crates": 3,
+                     "bonus_renown": errands_svc.FULL_SET_RENOWN,
+                     "picked": None, "reward": None, "reveal": None}
+    # Stage 5: three shut crates, labelled by kind (three different kinds, one
+    # of them coppers), with no amount anywhere on a label.
+    assert [o["crate"] for o in offer] == [0, 1, 2]
+    assert len({o["kind"] for o in offer}) == 3 and "coins" in {o["kind"] for o in offer}
+    assert all(o["label"] and o["icon"] and not any(ch.isdigit() for ch in o["label"])
+               for o in offer)
+    assert all(set(o) <= {"crate", "kind", "label", "icon", "good_id"} for o in offer)
     assert [i["slot"] for i in first["items"]] == ["easy", "trade", "work"]
     assert [i["renown"] for i in first["items"]] == [10, 15, 20]
     for item in first["items"]:
@@ -499,10 +508,15 @@ def test_every_errand_kind_reads_the_ledger():
         rushes=1, rush_stars=4, visits=2, forecasts=1, released=2,
         sold_qty=5, sold_coins=150, bought_qty=0, bought_coins=0)
     want = {"puzzle": 1, "check": 2, "crier": 1, "haggle": 1, "fish": 2, "meal": 1,
-            "sell": 5, "buy": 0, "shop": 6, "trade_both": 1, "craft": 3,
+            # trade_both: a sale (5 at the Market, 4 over the counter) and a purchase
+            # (none at the Market, 2 on Shop Row: stage 5 counts the Row and the counter)
+            "sell": 5, "buy": 0, "shop": 6, "trade_both": 2, "craft": 3,
             "rush": 1, "rush_stars": 4, "visit": 2,
             "forecast": 1, "land": 3, "release": 2,
             "effort": 5 + 6 + 2 * T.BALANCE["fishing_effort_cost"], "revenue": 270}
+    # no purchase anywhere: only the sale half is done
+    alone = errands_svc.DayLedger(shop_sold=4)
+    assert errands_svc.progress_of({"kind": "trade_both", "target": 2}, alone) == 1
     for kind, expected in want.items():
         assert errands_svc.progress_of({"kind": kind, "target": 1}, led) == expected, kind
     assert errands_svc.progress_of({"kind": "gather", "good": "wool"}, led) == 9
@@ -576,12 +590,15 @@ async def test_chest_needs_all_three_and_opens_exactly_once(game):
     assert out["crate"] == 1 and len(out["crates"]) == 3
     assert [c["picked"] for c in out["crates"]] == [False, True, False]
     assert out["crates"][1]["kind"] == out["reward"]["kind"]
-    assert {c["kind"] for c in out["crates"]} <= {"coins", "effort", "renown"}
-    assert any(c["kind"] == "coins" for c in out["crates"])
+    # Stage 5: three DIFFERENT kinds, one of them always coppers.
+    kinds = [c["kind"] for c in out["crates"]]
+    assert len(set(kinds)) == 3 and "coins" in kinds
+    assert set(kinds) <= {"coins", "effort", "renown", "stock", "fish", "kit"}
     for c in out["crates"]:
         assert c["label"]
         if c["kind"] == "coins":
             # balance v3: 30-90 at the week-1 scale, x1.5 in the fixture's week 2
+            # (the floor: with no rush behind her the crate is not sized up)
             assert T.scaled(30, 2) <= c["amount"] <= T.scaled(90, 2) and c["amount"] % 5 == 0
     # The claim collected the three errands (10 + 15 + 20) and the full-set bonus.
     assert [c["kind"] for c in out["collected"]] == ["crier", "sell", "gather"]
@@ -599,6 +616,10 @@ async def test_chest_needs_all_three_and_opens_exactly_once(game):
         # already have put Alice over it, in which case the crate adds nothing).
         assert reward["gained"] == max(0, min(reward["amount"],
                                               T.BALANCE["effort_cap"] - before["effort"]))
+    elif reward["kind"] in ("stock", "fish"):
+        inv = (await _state(game, alice))["inventory"]
+        assert reward["gained"] == reward["amount"] >= 1
+        assert inv[reward["good_id"]] >= reward["amount"]
     assert await _count(game, EconEvent, EconEvent.kind == "errand_chest") == 1
 
     # Exactly once: a second pick, of any crate, is refused and pays nothing.
@@ -637,10 +658,20 @@ async def test_chest_contents_are_fixed_before_the_choice(game):
                     <= T.scaled(hi, world.current_week)
                 assert c["amount"] % 5 == 0
             elif c["kind"] == "effort":
-                assert c["amount"] == 5
-            else:
+                assert c["amount"] in errands_svc.CHEST_EFFORTS
+            elif c["kind"] == "renown":
                 assert c["amount"] in errands_svc.CHEST_RENOWN
-    assert kinds == {"coins", "effort", "renown"}
+            elif c["kind"] == "fish":
+                assert c["good_id"] == "fish" and 3 <= c["amount"] <= 5
+            elif c["kind"] == "stock":
+                assert c["good_id"] in T.GOODS and T.GOODS[c["good_id"]].unlock_week <= 2
+            else:
+                assert c["kind"] == "kit" and c["amount"] == 1
+        # stage 5: three different kinds every day, one of them always coppers
+        assert len({c["kind"] for c in dealt}) == 3 and any(c["kind"] == "coins" for c in dealt)
+        assert errands_svc.offer(world, player, day) == errands_svc.offer(world, player, day)
+        assert [o["kind"] for o in errands_svc.offer(world, player, day)] == [c["kind"] for c in dealt]
+    assert kinds == {"coins", "effort", "renown", "stock", "fish", "kit"}
 
 
 async def test_a_new_day_deals_new_errands_and_a_new_chest(game):

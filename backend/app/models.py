@@ -505,6 +505,9 @@ class PlayerCosmetic(Base):
     player_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("players.id"), index=True)
     cosmetic_id: Mapped[str] = mapped_column(String(60))
     equipped: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Stage 5: 0 Plain, 1 Fine, 2 Gilded (services/shopkit.py). Kept when the
+    # piece is taken down or swapped.
+    grade: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class MerchantRun(Base):
@@ -827,6 +830,10 @@ class RingCart(TimestampMixin, Base):
     renown: Mapped[int] = mapped_column(Integer, default=0)
     reveal: Mapped[dict | None] = mapped_column(JSON)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Stage 5: what the bell dealt besides the schedule. {"stake": {...},
+    # "rare": bool, "rivals": [{persona, k, price, qty, done}]}: the townsfolk
+    # rivals' trigger prices are hidden until the cart is over.
+    extra: Mapped[dict | None] = mapped_column(JSON)
 
 
 # -- the rush, deepened (stage 4; owned by services/rush.py) --------------------------
@@ -865,3 +872,76 @@ class ShopRegular(TimestampMixin, Base):
     last_day: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     last_good: Mapped[str | None] = mapped_column(String(40))
     last_note: Mapped[str | None] = mapped_column(String(16))
+
+
+# -- stage 5: things to want, things to risk ------------------------------------------
+
+class PatronEndowment(TimestampMixin, Base):
+    """One plaque on the Patrons' Wall (services/patron.py): a town fixture a
+    merchant endowed. Permanent. `tier` is lamp | bench | well | clock | statue;
+    coppers added to the stone later grow the statue row's `coins`. `fixture`
+    is the name on the brass ("The Rosy Loaf Bench"), fixed when it was cast."""
+
+    __tablename__ = "patron_endowments"
+    __table_args__ = (UniqueConstraint("player_id", "tier"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    world_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("worlds.id"), index=True)
+    player_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("players.id"), index=True)
+    tier: Mapped[str] = mapped_column(String(12))
+    fixture: Mapped[str] = mapped_column(String(120))
+    coins: Mapped[int] = mapped_column(Integer, default=0)
+    world_day: Mapped[int] = mapped_column(Integer, default=0)
+    seq: Mapped[int] = mapped_column(Integer, default=0)       # order of giving in the world
+
+
+class RingPrize(TimestampMixin, Base):
+    """A merchant's go at the week's prize cart (services/ring.py): one kit
+    piece at Fine grade, or the Ring's own trophy, on a falling price with
+    townsfolk rivals whose prices stay hidden until it is over. One a week."""
+
+    __tablename__ = "ring_prizes"
+    __table_args__ = (UniqueConstraint("world_id", "player_id", "week"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    world_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("worlds.id"), index=True)
+    player_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("players.id"), index=True)
+    week: Mapped[int] = mapped_column(Integer)
+    world_day: Mapped[int] = mapped_column(Integer)
+    piece_id: Mapped[str] = mapped_column(String(60))
+    grade: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(8), default="open")   # open | won | lost
+    seed: Mapped[str] = mapped_column(String(120), default="")
+    worth: Mapped[int] = mapped_column(Integer)
+    open_price: Mapped[int] = mapped_column(Integer)
+    floor_price: Mapped[int] = mapped_column(Integer)                # hidden until the reveal
+    step: Mapped[int] = mapped_column(Integer)
+    step_ms: Mapped[int] = mapped_column(Integer)
+    n_steps: Mapped[int] = mapped_column(Integer)
+    started_ms: Mapped[int] = mapped_column(BigInteger)
+    rivals: Mapped[list] = mapped_column(JSON, default=list)         # hidden prices included
+    paid: Mapped[int] = mapped_column(Integer, default=0)
+    stars: Mapped[int] = mapped_column(Integer, default=0)
+    renown: Mapped[int] = mapped_column(Integer, default=0)
+    reveal: Mapped[dict | None] = mapped_column(JSON)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class GrandOrder(TimestampMixin, Base):
+    """The Caravan's weekly grand order (services/caravan.py): a visitor wants
+    `qty` of a good the merchant makes, by the close of `deadline_day`, at
+    `unit` coppers each. offered -> accepted -> filled | missed, or declined."""
+
+    __tablename__ = "grand_orders"
+    __table_args__ = (UniqueConstraint("world_id", "player_id", "week"),)
+    id: Mapped[uuid.UUID] = uuid_pk()
+    world_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("worlds.id"), index=True)
+    player_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("players.id"), index=True)
+    week: Mapped[int] = mapped_column(Integer)
+    visitor: Mapped[str] = mapped_column(String(40))                 # persona id
+    good_id: Mapped[str] = mapped_column(String(40))
+    qty: Mapped[int] = mapped_column(Integer)
+    unit: Mapped[int] = mapped_column(Integer)
+    market_unit: Mapped[int] = mapped_column(Integer, default=0)     # going price when offered
+    offered_day: Mapped[int] = mapped_column(Integer)
+    deadline_day: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(10), default="offered")
+    settled_day: Mapped[int | None] = mapped_column(Integer)
