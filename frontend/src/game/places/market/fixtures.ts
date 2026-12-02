@@ -9,7 +9,7 @@ import type { WorldEvent } from "../../types";
 import type { MarketSource } from "./data";
 import type { Board, BoardGood, CatalogGood, Face, Lane, LaneRow, LaneRules, MyOrder, OrderBody, OrderResult, Side } from "./types";
 
-export type MarketScenario = "fresh" | "mid" | "late" | "thin" | "rains" | "spike";
+export type MarketScenario = "fresh" | "mid" | "late" | "thin" | "rains" | "spike" | "capped";
 export const MARKET_SCENARIOS: Record<MarketScenario, string> = {
   fresh: "Week 1, a wagon of wool and 200 coppers",
   mid: "Week 3, a drought, a stall of your own",
@@ -17,6 +17,7 @@ export const MARKET_SCENARIOS: Record<MarketScenario, string> = {
   thin: "Week 2, lanes with nobody in them",
   rains: "Week 4, the morning the drought ended",
   spike: "Week 4, a drought, and bread falling anyway",
+  capped: "Week 5, a drought, and the Crown caps bread the next morning",
 };
 
 const FOLK: Face[] = ([
@@ -119,6 +120,14 @@ const SETUPS: Record<MarketScenario, Setup> = {
     overnight: { bread: 1.36, grain: 0.8, flour: 0.97 },
     thinYesterday: ["bread"],
     news: [{ kind: "market_report", title: "Day 24 Market Close: Bread soars to 274!", day: 24 }, { kind: "news", title: "Drought! The fields crack and the grain withers.", day: 16 }],
+  },
+  capped: {
+    week: 5, day: 33, coins: 2310, held: { bread: 7, flour: 4, grain: 8, cloth: 3 },
+    drift: { grain: 1.6, flour: 1.4, bread: 0.98, garments: 0.95 },
+    tags: { grain: ["drought"], flour: ["drought"], bread: ["drought", "ceiling"] },
+    rules: { bread: { ceiling: 147 } },
+    overnight: { bread: 1.8, grain: 0.95, flour: 0.97 },
+    news: [{ kind: "news", title: "The Crown caps the price of bread at 147.", day: 33 }, { kind: "news", title: "Drought! The fields crack and the grain withers.", day: 29 }],
   },
   thin: {
     week: 2, day: 9, coins: 340, held: { bread: 4, wool: 6, fish: 2 }, noDayPrice: true,

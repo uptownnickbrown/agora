@@ -9,8 +9,8 @@ import { fx, haptic, reducedMotion, sfx } from "../../../juice";
 import { Btn, Coin, cx, Empty, GoodIcon, Icon, IconBtn, Loading, Paper, PriceTag, Tag, useIsDesktop } from "../../../ui";
 import { game, useGame } from "../../store";
 import type { MarketSource } from "./data";
-import { AgainstStrip, Decrees, OrderSheet, PriceChart, StandHint, withoutOrder } from "./lanebits";
-import { chipOf, contraryTag, loudDir } from "./prices";
+import { AgainstStrip, Decrees, HeldStrip, OrderSheet, PriceChart, StandHint, withoutOrder } from "./lanebits";
+import { chipOf, contraryTag, decreeHold, freeDir, loudDir } from "./prices";
 import {
   ago, bestInstant, chanceWord, clamp, count, counterparts, fairQty, fmt, friendly, makePlan, ord, queueSpot, quip, rowKey,
   nick, rulerSpan, shortName, suppressedLine, TAGS, unit,
@@ -767,8 +767,10 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
   const last = deals.find((d) => d.good === good);
   const open = desk || fine;
   // a tag the price defies today reads "Drought, yet falling", and a strip below asks why
-  const moveDir = loudDir(ready.going, ready.last_close);
-  const against = contraryTag(ready.tags, moveDir);
+  // ...unless a Crown cap or floor made the move: then the lane names the decree and the gap it holds open
+  const decree = stand ? null : decreeHold(ready);
+  const moveDir = freeDir(ready.tags, loudDir(ready.going, ready.last_close));
+  const against = decree ? null : contraryTag(ready.tags, moveDir);
   const showAgainst = !!against && !!moveDir && !stand && ready.last_close != null;
   // the strip carries the defied tag, so the title row does not repeat it
   const tags = ready.tags.filter((t) => TAGS[t] && !(showAgainst && t === against)).map((t) => chipOf(t, moveDir)).sort((a, b) => Number(b.contrary) - Number(a.contrary)).slice(0, desk ? 2 : 1);
@@ -908,6 +910,7 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
           </header>
 
           <Decrees lane={ready}>
+            {decree && <HeldStrip lane={ready} hold={decree} />}
             {showAgainst && <AgainstStrip lane={ready} tag={against!} dir={moveDir!} tagged={tagged} />}
           </Decrees>
           {stand && !gated && (

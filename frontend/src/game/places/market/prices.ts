@@ -40,9 +40,46 @@ export function loudDir(going: number, lastClose: number | null | undefined): Di
 
 /** The first tag that pushes against today's move, if any. */
 export function contraryTag(tags: string[], dir: Dir | null): string | null {
-  if (!dir) return null;
+  if (!freeDir(tags, dir)) return null;
   return tags.find((t) => TAGS[t] && pushOf(t) != null && pushOf(t) !== dir) ?? null;
 }
+
+/** A Crown cap explains a fall, and a Crown floor a rise, whatever the weather
+    says: then no tag is "defied" and the move is the decree's, so chips get no
+    direction. (Bread under a drought, capped at 147 the morning after 264, is
+    not "Drought, yet falling".) */
+export function freeDir(tags: string[], dir: Dir | null): Dir | null {
+  if (dir === "down" && tags.includes("ceiling")) return null;
+  if (dir === "up" && tags.includes("floor")) return null;
+  return dir;
+}
+
+/** A decree pinning the price today, with the last price the dealing set on
+    its own: a cap with the going price at it, and a past day's price above it
+    (or a floor, and a day below it). Null when the decree is not biting. */
+export interface DecreeHold { kind: "ceiling" | "floor"; limit: number; free: number; daysAgo: number }
+export function decreeHold(lane: {
+  going: number; rules: { ceiling: number | null; floor: number | null };
+  history: { day: number; close: number | null }[];
+}): DecreeHold | null {
+  const { ceiling, floor } = lane.rules;
+  const h = lane.history.filter((x) => x.close != null);
+  if (!h.length) return null;
+  const today = h[h.length - 1].day + 1;
+  const near = (lim: number) => Math.max(2, Math.round(lim * 0.04));
+  // a copper over the cap is no story: the dealing must have been clearly the other side of it
+  const gap = (lim: number) => Math.max(2, Math.round(lim * 0.05));
+  if (ceiling != null && lane.going >= ceiling - near(ceiling)) {
+    for (let i = h.length - 1; i >= 0; i--) if (h[i].close! >= ceiling + gap(ceiling)) return { kind: "ceiling", limit: ceiling, free: h[i].close!, daysAgo: today - h[i].day };
+  }
+  if (floor != null && lane.going <= floor + near(floor)) {
+    for (let i = h.length - 1; i >= 0; i--) if (h[i].close! <= floor - gap(floor)) return { kind: "floor", limit: floor, free: h[i].close!, daysAgo: today - h[i].day };
+  }
+  return null;
+}
+
+/** "yesterday", "2 days ago" */
+export const daysAgoWord = (n: number) => (n <= 1 ? "yesterday" : `${n} days ago`);
 
 /** How a tag chip reads on a card or a lane: "Drought", or "Drought, yet falling". */
 export function chipOf(tag: string, dir: Dir | null): { label: string; tone: (typeof TAGS)[string]["tone"]; contrary: boolean } {

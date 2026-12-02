@@ -11,7 +11,7 @@ import { ago, count, fmt, listOf, MADE_FROM, OVER, TAGS, TIERS } from "./logic";
 import { Arrow, CartChip, changeOf, Spark, StallMark } from "./parts";
 import type { Board, BoardGood, CatalogGood, Deal, Side } from "./types";
 import { Ended, firstSight, overTagsFor, reachOf } from "./weather";
-import { chipOf, contraryTag, contraryWhy, loudDir, PRICE_NAMES } from "./prices";
+import { chipOf, contraryTag, contraryWhy, freeDir, loudDir, PRICE_NAMES } from "./prices";
 
 /** What is on my shop shelves, as the town's signals report it. */
 export interface Shelf { good: string; name: string; qty: number; price: number; going?: number | null }
@@ -68,6 +68,9 @@ function movers(goods: BoardGood[]) {
 function whyOf(g: BoardGood, up: boolean, all: BoardGood[], ended: Ended[]): string | null {
   const name = g.name.toLowerCase();
   const tag = g.tags.find((t) => (up ? PUSH_UP : PUSH_DOWN).includes(t) && TAGS[t]);
+  // the decree is the move: say it holds the price, not that the market chose it
+  if (tag === "ceiling") return `The Crown has capped ${name}. Buyers would pay more, but no stall may ask it.`;
+  if (tag === "floor") return `The Crown has set a lowest price for ${name}. Sellers would take less, but nobody may sell under it.`;
   if (tag) return TAGS[tag].line;
   for (const t of g.tags) {
     if (!t.startsWith("over:")) continue;
@@ -323,7 +326,8 @@ function GoodCard({ g, big, hot, onOpen }: { g: BoardGood; big?: boolean; hot?: 
   const ch = changeOf(g.going, g.last_close, g.change_pct);
   const loud = !!moveOf(g);
   const points = g.spark.concat([g.going]);
-  const dir = loudDir(g.going, g.last_close);
+  // a fall under a Crown cap (a rise under a floor) is the decree's, so no tag is "defied"
+  const dir = freeDir(g.tags, loudDir(g.going, g.last_close));
   // a tag that pushes against today's move says so ("Drought, yet falling"), and comes first
   const tags = g.tags.filter((t) => TAGS[t]).map((t) => chipOf(t, dir)).sort((a, b) => Number(b.contrary) - Number(a.contrary));
   const touch = touchOf(g, !!big);

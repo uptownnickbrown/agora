@@ -5,7 +5,7 @@ import { sfx } from "../../../juice";
 import { Btn, cx, GoodIcon, Icon, IconBtn, Paper, PriceTag, Sheet } from "../../../ui";
 import { chanceWord, clamp, count, counterparts, fmt, makePlan, nick, ord, queueSpot, rowKey, rulerSpan, unit } from "./logic";
 import { Ruler, RulerMark } from "./parts";
-import { chipOf, contraryWhy, Dir, yesterdayOf } from "./prices";
+import { chipOf, contraryWhy, daysAgoWord, DecreeHold, Dir, yesterdayOf } from "./prices";
 import type { Lane, MyOrder, Side } from "./types";
 
 /* ───────── Crown decrees, as signage ───────── */
@@ -91,6 +91,67 @@ export function AgainstStrip({ lane, tag, dir, tagged }: {
           <div className="a2-against__pip">
             <img src="/assets/pip/pip_pointing.png" alt="" />
             <p><b>Pip</b>{why}</p>
+          </div>
+        </div>
+      </Sheet>
+    </>
+  );
+}
+
+/* ───────── a decree holding the price: "Held down by the Crown. Why?" ───────── */
+
+/** When a cap (or floor) is what moved the price, the lane says so and shows
+    the gap between the legal price and the last price the dealing set on its
+    own. That gap is the shortage (or the surplus), and the tap names it. */
+export function HeldStrip({ lane, hold }: { lane: Lane; hold: DecreeHold }) {
+  const [open, setOpen] = useState(false);
+  const name = lane.name.toLowerCase();
+  const cap = hold.kind === "ceiling";
+  const when = daysAgoWord(hold.daysAgo);
+  const weather = lane.tags.find((t) => (cap ? ["drought", "festival"] : ["bumper", "lull"]).includes(t));
+  const push = weather === "drought" ? `The drought still pushes ${name} up`
+    : weather === "festival" ? `The festival crowds still push ${name} up`
+    : weather === "bumper" ? `The bumper crop still pushes ${name} down`
+    : weather === "lull" ? `The quiet spell still holds ${name} down` : null;
+  const stalls = lane.stalls.reduce((n, r) => n + r.qty, 0);
+  const buyers = lane.buyers.filter((r) => r.price >= hold.limit).reduce((n, r) => n + r.qty, 0);
+  const seen = cap
+    ? (stalls === 0
+        ? ` Look at the lane: not one stall is open${buyers >= 3 ? `, and buyers want ${buyers} at the cap` : ""}.`
+        : buyers > stalls && buyers >= 3 ? ` Look at the lane: buyers want ${buyers} at the cap and the stalls hold ${stalls}.` : "")
+    : (buyers === 0 && stalls > 0 ? ` Look at the lane: ${stalls} wait on the stalls and nobody is buying at ${hold.limit}.` : "");
+  const pip = cap
+    ? `The Crown says no ${name} may sell above ${hold.limit}, and that is what moved the price. ${push ? `${push}, so buyers` : "Buyers"} would still pay more: ${when} they paid ${hold.free}. At ${hold.limit} more folk want ${name} than makers will sell, so stalls empty fast and some buyers go home with none.${seen} Economists call that a shortage.`
+    : `The Crown says no ${name} may sell below ${hold.limit}, and that is what moved the price. ${push ? `${push}, and ${when}` : `${when[0].toUpperCase()}${when.slice(1)}`} it went for ${hold.free}. At ${hold.limit} makers bring more ${name} than folk will buy, so stalls sit full.${seen} Economists call that a surplus.`;
+  return (
+    <>
+      <button type="button" className="a2-against is-held" onClick={() => { sfx.play("page"); setOpen(true); }}
+              aria-label={`Held ${cap ? "down" : "up"} by the Crown: ${lane.name} went for ${hold.free} ${when}. Why?`}>
+        <img src={`/assets/ui/${cap ? "icon_ceiling" : "icon_floor"}.png`} alt="" draggable={false} />
+        <span><b>Held {cap ? "down" : "up"} by the Crown</b><small> {lane.name} went for {fmt(hold.free)} {when}, before the {cap ? "cap" : "floor"}.</small></span>
+        <i>Why?</i>
+      </button>
+      <Sheet open={open} onClose={() => setOpen(false)} title={`Why is ${name} stuck at ${hold.limit}?`}
+             sub={cap ? `Buyers paid ${hold.free} ${when}. Today no stall may ask over ${hold.limit}.` : `It went for ${hold.free} ${when}. Today nobody may sell under ${hold.limit}.`}
+             icon={<GoodIcon good={lane.good_id} size={40} />}
+             footer={<Btn variant="gold" block onClick={() => setOpen(false)}>Back to the lane</Btn>}>
+        <div className="a2-against__sheet">
+          <div className="a2-against__days">
+            <div>
+              <small>Before the {cap ? "cap" : "floor"}</small>
+              <b>{fmt(hold.free)}</b>
+              <span>{when}</span>
+            </div>
+            <i aria-hidden="true">→</i>
+            <div className={cx(cap ? "is-down" : "is-up")}>
+              <small>Today, by law</small>
+              <b>{fmt(lane.going)}</b>
+              <span>{cap ? "cap" : "floor"} {fmt(hold.limit)}</span>
+            </div>
+          </div>
+          <div className="a2-against__pip">
+            <img src="/assets/pip/pip_pointing.png" alt="" />
+            <p><b>Pip</b>{pip}</p>
           </div>
         </div>
       </Sheet>
