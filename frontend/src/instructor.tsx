@@ -274,6 +274,20 @@ const CONSOLE_CSS = `
   text-decoration-color: var(--gold); text-underline-offset: 3px; }
 .ic a.ic-link:hover, .ic a.ic-link:focus-visible { color: var(--wood); }
 @media (prefers-reduced-motion: reduce) { .ic-tile { transition: none; } }
+/* A heatmap column header: the whole header is the button, so Tab reaches it. */
+.ic button.ic-colbtn { display: block; width: 100%; min-width: 28px; padding: 4px 2px; margin: 0;
+  background: none; box-shadow: none; border: 0; border-radius: 6px 6px 0 0; color: inherit;
+  font: inherit; letter-spacing: normal; cursor: pointer; transition: none; }
+.ic button.ic-colbtn:hover { background: rgba(122,148,96,0.12); filter: none; transform: none; box-shadow: none; }
+.ic button.ic-colbtn:focus-visible { outline: 3px solid var(--gold); outline-offset: -3px; }
+/* 16px fields: smaller text makes iPhone Safari zoom the page on focus. */
+.ic input:where(:not([class*="a2-"])), .ic textarea:where(:not([class*="a2-"])) { font-size: 16px; }
+/* Large monitors: a wider console, then larger type, instead of a narrow
+   column of small cells in a sea of painted background. */
+@media (min-width: 1500px) { .shell:has(.ic) { max-width: 1600px; } }
+@media (min-width: 1800px) { .shell:has(.ic) { max-width: 1440px; zoom: 1.15; } }
+@media (min-width: 2200px) { .shell:has(.ic) { max-width: 1400px; zoom: 1.3; } }
+@media (min-width: 2800px) { .shell:has(.ic) { max-width: 1400px; zoom: 1.6; } }
 `;
 
 export function InstructorScreen({ wid, notify, tab: tabProp, setTab: setTabProp }: {
@@ -1579,20 +1593,23 @@ function Heatmap({ wid, focusLo }: { wid: string; focusLo?: string }) {
                 <th style={{ textAlign: "left", padding: 4, verticalAlign: "bottom" }}>Student</th>
                 {data.los.map((lo: any) => (
                   <th key={lo.id} title={`${lo.bloom ? `[${lo.bloom}] ` : ""}${lo.text}`}
-                      onClick={() => setSel(lo.id)}
-                      style={{ padding: "4px 2px", verticalAlign: "bottom",
-                               fontSize: 13, cursor: "pointer",
+                      style={{ padding: 0, verticalAlign: "bottom",
+                               fontSize: 13,
                                fontWeight: sel === lo.id ? 800 : 500,
                                background: sel === lo.id
                                  ? "rgba(122,148,96,0.14)" : undefined,
                                borderRadius: "6px 6px 0 0" }}>
-                    <div style={{ writingMode: "vertical-rl",
-                                  transform: "rotate(180deg)",
-                                  height: 150, overflow: "hidden",
-                                  textOverflow: "ellipsis", whiteSpace: "nowrap",
-                                  margin: "0 auto" }}>
-                      {loLabel(lo)}
-                    </div>
+                    <button type="button" className="ic-colbtn" aria-pressed={sel === lo.id}
+                            aria-label={`Open objective: ${lo.text}`}
+                            onClick={() => setSel(lo.id)}>
+                      <span style={{ display: "block", writingMode: "vertical-rl",
+                                     transform: "rotate(180deg)",
+                                     height: 150, overflow: "hidden",
+                                     textOverflow: "ellipsis", whiteSpace: "nowrap",
+                                     margin: "0 auto" }}>
+                        {loLabel(lo)}
+                      </span>
+                    </button>
                   </th>
                 ))}
                 <th style={{ fontSize: 13, verticalAlign: "bottom", padding: "4px 2px" }}
