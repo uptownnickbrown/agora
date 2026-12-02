@@ -994,7 +994,8 @@ def check(path: Path, n: int = 12, sheet: Path | None = None) -> dict:
         x, y = (k % cols) * (tw + 6), (k // cols) * (th + 24)
         d.text((x + 3, y + 4), f"{t:.2f}s", fill=(235, 235, 235))
         sh.paste(im, (x, y + 20))
-    sheet = sheet or path.with_name(path.stem + ".sheet.png")
+    # the sheet goes beside a film under qa/video, else into qa/video (never into frontend/public/landing)
+    sheet = sheet or (path.with_name(path.stem + ".sheet.png") if OUT in path.resolve().parents else OUT / f"{path.stem}.sheet.png")
     sh.save(sheet)
     info["sheet"] = str(sheet)
     return info

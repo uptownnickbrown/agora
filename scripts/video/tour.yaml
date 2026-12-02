@@ -205,10 +205,9 @@ beats:
         size: desktop
         transition: dip
         transition_s: 0.6
-        camera: {move: hold, from: {zoom: 1.12, x: 0.5, y: 0.42}}   # check the framing on the new capture
+        camera: {move: hold, from: {zoom: 1.08, x: 0.49, y: 0.4}}
         sees: 'The instructor dashboard''s "This week" card, locked off: "Week 4, about 30 minutes", item by item with the minutes each takes.'
         why: The half hour, on the screen an instructor opens first, held still while the question is asked and answered.
-        todo: Re-shoot from the dashboard's new This week card (capture.py inst_thisweek).
 
   - id: b03_brief
     title: The Monday Brief
@@ -220,16 +219,15 @@ beats:
       - id: brief
         capture: inst_brief
         size: desktop
-        camera: {from: {zoom: 1.55, x: 0.5, y: 0.32}, to: {zoom: 1.55, x: 0.5, y: 0.7}, ease: in-out}
+        camera: {from: {zoom: 1.55, x: 0.5, y: 0.32}, to: {zoom: 1.55, x: 0.5, y: 0.62}, ease: in-out}
         sees: A tilt down the Monday Brief as it arrives, from the header through the week in review to the line on who needs a nudge.
         why: This is the email the line describes, read top to bottom.
-        todo: Re-shoot (capture.py inst_brief); it now opens at the part that names a student who needs a nudge when the week has one, and the stray asterisks are gone in the current build.
       - id: questions
         capture: inst_brief_questions
         size: desktop
         cue: what topics
         cue_offset: -0.25
-        camera: {from: {zoom: 1.9, x: 0.46, y: 0.78}, to: {zoom: 1.3, x: 0.5, y: 0.52}, ease: out}
+        camera: {from: {zoom: 1.9, x: 0.46, y: 0.72}, to: {zoom: 1.3, x: 0.5, y: 0.52}, ease: out}
         sees: 'Starts on "Misconceptions to address" (elasticity drivers at 59 percent, scarcity and choice at 63) and pulls back to show the discussion questions above them.'
         why: The topics the class is struggling with, then the questions built from the class's own trades.
 
@@ -267,7 +265,7 @@ beats:
         cue_offset: 0.1
         transition: crossfade
         transition_s: 0.5
-        camera: {from: {zoom: 1.75, x: 0.32, y: 0.63}, to: {zoom: 1.08, x: 0.5, y: 0.53}, ease: in-out, end: 0.78}
+        camera: {from: {zoom: 1.75, x: 0.26, y: 0.45}, to: {zoom: 1.06, x: 0.5, y: 0.5}, ease: in-out, end: 0.78}
         board: [0.08, 0.92]
         sees: Close on the dots of the demand curve, pulling back to the whole bell screen. Each customer's budget is a dot, the tag charged was 150 and the best tag was 172. Then it holds.
         why: The demand curve the student's own customers drew, held long enough to read.
@@ -287,10 +285,9 @@ beats:
         size: desktop
         transition: dip
         transition_s: 0.6
-        camera: {from: {zoom: 1.45, x: 0.42, y: 0.5}, to: {zoom: 1.45, x: 0.58, y: 0.52}, ease: soft}   # check the framing on the new capture
-        sees: 'A pan across the one-click lesson "Shortage by nightfall": a drought and a ceiling on bread that take effect together, with what to watch tonight.'
+        camera: {from: {zoom: 1.2, x: 0.56, y: 0.52}, to: {zoom: 1.2, x: 0.44, y: 0.53}, ease: soft}   # right to left, ending on the line starts: 'One click, and both parts...', 'Now (day 43)'
+        sees: 'A pan right to left across the one-click lesson "Shortage by nightfall" (shot in world w6, preview only): "One click, and both parts take effect at once", the drought and the ceiling both "Now".'
         why: The one click on Wednesday that sets up Thursday's lecture.
-        todo: Re-shoot from the Lessons panel once "Shortage by nightfall" is in the build (capture.py inst_lesson); nothing is launched.
       - id: day
         capture: town_day
         size: desktop
@@ -327,7 +324,7 @@ beats:
         size: desktop
         cue: You have a teaching moment
         cue_offset: -0.25
-        camera: {from: {zoom: 1.72, x: 0.46, y: 0.5}, to: {zoom: 1.85, x: 0.45, y: 0.53}, ease: in-out}
+        camera: {from: {zoom: 1.72, x: 0.46, y: 0.34}, to: {zoom: 1.85, x: 0.45, y: 0.36}, ease: in-out}
         sees: 'A discussion question from the brief: "Under the Decree, who actually got bread?" A slow drift in, then it holds.'
         why: The question Thursday's class could open with, held while the lesson lands.
 
@@ -469,7 +466,7 @@ beats:
         cue: When they get one wrong
         cue_offset: -0.2
         backdrop: scenes/roost.webp
-        camera: {from: {zoom: 1.9, x: 0.5, y: 0.42}, to: {zoom: 1.9, x: 0.5, y: 0.58}, ease: soft}
+        camera: {from: {zoom: 1.9, x: 0.5, y: 0.36}, to: {zoom: 1.9, x: 0.5, y: 0.5}, ease: soft}
         sees: A tilt down to the wrong answer. The student picked a surplus; it is stamped Not quite and the right answer is shown.
         why: The wrong answer the line describes.
       - id: note
@@ -478,17 +475,16 @@ beats:
         cue: they get personal
         cue_offset: -0.15
         backdrop: scenes/roost.webp
-        camera: {from: {zoom: 1.6, x: 0.5, y: 0.6}, to: {zoom: 2.05, x: 0.5, y: 0.62}, ease: in}
+        camera: {from: {zoom: 1.6, x: 0.5, y: 0.46}, to: {zoom: 2.05, x: 0.5, y: 0.47}, ease: in}
         sees: 'Pushing in on Pip''s note: below the price where the curves cross, buyers want 70 and sellers bring 30, so the gap of 40 is the shortage.'
         why: The feedback that follows the wrong answer.
-        todo: 'Re-shoot (capture.py letter_q2note): the note now answers the option picked, "Why not B?".'
       - id: seal
         capture: letter_seal
         size: phone
         cue: that moves them
         cue_offset: -0.2
         backdrop: scenes/roost.webp
-        camera: {from: {zoom: 1.9, x: 0.5, y: 0.42}, to: {zoom: 1.9, x: 0.5, y: 0.72}, ease: in-out, end: 0.8}
+        camera: {from: {zoom: 1.9, x: 0.5, y: 0.3}, to: {zoom: 1.9, x: 0.5, y: 0.64}, ease: in-out, end: 0.8}
         sees: The next try is right. A tilt down from the ticked answer to the wax seal for the skill, fourteen percent gained and turned bronze, then it holds.
         why: Mastery building after the feedback, held long enough to see the seal.
 
@@ -539,10 +535,9 @@ beats:
         size: desktop
         transition: crossfade
         transition_s: 0.5
-        camera: {from: {zoom: 1.2, x: 0.42, y: 0.46}, to: {zoom: 2.1, x: 0.26, y: 0.38}, ease: in-out}
-        sees: The gradebook, pushing in to the sentence at its top, "In-game wealth is never graded."
+        camera: {from: full, to: {zoom: 1.13, x: 0.5, y: 0.62}, ease: in-out}   # the sentence wraps across the paragraph's full width
+        sees: The gradebook, with Export CSV and Export for Canvas, pushing in to how the grade is built, "Wealth, renown and rank are never graded."
         why: The line is already written on the screen.
-        todo: Re-shoot from the current gradebook (the real gradebook stays, by the owner's call on the LMS line).
 
   - id: b13_back
     title: Why they come back
@@ -573,8 +568,8 @@ beats:
         cue: and they're one good day
         cue_offset: -0.2
         backdrop: scenes/guild_hall.webp
-        camera: {from: {zoom: 1.5, x: 0.5, y: 0.5}, to: {zoom: 2.0, x: 0.5, y: 0.58}, ease: in}
-        sees: The Guild Hall. Shopkeeper, 640 renown, pushing in to "60 more renown to Trader".
+        camera: {from: {zoom: 1.5, x: 0.5, y: 0.44}, to: {zoom: 2.0, x: 0.5, y: 0.42}, ease: in}
+        sees: The Guild Hall. Trader, 640 renown, pushing in to "310 more renown to Merchant".
         why: How close the next rank is.
       - id: undercut
         capture: market_undercut

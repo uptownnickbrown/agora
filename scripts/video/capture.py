@@ -557,7 +557,7 @@ LAB_STILLS = [
     ("shop_haggle", "phone", PLACE.format("shop", "preset=late&view=rush&hold=1&tagx=2"), 5200,
      "A tag set too high: the customer balks, and the student can match the going price or hold firm."),
     ("shop_reveal", "phone", PLACE.format("shop", "preset=late&view=reveal&fixture=1"), 4200, "After the bell: every customer's budget as a dot, the tag charged and the best tag."),
-    ("shop_reveal_wide", "desktop", PLACE.format("shop", "preset=late&view=reveal&fixture=1"), 4200, "The demand-curve reveal at desktop size."),
+
     ("shop_row", "phone", PLACE.format("shop", "preset=late&view=row"), 3000, "Shop Row: classmates' named, dressed shopfronts."),
     # market square
     ("market_board", "desktop", PLACE.format("market", "scenario=late&alive=0"), 3000, "Market board: every good with its going price, change and sparkline."),
@@ -589,8 +589,7 @@ LAB_STILLS = [
     ("shop_dress", "phone", PLACE.format("shop", "preset=late&view=dress"), 3200, "Dressing the shop: the pieces owned, the open spots and what each piece does."),
     ("bench", "phone", PLACE.format("workshop", "scenario=mid&wk=bench"), 3200, "The workshop bench: what a craft costs in goods and effort and what it is worth."),
     ("rankup", "phone", SHELL + "&moment=rankup", 3200, "A rank-up moment: Shopkeeper to Trader."),
-    ("guild_standing", "phone", PLACE.format("guild", "place=guild&room=hall"), 3200,
-     "The Guild Hall: rank, renown and how far to the next rank (the standing moved into the Hall; room=standing no longer exists)."),
+
     ("market_undercut", "phone", PLACE.format("market", "scenario=mid&good=bread&alive=0&beat=undercut&at=1200"), 7000,
      "The bread lane just after a classmate undercuts the student's stall."),
     ("dawn_wide", "desktop", SHELL + "&moment=dawn", 3400, "The dawn report opening on a new morning, at desktop size."),
@@ -613,6 +612,26 @@ def _lab_still(name: str, size: str, url: str, wait: int, doc: str):
 
 for _row in LAB_STILLS:
     _lab_still(*_row)
+
+
+@shot(size="phone", account=None)
+def guild_standing(s: Session):
+    """The Guild Hall: rank, renown and how far to the next rank (the standing now sits in the Hall, below the errands)."""
+    s.open(PLACE.format("guild", "place=guild&room=hall"), wait=3200).settle(400)
+    s.js("(() => { const e = [...document.querySelectorAll('*')].find(e => e.children.length <= 2 && /more renown to/.test(e.textContent)"
+         " && e.textContent.length < 80); if (e) e.scrollIntoView({ block: 'center' }); })()")
+    s.wait(500)
+    s.still()
+
+
+@shot(size="desktop", account=None)
+def shop_reveal_wide(s: Session):
+    """The demand-curve reveal at desktop size, scrolled so the whole chart and Pip's question are in view."""
+    s.open(PLACE.format("shop", "preset=late&view=reveal&fixture=1"), wait=4200).settle(500)
+    s.js("(() => { const h = [...document.querySelectorAll('*')].find(e => e.children.length === 0 && /What each of them would have paid/.test(e.textContent));"
+         " if (h) h.scrollIntoView({ block: 'start' }); })()")
+    s.wait(600)
+    s.still()
 
 
 @shot(size="phone", account=None)
@@ -660,8 +679,11 @@ def _letter(s: Session, upto: str):
     s.tap(".a2-check__go", wait=2600)
     if upto == "feedback":
         return
-    s.js("document.querySelector('.a2-check__opt').closest('.a2-view, [class*=scroll], main, body').scrollBy(0, 9999);"
-         " window.scrollBy(0, 9999); [...document.querySelectorAll('button')].find(b => /One more/.test(b.innerText))?.scrollIntoView({ block: 'end' })")
+    # a wrong answer now offers "Have another go" or "Show me the answer" (with Pip's "Why not B?" note);
+    # the answer has to be shown before the letter offers one more from the pile
+    if s.page.get_by_text("Show me the answer", exact=False).count():
+        s.tap_text("Show me the answer", wait=1600)
+    s.js("[...document.querySelectorAll('button')].find(b => /One more/.test(b.innerText))?.scrollIntoView({ block: 'end' })")
     s.wait(500)
     if upto == "again":
         return
@@ -728,7 +750,20 @@ def _instructor_tab(name: str, tab: str, doc: str):
 
 INSTRUCTOR_LABELS: dict[str, str] = {"heatmap": "Mastery"}
 for _row in INSTRUCTOR_TABS:
-    _instructor_tab(*_row)
+    if _row[0] != "inst_heatmap":
+        _instructor_tab(*_row)
+
+
+@shot(size="desktop", account="demo:instructor")
+def inst_heatmap(s: Session):
+    """Instructor console: the mastery heatmap, students by learning objective, scrolled so the grid fills the screen."""
+    s.goto("town", wait=2600).dismiss().settle(400)
+    s.tap('.place-tile:text-matches("^Mastery", "i")', wait=2200)
+    s.js("(() => { const e = [...document.querySelectorAll('*')].find(e => e.children.length === 0 && /Above 70%/.test(e.textContent));"
+         " if (!e) return; e.scrollIntoView({ block: 'start' }); (document.scrollingElement || document.body).scrollBy(0, -86);"
+         " let p = e.parentElement; while (p) { if (p.scrollHeight > p.clientHeight + 4 && getComputedStyle(p).overflowY !== 'visible') { p.scrollBy(0, -86); break; } p = p.parentElement; } })()")
+    s.settle(600)
+    s.still()
 
 
 @shot(size="desktop", account="demo:instructor")
@@ -748,6 +783,9 @@ def inst_brief(s: Session):
                                     && !/nobody needs a nudge/i.test(e.textContent));
             if (t) { t.scrollIntoView({ block: 'center' }); return t.textContent.trim().slice(0, 80); } return null; }""")
         print("    brief nudge section:", found or "none this week (left at the top)")
+        # the QA world's seeded addresses (name@agora-u.edu) are not for the film: drop the "(address)" after each name
+        fr.evaluate("""() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            for (let n; (n = w.nextNode());) n.nodeValue = n.nodeValue.replace(/\\s*\\([^()\\s]+@[^()\\s]+\\)/g, ''); }""")
     s.wait(600)
     s.still()
 
@@ -758,21 +796,22 @@ def inst_thisweek(s: Session):
     s.goto("town", wait=2600).dismiss().settle(400)
     s.tap('.place-tile:text-matches("^Dashboard", "i")', wait=2200, optional=True)
     s.wait_for('h3:text-is("This week")', timeout=30000)
-    s.js("[...document.querySelectorAll('h3')].find(h => h.textContent.trim() === 'This week')?.closest('.panel')?.scrollIntoView({ block: 'start' })")
+    s.js("[...document.querySelectorAll('h3')].find(h => h.textContent.trim() === 'This week')?.closest('.panel')?.scrollIntoView({ block: 'center' })")
     s.settle(700)
     s.still()
 
 
-@shot(size="desktop", account="demo:instructor")
+@shot(size="desktop", account="wids:w6.instructor")
 def inst_lesson(s: Session):
     """Instructor console: the one-click lesson "Shortage by nightfall" (a drought and a bread ceiling that take
-    effect together) opened with its steps and what to watch. Nothing is launched."""
+    effect together) opened with its steps and what to watch. Nothing is launched. Shot as w6's instructor, read
+    only: the demo world already has a drought running, so its preview says the drought step is skipped."""
     s.goto("town", wait=2600).dismiss().settle(400)
     s.tap('.place-tile:text-matches("^Interventions", "i")', wait=2200)
     s.wait_for('h3:text-is("Lessons")', timeout=30000)
     s.tap_text("Shortage by nightfall", wait=1200)
     s.js("[...document.querySelectorAll('*')].find(e => e.children.length === 0 && /^Shortage by nightfall$/.test(e.textContent.trim()))"
-         "?.scrollIntoView({ block: 'start' })")
+         "?.scrollIntoView({ block: 'center' })")
     s.settle(700)
     s.still()
 
