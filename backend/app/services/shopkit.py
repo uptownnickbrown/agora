@@ -557,7 +557,10 @@ async def outfit(db: AsyncSession, world: World, player: Player, *,
         # Two passes when there is a budget: the first keeps any one piece to
         # twice an even share of what is left (so the eye-catcher does not
         # leave the other spots bare), the second fills what is still empty
-        # with anything the remainder pays for.
+        # with anything the remainder pays for. Both keep back the price of the
+        # cheapest piece for every other spot still empty, so a budget that
+        # could have dressed the whole window never leaves the last slot bare.
+        cheapest = min((int(PIECES[pid]["price"] or 0) for pid in own), default=0)
         for even in ((True, False) if left is not None else (False,)):
             for pid in own:
                 if len(eq) + len(own_hung) >= room:
@@ -567,7 +570,9 @@ async def outfit(db: AsyncSession, world: World, player: Player, *,
                 if left is not None and pid not in owned:
                     spots = max(1, room - len(eq) - len(own_hung))
                     price = int(PIECES[pid]["price"] or 0)
-                    if price > (min(left, 2 * left // spots) if even else left):
+                    fits = min(spots, left // cheapest) if cheapest else 1
+                    spare = left - cheapest * max(0, fits - 1)
+                    if price > (min(spare, 2 * left // spots) if even else spare):
                         continue             # could not have paid for it yet
                     left -= price
                 taken.add(PIECES[pid]["slot"])

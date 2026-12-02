@@ -428,14 +428,49 @@ function Gap({ v, preview, themRef, youRef }: { v: ParleyT; preview: number | nu
   const mkSide = mkAt == null ? "" : Math.max(dTop, dBot) >= 0.42 ? edge(mkAt) : mkTag > mkAt ? (mkAt < 0.16 ? "is-start" : "is-left") : mkAt > 0.84 ? "is-end" : "is-right";
   const aria = `${v.persona.name} offers ${v.theirOffer}. ${v.yourAsk != null ? `You ${buying ? "ask" : "offer"} ${v.yourAsk}.` : ""} ${v.going != null ? `The Market is at ${v.going}.` : ""}`;
 
+  // The guess above works in fractions of the rope; on a narrow phone the tags are wide for
+  // the rope and the Market's flag can land on one. Check in pixels and move it if it would.
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState<{ row: string; side: string } | null>(null);
+  useLayoutEffect(() => {
+    const el = boxRef.current;
+    if (!el || mkAt == null) { setFit(null); return; }
+    const place = () => {
+      const W = el.clientWidth;
+      const chip = el.querySelector<HTMLElement>(".a2-cvp-gap__market b");
+      if (!W || !chip) return;
+      const them = el.querySelector<HTMLElement>(".a2-cvp-tag.is-them");
+      const you = el.querySelector<HTMLElement>(".a2-cvp-tag.is-you");
+      const cw = chip.offsetWidth, x = mkAt * W;
+      const span = (a: number, w: number) => { const lean = a < 0.14 ? 0.26 : a > 0.86 ? 0.74 : 0.5; return [a * W - lean * w, a * W + (1 - lean) * w]; };
+      const tag = (row: string) => row === "top" ? (them ? span(themAt, them.offsetWidth) : null)
+        : you ? span(youAt ?? (buying ? 1 : 0), you.offsetWidth) : null;
+      const chipAt = (side: string) => side === "is-start" ? [x - 14, x - 14 + cw] : side === "is-end" ? [x + 14 - cw, x + 14]
+        : side === "is-left" ? [x - 3 - cw, x - 3] : side === "is-right" ? [x + 3, x + 3 + cw] : [x - cw / 2, x + cw / 2];
+      const clear = (row: string, side: string) => {
+        const [a, b] = chipAt(side);
+        if (a < -30 || b > W + 30) return false;
+        const t = tag(row);
+        return !t || b + 4 <= t[0] || t[1] + 4 <= a;
+      };
+      const tries = [[`${mkRow}`, mkSide], ...["bot", "top"].flatMap((r) => ["", "is-right", "is-left", "is-start", "is-end"].map((s) => [r, s]))];
+      const hit = tries.find(([r, s]) => clear(r, s));
+      setFit(hit && (hit[0] !== mkRow || hit[1] !== mkSide) ? { row: hit[0], side: hit[1] } : null);
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mkAt, themAt, youAt, mkRow, mkSide, buying]);
+
   return (
-    <div className={cx("a2-cvp-gap", dealt && "is-dealt")} role="img" aria-label={aria}>
+    <div ref={boxRef} className={cx("a2-cvp-gap", dealt && "is-dealt")} role="img" aria-label={aria}>
       <i className="a2-cvp-gap__rope" />
       <div className="a2-cvp-gap__scale">
         {youAt != null && !dealt && <i className="a2-cvp-gap__between" style={{ left: `${Math.min(themAt, youAt) * 100}%`, width: `${Math.abs(youAt - themAt) * 100}%` }} />}
         {theirs.slice(0, -1).map((o, i) => <i key={`t${i}`} className="a2-cvp-gap__dot is-them" style={{ left: pct(o) }} />)}
         {asks.slice(0, preview != null ? undefined : -1).filter((a) => !off(a)).map((a, i) => <i key={`y${i}`} className="a2-cvp-gap__dot is-you" style={{ left: pct(a) }} />)}
-        {mkAt != null && <span className={cx("a2-cvp-gap__market", `is-${mkRow}`, mkSide)} style={{ left: `${mkAt * 100}%` }}><b>Market {v.going}</b></span>}
+        {mkAt != null && <span className={cx("a2-cvp-gap__market", `is-${fit?.row ?? mkRow}`, fit ? fit.side : mkSide)} style={{ left: `${mkAt * 100}%` }}><b>Market {v.going}</b></span>}
         {gap != null && gap > 0 && !done && youAt != null && Math.abs(youAt - themAt) > 0.3 && (
           <span className="a2-cvp-gap__apart" style={{ left: `${((themAt + youAt) / 2) * 100}%` }}>{gap} apart</span>
         )}

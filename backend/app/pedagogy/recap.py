@@ -87,10 +87,10 @@ async def your_economic_story(db: AsyncSession, world: World, player: Player) ->
         trough = min(worth_curve, key=lambda w: w["net_worth"])
         chapters.append(f"You started with {T.BALANCE['starting_coins']} coppers and a "
                         f"sack of {player.aptitude_good or 'goods'}. At your height "
-                        f"(day {peak['day']}) you were worth {peak['net_worth']} coppers.")
+                        f"(day {peak['day']}) you were worth {peak['net_worth']:,} coppers.")
         if trough["net_worth"] < T.BALANCE["starting_coins"]:
-            chapters.append(f"Day {trough['day']} was the dark one — down to "
-                            f"{trough['net_worth']}. You climbed back. That's the part "
+            chapters.append(f"Day {trough['day']} was the dark one, down to "
+                            f"{trough['net_worth']:,}. You climbed back. That's the part "
                             f"worth remembering.")
     if best_trade:
         chapters.append(f"Your finest trade: {best_trade['good']} bought at "
