@@ -101,12 +101,18 @@ function PriceCard({ good, pts }: { good: string; pts: any[] }) {
   const Y = (v: number) => H - 4 - ((v - lo) / Math.max(1, hi - lo)) * (H - 10);
   const top = Math.max(1, ...short.map((p) => p.unfilled));
   const last = seen[seen.length - 1];
+  // The day a ceiling was decreed, the day's trades were done before it: the
+  // price in force is the ceiling, and the day price is what came before.
+  const decree = last && last.ceiling != null && last.before_decree;
   const worst = short.reduce((a: any, p: any) => (!a || p.unfilled >= a.unfilled ? p : a), null);
   const latest = short[short.length - 1];
   return (
     <div style={{ flex: "1 1 200px" }}>
       <div className="kicker" style={{ fontSize: SMALL }}>
-        <GoodIcon good={good} size={16} /> {good}{last ? ` · ${last.close}` : ""}</div>
+        <GoodIcon good={good} size={16} /> {good}
+        {!last ? "" : decree ? ` · ${last.ceiling} ceiling` : ` · ${last.close}`}</div>
+      {decree && <div className="muted" style={{ fontSize: SMALL, lineHeight: 1.35 }}>
+        Day {last.day} traded at {last.close} before the decree.</div>}
       {seen.length < 2 ? <div className="muted" style={{ fontSize: SMALL }}>not enough history yet</div> : (
         <svg className="sparkline" width={W} height={H + (short.length ? B : 0)}
              viewBox={`0 0 ${W} ${H + (short.length ? B : 0)}`} role="img"
@@ -510,7 +516,7 @@ function Dashboard({ wid, notify, go }: {
           ))}
         </div>
       </div>
-      {!w.demo && <RosterPanel wid={wid} notify={notify} />}
+      {w.demo ? <RosterDemoPanel /> : <RosterPanel wid={wid} notify={notify} />}
     </div>
   );
 }
@@ -518,6 +524,41 @@ function Dashboard({ wid, notify, go }: {
 /** Who may join: open (the class code is enough), an allow-list of email
     addresses, or one personal code per student. Choosing a mode opens its
     list; nothing changes for students until the instructor confirms. */
+const ROSTER_MODES: [string, string, string][] = [
+  ["open", "Open", "Anyone with the class join code can join."],
+  ["emails", "Email allow-list",
+   "Only the addresses on your list can join, each after signing in with the link emailed to it."],
+  ["codes", "Personal codes", "Each student joins with a code of their own, usable once."],
+];
+
+/** The demo world's roster panel: what the controls are, with nothing to press. */
+function RosterDemoPanel() {
+  return (
+    <div className="panel">
+      <h3>Class roster and joining</h3>
+      <div className="muted" style={{ marginBottom: 8 }}>
+        In your own class you choose who may join. Joining is open by default;
+        a roster limits a large section to the people you list and stops
+        anyone joining twice. An email list can be pasted in or imported from
+        a CSV roster file, and personal codes are generated here and copied
+        out, one per student.
+      </div>
+      <div className="row" style={{ gap: 8 }}>
+        {ROSTER_MODES.map(([m, name, hint]) => (
+          <div key={m} className="ic-tile" aria-disabled="true"
+               style={{ flex: "1 1 200px", cursor: "default", opacity: 0.8 }}>
+            <b>{name}</b>{m === "open" && <span> (in force)</span>}
+            <div>{hint}</div>
+          </div>
+        ))}
+      </div>
+      <div style={{ marginTop: 10, fontSize: 14 }}>
+        Disabled in the shared demo; live in your own class.
+      </div>
+    </div>
+  );
+}
+
 function RosterPanel({ wid, notify }: { wid: string; notify: Notify }) {
   const [r, setR] = useState<any>(null);
   const [emails, setEmails] = useState("");
@@ -552,11 +593,7 @@ function RosterPanel({ wid, notify }: { wid: string; notify: Notify }) {
     await save({ import_text: text }, "Roster file imported.");
     if (fileRef.current) fileRef.current.value = "";
   }
-  const modes: [string, string, string][] = [
-    ["open", "Open", "Anyone with the class join code can join."],
-    ["emails", "Email allow-list", "Only accounts whose address is on your list can join."],
-    ["codes", "Personal codes", "Each student joins with a code of their own, usable once."],
-  ];
+  const modes = ROSTER_MODES;
   const label = (m: string) => modes.find(([x]) => x === m)![1];
   const view = pending ?? r.mode;                 // the list on show
   const changing = pending !== null && pending !== r.mode;
@@ -760,9 +797,17 @@ function Feed({ wid, notify, onRespond, onRoster }: {
   }
 
   // Digest: collapse the daily drumbeat into one card per (kind, good).
+  // A run of days is one episode: the same alert returning after a gap of more
+  // than two days (a second ceiling, weeks later) is a card of its own, so a
+  // lesson started today is not counted in with last week's decree.
   const groups = new Map<string, any[]>();
-  for (const m of feed.moments) {
-    const key = `${m.kind}|${goodOf(m)}`;
+  const runs = new Map<string, { n: number; day: number }>();
+  for (const m of [...feed.moments].sort((a: any, b: any) => a.day - b.day)) {
+    const base = `${m.kind}|${goodOf(m)}`;
+    const run = runs.get(base);
+    const n = !run ? 0 : m.day - run.day > 2 ? run.n + 1 : run.n;
+    runs.set(base, { n, day: m.day });
+    const key = `${base}|${n}`;
     groups.set(key, [...(groups.get(key) || []), m]);
   }
   const sevRank: any = { alert: 2, notable: 1, info: 0 };

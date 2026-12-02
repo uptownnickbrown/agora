@@ -312,6 +312,16 @@ async def test_shortage_by_nightfall_end_to_end(town3):
     assert card["severity"] == "alert"
     assert "Shortage under the ceiling" in card["summary"] and "bread" in card["summary"]
     assert f"legal price of {cap} coppers" in card["summary"]
+    # The morning's trades were over the cap: the card never calls them sales at
+    # the legal price, and the chart's point says its day price is from before
+    # the decree (the header prints the ceiling in force, not that figure).
+    if tonight["close"] is not None and tonight["close"] > cap:
+        assert tonight["ceiling"] == cap and tonight["before_decree"] is True
+    assert all("before_decree" not in p for p in bread if p["day"] < day)
+    payload = card["payload"] if "payload" in card else card.get("data", {})
+    if (payload or {}).get("sold_before_decree"):
+        assert "before the decree" in card["summary"]
+        assert f"against {payload['volume']} sold by merchants" not in card["summary"]
     # The students' own record has it too.
     hist = (await town3["client"].get(f"/worlds/{wid}/markets/bread/history",
                                       headers=student)).json()

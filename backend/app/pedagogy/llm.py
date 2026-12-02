@@ -201,8 +201,20 @@ def daily_cap_micros(world: World) -> int:
     return int(cents * 10_000)
 
 
+_HELD: dict[str, int] = {}    # the same key -> micro-dollars held for calls still in flight
+
+
 def spent_micros(world: World) -> int:
-    return _SPEND.get(_day_key(world), 0)
+    """Spent today plus what is held for calls that have not come back yet, so
+    a burst of simultaneous calls cannot all pass the cap before any is billed."""
+    key = _day_key(world)
+    return _SPEND.get(key, 0) + _HELD.get(key, 0)
+
+
+def _hold_for(route: Route, model: str) -> int:
+    """What a call on this route is held at until it is billed: its whole
+    output allowance at the model's output price."""
+    return math.ceil(route.max_tokens * price_of(model)[3])
 
 
 def record_spend(world: World, micros: int) -> None:
@@ -213,7 +225,8 @@ def record_spend(world: World, micros: int) -> None:
 # -- one call ---------------------------------------------------------------------------------
 
 class ModelUnavailable(Exception):
-    """The model gave nothing usable. `reason` is refusal | truncated | empty;
+    """The model gave nothing usable. `reason` is refusal | truncated | empty |
+    budget (the class's daily cap has no room; nothing was sent);
     API errors and timeouts arrive as their own exceptions. Callers treat all
     of them the same way: canned output."""
 
@@ -296,9 +309,26 @@ async def ask(client, route_name: str, *, world: World | None, system,
     scoped = getattr(client, "with_options", None)
     if callable(scoped):
         client = scoped(timeout=route.timeout_s, max_retries=route.max_retries)
+    # Check and hold in one step (no await between): callers check the budget
+    # before they release their transaction, so several can arrive here having
+    # all passed that check. The ones the cap has no room for stop here.
+    key, held = None, 0
+    if world is not None:
+        if daily_cap_micros(world) - spent_micros(world) <= 0:
+            raise ModelUnavailable("budget")
+        key, held = _day_key(world), _hold_for(route, model)
+        _HELD[key] = _HELD.get(key, 0) + held
     started = time.monotonic()
-    response = await asyncio.wait_for(client.messages.create(**kw),
-                                      timeout=route.timeout_s + 0.5)
+    try:
+        response = await asyncio.wait_for(client.messages.create(**kw),
+                                          timeout=route.timeout_s + 0.5)
+    finally:
+        if key is not None:
+            left = _HELD.get(key, 0) - held
+            if left > 0:
+                _HELD[key] = left
+            else:
+                _HELD.pop(key, None)
     usage = _usage(response)
     reply = Reply(route=route.name, model=model, text=_text(response).strip(),
                   stop_reason=getattr(response, "stop_reason", None) or "end_turn",

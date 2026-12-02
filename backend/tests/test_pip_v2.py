@@ -696,6 +696,9 @@ async def test_a_fake_model_clarification_does_not_rerecord_the_old_mark(game, m
     client, wid = game["client"], game["world_id"]
     tok = game["students"][0]["token"]
     qid = "w1-free-1"
+    from tests.fakes import install_grader
+
+    install_grader(monkeypatch)     # a written answer counts only when a model marked it
     r = await client.post(f"/worlds/{wid}/tutor/check", headers=hdr(tok),
                           json={"question_id": qid, "answer": "prices differ between towns"})
     assert r.status_code == 200 and r.json()["counted"]
@@ -753,12 +756,15 @@ async def test_llm_chat_path_uses_the_snapshot_and_strips_dashes(game, monkeypat
     assert "Professor Pip" in seen["system"][0]["text"] and "HOW AGORA WORKS" in seen["system"][0]["text"]
 
 
-async def test_forecast_because_is_graded_with_the_keyword_fallback(game):
+async def test_forecast_because_is_marked_by_the_model_and_never_by_keywords(game, monkeypatch):
+    from tests.fakes import install_grader
+
     row = await _forecast_row(game)
     cid, sup = _sound_chip(row.spec)
     kw = " ".join(row.spec["keywords"])
-    await _call(game, 0, sup, 2, cid, kw)
-    await _call(game, 1, sup, 2, cid, "no idea honestly just guessing here")
+    await _call(game, 0, sup, 2, cid, kw)               # keyless: every rubric word, no marker
+    install_grader(monkeypatch, "82|Sound reasoning.")
+    await _call(game, 1, sup, 2, cid, "fewer loaves reach the square so buyers bid them up")
     await _call(game, 2, sup, 2, cid, "short")
 
     async def get(db, world):
@@ -767,4 +773,5 @@ async def test_forecast_because_is_graded_with_the_keyword_fallback(game):
 
     scores = await _with_db(game, get)
     ids = [s["player_id"] for s in game["students"]]
-    assert scores[ids[0]] >= 60 and scores[ids[1]] < 40 and scores[ids[2]] is None
+    # a keyword guess is not a mark, so it is not stored (and so never becomes evidence)
+    assert scores[ids[0]] is None and scores[ids[1]] == 82 and scores[ids[2]] is None

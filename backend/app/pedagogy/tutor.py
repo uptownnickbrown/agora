@@ -145,7 +145,10 @@ Runs of sales earn stars, and each star pays 3 renown. A rush with at least \
 one sale pays 2 more (24 renown a day at most). One free rush a day, two from \
 Trader rank, and two on the day of your very first rush (the grand opening). \
 A bell token rings an extra rush: tokens come from the errands chest, streak \
-milestones and rank-ups; you can hold 3 and ring 2 a day. Walk-ins pay more \
+milestones and rank-ups; you can hold 3 and ring 2 a day. With bare shelves a \
+token can also take a supplier's crate on consignment: the supplier is owed a \
+wholesale price on each unit sold, unsold units go back at no charge, and \
+what the shop keeps is the tag less the wholesale price on each sale. Walk-ins pay more \
 than the Market's waiting buyers, which is why the shop is worth running. At \
 the bell a card plots every customer's hidden budget, which is your own \
 little demand curve, and Pip asks at most one question built from those \
@@ -180,9 +183,8 @@ the Deep at 40). The harbour gauge shows how full the water is, its trend over \
 the week, today's class catch and the day's biggest hauls; fewer shadows in \
 the water means fewer fish. Every species you land goes in your catch book. A \
 royal quota counts the fish you keep, and a closure stops casting.
-- Renown and ranks: renown is game-only and never a grade. Peddler 0, Hawker \
-80, Shopkeeper 250, Trader 600, Merchant 1200, Magnate 2400. Past Magnate, \
-every 600 renown earns a prestige star. It comes from \
+- Renown and ranks: renown is game-only and never a grade. {RANK_LADDER}. Past Magnate, \
+every {PRESTIGE_STEP} renown earns a prestige star. It comes from \
 rush stars, errands, forecasts, achievements and trophies.
 - Errands: three small jobs a day (one easy, one trade, one work) paying 10, \
 15 and 20 renown. They range over the whole town: a sale, a rush, a meal, the \
@@ -222,6 +224,19 @@ pays a small coin bonus from day two.
 - Grades come from participation and demonstrated mastery, never from wealth, \
 renown or rank.
 """
+
+
+def _fill_guide(text: str) -> str:
+    """The rank floors and the prestige step are the renown service's numbers:
+    read here, so a retune never leaves Pip quoting the old ladder."""
+    from ..services import renown
+
+    ladder = ", ".join(f"{r.name} {r.floor}" for r in renown.RANKS)
+    return text.replace("{RANK_LADDER}", ladder).replace(
+        "{PRESTIGE_STEP}", str(renown.PRESTIGE_STEP))
+
+
+GAME_GUIDE = _fill_guide(GAME_GUIDE)
 
 PER_STUDENT_DAILY_MSGS = 30
 
@@ -347,6 +362,22 @@ async def student_snapshot(db: AsyncSession, world: World, player: Player) -> di
         snap["shelves"] = {s.good_id: {"price": s.price, "qty": s.qty} for s in shelves}
     except Exception:
         snap["shelves"] = {}
+    snap["crate"] = None
+    if not snap["shelves"]:
+        try:
+            # The crate a supplier would leave on consignment: it is on the
+            # student's shop screen whenever the shelves are bare, so Pip must
+            # be able to see it (and correct a misremembered figure).
+            from ..services import rush as rush_svc
+
+            offer = await rush_svc.consignment_offer(db, world, player, [])
+            if offer:
+                snap["crate"] = {"supplier": offer["supplier"]["name"], "good": offer["name"],
+                                 "qty": offer["qty"], "wholesale": offer["wholesale"],
+                                 "suggest_tag": offer["suggest_tag"],
+                                 "owed_if_all_sell": offer["owed_if_all_sell"]}
+        except Exception:
+            snap["crate"] = None
     try:
         # The rush slice describes its own reveal card (finished rushes only),
         # so what Pip says about the last rush can never contradict the card.
@@ -592,6 +623,18 @@ def snapshot_text(snap: dict) -> str:
     if snap.get("shelves"):
         parts.append("Shop shelves: " + ", ".join(
             f"{v['qty']} {g} tagged {v['price']}" for g, v in snap["shelves"].items()) + ".")
+    crate = snap.get("crate")
+    if crate:
+        keep = crate["suggest_tag"] - crate["wholesale"]
+        parts.append(
+            f"Consignment crate on offer on their shop screen (shelves bare; taking it costs "
+            f"a bell token): {crate['supplier']} will leave {crate['qty']} "
+            f"{crate['good'].lower()} at {crate['wholesale']} coppers each, owed only on what "
+            f"sells ({crate['owed_if_all_sell']} if all of it does); unsold units go back at "
+            f"no charge, so the supplier carries the risk. Suggested tag {crate['suggest_tag']}: "
+            f"at that tag each sale keeps {keep}. What they keep is (tag - "
+            f"{crate['wholesale']}) x units sold, not the takings. If the student quotes "
+            "different figures for the crate, correct them from these.")
     r = snap.get("rush")
     if r:
         parts.append(r.get("text") or (
@@ -871,6 +914,17 @@ def canned_reply(message: str, snap: dict | None, rng: random.Random | None = No
     m = (message or "").lower()
     snap = snap or {}
     tests = snap.get("revenue_tests") or []
+    crate = snap.get("crate")
+    if crate and re.search(r"\bcrate\b|consign", m):
+        keep = crate["suggest_tag"] - crate["wholesale"]
+        return (f"{crate['supplier']}'s crate is {crate['qty']} {crate['good'].lower()} at "
+                f"{crate['wholesale']} coppers each (taking it rings a bell token), and you "
+                f"owe that only on what sells. Tag "
+                f"them near {crate['suggest_tag']} and each sale keeps you about {keep}. Whatever "
+                f"is left goes back at no charge, so the risk of a slow day is "
+                f"{crate['supplier']}'s and not yours. What you keep is the tag less "
+                f"{crate['wholesale']}, times the units sold, so weigh that against what your "
+                "own goods would earn on the same shelf.")
     if tests and re.search(r"elastic|revenue|which tag|better tag|higher tag|lower tag", m):
         gid = _mentioned_good(message)
         t = next((x for x in tests if x["good"] == gid), tests[0])
@@ -1104,7 +1158,20 @@ async def _attempt_state(db: AsyncSession, player: Player, today: int,
 
 async def daily_question(db: AsyncSession, world: World, player: Player):
     """The question today's letter carries. Stable for the whole world day: it
-    is chosen only from what happened before today."""
+    is chosen only from what happened before today.
+
+    A written question is only dealt while a model is there to mark it (a
+    keyword guess is never recorded): with no key, or the class's daily budget
+    spent, the letter carries a multiple-choice question instead. A written
+    letter already answered today stays the day's letter."""
+    q = await _daily_question(db, world, player, written=True)
+    if q is None or q.kind != "free" or grader_ready(world) \
+            or await _attempted_today(db, world, player, q.id):
+        return q
+    return await _daily_question(db, world, player, written=False)
+
+
+async def _daily_question(db: AsyncSession, world: World, player: Player, *, written: bool):
     answered, cooling = await _attempt_state(db, player, world.world_day, before_today=True)
     recent_kinds = {
         row[0]
@@ -1128,6 +1195,8 @@ async def daily_question(db: AsyncSession, world: World, player: Player):
     if world.current_week == 6:
         tags.add("fishery")
     skip = answered | cooling
+    if not written:
+        skip = skip | {q.id for q in QUESTIONS.values() if q.kind == "free"}
     pool = [q for q in questions_for_context(world.current_week, tags) if q.id not in skip]
     # This week's objectives the student has never been asked about come first:
     # the letter is how a new week's ideas reach them. "Never asked" is read
@@ -1154,6 +1223,16 @@ async def daily_question(db: AsyncSession, world: World, player: Player):
     if not pool:
         return None
     return random.Random(f"{player.id}:{world.world_day}").choice(pool)
+
+
+def _markable(world: World, pool: list) -> list:
+    """`pool` without the written questions when no model is there to mark them
+    (no key, or the class's daily budget is spent): a written answer would come
+    back unmarked, so the student is dealt a multiple-choice one instead.
+    The pool itself when it holds nothing else."""
+    if grader_ready(world):
+        return pool
+    return [q for q in pool if q.kind != "free"] or pool
 
 
 async def _attempted_today(db: AsyncSession, world: World, player: Player, question_id: str) -> bool:
@@ -1190,8 +1269,8 @@ async def next_check(db: AsyncSession, world: World, player: Player,
     attempts = await db.scalar(
         select(func.count()).select_from(CheckAttempt).where(
             CheckAttempt.player_id == player.id))
-    lo_pool = [q for q in QUESTIONS.values()
-               if lo_id in q.los and q.week <= world.current_week]
+    lo_pool = _markable(world, [q for q in QUESTIONS.values()
+                                if lo_id in q.los and q.week <= world.current_week])
     if not lo_pool:
         return None
     fresh = [q for q in lo_pool if q.id not in answered and q.id not in cooling]
@@ -1576,7 +1655,16 @@ async def answer_check(db: AsyncSession, world: World, player: Player,
         extra = {}
         if gate is not None:
             return _uncounted(gate, None, extra)   # no grader call for an answer that cannot count
-        score, feedback, released = await grade_outside_transaction(db, world, player, q, answer)
+        score, feedback, released, graded_by = await grade_outside_transaction(
+            db, world, player, q, answer)
+        if graded_by != "model":
+            # No model read it, so there is no mark: no attempt row, no effort,
+            # no mastery change either way. The letter stays open for later.
+            return {"correct": None, "score": None, "feedback": GRADER_AWAY_NOTE,
+                    "effort_gained": 0, "counted": False,
+                    "not_counted_reason": "grader_away", "graded_by": graded_by,
+                    "rounds_left": 0}
+        extra = {**extra, "graded_by": graded_by}
         correct = score >= 60
         extra = {**extra, "band": free_band(score, feedback)}
         if released:
@@ -1990,28 +2078,43 @@ def grader_ready(world: World) -> bool:
 
 
 async def grade_outside_transaction(db: AsyncSession, world: World, player: Player | None,
-                                    q, answer: str) -> tuple[int, str, bool]:
+                                    q, answer: str) -> tuple[int, str, bool, str]:
     """`grade_free_text` for a caller that is inside a request: the session's
     transaction is ended before the grader is called and re-entered after
     (llm.py), so no lock, gate or connection is held while it reads. Returns
-    (score, feedback, released). When `released` is True everything the caller
+    (score, feedback, released, graded_by). `graded_by` is "model" or
+    "keywords": a keyword mark is a guess (it passes many wrong answers), so
+    the caller must not record it as correct or as mastery evidence.
+    When `released` is True everything the caller
     read before is stale and anything it wrote before is committed: re-check
     the rule the answer was admitted under before recording it. With no key or
     no budget nothing is released (the keyword fallback is instant)."""
     released = await llm.release_for_model(db) if grader_ready(world) else False
     try:
-        score, feedback = await grade_free_text(world, q, answer)
+        score, feedback, graded_by = await grade_free_text_by(world, q, answer)
     finally:
         if released:
             await llm.reenter(db, world, player)
-    return score, feedback, released
+    return score, feedback, released, graded_by
 
 
 async def grade_free_text(world: World, q, answer: str) -> tuple[int, str]:
+    """(score, feedback) from `grade_free_text_by`, for callers that only show
+    the mark. Anything that RECORDS a mark must use `grade_free_text_by` (or
+    `grade_outside_transaction`) and check who graded."""
+    score, feedback, _ = await grade_free_text_by(world, q, answer)
+    return score, feedback
+
+
+async def grade_free_text_by(world: World, q, answer: str) -> tuple[int, str, str]:
     """Grade a written answer against `q.rubric` (anything with .prompt, .rubric
-    and .keywords). The LLM grader when a key and budget exist, else a keyword
-    count that never shows the student the rubric. Callers holding a database
-    transaction use `grade_outside_transaction`, never this directly."""
+    and .keywords): (score, feedback, graded_by). The LLM grader when a key and
+    budget exist ("model"), else a keyword count that never shows the student
+    the rubric ("keywords"). The keyword count cannot tell a right answer from
+    a wrong one that uses the same words (it passed 44% of wrong answers on a
+    labelled set), so a "keywords" mark is never recorded as correct and never
+    moves mastery. Callers holding a database transaction use
+    `grade_outside_transaction`, never this directly."""
     client = _client()
     trap = (getattr(q, "trap", "") or "").strip()
     if client is not None and _budget_remaining(world) > 0:
@@ -2032,7 +2135,7 @@ async def grade_free_text(world: World, q, answer: str) -> tuple[int, str]:
             feedback = _plain(feedback) or "Noted in my ledger."
             if feedback.lower().startswith(TRAP_OPENER.lower()):
                 score = min(score, TRAP_MAX_SCORE)       # the words and the mark agree
-            return score, feedback
+            return score, feedback, "model"
         except Exception:
             pass
     # Keyword fallback: degraded but functional.
@@ -2041,12 +2144,17 @@ async def grade_free_text(world: World, q, answer: str) -> tuple[int, str]:
     if trap and not hits and any(kw in low for kw in getattr(q, "trap_keywords", ())):
         return 10, (f"{TRAP_OPENER} What is already spent is gone whichever way you choose. "
                     "Look only at what changes tonight: what running brings in, and what "
-                    "pausing would save.")
+                    "pausing would save."), "keywords"
     score = min(100, 40 + hits * 30) if hits else 20
     feedback = ("A solid instinct. I can see the key idea in there." if score >= 60 else
                 "I do not see the key idea yet. Say what changes and why it changes, "
                 "then try again.")
-    return score, feedback
+    return score, feedback, "keywords"
+
+
+GRADER_AWAY_NOTE = ("I am away from my desk, so I have not marked this one. Nothing moves "
+                    "on your ledger, for or against you. Bring it back to me later and I "
+                    "will read it properly.")
 
 
 _grade_free = grade_free_text   # older name

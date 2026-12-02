@@ -255,17 +255,32 @@ async def _liquidity_and_shortage(db, world) -> list:
             # of the day's volume was done before it).
             name = T.GOODS[snap.good_id].name.lower() if snap.good_id in T.GOODS else snap.good_id
             cap = ceilings[snap.good_id]
+            # Units that changed hands over the ceiling today were sold before
+            # it was decreed: they are not sales at the legal price.
+            before, before_top = 0, None
+            if isinstance(cap, int):
+                from ..models import DbTrade
+
+                before, before_top = (await db.execute(
+                    select(func.coalesce(func.sum(DbTrade.qty), 0), func.max(DbTrade.price))
+                    .where(DbTrade.world_id == world.id, DbTrade.good_id == snap.good_id,
+                           DbTrade.world_day == world.world_day, DbTrade.price > cap))).one()
+                before = int(before or 0)
+            since = max(0, int(snap.volume or 0) - before)
+            sold = (f"{snap.volume} sold by merchants" if not before else
+                    f"{before} sold at up to {before_top} coppers before the decree and "
+                    f"{since if since else 'none'} at the legal price since")
             out.append(_moment(
                 world, "shortage", "alert",
                 f"Shortage under the ceiling: demand for {snap.unfilled_demand} "
                 f"{'unit' if snap.unfilled_demand == 1 else 'units'} of {name} went unfilled "
                 f"today at the legal price{f' of {cap} coppers' if cap else ''}, against "
-                f"{snap.volume} sold by "
-                "merchants. Buyers were willing to pay the capped price and found too little "
+                f"{sold}. Buyers were willing to pay the capped price and found too little "
                 "on offer. Worth asking who got what was sold, and what decided it once the "
                 "price could not.",
                 {"good": snap.good_id, "unfilled": snap.unfilled_demand,
-                 "volume": snap.volume, "ceiling_active": True, "ceiling": cap}))
+                 "volume": snap.volume, "ceiling_active": True, "ceiling": cap,
+                 "sold_before_decree": before, "sold_at_ceiling": since}))
         elif snap.unfilled_demand > max(20, 3 * max(1, snap.volume)):
             out.append(_moment(
                 world, "shortage", "alert",

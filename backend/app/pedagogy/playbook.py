@@ -404,6 +404,7 @@ async def _forecast_week(db: AsyncSession, world: World, day_lo: int, day_hi: in
             # trade price (services/forecast.day_figures), not the last print.
             "metric": spec.get("metric"),
             "base_when": spec.get("base_when"), "base_day": spec.get("base_day"),
+            "up_at": spec.get("up_at"), "down_at": spec.get("down_at"),
             "outcome": {"option": outcome.get("option"), "label": outcome.get("label"),
                         "actual": outcome.get("actual"), "base": outcome.get("base"),
                         "explanation": outcome.get("explanation", "")},
@@ -444,7 +445,15 @@ def _outcome_phrase(f: dict) -> str:
         # "day price 173 on day 16, before the drought began → 244 coppers"
         when = f.get("base_when") or ""
         then = f" {when}" if when and not when.startswith("yesterday") else ""
-        phrase += " (" + words.format(base=o["base"], actual=o["actual"], then=then) + ")"
+        phrase += " (" + words.format(base=o["base"], actual=o["actual"], then=then)
+        # "About the same" beside 172 → 188 reads as a mistake unless the band
+        # the question was judged on is printed with it.
+        up, down = f.get("up_at"), f.get("down_at")
+        if o.get("option") == "same" and o["actual"] != o["base"] \
+                and isinstance(up, int) and isinstance(down, int):
+            phrase += (f"; the question counted anything from {down + 1} to {up - 1} as "
+                       "about the same")
+        phrase += ")"
     return phrase
 
 

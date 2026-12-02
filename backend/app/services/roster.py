@@ -253,6 +253,8 @@ async def update(db: AsyncSession, world: World, *, mode: str | None = None,
 
 NOT_LISTED = ("This class uses a roster and {email} is not on it. Sign in with "
               "your university address, or ask your instructor to add this one.")
+NOT_VERIFIED = ("This class uses a roster, so we need to know {email} is yours. "
+                "Sign in with the link we email you, then join the class.")
 NEEDS_SEAT = ("This class hands out personal join codes. Enter the whole code "
               "your instructor gave you: the class code, a dash, then your own "
               "six characters.")
@@ -288,6 +290,13 @@ async def join_world(db: AsyncSession, user: User, raw_code: str) -> Player:
     if roster["mode"] == "emails":
         if (user.email or "").lower() not in set(roster["emails"]):
             raise GameError(NOT_LISTED.format(email=user.email))
+        # On the list is not enough: registering takes any address on trust, so
+        # a listed address only opens the door once its owner has signed in
+        # with a link mailed to it.
+        from . import auth as auth_svc
+
+        if not await auth_svc.email_verified(db, user):
+            raise GameError(NOT_VERIFIED.format(email=user.email))
         return await worlds_svc.join_world(db, user, code)
 
     # Personal seat codes. Two accounts may try the same seat at once, so the

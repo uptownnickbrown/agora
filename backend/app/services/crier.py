@@ -189,6 +189,20 @@ ITEM_RANK = (
     ("k3", "Promotion for {who}",
      "{rank} is the title now, and the sign over the door is due a fresh coat of paint.{others_line}"),
 )
+ITEM_HONOURS = (
+    ("hn1", "The honours of the Market Wars", "The Guild read out three names at the final bell. {roll}"),
+    ("hn2", "Three names for the Guild's wall", "The Wars are over and the honours are given. {roll}"),
+)
+
+ITEM_CALL = (
+    ("cl1", "{who} called it against the room",
+     "Pip's question of the day ({about}) came out \"{answer}\", and only {right} of the {of} "
+     "merchants who called it said so. {who} was one of them. {alone_line}"),
+    ("cl2", "The room leaned wrong, {who} did not",
+     "{right} of {of} callers had Pip's question right ({about}: \"{answer}\"). {who} put "
+     "feathers on it. {alone_line}"),
+)
+
 ITEM_WINDOW = (
     ("wd1", "The best window on the Row: {shop}",
      "{stamps} merchants left a stamp on it today. The paint is said to be still wet, and the "
@@ -451,6 +465,28 @@ async def _gather(db: AsyncSession, world: World, day: int) -> dict:
         DbTrade.world_id == world.id, DbTrade.world_day == day)) or 0
     volume = sum(r["volume"] for r in prices)
 
+    # Call It: when a third of the callers or fewer got the day's question
+    # right, the paper names who beat the room (a forecast, never a grade).
+    call = None
+    try:
+        from ..models import Forecast, ForecastPick
+
+        fc = await db.scalar(select(Forecast).where(
+            Forecast.world_id == world.id, Forecast.world_day == day,
+            Forecast.state == "resolved"))
+        if fc is not None:
+            picks = [(pid, correct, conf) for pid, correct, conf in (await db.execute(
+                select(ForecastPick.player_id, ForecastPick.correct, ForecastPick.confidence)
+                .where(ForecastPick.forecast_id == fc.id))).all() if face(pid) is not None]
+            right = sorted((p for p in picks if p[1]), key=lambda p: (-int(p[2] or 0), str(p[0])))
+            if len(picks) >= 3 and right and len(right) * 3 <= len(picks):
+                call = {"who": face(right[0][0]), "right": len(right), "of": len(picks),
+                        "answer": str((fc.outcome or {}).get("label") or ""),
+                        "about": str((fc.spec or {}).get("kicker") or "the day's question")}
+    except Exception:           # the paper prints without it
+        log.warning("crier: call-it item skipped", exc_info=True)
+        call = None
+
     # the best window on the Row: the shop most classmates stamped (counts only)
     from . import cheers as cheers_svc
 
@@ -530,6 +566,9 @@ async def _gather(db: AsyncSession, world: World, day: int) -> dict:
     wars = await tournament_svc.crier_facts(db, world, day)
     if wars is not None:
         wars["top"] = face(wars.pop("top_id"))
+        wars["honours"] = [{**{k: v for k, v in h.items() if k != "player_id"},
+                            "who": face(h["player_id"])}
+                           for h in wars.get("honours") or [] if face(h["player_id"])]
     project = await project_svc.crier_facts(db, world, day)
     if project is not None:
         project["top"] = face(project.pop("top_id"))
@@ -540,7 +579,7 @@ async def _gather(db: AsyncSession, world: World, day: int) -> dict:
         "rankups": rankups, "undercuts": undercuts, "produced": produced,
         "deals": int(deals), "volume": int(volume), "beat": beat, "fishery": fishery,
         "merchants": merchants, "of": len(now_order), "houses": houses,
-        "had_stats": bool(now), "window": window,
+        "had_stats": bool(now), "window": window, "call": call,
     }
 
 
@@ -661,6 +700,16 @@ def _candidates(facts: dict, seed: str, avoid: set[str], lead_mover: dict | None
         out.append((65, _item("undercut", tid, _fill(h, f), _fill(t, f), who=best["who"],
                               good=best["good"])))
 
+    if facts.get("call"):
+        c = facts["call"]
+        tid, h, t = _pick(rng("call"), ITEM_CALL, avoid)
+        more = c["right"] - 1
+        f = {"who": c["who"]["name"], "right": c["right"], "of": c["of"],
+             "answer": c["answer"], "about": c["about"],
+             "alone_line": ("Nobody else did." if not more else
+                            f"So did {more} other{'s' if more != 1 else ''}.")}
+        out.append((66, _item("call", tid, _fill(h, f), _fill(t, f), who=c["who"])))
+
     if facts.get("window"):
         w = facts["window"]
         tid, h, t = _pick(rng("window"), ITEM_WINDOW, avoid)
@@ -698,6 +747,14 @@ def _candidates(facts: dict, seed: str, avoid: set[str], lead_mover: dict | None
         elif wars["leader_score"] > 0:
             tid, h, t = _pick(rng("wars"), ITEM_WARS_QUIET, avoid)
             out.append((62, _item("wars", tid, _fill(h, f), _fill(t, f))))
+        if wars.get("honours"):
+            # The final edition: the three individual honours, by name.
+            hs = wars["honours"]
+            roll = " ".join(
+                f"{h['title']}: {h['who']['name']} of {h['who']['shop']}, with {h['value']} "
+                f"{h['unit']}." for h in hs)
+            tid, h, t = _pick(rng("honours"), ITEM_HONOURS, avoid)
+            out.append((96, _item("honours", tid, h, _fill(t, {"roll": roll}), who=hs[0]["who"])))
 
     project = facts.get("project")
     if project and project["state"] in ("open", "funded"):
@@ -809,6 +866,8 @@ def compose(facts: dict, *, seed: str, day: int, week: int, prev_tpl: set[str] |
         "prices": facts["prices"],
         "fishery": facts["fishery"],
         "standings": {"merchants": facts["merchants"], "of": facts["of"], "houses": facts["houses"]},
+        # The final edition's three honours with their portraits ([] on any other day).
+        "honours": list((facts.get("wars") or {}).get("honours") or []),
         "teaser": out_teaser,
         "tpl": tpl,
     }
@@ -1195,17 +1254,52 @@ def _parse_polish(text: str, lead: dict, keep: frozenset = frozenset()) -> dict 
     return {"headline": head, "lede": lede}
 
 
+POLISH_MAX_TRIES = 2     # model calls one edition may ever cost, whoever opens it and how often
+_POLISHING: set[tuple] = set()   # (world id, day) with a polish in flight in this process
+
+
+def polish_wanted(data: dict | None) -> bool:
+    """Is a polish still worth queueing for this edition? Not once it is
+    polished, and not once its tries are spent (a reply the checker rejects is
+    common, and must not be asked for again on every open)."""
+    if not data or (data.get("lead") or {}).get("polished"):
+        return False
+    return int(data.get("polish_tries") or 0) < POLISH_MAX_TRIES
+
+
 async def polish(db: AsyncSession, world: World, day: int) -> bool:
     """Rewrite the lead headline and lede once. True if the edition changed.
-    No key, no budget or any failure leaves the template text in place."""
+    No key, no budget or any failure leaves the template text in place.
+
+    At most POLISH_MAX_TRIES model calls per edition, ever: a try is claimed on
+    the edition's row (under its lock, committed before the model is asked)
+    and one polish per edition runs at a time in a process, so replaying
+    `POST .../open`, in a loop or all at once, cannot spend the class's budget."""
+    key = (world.id, day)
+    if key in _POLISHING:
+        return False
+    _POLISHING.add(key)
+    try:
+        return await _polish_once(db, world, day)
+    finally:
+        _POLISHING.discard(key)
+
+
+async def _polish_once(db: AsyncSession, world: World, day: int) -> bool:
     from ..pedagogy import llm, tutor
 
-    row = await edition_row(db, world, day)
-    if row is None or row.polished:
-        return False
     client = _llm_client()
     if client is None or tutor._budget_remaining(world) <= 0:
         return False
+    row = await db.scalar(select(CrierEdition).where(
+        CrierEdition.world_id == world.id, CrierEdition.world_day == day)
+        .with_for_update().execution_options(populate_existing=True))
+    if row is None or row.polished or not polish_wanted(row.data):
+        return False
+    # Claim the try before the call: it is on the row (and committed by
+    # `release_for_model`) whether the model answers, fails or is rejected.
+    row.data = {**row.data, "polish_tries": int(row.data.get("polish_tries") or 0) + 1}
+    await db.flush()
     lead = row.data["lead"]
     row_id = row.id
     facts = {"headline": lead["template"]["headline"], "lede": lead["template"]["lede"],

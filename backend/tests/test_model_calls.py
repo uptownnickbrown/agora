@@ -161,9 +161,12 @@ async def test_grade(monkeypatch, scenario):
 
 @pytest.mark.parametrize("scenario", SCENARIOS)
 async def test_refine(game, monkeypatch, scenario):
-    monkeypatch.setattr(tutor_svc, "_client", lambda: None)
+    # The first answer is marked by a model: a keyword guess is never recorded.
+    monkeypatch.setattr(tutor_svc, "_client",
+                        lambda c=FakeClient("thinking_first", "70|A fair start."): c)
     first = await _post(game, 0, "tutor/check", {"question_id": "w1-free-1",
                                                  "answer": "prices differ between towns"})
+    assert first["counted"] is True and first["graded_by"] == "model"
     client = _install(monkeypatch, tutor_svc, "_client", scenario, "85|Right on the mechanism.")
     if scenario == "budget":
         await _with_world(game, lambda db, w: _async(_exhaust, w))

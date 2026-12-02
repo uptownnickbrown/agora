@@ -435,6 +435,9 @@ async def test_polish_rejects_lost_facts_dashes_and_junk(game, monkeypatch):
             async with db.begin():
                 world = await _world(game, db)
                 assert await crier_svc.polish(db, world, day) is False
+                # each rejected reply is its own case here: hand the try back
+                row = await crier_svc.edition_row(db, world, day)
+                row.data = {**row.data, "polish_tries": 0}
     async with game["session_factory"]() as db:
         tpl = (await crier_svc.edition_row(db, await _world(game, db), day)).data["lead"]["template"]
     nums = " ".join(crier_svc._NUM.findall(tpl["headline"] + " " + tpl["lede"]))

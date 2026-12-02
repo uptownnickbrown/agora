@@ -1497,7 +1497,7 @@ async def submit(db: AsyncSession, world: World, player: Player, pick: str,
 
         # The call itself is saved first: the grader may be a model, and no
         # lock, gate or connection is held while it reads (pedagogy/llm.py).
-        score, _, released = await grade_outside_transaction(
+        score, _, released, graded_by = await grade_outside_transaction(
             db, world, player,
             SimpleNamespace(prompt=spec["prompt"] + " (the student is explaining their call)",
                             rubric=spec["rubric"], keywords=tuple(spec["keywords"])),
@@ -1507,7 +1507,9 @@ async def submit(db: AsyncSession, world: World, player: Player, pick: str,
             # have replaced the reason meanwhile: the mark is only for THIS text.
             await db.refresh(existing)
         if not released or existing.because == because:
-            existing.because_score = score
+            # A keyword guess is not a mark (it passes wrong reasoning that uses
+            # the right words), so it is never stored as mastery evidence.
+            existing.because_score = score if graded_by == "model" else None
     player.last_active_day = world.world_day
     await db.flush()
     full = await view(db, world, player)
@@ -1538,7 +1540,8 @@ async def _actual_inner(db: AsyncSession, world: World, spec: dict):
         if snap is None:
             return None, ""
         if metric == "volume":
-            return int(snap.volume or 0), ""
+            wash = await _pair_padding(db, world, world.world_day, spec["good_id"])
+            return max(0, int(snap.volume or 0) - wash), ""
         if snap.close is None:
             return None, ""
         # The day's price, not its last print (see day_figures).
@@ -1548,7 +1551,7 @@ async def _actual_inner(db: AsyncSession, world: World, spec: dict):
     if metric == "total_volume":
         total = await db.scalar(select(func.coalesce(func.sum(PriceSnapshot.volume), 0)).where(
             PriceSnapshot.world_id == world.id, PriceSnapshot.world_day == world.world_day))
-        return int(total or 0), ""
+        return max(0, int(total or 0) - await _pair_padding(db, world, world.world_day)), ""
     if metric == "stock":
         return int(world.fish_stock or 0), ""
     if metric == "smog":
@@ -1558,6 +1561,36 @@ async def _actual_inner(db: AsyncSession, world: World, spec: dict):
 
         return int((await project_svc.gifts_on(db, world, world.world_day))["givers"]), ""
     return None, ""
+
+
+async def _pair_padding(db: AsyncSession, world: World, day: int,
+                        good: str | None = None) -> int:
+    """Units to leave out of a "how many will change hands" count: what two
+    classmates passed back and forth between themselves. The people who call
+    the question can also trade, and a pair handing the same ten loaves to and
+    fro costs them nothing and would decide it. For each pair of students (per
+    good) only the net flow counts, and at most LIVE_VOLUME units of it: a real
+    sale between classmates still shows, a loop between two accounts does not.
+    Trades with the town (townsfolk, caravans) are never touched."""
+    q = (select(DbTrade.good_id, DbTrade.buyer_player_id, DbTrade.seller_player_id,
+                func.sum(DbTrade.qty))
+         .where(DbTrade.world_id == world.id, DbTrade.world_day == day)
+         .group_by(DbTrade.good_id, DbTrade.buyer_player_id, DbTrade.seller_player_id))
+    if good:
+        q = q.where(DbTrade.good_id == good)
+    rows = (await db.execute(q)).all()
+    if not rows:
+        return 0
+    ids = {pid for _, b, s_, _ in rows for pid in (b, s_)}
+    students = set((await db.scalars(select(Player.id).where(
+        Player.id.in_(ids), Player.is_npc.is_(False)))).all())
+    flows: dict[tuple, list[int]] = {}
+    for g, buyer, seller, qty in rows:
+        if buyer not in students or seller not in students or buyer == seller:
+            continue
+        a, b = sorted((buyer, seller), key=str)
+        flows.setdefault((g, a, b), [0, 0])[0 if buyer == a else 1] += int(qty or 0)
+    return sum((x + y) - min(abs(x - y), LIVE_VOLUME) for x, y in flows.values())
 
 
 def option_for(value: int, up_at: int, down_at: int) -> str:
@@ -1704,6 +1737,21 @@ async def resolve_day(db: AsyncSession, world: World) -> dict | None:
         outcome = {"option": None, "label": None, "actual": None, "base": spec["base"],
                    "explanation": "The market was too quiet to call today, so nobody is marked."}
         row.state = "void"
+    elif await _news_untested(db, world, row, actual):
+        # The question was about news, and not one unit changed hands: the
+        # price in the lane is yesterday's sign still hanging, so "about the
+        # same" would mark the textbook reasoning wrong on a quote nobody
+        # traded at. No trade, no test: nobody is marked on the call, and the
+        # reason each chose still counts as evidence.
+        name = spec.get("good_name") or "It"
+        outcome = {"option": None, "label": None, "actual": None, "base": spec["base"],
+                   "untraded": {"tape": actual},
+                   "explanation": f"{name} did not change hands at all today, so the {actual} in "
+                                  "the lane is an old sign still hanging, not a price anyone "
+                                  "paid. The news was real and no trade tested it, so nobody "
+                                  "is marked on this call. The reason you chose still counts."}
+        row.state = "void"
+        void = True
     else:
         opt = option_for(actual, spec["up_at"], spec["down_at"])
         prefix = _actual_line(spec, actual, how or "vwap")
@@ -1760,6 +1808,26 @@ async def resolve_day(db: AsyncSession, world: World) -> dict | None:
                {"forecast": str(row.id), "template": row.template, "option": outcome["option"],
                 "calls": paid})
     return {"day": row.world_day, "option": outcome["option"], "calls": paid}
+
+
+async def _news_untested(db: AsyncSession, world: World, row: Forecast, actual: int) -> bool:
+    """A price question about news whose good did not trade at all today and
+    whose quote sits in the "about the same" band: nothing tested the news."""
+    spec = row.spec
+    tpl = BY_KEY.get(row.template)
+    if spec.get("metric") != "close" or tpl is None or tpl.quiet:
+        return False
+    if option_for(actual, spec["up_at"], spec["down_at"]) != "same":
+        return False
+    volume = await db.scalar(select(PriceSnapshot.volume).where(
+        PriceSnapshot.world_id == world.id, PriceSnapshot.good_id == spec["good_id"],
+        PriceSnapshot.world_day == world.world_day))
+    if int(volume or 0) > 0:
+        return False
+    units = await db.scalar(select(func.coalesce(func.sum(DbTrade.qty), 0)).where(
+        DbTrade.world_id == world.id, DbTrade.good_id == spec["good_id"],
+        DbTrade.world_day == world.world_day))
+    return int(units or 0) == 0
 
 
 async def resolve_today(db: AsyncSession, world: World) -> dict | None:

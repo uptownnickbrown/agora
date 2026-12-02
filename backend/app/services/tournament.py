@@ -870,4 +870,9 @@ async def crier_facts(db: AsyncSession, world: World, day: int) -> dict | None:
         "top_house": (profile_svc.house_view(t.teams[top.team_id])["short"]
                       if top is not None and top_points > 0 else None),
         "final": day >= win.last_day,
+        # The three individual honours, for the final edition only.
+        "honours": ([{"key": h["key"], "title": HONOURS[h["key"]]["title"],
+                      "label": HONOURS[h["key"]]["label"], "unit": HONOURS[h["key"]]["unit"],
+                      "value": int(h["value"]), "player_id": h["player"].id}
+                     for h in t.honours()] if day >= win.last_day else []),
     }

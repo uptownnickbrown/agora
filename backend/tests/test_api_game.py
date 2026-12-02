@@ -545,9 +545,12 @@ def _bank_answer(check: dict) -> str:
     return pos_of(check) if q.kind == "mcq" else " ".join(q.keywords)
 
 
-async def test_practice_targets_objective_and_never_runs_dry(game):
+async def test_practice_targets_objective_and_never_runs_dry(game, monkeypatch):
+    from tests.fakes import install_grader
+
     client, wid = game["client"], game["world_id"]
     alice = game["students"][0]
+    install_grader(monkeypatch, "85|Right on the mechanism.")   # a written answer needs a marker
     for _ in range(6):  # more rounds than the LO has questions
         r = await client.get(f"/worlds/{wid}/tutor/check?lo=ch3-equilibrium",
                              headers=hdr(alice["token"]))
@@ -701,9 +704,12 @@ async def test_gradebook_csv_defuses_formula_injection(game, session_factory):
             assert not cell.lstrip('"').startswith(("=", "+", "@")), cell
 
 
-async def test_refine_loop_on_free_response(game):
+async def test_refine_loop_on_free_response(game, monkeypatch):
     """After a graded written answer, the student can follow up and be
     re-graded (offline fallback: the prior score stands, kindly)."""
+    from app.pedagogy import tutor as tutor_svc
+    from tests.fakes import install_grader
+
     client, wid = game["client"], game["world_id"]
     alice = game["students"][0]
 
@@ -713,11 +719,13 @@ async def test_refine_loop_on_free_response(game):
                           json={"question_id": "w1-free-1", "answer": "more?"})
     assert r.status_code == 400
 
+    install_grader(monkeypatch)            # the first answer is marked by a model
     r = await client.post(f"/worlds/{wid}/tutor/check", headers=hdr(alice["token"]),
                           json={"question_id": "w1-free-1",
                                 "answer": "prices differ between towns"})
     first = r.json()
-    assert r.status_code == 200 and first["score"] > 0
+    assert r.status_code == 200 and first["score"] > 0 and first["graded_by"] == "model"
+    monkeypatch.setattr(tutor_svc, "_client", lambda: None)   # then the tutor goes away
 
     r = await client.post(f"/worlds/{wid}/tutor/check/refine",
                           headers=hdr(alice["token"]),

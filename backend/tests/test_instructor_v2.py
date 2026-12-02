@@ -153,6 +153,14 @@ async def test_an_email_allow_list_admits_only_listed_accounts(game):
     assert refused.status_code == 400
     assert "not on it" in refused.json()["detail"]
     listed = await register(game["client"], email=listed_email)
+    # Registering proves nothing about the address: the listed student signs in
+    # with the link mailed to it, and that session joins.
+    unproved = await game["client"].post("/join", headers=hdr(listed["token"]),
+                                         json={"join_code": code})
+    assert unproved.status_code == 400 and "link we email you" in unproved.json()["detail"]
+    link = (await game["client"].post("/auth/magic/request", json={"email": listed_email})).json()
+    listed = (await game["client"].post("/auth/magic/redeem",
+                                        json={"token": link["dev_token"]})).json()
     joined = await join(game["client"], listed["token"], code)
     assert joined["world_id"] == game["world_id"]
 

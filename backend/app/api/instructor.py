@@ -74,6 +74,22 @@ async def dashboard(db: DB, world: WorldDep, instructor: Instructor):
     from ..services import prices as prices_svc
 
     charts = await prices_svc.charts(db, world)
+    # A ceiling in force: a day whose price of record is over it was traded
+    # before the decree took hold (a lesson started mid-day, or the close that
+    # decreed it). The point keeps its day price and says so, and the chart's
+    # header prints the ceiling, the price actually in force tonight.
+    ceilings = (world.market_rules or {}).get("ceilings") or {}
+    decrees = (await db.execute(
+        select(Intervention.world_day, Intervention.params).where(
+            Intervention.world_id == world.id, Intervention.kind == "price_ceiling",
+            Intervention.world_day <= world.world_day))).all() if ceilings else []
+    for good, cap in ceilings.items():
+        decreed = max((int(d) for d, params in decrees if (params or {}).get("good") == good),
+                      default=None)
+        for p in charts.get(good) or []:
+            if isinstance(cap, int) and decreed is not None and p["day"] >= decreed \
+                    and p["close"] is not None and p["close"] > cap:
+                p["ceiling"], p["before_decree"] = cap, True
     return {
         "world": {"id": str(world.id), "week": world.current_week, "day": world.world_day,
                   "state": world.state, "join_code": world.join_code,

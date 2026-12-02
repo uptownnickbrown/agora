@@ -79,6 +79,22 @@ async def _closes(db: AsyncSession, world: World, good: str, lo: int, hi: int) -
                   "unfilled": int(r["unfilled"])} for day, r in sorted(rec.items())}
 
 
+async def _flow(db: AsyncSession, world: World, good: str, lo: int, hi: int) -> dict[int, dict]:
+    """{day: {"volume", "unfilled"}} for EVERY closed day in [lo, hi], traded
+    or not. `_closes` leaves out a day with no price, and under a ceiling the
+    day on which nothing was sold is the worst day of the shortage: it must be
+    in the count."""
+    rows = (await db.execute(
+        select(PriceSnapshot.world_day, PriceSnapshot.volume, PriceSnapshot.unfilled_demand)
+        .where(PriceSnapshot.world_id == world.id, PriceSnapshot.good_id == good,
+               PriceSnapshot.world_day.between(lo, hi)))).all()
+    out = {d: {"volume": 0, "unfilled": 0} for d in range(lo, min(hi, world.world_day - 1) + 1)}
+    for day, volume, unfilled in rows:
+        if int(day) in out:
+            out[int(day)] = {"volume": int(volume or 0), "unfilled": int(unfilled or 0)}
+    return out
+
+
 async def _beat(db: AsyncSession, world: World, kind: str, lo: int, hi: int,
                 good: str | None = None) -> int | None:
     """The day an intervention of this kind fired in [lo, hi], or None."""
@@ -122,7 +138,10 @@ async def drought_facts(db: AsyncSession, world: World) -> dict | None:
     # the drought and the cap are drought+1 .. ceiling, and the capped
     # trading days are ceiling+1 .. repeal.
     free = {d: v for d, v in bread.items() if drought < d <= ceiling}
-    capped = {d: v for d, v in bread.items() if ceiling < d <= repeal}
+    capped = await _flow(db, world, "bread", ceiling + 1, repeal)
+    # The day nothing was sold at all, if there was one (the most unfilled first).
+    bare = max((d for d, v in capped.items() if v["volume"] == 0 and v["unfilled"] > 0),
+               key=lambda d: (capped[d]["unfilled"], -d), default=None)
     bread_peak_day = max(free, key=lambda d: (free[d]["close"], -d)) if free else None
     return {
         "drought_day": drought, "ceiling_day": ceiling, "repeal_day": repeal,
@@ -135,6 +154,9 @@ async def drought_facts(db: AsyncSession, world: World) -> dict | None:
         "capped_days": len(capped),
         "capped_volume": sum(v["volume"] for v in capped.values()),
         "capped_unfilled": sum(v["unfilled"] for v in capped.values()),
+        "capped_first": min(capped) if capped else None,
+        "capped_last": max(capped) if capped else None,
+        "bare_day": bare, "bare_unfilled": capped[bare]["unfilled"] if bare else 0,
         "bread_after": bread.get(repeal + 1, {}).get("close"),
         "bread_after_day": repeal + 1 if repeal + 1 in bread else None,
     }
@@ -197,6 +219,9 @@ def _week3(f: dict, pb: dict) -> tuple[list[str], list[str], list[str]]:
         if f["capped_unfilled"]:
             sold += (f" and demand for {f['capped_unfilled']:,} more went unfilled: "
                      "a shortage with a number on it.")
+            if f.get("bare_day"):
+                sold += (f" On day {f['bare_day']} not one loaf was sold, with buyers for "
+                         f"{f['bare_unfilled']:,} waiting.")
         else:
             sold += ", with no demand left unfilled: ask whether the cap was binding at all."
         story.append(sold)
@@ -211,9 +236,12 @@ def _week3(f: dict, pb: dict) -> tuple[list[str], list[str], list[str]]:
                         f"up from {f['cap']} before the drought.")
     happened.append(f"- **Day {f['ceiling_day']}**: the Bread Decree caps bread at {f['cap']}.")
     if f["capped_days"] and f["capped_unfilled"]:
-        happened.append(f"- **Days {f['ceiling_day'] + 1} to {f['repeal_day']}**: "
+        first, last = f.get("capped_first") or f["ceiling_day"] + 1, f.get("capped_last") or f["repeal_day"]
+        happened.append(f"- **{'Day ' + str(first) if first == last else f'Days {first} to {last}'}**: "
                         f"{_plural(f['capped_volume'], 'loaf', 'loaves')} sold at the cap, "
-                        f"demand for {f['capped_unfilled']:,} more unfilled.")
+                        f"demand for {f['capped_unfilled']:,} more unfilled"
+                        + (f" (day {f['bare_day']}: none sold, {f['bare_unfilled']:,} unfilled)."
+                           if f.get("bare_day") else "."))
     happened.append(f"- **Day {f['repeal_day']}**: the Decree is repealed.")
 
     questions = ["Trace the shock down the chain: drought, grain, flour, bread. Which curve "

@@ -50,7 +50,7 @@ async def open_edition(day: int, tasks: BackgroundTasks, db: DB, world: WorldDep
     data = await crier_svc.open_edition(db, world, day)
     if data is None:
         raise HTTPException(404, "no edition for that day")
-    if not data["lead"].get("polished"):
+    if crier_svc.polish_wanted(data) and (world.id, day) not in crier_svc._POLISHING:
         tasks.add_task(crier_svc.polish_in_background, world.id, day)
     return await crier_svc.view(db, world, day, player, data=data)
 
