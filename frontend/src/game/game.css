@@ -327,3 +327,7 @@
 .a2 .a2-id__plaque:active .a2-brass { transform: translateY(1px); }
 /* a newcomer's effort pill says what it is (the streak flame is not shown yet, so there is room) */
 .a2 .a2-stat small.a2-stat__word { margin-left: 3px; color: var(--ink2); }
+
+/* During a shop rush the controls fill the foot of the screen: toasts (a house's points, a pulse) drop in under the
+   HUD instead, so they never cover the tag or the buttons. */
+body:has(.a2-rush) .a2-toasts { top: calc(var(--hud-h) + var(--safe-t) + 8px); bottom: auto; }

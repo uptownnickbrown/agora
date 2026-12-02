@@ -154,6 +154,7 @@ export function GuideSheet({ open, onClose }: { open: boolean; onClose: () => vo
             <div>
               <b>{state.player.coins.toLocaleString()} coppers</b>
               <p>Your money. Sell at the Market or in your shop to earn it. Spend it on goods, works and finery. There is no cap.</p>
+              <p>Each night the landlord takes the shop's rent: a fixed part, plus a share of what the shop took that day. The fixed part is the same whatever you sell; the share is a little out of every sale.</p>
             </div>
           </div>
         </Paper>

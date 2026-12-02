@@ -133,6 +133,9 @@ export const projectOpen: ProjectView = {
   merchants: 28, fair_share: 200, givers: GIVERS, givers_count: 14, silent: 14,
   me: { given: 300, can_give: true, min: 10, max: 1990, fair_share_met: true },
 };
+/** The Guild's match day: the last day of the fund, every gift doubled, 380 to go. */
+export const projectMatch: ProjectView = { ...projectOpen, raised: 4420, pct: 92, target: 4800, remaining: 380, deadline_day: 40, days_left: 1,
+  match: { on: true, active: true, pct: 100, from_day: 40, to_day: 40, matched: 0, cap: 1200, cap_left: 1200 } };
 export const projectFunded: ProjectView = { ...projectOpen, state: "funded", raised: 5600, pct: 100, remaining: 0, light_day: 42, me: { ...projectOpen.me, can_give: false, min: 0, max: 0 } };
 export const projectLit: ProjectView = { ...projectFunded, state: "lit" };
 export const projectNew: ProjectView = { ...projectOpen, raised: 0, pct: 0, remaining: 5600, givers: [], givers_count: 0, silent: 28, days_left: 7, me: { given: 0, can_give: true, min: 10, max: 1284 } };

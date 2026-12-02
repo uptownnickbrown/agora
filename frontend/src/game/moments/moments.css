@@ -105,6 +105,8 @@
 .a2-ladder7 i { width: 26px; height: 34px; border-radius: 8px; background: rgba(12, 26, 19, .45); border: 1.5px solid rgba(255, 246, 224, .25); display: grid; place-items: center; font: 800 13px/1 var(--f-ui); font-style: normal; color: rgba(255, 246, 224, .5); }
 .a2-ladder7 i.is-on { background: linear-gradient(#F7DC8B, #D9A93F); border-color: #6F5210; color: #2F2206; box-shadow: 0 3px 0 #7C5C12; animation: a2-pop .4s var(--spring) both; animation-delay: calc(var(--i) * 70ms + 200ms); }
 .a2-ladder7 i.is-today { transform-origin: 50% 100%; height: 42px; }
+.a2-ladder7 i.is-bell img { width: 20px; height: 20px; object-fit: contain; }
+.a2-ladder7 i.is-bell:not(.is-on) { border-color: rgba(247, 220, 139, .7); }
 
 /* ───────── crates (the errands chest) ───────── */
 .a2-chestroom { position: relative; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px; cursor: default; }

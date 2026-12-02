@@ -336,6 +336,13 @@ function GuideCoach() {
   }, [place, apt, aptName]);
 
   const late = useArrival((s) => s.late);
+  // The late lesson is about the goods still in the wagon: once the wagon is empty (stocked, sold elsewhere), it stands down.
+  const leftNow = useGame((s) => Number(s.state?.inventory?.[apt]) || 0);
+  useEffect(() => {
+    if (!late || leftNow > 0 || offline || arrival().rehearsal) return;
+    const t = window.setTimeout(() => { if (arrival().step === "guide") arrival().finish(); }, 400);
+    return () => window.clearTimeout(t);
+  }, [late, leftNow, offline]);
   const rect = useRect(target.el);
   const vh = typeof window !== "undefined" ? window.innerHeight : 800;
   const onTop = rect ? rect.top + rect.height / 2 > vh * 0.52 : false;
@@ -378,7 +385,12 @@ function Finale({ step }: { step: ArrivalStep }) {
   const state = useGame((s) => s.state)!;
   const signals = useGame((s) => s.signals);
   const crierSeen = useGame((s) => s.crierSeenDay);
-  const errands = useMemo(() => errandsOf(state, signals, crierSeen).items.slice(0, 3), [state, signals, crierSeen]);
+  const ev = useMemo(() => errandsOf(state, signals, crierSeen), [state, signals, crierSeen]);
+  // The list can lag the server's count by a refresh: when the count says all are done, every tick is on.
+  const allDone = ev.claimed || (ev.of > 0 && ev.done >= ev.of) || (!!state.errands?.of && (state.errands.done ?? 0) >= state.errands.of) || !!state.errands?.claimed;
+  const errands = useMemo(() => ev.items.slice(0, 3).map((e) => (allDone && !e.done ? { ...e, done: true } : e)), [ev, allDone]);
+  // The welcome introduces the errands and the chest: after they are done it has nothing to introduce.
+  const welcomeOwed = !allDone;
   const first = errands.find((e) => !e.done && e.place && resolvePlace(String(e.place)) !== "town");
   const coins = sale?.coins ?? 0;
   const box = useRef<HTMLDivElement>(null);
@@ -389,6 +401,12 @@ function Finale({ step }: { step: ArrivalStep }) {
     const t = window.setTimeout(() => fx.burst({ at: box.current, n: 16, dist: 110 }), 200);
     return () => window.clearTimeout(t);
   }, [step]);
+
+  // Picked up at the welcome (a reload) after the errands were done: there is nothing left to welcome them to.
+  const rehearsal = useArrival((s) => s.rehearsal);
+  const stale = step === "end" && !welcomeOwed && !rehearsal;
+  useEffect(() => { if (stale) arrival().finish(); }, [stale]);
+  if (stale) return null;
 
   if (step === "cheer") {
     return createPortal(
@@ -401,7 +419,9 @@ function Finale({ step }: { step: ArrivalStep }) {
             <span className="a2-coach__step">{late ? "Sold at the Market" : "First sale"}</span>
             <b className="a2-coach__coins"><img src="/assets/ui/coin.png" alt="" /><RollNumber value={coins} from={0} duration={900} /></b>
             <p>{late ? GUIDE_LATE.cheer : CHEER_LINE(coins)}</p>
-            <Btn variant="gold" block size="lg" shine onClick={() => { sfx.play("page"); arrival().to("end"); }}>What next?</Btn>
+            {welcomeOwed
+              ? <Btn variant="gold" block size="lg" shine onClick={() => { sfx.play("page"); arrival().to("end"); }}>What next?</Btn>
+              : <Btn variant="gold" block size="lg" shine onClick={() => { sfx.play("page"); arrival().finish(); }}>Back to town</Btn>}
           </div>
         </motion.div>
       </div>,

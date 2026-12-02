@@ -45,6 +45,7 @@ export function Stage4Section({ play }: { play: (key: string) => void }) {
       <Eyebrow className="a2-lab__sub">The hub in week seven: the race, the fund on the map, bells at the Ring</Eyebrow>
       <div className="a2-lab__frames">
         <Frame label="Phone, Wars day 3, fund at 64%" w={390} h={844} scale={0.6} src={shellUrl({ s4: 1, finale: "active", project: "open", variant: "tournament" })} />
+        <Frame label="Phone, the fund's match day" w={390} h={844} scale={0.6} src={shellUrl({ s4: 1, project: "match", variant: "day" })} />
         <Frame label="Desktop, Wars day 3" w={1280} h={800} scale={0.5} src={shellUrl({ s4: 1, finale: "active", project: "open", variant: "tournament" })} />
         <Frame label="Phone, week six, the Wars soon" w={390} h={844} scale={0.6} src={shellUrl({ s4: 1, finale: "soon", project: "new", variant: "day" })} />
         <Frame label="Phone, the Wars over, lighthouse lit" w={390} h={844} scale={0.6} src={shellUrl({ s4: 1, finale: "over", project: "lit", variant: "night" })} />

@@ -4,7 +4,7 @@
 import React from "react";
 import { Art, Btn, cx, Eyebrow, GoodIcon, Icon, Meter, Paper, Portrait, Tag } from "../../ui";
 import type { NearLine, OpenThing, RankView, TonightLine } from "../model";
-import { portraitUrl, RANKS, warsPlace } from "../model";
+import { portraitUrl, RANKS, warsPlace, warsStand } from "../model";
 import type { InForce } from "../moments/events";
 import { resolvePlace, PlaceId } from "../places";
 import type { LiveLine } from "../store";
@@ -79,6 +79,7 @@ export function WarsHub({ w, onGo, onWars }: { w: WarsView; onGo: (p: PlaceId) =
   }
   const max = Math.max(1, ...w.race.map((r) => r.score));
   const mine = w.race.find((r) => r.you);
+  const stand = warsStand(w.race.map((r) => ({ ...r, name: r.house.name })));
   const champ = w.final?.champion;
   const o = w.objective;
   return (
@@ -86,7 +87,7 @@ export function WarsHub({ w, onGo, onWars }: { w: WarsView; onGo: (p: PlaceId) =
       <button type="button" className="a2-wars__racebtn" onClick={toWars} aria-label="The Market Wars at the Guild Hall">
       <span className="a2-wars__head">
         <Eyebrow>{w.status === "over" ? "The Market Wars are over" : w.of != null && w.of <= 7 ? `Market Wars · day ${w.day ?? 1} of ${w.of}` : `Market Wars · day ${w.day ?? 1}`}</Eyebrow>
-        {mine && <Tag tone={mine.pos === 1 ? "gold" : undefined}>{mine.pos === 1 ? "You lead" : `You are ${ordinalOf(mine.pos)}`}</Tag>}
+        {mine && stand.pos != null && <Tag tone={stand.pos === 1 ? "gold" : undefined}>{stand.pos === 1 ? `${mine.house.short ?? mine.house.name} leads` : `${mine.house.short ?? mine.house.name} is ${ordinalOf(stand.pos)}`}</Tag>}
       </span>
       {w.status === "over" && champ && <b className="a2-wars__champ">{(w.final?.champions?.length ?? 0) > 1
         ? `${w.final!.champions!.map((h) => h.name).join(" and ")} share the crown${w.final?.won ? ", yours among them" : ""}`
@@ -120,19 +121,19 @@ export function WarsHub({ w, onGo, onWars }: { w: WarsView; onGo: (p: PlaceId) =
     when you lead). The full race is one tap away, and further down the Today tray. */
 export function WarsRibbon({ w, onOpen }: { w: WarsView; onOpen: () => void }) {
   const mine = w.race.find((r) => r.you);
-  const sorted = [...w.race].sort((a, b) => a.pos - b.pos);
+  const stand = warsStand(w.race.map((r) => ({ ...r, name: r.house.name })));
   const champ = w.final?.champion;
   let text: React.ReactNode;
   if (w.status === "over") {
     text = champ ? (w.final?.won ? <>Your house won the Market Wars</> : <>{champ.short ?? champ.name} took the banner{mine ? <>. {mine.house.short ?? mine.house.name} finished {ordinalOf(mine.pos)}</> : null}</>) : <>The Market Wars are over</>;
   } else if (!mine) {
     text = <>Day {w.day ?? 1}{w.of ? ` of ${w.of}` : ""} of the Market Wars</>;
-  } else if (mine.pos === 1) {
-    const next = sorted[1];
-    text = <><b>{mine.house.short ?? mine.house.name}</b> leads{next ? <> by {(mine.score - next.score).toLocaleString()}</> : null}</>;
+  } else if (!stand.ahead) {
+    const next = stand.below;
+    text = <><b>{mine.house.short ?? mine.house.name}</b> leads{next && stand.lead ? <> by {stand.lead.toLocaleString()}</> : null}</>;
   } else {
-    const ahead = sorted.find((r) => r.pos === mine.pos - 1) ?? sorted[0];
-    text = <><b>{mine.house.short ?? mine.house.name}</b> is {ordinalOf(mine.pos)}, {(ahead.score - mine.score).toLocaleString()} behind {ahead.house.short ?? ahead.house.name}</>;
+    const ahead = stand.ahead;
+    text = <><b>{mine.house.short ?? mine.house.name}</b> is {ordinalOf(stand.pos ?? mine.pos)}, {(stand.gap ?? 0).toLocaleString()} behind {ahead.house.short ?? ahead.house.name}</>;
   }
   return (
     <button type="button" className="a2-warsrib" onClick={onOpen} aria-label="The Market Wars at the Guild Hall">
@@ -153,6 +154,10 @@ function ordinalOf(n: number) {
 export function ProjectHub({ p, onOpen }: { p: ProjectView; onOpen: () => void }) {
   if (p.state === "failed") return null;
   const short = p.name.replace(/^The\s+/i, "").toLowerCase();
+  // GET /project counts today in `days_left`: 1 closes tonight, 2 tomorrow night.
+  const closes = p.days_left == null ? "" : p.days_left <= 1 ? "Closes tonight." : p.days_left === 2 ? "Closes tomorrow night." : `Closes in ${p.days_left - 1} nights.`;
+  // The match is named only on the day it is on: told the day before, it reads as a reason to wait.
+  const matchNow = !!p.match?.active && (p.match.cap_left ?? 1) > 0 && p.remaining > 0;
   return (
     <Paper pad="tight" onClick={onOpen} className="a2-projhub">
       <span className="a2-projhub__in">
@@ -161,7 +166,8 @@ export function ProjectHub({ p, onOpen }: { p: ProjectView; onOpen: () => void }
           <Eyebrow>{p.state === "lit" ? `The ${short} is lit` : p.state === "funded" ? "Fully funded" : `The ${short} fund`}</Eyebrow>
           <b>{p.state === "lit" ? "It shines on every shop" : `${p.raised.toLocaleString()} of ${p.target.toLocaleString()} raised`}</b>
           <span>{p.state === "open"
-            ? (p.me.given ? `You gave ${p.me.given.toLocaleString()}. ${p.days_left != null ? (p.days_left <= 1 ? "Closes tonight." : `${p.days_left} days left.`) : ""}` : `Anyone may give, nobody has to.${p.days_left != null ? (p.days_left <= 1 ? " Closes tonight." : ` ${p.days_left} days left.`) : ""}`)
+            ? (matchNow ? `Today the Guild ${p.match!.pct === 100 || p.match!.pct == null ? "doubles every gift" : `adds ${p.match!.pct} to every hundred given`}. ${p.remaining.toLocaleString()} to go: you could be the one who finishes it.`
+              : p.me.given ? `You gave ${p.me.given.toLocaleString()}. ${closes}` : `Anyone may give, nobody has to. ${closes}`).trim()
             : p.effects[0]?.text ?? ""}</span>
           {p.state === "open" && <Meter value={p.pct} max={100} tone="gold" label={`${p.pct}% raised`} />}
         </span>

@@ -27,7 +27,7 @@ export const SHOP_FIRST_LINE = (qty: number, tag: number) =>
 /** The Market lesson, when it comes after the grand opening. */
 export const GUIDE_LATE = {
   market: (good: string) => `The rest of your ${good} is still in the wagon. The Market is where the whole town trades, and it buys at once.`,
-  cheer: "The Market pays the going price, no haggling and no waiting. Your counter can beat it when you read the customer right. That choice is the whole game.",
+  cheer: "The Market pays what its best buyer is bidding, at once, with no haggling and no waiting. Your counter can beat it when you read the customer right. That choice is the whole game.",
 };
 
 export const GUIDE = {

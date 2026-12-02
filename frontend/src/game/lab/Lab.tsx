@@ -28,7 +28,7 @@ import {
 import { GameShell, useA2Ground } from "../Game";
 import { isVariant, portraitUrl, RANKS } from "../model";
 import { MomentView } from "../moments/MomentStage";
-import { projectFunded, projectLit, projectNew, projectOpen, stage4Moments, state4, warsActive, warsOver, warsSoon } from "./stage4";
+import { projectFunded, projectLit, projectMatch, projectNew, projectOpen, stage4Moments, state4, warsActive, warsOver, warsSoon } from "./stage4";
 import { Stage4Section } from "./Stage4Section";
 import { patronBrief, patronFirst, stage5Moments } from "./stage5";
 import { Stage5Section } from "./Stage5Section";
@@ -122,7 +122,7 @@ function LabShell({ q }: { q: URLSearchParams }) {
     const base = q.get("s4") ? state4() : fixtureHudStates[Number(q.get("hud")) || 0]?.state ?? fixtureState();
     const finale = q.get("finale"), proj = q.get("project");
     const wars = finale === "active" ? warsActive : finale === "over" ? warsOver : finale === "soon" ? warsSoon : null;
-    const project = proj === "open" ? projectOpen : proj === "funded" ? projectFunded : proj === "lit" ? projectLit : proj === "new" ? projectNew : null;
+    const project = proj === "open" ? projectOpen : proj === "funded" ? projectFunded : proj === "lit" ? projectLit : proj === "new" ? projectNew : proj === "match" ? projectMatch : null;
     const state0 = q.get("dev") || q.get("demo") ? { ...base, world: { ...base.world, dev: !!q.get("dev"), demo: !!q.get("demo") } } : base;
     // Stage 5: a plaque on the Patrons' Wall (`patron=mine|first`).
     const pat = q.get("patron");

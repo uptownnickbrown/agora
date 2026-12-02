@@ -30,6 +30,14 @@ const ls = {
   del(k: string) { try { localStorage.removeItem(k); } catch { /* private mode */ } },
 };
 const keyFor = (pid: string) => `a2_arrival_${pid}`;
+/** This merchant has already traded at the Market (or bought anywhere): the Market lesson is not owed any more. */
+const tradedKey = (pid: string) => `a2_traded_${pid}`;
+/** The day the guided Market sale was put off to: it is owed that day only. */
+const openDayKey = (pid: string) => `a2_arrival_openday_${pid}`;
+export function noteTraded() {
+  const pid = useGame.getState().state?.player.id;
+  if (pid) ls.set(tradedKey(pid), "1");
+}
 
 export interface ArrivalStore {
   /** null: not running */
@@ -66,8 +74,9 @@ export const useArrival = create<ArrivalStore>((set, get) => ({
     remember(step);
   },
   shopFirst() {
-    const pid = useGame.getState().state?.player.id;
-    if (pid && !get().rehearsal) ls.set(keyFor(pid), "open");
+    const g = useGame.getState().state;
+    const pid = g?.player.id;
+    if (pid && !get().rehearsal) { ls.set(keyFor(pid), "open"); ls.set(openDayKey(pid), String(g!.world.day)); }
     set({ step: null, sale: null });
   },
   to(step) {
@@ -130,8 +139,17 @@ export function maybeStartLateGuide(): boolean {
   if (g.offline || a.step || !st || ls.get(keyFor(st.player.id)) !== "open") return false;
   const left = Number(st.inventory?.[st.player.aptitude]) || 0;
   const ran = (g.signals.shop?.rush?.used ?? 0) > 0;
-  // Nothing left to sell, or a merchant who has plainly found their feet: the lesson is not owed any more.
-  if ((ran && left <= 0) || (st.player.renown ?? 0) > 150) { ls.set(keyFor(st.player.id), "done"); return false; }
+  const pid = st.player.id;
+  const openDay = ls.get(openDayKey(pid));
+  const er = st.errands;
+  const marketErrand = (g.signals.errands?.items ?? []).some((e) => e.done && String(e.place ?? "") === "market");
+  // Nothing left to sell, a new day, a Market trade already made, the day's errands done or the chest opened, or a
+  // merchant who has plainly found their feet: the lesson is not owed any more, and it never plays late.
+  if ((ran && left <= 0) || (st.player.renown ?? 0) > 150 || ls.get(tradedKey(pid)) === "1" || marketErrand
+      || (openDay != null && openDay !== String(st.world.day))
+      || !!er?.claimed || (er?.of != null && er.of > 0 && (er.done ?? 0) >= er.of)) {
+    ls.set(keyFor(pid), "done"); return false;
+  }
   if (!ran || left <= 0 || g.place !== "town" || g.moments.length > 0 || g.instructorView) return false;
   a.start("guide", { late: true });
   return true;
@@ -149,8 +167,14 @@ const units = (s: GameState) => Object.values(s.inventory ?? {}).reduce((n: numb
 export function watchSales(): () => void {
   const un1 = useGame.subscribe((s, prev) => {
     const a = arrival();
-    if (a.step !== "guide" || !s.state || !prev.state) return;
+    if (!s.state || !prev.state || s.state.player.id !== prev.state.player.id) return;
     const gain = s.state.player.coins - prev.state.player.coins;
+    // Coins out and goods in: a purchase. A merchant who buys has found the Market; the late lesson stands down.
+    if (gain < 0 && units(s.state) > units(prev.state)) {
+      noteTraded();
+      if (a.step === "guide" && a.late && !a.rehearsal) { a.finish(); return; }
+    }
+    if (a.step !== "guide") return;
     if (gain > 0 && units(s.state) < units(prev.state)) {
       const apt = s.state.player.aptitude;
       a.noteSale({ coins: gain, good: apt, qty: Math.max(0, (prev.state.inventory?.[apt] ?? 0) - (s.state.inventory?.[apt] ?? 0)) || undefined });
@@ -160,6 +184,7 @@ export function watchSales(): () => void {
   const onSold = (e: Event) => {
     const d = (e as CustomEvent).detail ?? {};
     const coins = Number(d.coins);
+    if (coins > 0 && arrival().step !== "guide") noteTraded();
     if (arrival().step === "guide" && coins > 0) arrival().noteSale({ coins, good: d.good, qty: Number(d.qty) || undefined });
   };
   window.addEventListener("agora:sold", onSold);

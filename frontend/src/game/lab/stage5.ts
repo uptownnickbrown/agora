@@ -17,7 +17,8 @@ export const dawnRaw5 = {
     sales: [{ good: "garments", qty: 2, price: 252, coins: 504 }, { good: "bread", qty: 3, price: 141, coins: 423 }],
     total: 927, units: 5, walked: 3, turned_away: 0,
     rush: { total: 2329, units: 17, tips: 112 },
-    rent: LEASE, levy: { coins: 46 },
+    // the landlord's share is on the whole day's takings, the counter and the shelves together: one takings figure
+    rent: { ...LEASE, coins: 340, due: 340, takings: 3256, share: 260, line: "Rent: 80 + 8% of 3,256 = 340" }, levy: { coins: 46 },
   },
   movers: [
     { good: "garments", name: "Garments", close: 178, prev: 184, day_price: 169, day_price_yesterday: 184, held: 6, value_change: -90, traded: true },
@@ -54,9 +55,25 @@ export const dawnRawFirstPatron = {
   },
 };
 
+/** The morning after a consignment-crate rush: Brother Alms's wholesale share is its own line, the takings figure is
+    net of it (the same base the landlord worked the share on), and worth rose while the purse fell. */
+export const dawnRawConsign = {
+  ...dawnRaw5, caravan_order: null, prize: null, bell_tokens: null, patrons: null, movers: [],
+  till: {
+    sales: [{ good: "bread", qty: 6, price: 167, coins: 1002 }], total: 1002, units: 6, walked: 2, turned_away: 0,
+    rush: { total: 5041, units: 31, tips: 140 },
+    consigned: { supplier: "Brother Alms", good: "candles", sold: 12, paid: 1752 },
+    rent: { ...LEASE, coins: 207, due: 207, front: "front_fine", front_name: "Fine Front", fixed: 35, share_pct: 4, takings: 4291, share: 172, line: "Rent: 35 + 4% of 4,291 = 207" },
+    levy: null,
+  },
+  works: { produced: [{ facility: "smithy", name: "Smithy", good: "tools", qty: 4, upkeep: 180 }], upkeep: 180, idle: [] },
+  worth: { now: 18440, prev: 18359, delta: 81 },
+  standing: { pos: 2, prev_pos: 2, of: 12, passed: [], passed_by: [] },
+};
+
 /** The first morning of week five. */
 export const dawnRawWeek = { ...fixtureDawnRaw, day: 27, week: 5, today: 28, patrons: null,
-  till: { ...dawnRaw5.till, rent: { ...LEASE, coins: 128, due: 128, front: "front_fine", front_name: "Fine Front", fixed: 35, share_pct: 4, share: 93, line: "Rent: 35 + 4% of 2,329 = 128" }, levy: null } };
+  till: { ...dawnRaw5.till, rent: { ...LEASE, coins: 165, due: 165, front: "front_fine", front_name: "Fine Front", fixed: 35, share_pct: 4, takings: 3256, share: 130, line: "Rent: 35 + 4% of 3,256 = 165" }, levy: null } };
 
 /** The morning of the last day of the Wars: yesterday was day three of four. */
 export const dawnRawFinalDay = {
@@ -81,6 +98,7 @@ const made = (raw: any, today: number, patch?: (r: DawnReport) => void): DawnRep
 export const dawn5 = made(dawnRaw5, 26);
 export const dawnFirstPatron = made(dawnRawFirstPatron, 26);
 export const dawnWeek = made(dawnRawWeek, 28);
+export const dawnConsign = made(dawnRawConsign, 26);
 export const dawnFinalDay = made(dawnRawFinalDay, 46);
 export const dawnFundFull = made(dawnRawFundFull, 40, (r) => { r.projectNow = { state: "funded", raised: 4800, target: 4800, sinceCoins: 470, sinceMatched: 235, lightDay: 42, inDays: 2 }; });
 
@@ -101,6 +119,7 @@ export const stage5Moments: Record<string, Moment> = {
   dawn5: { kind: "dawn", report: dawn5, mode: "page" },
   dawn5FirstPatron: { kind: "dawn", report: dawnFirstPatron, mode: "page" },
   dawn5Week: { kind: "dawn", report: dawnWeek, mode: "page" },
+  dawn5Consign: { kind: "dawn", report: dawnConsign, mode: "page" },
   dawn5FinalDay: { kind: "dawn", report: dawnFinalDay, mode: "page" },
   dawn5FundFull: { kind: "dawn", report: dawnFundFull, mode: "page" },
   dawn5FundShort: { kind: "dawn", report: dawnFundShort, mode: "page" },

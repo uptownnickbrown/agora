@@ -6,7 +6,7 @@ import { motion } from "motion/react";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../juice";
 import { Btn } from "../../ui";
 import { rewardScale } from "../model";
-import { bellRope } from "../store";
+import { bellRope, streakRingsBell, useGame } from "../store";
 import type { BellToken, Moment } from "../types";
 import { heavier, TokenNote } from "./Crates";
 import { MomentCtx, MomentFrame } from "./MomentStage";
@@ -113,6 +113,10 @@ export function ChestMoment({ m, ctx }: { m: Extract<Moment, { kind: "chest" }>;
   useEffect(() => { sfx.play("pop"); }, []);
 
   const day = ((m.streak - 1) % 7) + 1;
+  // The days on this week's track that also ring a bell token (the server's own rule), shown from day one.
+  const ringOn = useGame((s) => s.state?.badges?.ring != null);
+  const bellAt = (i: number) => ringOn && streakRingsBell(m.streak - day + i + 1);
+  const nextBell = ringOn ? Array.from({ length: 7 }, (_, i) => i).find((i) => i + 1 > day && bellAt(i)) : undefined;
   return (
     <MomentFrame ctx={ctx} hint={open ? "Tap to continue" : "Tap the chest"}
                  foot={<Btn variant="gold" size="lg" shine={!open} onClick={openIt}>{open ? "Into the purse" : "Open it"}</Btn>}>
@@ -131,11 +135,13 @@ export function ChestMoment({ m, ctx }: { m: Extract<Moment, { kind: "chest" }>;
       )}
       <div className="a2-ladder7" aria-label={`Day ${day} of this week's streak`}>
         {Array.from({ length: 7 }, (_, i) => (
-          <i key={i} className={`${i < day ? "is-on" : ""} ${i === day - 1 ? "is-today" : ""}`} style={{ "--i": i } as React.CSSProperties}>{i + 1}</i>
+          <i key={i} className={`${i < day ? "is-on" : ""} ${i === day - 1 ? "is-today" : ""} ${bellAt(i) ? "is-bell" : ""}`} style={{ "--i": i } as React.CSSProperties}>
+            {bellAt(i) ? <img src="/assets/ui/bell.png" alt={`Day ${i + 1}: a bell token`} /> : i + 1}
+          </i>
         ))}
       </div>
       {open && token && tokenUp && <div ref={bell}><TokenNote t={token} from="the Guild" /></div>}
-      {open && <p className="a2-m-sub">Come back tomorrow and the purse grows heavier.{heavy && m.week ? ` Week ${m.week} purses hold ${heavy} what they did in week one.` : ""}</p>}
+      {open && <p className="a2-m-sub">Come back tomorrow and the purse grows heavier.{nextBell != null ? ` Day ${nextBell + 1} of the track rings a bell token: an extra rush at your shop.` : ""}{heavy && m.week ? ` Week ${m.week} purses hold ${heavy} what they did in week one.` : ""}</p>}
     </MomentFrame>
   );
 }

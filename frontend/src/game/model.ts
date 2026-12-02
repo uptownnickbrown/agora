@@ -317,6 +317,30 @@ export function warsPlace(where: string | null | undefined): PlaceId {
   return p === "town" ? "guild" : p;
 }
 
+/** The Market Wars rank, from the scores alone: one rank and one gap for every screen. Ties share a place; the gap is
+    always to the leader (or, when you lead, your lead over the house just below). A server `pos`
+    can be a snapshot from the dawn while the scores are live, so it is never trusted over the scores. `ahead` is the
+    leading house and `gap` the distance to it. */
+export function rankByScore(score: number, all: number[]): number { return 1 + all.filter((x) => x > score).length; }
+export function warsStand<T extends { score?: number; you?: boolean; name?: string }>(race0: T[], mineIn?: T | null) {
+  let race = race0;
+  let mine = race.find((h) => h.you) ?? (mineIn?.name ? race.find((h) => h.name === mineIn.name) : undefined) ?? null;
+  // A short list (the leaders) that leaves your house out: put it in, so the place is still counted from the scores.
+  let partial = false;
+  if (!mine && mineIn && mineIn.score != null) { mine = mineIn; race = [...race, mineIn]; partial = true; }
+  const scores = race.map((h) => h.score ?? 0);
+  if (!mine) return { mine: null as T | null, pos: null as number | null, of: race.length, ahead: null as T | null, gap: null as number | null, below: null as T | null, lead: null as number | null };
+  const me = mine.score ?? 0;
+  // The gap is always to the LEADER (the server's `behind`, and what the Guild and the shop banner print), so every
+  // screen names the same house and the same number.
+  const above = race.filter((h) => h !== mine && (h.score ?? 0) > me).sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  const under = race.filter((h) => h !== mine && (h.score ?? 0) <= me).sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  const ahead = above[0] ?? null, below = under[0] ?? null;
+  const told = (mine as { pos?: number }).pos;
+  // Houses missing from a short list can only be below the leaders shown, so the server's place is the floor there.
+  return { mine, pos: partial && told != null ? Math.max(told, rankByScore(me, scores)) : rankByScore(me, scores), of: race.length, ahead, gap: ahead ? (ahead.score ?? 0) - me : null, below, lead: !ahead && below ? me - (below.score ?? 0) : null };
+}
+
 /** What the day still has in it, besides the errands: the things a "day well spent" should not skip past. */
 export function stillOpen(state: GameState | null, signals: Signals): OpenThing[] {
   if (!state) return [];
@@ -363,10 +387,11 @@ export function tonightOf(state: GameState | null, signals: Signals, streak: num
     else {
       const units = shelves.reduce((n, x) => n + x.qty, 0);
       // The tag furthest above what the street is paying: the one most likely to sit there all night.
-      const dear = shelves.filter((x) => x.going != null && x.going > 0 && x.price > x.going * 1.25)
-        .sort((a, b) => b.price / (b.going || 1) - a.price / (a.going || 1))[0];
-      if (dear) out.push({ id: "shelf", warn: true, text: `${dear.qty} ${dear.name.toLowerCase()} on your shelf at ${dear.price}, and the street is paying ${dear.going}. Retag before the bell?`, place: "shop", icon: "/assets/places/shop.png" });
-      else out.push({ id: "shelf", text: `${units} ${units === 1 ? "thing" : "goods"} on your shelves will sell overnight.`, place: "shop", icon: "/assets/places/shop.png" });
+      // Against the live stalls only (a shopper's real other choice): with no live number there is no claim to make.
+      const dear = shelves.filter((x) => x.asks != null && x.asks > 0 && x.price > x.asks * 1.25)
+        .sort((a, b) => b.price / (b.asks || 1) - a.price / (a.asks || 1))[0];
+      if (dear) out.push({ id: "shelf", warn: true, text: `${dear.qty} ${dear.name.toLowerCase()} on your shelf at ${dear.price}, and stalls sell at ${dear.asks}. Retag before the bell?`, place: "shop", icon: "/assets/places/shop.png" });
+      else out.push({ id: "shelf", text: `${units} ${units === 1 ? "thing" : "goods"} on your shelves for tonight's shoppers.`, place: "shop", icon: "/assets/places/shop.png" });
     }
   }
   const call = signals.call;
@@ -376,8 +401,8 @@ export function tonightOf(state: GameState | null, signals: Signals, streak: num
     const sofar = call.now >= call.upAt ? "up" : call.now <= call.downAt ? "down" : "same";
     const said = `${call.pickLabel ?? "your call"}${call.pickDetail ? ` (${call.pickDetail.replace(/ coppers/i, "")})` : ""}`;
     out.push({ id: "call", warn: sofar !== call.pick, place: "market", params: { good: call.goodId }, icon: "/assets/ui/letter_sealed.png",
-               text: sofar === call.pick ? `Your call on ${good}, ${said}: at ${call.now.toLocaleString()} so far today. On course, and the bell settles it.`
-                 : `Your call on ${good}, ${said}: at ${call.now.toLocaleString()} so far today. Against you, with trading left before the bell.` });
+               text: sofar === call.pick ? `Your call on ${good}, ${said}: the day price is ${call.now.toLocaleString()} so far today. On course, and the bell settles it.`
+                 : `Your call on ${good}, ${said}: the day price is ${call.now.toLocaleString()} so far today. Against you, with trading left before the bell.` });
   } else if (signals.call?.called) out.push({ id: "call", text: `Your call${signals.call.good ? ` on ${signals.call.good.toLowerCase()}` : ""} is sealed. The answer comes with the dawn.`, icon: "/assets/ui/letter_sealed.png" });
   else if (state.badges?.forecast_open) out.push({ id: "call", warn: true, text: "Pip's call is still open. Seal one before the bell and it is read at dawn.", place: "roost", params: { view: "call" }, icon: "/assets/ui/feather_2.png" });
   const wars = signals.wars;
@@ -388,7 +413,7 @@ export function tonightOf(state: GameState | null, signals: Signals, streak: num
   const proj = signals.project;
   if (proj?.exists && proj.state === "open" && proj.days_left != null && proj.days_left <= 2) {
     out.push({ id: "project", warn: !proj.me?.given, text: proj.days_left <= 1 ? `The ${proj.name.replace(/^The\s+/i, "").toLowerCase()} fund closes tonight, ${proj.remaining.toLocaleString()} short. Short at the bell, and every copper goes home.`
-      : `The ${proj.name.replace(/^The\s+/i, "").toLowerCase()} fund closes in ${proj.days_left} nights, ${proj.remaining.toLocaleString()} short.`, icon: "/assets/ui/icon_subsidy.png" });
+      : `The ${proj.name.replace(/^The\s+/i, "").toLowerCase()} fund closes ${proj.days_left === 2 ? "tomorrow night" : `in ${proj.days_left - 1} nights`}, ${proj.remaining.toLocaleString()} short.`, icon: "/assets/ui/icon_subsidy.png" });
   }
   out.push({ id: "fresh", text: "Three new errands and a fresh Tavern board at dawn.", icon: "/assets/ui/sundial.png" });
   out.push({ id: "streak", text: streak >= 1 ? `Come back tomorrow for day ${streak + 1} of your streak. The Guild's purse grows with it.` : "Come back tomorrow and a streak begins.", icon: "/assets/ui/icon_flame.png" });
@@ -495,12 +520,17 @@ export function normalizeDawn(raw: any, today = 0): DawnReport | null {
           base: optNum(rentRaw.fixed), sharePct: optNum(rentRaw.share_pct), shareOf: optNum(rentRaw.takings), share: optNum(rentRaw.share) } : undefined;
     const levy = optNum(till.levy?.coins) || undefined;
     const rushTotal = rushObj ? num(rushObj.total) : 0;
+    // A consignment crate: the supplier's share left the till sale by sale. It is shown as its own line and never as takings.
+    const cg = till.consigned ?? till.consignment;
+    const cPaid = cg && typeof cg === "object" ? num(cg.paid ?? cg.owed ?? cg.coins) : num(rushObj?.supplier_cut ?? till.supplier_cut);
+    const consigned = cPaid > 0 ? { paid: cPaid, supplier: str(cg?.supplier?.name ?? cg?.supplier ?? rushObj?.supplier) ?? null,
+                                    good: str(cg?.good ?? cg?.good_id) ?? null, sold: optNum(cg?.sold) } : undefined;
     if (sales.length || total > 0 || walkedList.length || turnedAway || rushTotal > 0 || rent) {
       if (rushObj) {
         out.till = { total: total + rushTotal, sales, walked: walkedList, turnedAway, rush: rushTotal, overnight: total,
-                     rushUnits: optNum(rushObj.units), rushTips: optNum(rushObj.tips) || undefined, rent, levy };
+                     rushUnits: optNum(rushObj.units), rushTips: optNum(rushObj.tips) || undefined, rent, levy, consigned };
       } else {
-        out.till = { total, sales, walked: walkedList, turnedAway, rent, levy };
+        out.till = { total, sales, walked: walkedList, turnedAway, rent, levy, consigned };
         // How the money was made, when the server says: the rush was watched landing, the overnight shelf was not.
         const tagged = sales.filter((x) => x.via);
         const rush = optNum(till.rush_total) ?? (tagged.length === sales.length && sales.length
@@ -949,7 +979,8 @@ export function fundLastCall(r: DawnReport): { short: number; when: string } | n
   if (!p || p.lit || p.news === "funded" || p.news === "failed" || p.news === "lit" || p.daysLeft == null || p.daysLeft > 1) return null;
   if (now && (now.state === "funded" || now.state === "lit" || now.state === "failed")) return null;
   const short = Math.max(0, p.target - Math.max(p.raised, now?.raised ?? 0));
-  return short > 0 ? { short, when: p.daysLeft <= 0 ? "tonight" : "tomorrow night" } : null;
+  // The dawn counts the morning's own day: 1 left is today, so the fund closes tonight (the server's teaser agrees).
+  return short > 0 ? { short, when: "tonight" } : null;
 }
 
 /** The Market Wars morning: which day of the Wars TODAY is (the dawn's block recaps the day that closed). */

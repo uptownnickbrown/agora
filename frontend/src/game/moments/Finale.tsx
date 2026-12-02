@@ -21,7 +21,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../juice";
 import { Art, Btn, cx, Icon, Portrait } from "../../ui";
-import { portraitUrl } from "../model";
+import { portraitUrl, rankByScore } from "../model";
 import type { DawnHouse, Moment } from "../types";
 import { MomentCtx, MomentFrame } from "./MomentStage";
 import "./finale.css";
@@ -51,8 +51,9 @@ function racers(m: Extract<Moment, { kind: "finalbell" }>): Racer[] {
     const last = h.dayScore ?? (v?.days?.length ? v.days[v.days.length - 1] : 0);
     return { ...h, key: h.key ?? v?.house.key, score, before: Math.max(0, score - last), rankBefore: 0, rankAfter: 0 };
   });
-  [...rows].sort((a, b) => b.before - a.before).forEach((r, i) => { r.rankBefore = i + 1; });
-  [...rows].sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).forEach((r, i) => { r.rankAfter = r.pos ?? i + 1; });
+  // Places from the scores themselves (ties share), never a `pos` taken at another moment than the bars.
+  const befores = rows.map((r) => r.before), afters = rows.map((r) => r.score ?? 0);
+  rows.forEach((r) => { r.rankBefore = rankByScore(r.before, befores); r.rankAfter = rankByScore(r.score ?? 0, afters); });
   return rows;
 }
 

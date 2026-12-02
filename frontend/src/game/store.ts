@@ -15,13 +15,13 @@ import { api, ApiError, worldSocketUrl } from "../api";
 import { haptic, sfx, SfxName } from "../juice";
 import { plainMessage } from "../ui/plain";
 import { dropSheetHistory } from "../ui/Sheet";
-import { errandFrom, headlineOf, nameCartHosts, normalizeDawn, PRESTIGE_STEP, prizeFrom, rankOf, ringCartsFrom, variantForEvent, variantOf, RANKS } from "./model";
+import { errandFrom, headlineOf, nameCartHosts, normalizeDawn, PRESTIGE_STEP, prizeFrom, rankByScore, rankOf, ringCartsFrom, variantForEvent, variantOf, RANKS } from "./model";
 import { resolvedCallNote } from "./pip/news";
 import { warsMeans } from "./places/crier/words";
 import { artForKind, Cond, condFor, endedSince, EventKind, inForce, isEventKind, meansFor, tidyTitle } from "./moments/events";
 import { useMomentHold } from "./moments/hold";
 import { PlaceId, resolvePlace, TownVariant } from "./places";
-import type { GameState, Moment, Signals, Toast, ToastTone, WorldEvent } from "./types";
+import type { GameState, Moment, Signals, Toast, ToastTone, WarsView, WorldEvent } from "./types";
 
 /** Server refusals arrive lower-case ("not enough coins"); toasts read as sentences. */
 export function sentence(m: string): string {
@@ -733,6 +733,9 @@ export const useGame = create<GameStore>((set, get) => {
         const shelves = front.shelves.map((x: any) => ({
           good: String(x.good_id), name: String(x.name ?? x.good_id), qty: Number(x.qty) || 0, price: Number(x.price) || 0,
           going: typeof x.going === "number" ? x.going : null,
+          // the two live Market numbers (prices.quotes): what a shopper can buy for at a stall, what the Market pays you
+          asks: typeof x.market_asks === "number" ? x.market_asks : typeof x.rec?.market_asks === "number" ? x.rec.market_asks : null,
+          pays: typeof x.market_pays === "number" ? x.market_pays : typeof x.rec?.market_pays === "number" ? x.rec.market_pays : null,
           rivals: Array.isArray(x.rivals) ? x.rivals.filter((r: any) => r && typeof r.price === "number").map((r: any) => ({ name: String(r.name ?? "A neighbour"), price: Number(r.price), portrait: typeof r.portrait === "string" ? r.portrait : null })) : undefined,
           soldTotal: typeof x.sold_total === "number" ? x.sold_total : undefined,
         }));
@@ -758,7 +761,8 @@ export const useGame = create<GameStore>((set, get) => {
           const board: any = await api.maybe("GET", `${base}/market/board`).catch(() => null);
           if (get().wid !== wid) return;
           const row = Array.isArray(board?.goods) ? board.goods.find((g: any) => g?.id === t.good_id) : null;
-          const now = Number(row?.day_price ?? row?.going);
+          // The day price the call is judged on, and nothing else: with no day price yet, the line is not shown.
+          const now = Number(row?.day_price);
           const opt = Array.isArray(t.options) ? t.options.find((o: any) => o?.id === pick) : null;
           next.call = { ...next.call, goodId: t.good_id, pick, pickLabel: typeof t.mine.pick_label === "string" ? t.mine.pick_label : opt?.label ?? null,
                         pickDetail: typeof opt?.detail === "string" ? opt.detail : null,
@@ -779,7 +783,13 @@ export const useGame = create<GameStore>((set, get) => {
                          label: typeof o?.label === "string" ? o.label : null, icon: typeof o?.icon === "string" ? o.icon : null })) : undefined },
         };
       }
-      if (wars && typeof wars === "object" && typeof wars.status === "string") next.wars = { ...wars, race: Array.isArray(wars.race) ? wars.race : [] };
+      if (wars && typeof wars === "object" && typeof wars.status === "string") {
+        // One rank for every screen: places come from the live scores, never a stale `pos`, and the rows run in that order.
+        const race0: WarsView["race"] = Array.isArray(wars.race) ? wars.race.filter((r: any) => r && r.house) : [];
+        const scores = race0.map((r) => Number(r.score) || 0);
+        const race = race0.map((r) => ({ ...r, score: Number(r.score) || 0, pos: rankByScore(Number(r.score) || 0, scores) })).sort((a, b) => a.pos - b.pos);
+        next.wars = { ...wars, race };
+      }
       if (project && typeof project === "object" && project.exists) {
         next.project = { ...project, givers: Array.isArray(project.givers) ? project.givers : [], effects: Array.isArray(project.effects) ? project.effects : [],
                          me: project.me ?? { given: 0, can_give: false, min: 0, max: 0 } };
@@ -1031,9 +1041,13 @@ export const useGame = create<GameStore>((set, get) => {
       if (fresh && report.till) {
         const overnight = report.till.overnight ?? report.till.total;
         const stalls = report.stalls?.earned ?? 0;
+        // The purse rose by the night's NET (the shelves' takings less the rent, the levy and the works' bills), so
+        // that is all the top bar may hold back: holding the gross would show a purse lower than it ever was (even 0).
+        const bills = (report.till.rent?.coins ?? 0) + (report.till.levy ?? 0) + (report.works?.upkeep ?? 0) + (report.works?.smogTax ?? 0);
+        const tillNet = Math.max(0, report.night ? report.night.after - report.night.before : overnight - bills);
         // Never stage more than actually arrived unseen, when this device knows what it last saw.
-        const room = Math.max(0, Math.min(get().state!.player.coins - get().purseHeld, awayGain != null ? awayGain : overnight + stalls));
-        const till = Math.min(overnight, room);
+        const room = Math.max(0, Math.min(get().state!.player.coins - get().purseHeld, awayGain != null ? awayGain : tillNet + stalls));
+        const till = Math.min(tillNet, room);
         const st2 = Math.min(stalls, room - till);
         report.purse = { till, stalls: st2 };
         if (till + st2 > 0) get().holdPurse(till + st2);

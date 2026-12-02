@@ -9,7 +9,7 @@ import { api } from "../../api";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../juice";
 import { Art, Btn, cx, Eyebrow, GoodIcon, Icon, Portrait, Tag, useMedia } from "../../ui";
 
-import { dawnCards, dawnLead, DawnLead, dawnSections, firstMove, mergedLines, FirstMove, portraitUrl, standingsOf, warsToday, WEEK_OPENS } from "../model";
+import { dawnCards, dawnLead, DawnLead, dawnSections, firstMove, mergedLines, FirstMove, portraitUrl, rankByScore, standingsOf, warsStand, warsToday, WEEK_OPENS } from "../model";
 import { placeDef } from "../places";
 import { useGame } from "../store";
 import { Lighthouse } from "../town/Lighthouse";
@@ -81,7 +81,8 @@ function OpenCard({ r }: { r: DawnReport }) {
   const wt = warsToday(r.wars);
   const week = r.newWeek && r.week ? WEEK_OPENS[r.week] : null;
   const mine = r.wars?.house ?? r.wars?.race.find((h) => h.you) ?? null;
-  const lead = r.wars?.leader ?? r.wars?.race[0] ?? null;
+  // One rank and one gap, from the scores: the same sum the town ribbon and the race make.
+  const ws = r.wars ? warsStand(r.wars.race, mine) : null;
   const short = (h: DawnHouse) => h.short ?? h.name.replace(/^House\s+/, "");
   // The last day of the Wars and the first day of a week are not ordinary mornings, and the card says so.
   const eyebrow = wt?.last ? "The Market Wars · the final day" : week ? "A new week" : `${r.week != null ? `Week ${r.week} · ` : ""}a new morning`;
@@ -100,7 +101,7 @@ function OpenCard({ r }: { r: DawnReport }) {
           {wt?.last ? (
             <>
               <img src="/assets/ui/icon_banner_wars.png" alt="" />
-              <span><b>The bell rings tonight.</b>{mine ? <> {short(mine)} {mine.pos === 1 ? "leads" : `is ${ordinal(mine.pos ?? 1)}`}{mine.pos !== 1 && mine.behind ? `, ${mine.behind.toLocaleString()} behind${lead ? ` ${short(lead)}` : ""}` : ""}.</> : null}</span>
+              <span><b>The bell rings tonight.</b>{mine && ws?.pos != null ? <> {short(mine)} {ws.pos === 1 ? "leads" : `is ${ordinal(ws.pos)}`}{ws.ahead && ws.gap ? `, ${ws.gap.toLocaleString()} behind ${short(ws.ahead)}` : ws.lead ? ` by ${ws.lead.toLocaleString()}` : ""}.</> : null}</span>
             </>
           ) : (
             <>
@@ -138,9 +139,12 @@ function NightLedger({ rep, rushLine }: { rep: DawnReport; rushLine?: boolean })
   const sootUnknown = !soot && ran && !!sootRule;
   // On the phone the rush is the first line of the sum, so the column adds up to the figure under it.
   const rush = rushLine ? till?.rush ?? 0 : 0;
+  // A supplier's crate sold at the counter: his wholesale share left the till as it sold. Never the shop's takings.
+  const cons = rush > 0 ? till?.consigned : undefined;
+  const supplierCut = cons?.paid ?? 0;
   if (!rent && !upkeep && !soot && !sootUnknown && !levy && !rush) return null;
   const made = (works?.items ?? []).filter((w) => w.made && w.good).map((w) => `${w.made} ${w.good}`);
-  const net = rush + (rep.night ? rep.night.after - rep.night.before : overnight - rent - upkeep - soot - levy);
+  const net = rush - supplierCut + (rep.night ? rep.night.after - rep.night.before : overnight - rent - upkeep - soot - levy);
   const exact = !!rep.night || !sootUnknown;
   const lease = till?.rent;
   // The lease (stage 5): a fixed part and a share of the day's takings, printed as the sum it is.
@@ -149,6 +153,13 @@ function NightLedger({ rep, rushLine }: { rep: DawnReport; rushLine?: boolean })
     <div className="a2-d-ledger" aria-label="What the night did to your purse">
       {!rushLine && <span className="a2-d-ledger__eyebrow">The night, all told</span>}
       {rush > 0 && <div className="a2-d-ledger__row"><span>Yesterday's rush at the counter<small>Already in your purse when you went to bed{till?.rushTips ? `, ${till.rushTips.toLocaleString()} of it in tips` : ""}.</small></span><b className="is-up">+{rush.toLocaleString()}</b></div>}
+      {supplierCut > 0 && (
+        <div className="a2-d-ledger__row" data-consigned>
+          <span>{cons?.supplier ? `${cons.supplier}'s share of the crate` : "The supplier's share of the crate"}
+            <small>Wholesale for the {cons?.sold ? `${cons.sold} ` : ""}{cons?.good ? `${cons.good} ` : ""}that sold on consignment. It left the till as each one sold.</small></span>
+          <b className="is-down">−{supplierCut.toLocaleString()}</b>
+        </div>
+      )}
       <div className="a2-d-ledger__row"><span>The shelves sold while you slept</span><b className="is-up">+{overnight.toLocaleString()}</b></div>
       {levy > 0 && <div className="a2-d-ledger__row"><span>The Crown's levy on those sales</span><b className="is-down">−{levy.toLocaleString()}</b></div>}
       {rent > 0 && <div className="a2-d-ledger__row" data-rent><span>Rent{lease?.front ? ` for the ${lease.front}` : ""}{leaseLine ? <small>{leaseLine}</small> : null}</span><b className="is-down">−{rent.toLocaleString()}</b></div>}
@@ -187,6 +198,14 @@ function WalkedNote({ r, onShop }: { r: NonNullable<DawnReport["till"]>; onShop?
   );
 }
 
+/** The one takings figure: what the counter and the shelves took, less a supplier's share of a consignment crate
+    (the same base the landlord's share is worked out on). */
+const takingsOf = (r: NonNullable<DawnReport["till"]>) => {
+  const split = r.rush != null && r.rush > 0;
+  const gross = split ? (r.rush ?? 0) + (r.overnight ?? r.total) : r.total;
+  return Math.max(0, gross - (r.consigned?.paid ?? 0));
+};
+
 const tillTitle = (r: NonNullable<DawnReport["till"]>) => {
   const split = r.rush != null && r.rush > 0;
   const overnight = r.overnight ?? r.total;
@@ -208,7 +227,7 @@ function TillCard({ r, rep, also = [], pay, fresh, onShop, max = 5 }: { r: NonNu
         <div className="a2-d-rows">{rows.map((s, i) => <SaleRow key={i} s={s} i={i} verb="to" />)}</div>
       )}
       {r.sales.length > rows.length && <More n={r.sales.length - rows.length} onClick={() => setAll(true)} what="sales" />}
-      <Total label={split ? "Your shop took yesterday" : "Your shop took, since yesterday morning"} value={split ? (r.rush ?? 0) + overnight : r.total}
+      <Total label={split ? "Your shop took yesterday" : "Your shop took, since yesterday morning"} value={takingsOf(r)}
              rows={Math.min(max, r.sales.length)} quiet={fresh <= 0} onLand={(el) => pay("till", el)} />
       {split && !rep && (
         <div className="a2-d-rush">
@@ -257,9 +276,14 @@ function NightBeat({ rep, pay, fresh, onShop, who }: { rep: DawnReport; pay: Pay
   const passed = st?.passed ?? [], passedBy = st?.passedBy ?? [];
   const more = (l: string[]) => (l.length > 1 ? ` and ${l.length - 1} more` : "");
   // The whole of yesterday leads: who you passed, or what the day was worth. The night's small sums sit beneath it.
+  // The ledger's last line, worked out the same way: when worth and the purse went opposite ways, say why in a clause.
+  const ledNet = (split ? (r!.rush ?? 0) - (r!.consigned?.paid ?? 0) : 0)
+    + (rep.night ? rep.night.after - rep.night.before : overnight - (r?.rent?.coins ?? 0) - (r?.levy ?? 0) - (rep.works?.upkeep ?? 0) - (rep.works?.smogTax ?? 0));
+  const ledShown = !!(r?.rent?.coins || r?.levy || rep.works?.upkeep || rep.works?.smogTax || split);
+  const apart = ledShown && st?.delta != null && st.delta !== 0 && ledNet !== 0 && (st.delta > 0) !== (ledNet > 0);
   const lead = passed.length ? `You passed ${passed[0]}${more(passed)}`
     : passedBy.length ? `${passedBy[0]}${more(passedBy)} passed you in the night`
-    : st?.delta != null && st.delta > 0 ? `Up ${st.delta.toLocaleString()} on the day`
+    : st?.delta != null && st.delta > 0 ? `Worth up ${st.delta.toLocaleString()} on the day`
     : r ? (split ? (overnight > 0 ? "The shelves kept selling" : "Yesterday at your shop") : tillTitle(r))
     : worksOnly ? (rep.works!.items.some((w) => w.made) ? "The works kept working" : "The works stood still") : "While you slept";
   return (
@@ -274,11 +298,12 @@ function NightBeat({ rep, pay, fresh, onShop, who }: { rep: DawnReport; pay: Pay
       )}
       {r && (
         <>
-          <Total label={split ? "Your shop took yesterday" : "Your shop took, since yesterday morning"} value={split ? (r.rush ?? 0) + overnight : r.total} rows={0} quiet={fresh <= 0} onLand={(el) => pay("till", el)} />
+          <Total label={split ? "Your shop took yesterday" : "Your shop took, since yesterday morning"} value={takingsOf(r)} rows={0} quiet={fresh <= 0} onLand={(el) => pay("till", el)} />
           {r.sales.length > 0 && <p className="a2-d-sold"><Icon.check />{soldLine(r.sales)}</p>}
         </>
       )}
       <NightLedger rep={rep} rushLine />
+      {apart && <p className="a2-d-note">Your worth counts the goods you hold and your works as well as your coppers, so it can {st!.delta! > 0 ? "rise while the purse falls" : "fall while the purse rises"}.</p>}
       {r?.rent?.short ? <p className="a2-d-note">Your purse came up {r.rent.short} short of the {r.rent.due} rent, and the landlord let the rest go.</p> : null}
       {r && <WalkedNote r={r} onShop={onShop} />}
     </>
@@ -408,7 +433,7 @@ function MoversCard({ r, max = 5 }: { r: NonNullable<DawnReport["movers"]>; max?
           const up = m.to >= m.from;
           return (
             <Row key={i} i={i} icon={<GoodIcon good={m.good} size={34} />}
-                 main={m.settled ? <>{m.name ?? cap(m.good)} settled at {m.to}, from {m.from}</> : <>{m.name ?? cap(m.good)} {m.from} to {m.to}</>}
+                 main={m.settled ? <>{m.name ?? cap(m.good)}: the day price settled at {m.to}, from {m.from}</> : <>{m.name ?? cap(m.good)} {m.from} to {m.to}</>}
                  sub={`${m.holding ? `You hold ${m.holding}${m.effect ? `: ${signed(m.effect)} to your worth` : ""}` : "None in your pack"}${m.last != null ? ` · last trade ${m.last}` : ""}`}
                  val={<Move from={m.from} to={m.to} />} tone={up ? "up" : "down"} />
           );
@@ -583,27 +608,31 @@ function WarsCard({ r, compact, rows }: { r: DawnWars; compact?: boolean; rows?:
   }, [r.final, won, compact]);
   const max = Math.max(1, ...r.race.map((h) => h.score ?? 0));
   const mine = r.house ?? r.race.find((h) => h.you) ?? null;
+  const ws = warsStand(r.race, mine);
+  const placeOf = (h: DawnHouse, i: number) => (r.race.some((x) => x.score != null) ? rankByScore(h.score ?? 0, r.race.map((x) => x.score ?? 0)) : h.pos ?? i + 1);
   const title = r.opening ? "The Market Wars begin today"
     : r.final ? ((r.champions?.length ?? 0) > 1 ? `${r.champions!.map((h) => h.name).join(" and ")} share the crown` : r.champion ? `${r.champion.name} wins the Market Wars` : "The Market Wars are over")
-    : mine?.pos === 1 ? `${mine.name} leads the Wars`
-    : mine ? `${mine.name}: ${ordinal(mine.pos ?? 1)} after day ${r.index}` : `Day ${r.index} of the Market Wars`;
+    : mine && ws.pos === 1 ? `${mine.name} leads the Wars`
+    : mine && ws.pos != null ? `${mine.name}: ${ordinal(ws.pos)} after day ${r.index}` : `Day ${r.index} of the Market Wars`;
   const today = r.opening ? r.objective : r.next;
   const wt = warsToday(r);
   // On a phone the race is the leaders and you, not six bars.
-  const race = rows && r.race.length > rows ? [...r.race.slice(0, rows - 1), ...(r.race.findIndex((h) => h.you) >= rows - 1 ? [r.race.find((h) => h.you)!] : [r.race[rows - 1]])] : r.race.slice(0, 6);
+  // The rows run in the order of the places printed beside them (the scores), never a stale server order.
+  const byScore = r.race.some((x) => x.score != null) ? [...r.race].sort((a, b) => (b.score ?? 0) - (a.score ?? 0)) : r.race;
+  const race = rows && byScore.length > rows ? [...byScore.slice(0, rows - 1), ...(byScore.findIndex((h) => h.you) >= rows - 1 ? [byScore.find((h) => h.you)!] : [byScore[rows - 1]])] : byScore.slice(0, 6);
   return (
     <>
       <Eyebrow>{r.opening ? "The Guild posts the rules" : r.final ? "The final bell" : r.of > 0 && r.of <= 7 ? `The Market Wars · after day ${r.index} of ${r.of}` : `The Market Wars · after day ${r.index}`}</Eyebrow>
       <h2>{title}</h2>
       {wt?.last && (
-        <div className="a2-d-finalday"><img src="/assets/ui/icon_banner_wars.png" alt="" /><span><b>Today is the final day.</b> The bell rings tonight{mine && mine.pos !== 1 && mine.behind ? <>, and {mine.short ?? mine.name} is {mine.behind.toLocaleString()} behind</> : null}.</span></div>
+        <div className="a2-d-finalday"><img src="/assets/ui/icon_banner_wars.png" alt="" /><span><b>Today is the final day.</b> The bell rings tonight{mine && ws.ahead && ws.gap ? <>, and {mine.short ?? mine.name} is {ws.gap.toLocaleString()} behind {ws.ahead.short ?? ws.ahead.name}</> : null}.</span></div>
       )}
       {won && <p className="a2-d-won"><img src="/assets/ui/icon_banner_wars.png" alt="" />Your house takes the Market Wars Banner{r.title ? ` and the title ${r.title}` : ""}.</p>}
       {r.race.length > 0 && (
         <div className="a2-d-race2" role="list" aria-label="The race between the houses">
           {race.map((h, i) => (
             <div key={h.name} role="listitem" className={cx("a2-d-race2__row", h.you && "is-you", r.final && i === 0 && "is-champ")} style={{ "--i": i } as React.CSSProperties}>
-              <span className="a2-d-race2__pos">{h.pos ?? i + 1}</span>
+              <span className="a2-d-race2__pos">{placeOf(h, i)}</span>
               <Crest h={h} size={24} />
               <span className="a2-d-race2__name" aria-label={h.you ? `${h.short ?? h.name}, your house` : undefined}>{h.short ?? h.name}</span>
               <span className="a2-d-race2__bar"><i style={{ width: `${Math.max(4, ((h.score ?? 0) / max) * 100)}%`, background: h.color }} /></span>
@@ -676,7 +705,7 @@ function ProjectCard({ r, now, onGive }: { r: DawnProject; now?: DawnReport["pro
           : <Lighthouse pct={shown} lit={r.lit} size={78} />}
         <div className="a2-d-proj__txt">
           <h2>{title}</h2>
-          <p className="a2-d-proj__sum"><b>{raised.toLocaleString()}</b> of {r.target.toLocaleString()} coppers{open && r.daysLeft != null ? `, ${r.daysLeft === 0 ? "closing tonight" : r.daysLeft === 1 ? "closing tomorrow night" : `${r.daysLeft} days left`}` : ""}</p>
+          <p className="a2-d-proj__sum"><b>{raised.toLocaleString()}</b> of {r.target.toLocaleString()} coppers{open && r.daysLeft != null ? `, ${r.daysLeft <= 1 ? "closing tonight" : r.daysLeft === 2 ? "closing tomorrow night" : `closing in ${r.daysLeft - 1} nights`}` : ""}</p>
           <span className="a2-d-proj__meter"><i style={{ width: `${shown}%` }} /></span>
         </div>
       </div>
@@ -819,7 +848,7 @@ function ForecastCard({ r, opened, onOpen, onCallToday, brief }: { r: NonNullabl
       <>
         <Eyebrow>Yesterday's call</Eyebrow>
         <h2>You sat this one out</h2>
-        <p className="a2-d-prompt">{r.prompt}</p>
+        <p className="a2-d-prompt"><b>Pip asked yesterday:</b> {r.prompt}</p>
         <div className="a2-d-rows">
           {r.actual && <Row i={0} className="is-words" main="What happened" val={r.actual} />}
         </div>
@@ -841,7 +870,7 @@ function ForecastCard({ r, opened, onOpen, onCallToday, brief }: { r: NonNullabl
       <>
         <Eyebrow>Yesterday's call</Eyebrow>
         <h2>Your call is in</h2>
-        <p className="a2-d-prompt">{r.prompt}</p>
+        <p className="a2-d-prompt"><b>Pip asked yesterday:</b> {r.prompt}</p>
         <button type="button" ref={seal} className="a2-d-seal" onClick={breakIt} aria-label="Break the seal on yesterday's call">
           <img src="/assets/ui/letter_sealed.png" alt="" />
           <span>
@@ -870,7 +899,7 @@ function ForecastCard({ r, opened, onOpen, onCallToday, brief }: { r: NonNullabl
           </span>
         )}
       </div>
-      {!brief && <p className="a2-d-prompt">{r.prompt}</p>}
+      {!brief && <p className="a2-d-prompt"><b>Pip asked yesterday:</b> {r.prompt}</p>}
       <div className="a2-d-rows">
         {r.yours && <Row i={0} className="is-words" main="Your call" sub={r.confidence ? `${r.confidence} ${r.confidence === 1 ? "feather" : "feathers"} on it` : undefined} val={r.yours} />}
         {r.actual && <Row i={1} className="is-words" main="What happened" val={r.actual} tone={r.correct == null ? undefined : r.correct ? "up" : "down"} />}
@@ -984,8 +1013,8 @@ function MoverLead({ m }: { m: NonNullable<DawnReport["movers"]>["items"][number
       <div className="a2-d-order">
         <GoodIcon good={m.good} size={54} />
         <div>
-          <h2>{name} {m.settled ? "settled at" : "closed at"} {m.to}, {up ? "up" : "down"} from {m.from}</h2>
-          <p>You hold {m.holding}{m.effect ? <>, so that is <b className={m.effect >= 0 ? "a2-up" : "a2-down"}>{signed(m.effect)}</b> to your worth</> : null}. {up ? "A dearer day to sell it." : "A cheaper day to buy more, and a poorer one to sell."}</p>
+          <h2>{m.settled ? `${name}'s day price settled at` : `${name} closed at`} {m.to}, {up ? "up" : "down"} from {m.from}</h2>
+          <p>You hold {m.holding}{m.effect ? <>, so that is <b className={m.effect >= 0 ? "a2-up" : "a2-down"}>{signed(m.effect)}</b> to your worth</> : null}. That was yesterday: the Market's board shows what it pays this morning.</p>
         </div>
       </div>
     </>

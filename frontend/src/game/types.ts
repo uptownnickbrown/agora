@@ -126,6 +126,8 @@ export interface ProjectView {
   givers: { merchant: string; portrait?: string | null; coins: number; you?: boolean; shop_name?: string | null }[];
   givers_count?: number; silent?: number;
   me: { given: number; can_give: boolean; min: number; max: number; fair_share_met?: boolean };
+  /** the Guild's last-call match: `active` on the day(s) it doubles gifts, up to `cap_left` more */
+  match?: { on?: boolean; active?: boolean; pct?: number; from_day?: number; to_day?: number; matched?: number; cap?: number; cap_left?: number } | null;
 }
 
 /** /state as the v2 backend sends it (design/GAME_API.md). Everything beyond
@@ -175,6 +177,8 @@ export interface Signals {
     listings: number; stocked: number; soldYesterday: number;
     /** what is on the shelves right now (v2 shop front): the Tonight card reads these */
     shelves?: { good: string; name: string; qty: number; price: number; going?: number | null;
+                /** live: the cheapest stall ("stalls sell at N") and the best standing bid ("the Market pays N"); null when nobody stands there */
+                asks?: number | null; pays?: number | null;
                 /** classmates' shops with the same good on the shelf, and their tags */
                 rivals?: { name: string; price: number; portrait?: string | null }[];
                 /** how many of this good the shop has ever sold (a good that sells is worth restocking) */
@@ -221,6 +225,9 @@ export interface DawnReport {
     rent?: { coins: number; due: number; front?: string | null; short?: number;
              /** stage 5, the lease: a fixed part plus a share of yesterday's shop takings ("80 + 8% of 2,329 = 266") */
              base?: number; sharePct?: number; shareOf?: number; share?: number };
+    /** a supplier's consignment crate sold at yesterday's counter: the supplier's wholesale share, which left the till as
+        each unit sold and was never the shop's takings (`till.consigned` on the dawn, or `till.rush.supplier_cut`) */
+    consigned?: { paid: number; supplier?: string | null; good?: string | null; sold?: number };
   };
   /** what your works made, and what they cost */
   works?: { items: { name: string; kind?: string; good?: string | null; made?: number; upkeep?: number; idle?: string | null }[]; upkeep?: number;

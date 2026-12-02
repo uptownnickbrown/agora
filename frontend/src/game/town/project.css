@@ -35,3 +35,6 @@
 @keyframes a2-lamp-breathe { 0%, 100% { opacity: .7; transform: scale(.92); } 50% { opacity: 1; transform: scale(1.08); } }
 .a2-map__lamp.is-still i, .a2-map__lamp.is-still b { animation: none; }
 @media (prefers-reduced-motion: reduce) { .a2-map__lamp i, .a2-map__lamp b { animation: none; } .a2-map__lamp b { transform: rotate(-150deg); } }
+/* the plaque hangs above the lamp, not across the tower, and clear of the Tavern's label (it covered the lit tower;
+   under the tower the phone's tray hid it) */
+.a2-maplh--built .a2-maplh__plaque { top: auto; bottom: calc(100% - 2px); right: 2px; }
