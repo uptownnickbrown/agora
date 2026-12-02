@@ -43,7 +43,7 @@ const THANKS = [
   (me: string, g: string) => `Sold${me}! Mind how you carry the ${g}.`,
 ];
 
-function BuyRow({ shop, shelf, focus, going, onBought }: { shop: RowShop; shelf: RowShop["shelves"][number]; focus?: boolean; /** what the Market asks for this good today */ going?: number; onBought: (n: number, cost: number, from: Element | null) => void }) {
+function BuyRow({ shop, shelf, focus, going, onBought }: { shop: RowShop; shelf: RowShop["shelves"][number]; focus?: boolean; /** what the cheapest stall in the Market sells this good for right now */ going?: number; onBought: (n: number, cost: number, from: Element | null) => void }) {
   const coins = useGame((s) => s.state?.player.coins ?? 0);
   const [n, setN] = useState(1);
   const [busy, setBusy] = useState(false);
@@ -80,8 +80,8 @@ function BuyRow({ shop, shelf, focus, going, onBought }: { shop: RowShop; shelf:
         <Pile good={shelf.good_id} n={shelf.qty} max={8} size={30} />
         <div className="a2-grow">
           <b>{goodName(shelf.good_id)}</b>
-          <small>{shelf.qty} on the shelf{going ? (shelf.price < going ? "" : shelf.price === going ? ". The Market's price too." : `. The Market has it for ${fmt(going)}.`) : ""}</small>
-          {!!going && shelf.price < going && <span className="a2-bargain">{fmt(going - shelf.price)} under the Market</span>}
+          <small>{shelf.qty} on the shelf{going ? (shelf.price < going ? "" : shelf.price === going ? ". Stalls sell at the same." : `. Stalls sell at ${fmt(going)}.`) : ""}</small>
+          {!!going && shelf.price < going && <span className="a2-bargain">{fmt(going - shelf.price)} under the stalls</span>}
         </div>
         <PriceTag value={shelf.price} size="sm" tilt={-2} />
       </div>
@@ -127,17 +127,20 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
   }, []);
   const loadCheers = useCallback(() => { shopApi().cheers().then(setCheers).catch(() => {}); }, []);
   useEffect(() => { load(); loadCheers(); }, [load, loadCheers]);
-  // what the Market asks today (for the bargain ribbons) and what each dressing piece is called
+  // what the cheapest stall sells each good for right now (for the bargain ribbons: never a midpoint or a close) and what each dressing piece is called
   useEffect(() => {
     let live = true;
     const add = (m: Record<string, number>) => { if (live) setGoing((g) => ({ ...g, ...m })); };
-    shopApi().front().then((f) => add(Object.fromEntries([...f.stockable, ...f.shelves].filter((x) => x.going > 0).map((x) => [x.good_id, x.going])))).catch(() => {});
+    shopApi().front().then((f) => add(Object.fromEntries([...f.stockable, ...f.shelves].filter((x) => (x.market_asks ?? 0) > 0).map((x) => [x.good_id, x.market_asks as number])))).catch(() => {});
     shopApi().kit().then((k) => { if (live) setKitNames(Object.fromEntries(k.pieces.map((p) => [p.id, p]))); }).catch(() => {});
     const s = game();
     if (!s.offline && s.wid) {
       api.maybe("GET", `/worlds/${s.wid}/market/board`).then((b: any) => {
         const m: Record<string, number> = {};
-        for (const g of Array.isArray(b?.goods) ? b.goods : []) if (g?.id && typeof g.going === "number" && g.going > 0) m[String(g.id)] = g.going;
+        for (const g of Array.isArray(b?.goods) ? b.goods : []) {
+          const asks = typeof g?.market_asks === "number" ? g.market_asks : typeof g?.best_sell === "number" ? g.best_sell : null;
+          if (g?.id && asks != null && asks > 0) m[String(g.id)] = asks;
+        }
         add(m);
       }).catch(() => {});
     }
@@ -342,7 +345,7 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
               <section className="a2-row2__board" aria-label="Best tags on the Row">
                 <div className="a2-row2__boardhead">
                   <h2 className="a2-h">Best tags on the Row</h2>
-                  <span className="a2-small">{bargains > 0 ? `${bargains} ${bargains === 1 ? "is" : "are"} cheaper than the Market today` : "Tap one to step inside"}</span>
+                  <span className="a2-small">{bargains > 0 ? `${bargains} ${bargains === 1 ? "is" : "are"} cheaper than the stalls right now` : "Tap one to step inside"}</span>
                 </div>
                 {board.length === 0 ? <p className="a2-small a2-row2__none">Every shelf on the Row is bare right now. Yours could be the only shop in town.</p> : (
                   <div className="a2-row2__list">
@@ -355,7 +358,7 @@ export function Row({ onBack, onHome }: { onBack: () => void; onHome: () => void
                             <b>{goodName(b.good)}</b>
                             <small>
                               {b.shop.shop_name}
-                              {(going[b.good] ?? 0) > b.price && <em className="a2-bargain">{fmt(going[b.good] - b.price)} under the Market</em>}
+                              {(going[b.good] ?? 0) > b.price && <em className="a2-bargain">{fmt(going[b.good] - b.price)} under the stalls</em>}
                               {mineTag != null && (mineTag > b.price ? <em className="is-under">{fmt(mineTag - b.price)} under yours</em> : <em className="is-over">yours is cheaper</em>)}
                             </small>
                           </span>

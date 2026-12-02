@@ -175,6 +175,7 @@ export interface MockOptions {
   /** the stamp for today already given */ cheered?: boolean;
   /** stage 5: bare shelves with a token on the rope (a supplier offers a crate) */ bare?: boolean;
   /** with `bare`: the pack still holds goods, so stocking them comes before the crate */ pack?: boolean;
+  /** trust round: nearly bare shelves (two goods out for a full street) and a bell token on the rope */ thin?: boolean;
   /** stage 5: the first customers of a grand opening are never answered (a void opening) */ idle?: boolean;
 }
 
@@ -238,6 +239,7 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
     };
   }
 
+  if (opts.thin) { st.shelves = st.shelves.map((s, i) => ({ ...s, qty: i === 0 ? 2 : 0 })); st.pack = { ...st.pack, [st.shelves[0]?.good_id ?? "bread"]: 9 }; st.rushesUsed = 9; st.tokens = Math.max(1, st.tokens); }
   if (opts.bare) { const kept = opts.pack ? { ...st.pack, [st.shelves[0]?.good_id ?? "bread"]: 12 } : {}; st.shelves = st.shelves.map((s) => ({ ...s, qty: 0 })); st.pack = kept; st.rushesUsed = 9; st.tokens = Math.max(1, st.tokens); }
   if (opts.tagX) for (const s of st.shelves) s.price = snap(s.price * opts.tagX, stepFor(s.price * opts.tagX));
   // a true first day: no book of regulars, nothing sold, no history
@@ -301,14 +303,22 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
     });
   };
 
+  /** the two live Market numbers, as prices.quotes names them: the best standing bid and the cheapest stall */
+  const quote = (g: string) => ({ market_pays: Math.max(1, Math.round(going(g) * 0.92)), market_asks: Math.max(1, Math.round(going(g) * 1.06)) });
+  /** the town's one recommendation, by the server's rules: no sweet spot from a shelf under four, held inside [the Market pays, 1.6 x stalls sell at] */
   const suggestFor = (g: string, qty: number) => {
-    // a short shelf only needs a few buyers, so the town aims higher for it
-    const ref = going(g), scarce = qty > 0 && qty <= 4, tag = snap(ref * (scarce ? 1.42 : 1.2), stepFor(ref * 1.2)), pct = scarce ? 35 : 60;
-    return { tag, can_pay_pct: pct, qty: Math.max(qty, 8), line: scarce ? `Only ${qty} to sell, so only the keenest need to pay: about ${Math.round(pct / 10)} in 10 walk-ins can pay ${tag}.` : `About 6 in 10 walk-ins can pay ${tag}.` };
+    const q = quote(g);
+    if (qty > 0 && qty < 4) {
+      const line = `Too few customers to tell with ${qty} out; the Market pays ${q.market_pays}, stalls sell at ${q.market_asks}.`;
+      return { tag: q.market_asks, can_pay_pct: 50, qty: Math.max(qty, 8), line, basis: line, confidence: "too_few" as const };
+    }
+    const tag = Math.max(q.market_pays, Math.min(Math.round(q.market_asks * 1.6), snap(going(g) * 1.2, stepFor(going(g) * 1.2))));
+    const line = `About 6 in 10 walk-ins can pay ${tag}.`;
+    return { tag, can_pay_pct: 60, qty: Math.max(qty, 8), line, basis: line, confidence: "steady" as const };
   };
   const shelfView = (s: (typeof st.shelves)[number]): Shelf => {
     const h = history(s.good_id), y = h[h.length - 1];
-    return { ...s, going: going(s.good_id), rivals: rivalsFor(s.good_id), yesterday: y ? { sold: y.sold, walked: y.walked, price: y.price } : null, suggest: suggestFor(s.good_id, s.qty) };
+    return { ...s, going: going(s.good_id), ...quote(s.good_id), rivals: rivalsFor(s.good_id), yesterday: y ? { sold: y.sold, walked: y.walked, price: y.price } : null, suggest: suggestFor(s.good_id, s.qty) };
   };
 
   const SPOT_PRICES = [2000, 5000];
@@ -356,7 +366,7 @@ export function createMockShop(opts: MockOptions = {}): MockShop {
       owner: { ...me, rank: st.rank, patron: preset === "tycoon" ? { total: 3700, plaques: 2, first_patron: false, best: { tier: "bench", fixture: "The Woolly Ledger Bench" } } : null },
       front: st.front, equipped: [...st.equipped], grades: { ...st.grades }, stage5: true, slots: slotsNow(), perks: perks(),
       shelves: st.shelves.map(shelfView),
-      stockable: Object.entries(st.pack).filter(([, n]) => n > 0).map(([good_id, held]) => ({ good_id, held, going: going(good_id), suggest: suggestFor(good_id, held) })),
+      stockable: Object.entries(st.pack).filter(([, n]) => n > 0).map(([good_id, held]) => ({ good_id, held, going: going(good_id), ...quote(good_id), suggest: suggestFor(good_id, held) })),
       rush: {
         consignment: crate,
         available: !spentOut && (stocked || !!crate),

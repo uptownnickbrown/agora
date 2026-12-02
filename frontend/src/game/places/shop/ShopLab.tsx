@@ -17,7 +17,8 @@
    (grades, spots for coins, the rent lease and closing-time customers are on every preset; tycoon and late wear some gilt)
    final round: bare=1&pack=1 (bare shelves, goods in the pack: stocking is the gold button, the crate is second)
    bare=1&crate=1 (the look-over before a crate is taken)   shut=1&tokens=0 (shut with an empty rope: the errands are the way to a bell)
-   view=dress&lease=1 (the Dress room opened on its lease, as the landlord's strip on the home opens it) */
+   view=dress&lease=1 (the Dress room opened on its lease, as the landlord's strip on the home opens it)
+   trust round: thin=1 (two goods out for a full street and a token to ring: the bell asks first) */
 import React, { useEffect, useState } from "react";
 import type { Me } from "../../../api";
 import { FxLayer } from "../../../juice";
@@ -73,7 +74,7 @@ export function ShopLabPage() {
       duration: hold ? 3000 : Number(q.get("dur")) || undefined, patienceX: hold ? 400 : 1, shut: q.get("shut") === "1", answerIndex: 2, tagX: Number(q.get("tagx")) || undefined,
       cast: (q.get("cast")?.split(",").filter(Boolean) as CastRole[] | undefined) ?? undefined, grand: q.has("grand") ? q.get("grand") === "1" : undefined,
       tokens: q.has("tokens") ? Number(q.get("tokens")) : undefined, spent: q.get("spent") === "1", cheered: q.get("cheered") === "1",
-      bare: q.get("bare") === "1", pack: q.get("pack") === "1",
+      bare: q.get("bare") === "1", pack: q.get("pack") === "1", thin: q.get("thin") === "1",
     });
     const state = fixtureState({ player: { coins: life.coins, renown: life.renown, shop_name: "The Woolly Ledger", portrait: "avatars/a07" }, world: { day: life.day } } as any);
     (state.player as any).rank = undefined;
@@ -120,6 +121,7 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "Home: bare shelves, goods in the pack (stock first, the crate second)", q: "preset=mid&bare=1&pack=1" },
   { label: "Home: the look-over before a crate is taken", q: "preset=mid&bare=1&crate=1" },
   { label: "Home: shut with an empty rope, the errands lead to a bell", q: "preset=mid&shut=1&tokens=0" },
+  { label: "Home: nearly bare shelves, the bell asks first", q: "preset=mid&thin=1" },
   { label: "Home: the landlord's cut tonight (late game, a share of takings)", q: "preset=late" },
   { label: "Dress: opened on the lease", q: "preset=late&view=dress&lease=1" },
   // stage 4: a decision on every customer, pacing, money that matters, cheers

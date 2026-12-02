@@ -31,8 +31,62 @@ export const finerFronts = (kit: Kit) => {
   const have = Math.max(FRONT_ORDER.indexOf(kit.front), ...kit.fronts.filter((f) => f.owned).map((f) => FRONT_ORDER.indexOf(f.id)));
   return kit.fronts.filter((f) => !f.owned && f.price > 0 && FRONT_ORDER.indexOf(f.id) > have);
 };
+/* ───────── what a purchase really adds, against the town's caps ───────── */
+
+/** What one rung adds to the shop as it stands: `adds` of the `of` its perk carries. `why` says why it adds nothing (or less):
+    "cap" when the shop already has all of that perk it can use, "same" when it trades places with a piece that does the same. */
+export interface Gain { kind: string; adds: number; of: number; cap: number | null; why: "cap" | "same" | null; vs: string | null; note: string | null }
+/** pieces whose finer grades also carry a small second perk: never called empty, the second perk still grows */
+const TWO_PERKS = new Set(["bunting", "weather_vane"]);
+const KIND_WORD: Record<string, string> = {
+  walk_ins: "walk-ins", flush: "big spenders", regulars: "regulars", caravan: "caravan traders", patience: "patience", duration: "seconds on the clock",
+  stretch_pct: "stretch", tip_pct: "tips", overnight_pct: "overnight shoppers", charm: "charm",
+};
+const PCT = new Set(["stretch_pct", "tip_pct", "overnight_pct", "charm"]);
+
+/** The shop's perks before the caps: every piece out (at its grade, with any second perk) and the building's walk-ins.
+    The server's own totals are clamped to the caps, so they are a floor, never the whole story. */
+export function rawPerks(kit: Kit): Record<string, number> {
+  const raw: Record<string, number> = {};
+  const add = (k?: string | null, v?: number | null) => { if (k && typeof v === "number") raw[k] = (raw[k] ?? 0) + v; };
+  for (const p of kit.pieces) if (p.equipped) { add(p.perk?.kind, p.perk?.value); add(p.grade_perk?.kind, p.grade_perk?.value); }
+  add("walk_ins", Number(/\+(\d+) walk-in/.exec(kit.fronts.find((f) => f.id === kit.front)?.perk_text ?? "")?.[1] ?? 0));
+  for (const [k, v] of Object.entries(kit.perks ?? {})) if (typeof v === "number") raw[k] = Math.max(raw[k] ?? 0, v);
+  return raw;
+}
+
+/** What buying a piece (or raising one a grade) would add, or null when the town's caps do not touch it. */
+export function gainOf(kit: Kit, kind: "piece" | "grade", id: string, raw: Record<string, number> = rawPerks(kit)): Gain | null {
+  const p = kit.pieces.find((x) => x.id === id);
+  if (!p || TWO_PERKS.has(p.id)) return null;
+  const perk = kind === "grade" ? p.next_grade?.perk : p.perk;
+  const k = perk?.kind;
+  if (!perk || !k || !KIND_WORD[k]) return null;
+  const cap = kit.perk_caps?.[k] ?? null;
+  let take = 0, vs: Kit["pieces"][number] | null = null;
+  if (kind === "grade") {
+    // a piece in the chest adds nothing until it is out; the ladder already says "(in your chest)"
+    if (!p.equipped) return null;
+    take = p.perk?.kind === k ? p.perk.value : 0;
+  } else {
+    vs = clashOf(kit, p);
+    take = vs?.perk?.kind === k ? vs.perk.value : 0;
+  }
+  const before = raw[k] ?? 0, after = before - take + perk.value;
+  const seen = (v: number) => (cap == null ? v : Math.min(cap, v));
+  const adds = seen(after) - seen(before), of = perk.value - take;
+  const unit = PCT.has(k) ? "%" : "", word = KIND_WORD[k];
+  const why: Gain["why"] = adds > 0 && adds >= of ? null : vs && take > 0 && perk.value <= take ? "same" : cap != null && adds < of ? "cap" : adds <= 0 ? "same" : null;
+  const note = why === "same" ? (vs ? (perk.value < take ? `Does less than your ${vs.name}, which it would replace` : `A new look: the same perk as your ${vs.name}, which it would replace`) : "Adds nothing your shop does not already have")
+    : why === "cap" ? (adds <= 0 ? `Adds nothing: ${word} are already at the cap of ${cap}${unit}` : `Adds +${adds}${unit} of its +${of}${unit}: ${word} reach the cap of ${cap}${unit}`)
+      : null;
+  return { kind: k, adds, of, cap, why, vs: vs?.name ?? null, note };
+}
+/** true when a rung would add nothing at all to this shop */
+export const addsNothing = (g: Gain | null | undefined) => !!g && g.adds <= 0;
+
 const WALKS = new Set(["walk_ins", "flush", "regulars", "returning", "caravan"]);
-const nth = ["", "", "", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+const nth =["", "", "", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
 export const spotName = (n: number) => (nth[n] ? `${/^[aeiou]/.test(nth[n]) ? "An" : "A"} ${nth[n]} spot to dress` : "One more spot to dress");
 
 export function nextGoal(kit: Kit | null, coins: number, rank: RankView, last?: { /** seconds left on the clock when the street ran out of customers */ idle?: number; stage5?: boolean; /** customers still outside when the last bell rang */ outside?: number } | null): Goal | null {
@@ -42,13 +96,18 @@ export function nextGoal(kit: Kit | null, coins: number, rank: RankView, last?: 
   const mk = (kind: G["kind"], id: string, name: string, art: string, price: number, line: string, grade?: number): G =>
     ({ kind, id, name, art, price, line, grade, reach: price <= coins, progress: Math.max(0, Math.min(1, coins / Math.max(1, price))), togo: Math.max(0, price - coins) });
   const perkOf = (id: string) => kit.pieces.find((p) => p.id === id)?.perk?.kind ?? "";
-  const pieces = kit.pieces.filter((p) => !p.owned && !p.locked && (p.price ?? 0) > 0 && (free > 0 || clashOf(kit, p)))
-    .map((p) => mk("piece", p.id, p.name, pieceArt(p.id, p.asset), p.price ?? 0, perkLine(p.perk, p.perk_text)));
+  const raw = rawPerks(kit);
+  // nothing that adds nothing is pitched: a piece past a cap, or a recolour of what is already out
+  const buyable = kit.pieces.filter((p) => !p.owned && !p.locked && (p.price ?? 0) > 0 && (free > 0 || clashOf(kit, p)) && !addsNothing(gainOf(kit, "piece", p.id, raw)));
+  // with a spot standing empty, a piece that fills it comes before one that would take another's place
+  const fills = free > 0 ? buyable.filter((p) => !clashOf(kit, p)) : [];
+  const pieces = (fills.length ? fills : buyable)
+    .map((p) => ({ ...mk("piece", p.id, p.name, pieceArt(p.id, p.asset), p.price ?? 0, perkLine(p.perk, p.perk_text)), why: free > 0 && !clashOf(kit, p) ? "Goes in your empty spot." : null }));
   const fronts = finerFronts(kit).filter((f) => !f.locked)
     .map((f) => mk("front", f.id, f.name ?? FRONT_NAME[f.id], frontArt(f.id), f.price, f.perk_text ? `${f.perk_text.charAt(0).toUpperCase()}${f.perk_text.slice(1)}` : "One more spot to dress"));
   // a spot bought with coppers, and a finer grade on something already out: what a full shop climbs next
   const spot = kit.slots.next_spot ? [mk("spot", "spot", spotName(kit.slots.open + 1), "/assets/ui/coin.png", kit.slots.next_spot.price, "One more piece out front, for good")] : [];
-  const grades = kit.pieces.filter((p) => p.owned && p.equipped && p.next_grade)
+  const grades = kit.pieces.filter((p) => p.owned && p.equipped && p.next_grade && !addsNothing(gainOf(kit, "grade", p.id, raw)))
     .map((p) => mk("piece", p.id, `${p.next_grade!.name} ${p.name}`, pieceArt(p.id, p.asset), p.next_grade!.price, perkLine(p.next_grade!.perk, p.next_grade!.perk_text), p.next_grade!.grade));
   // with every spot dressed, what opens a spot or sharpens what is out comes first
   const pool = free > 0 ? [...pieces, ...fronts] : [...fronts, ...spot, ...grades].length ? [...fronts, ...spot, ...grades] : pieces;
@@ -95,10 +154,13 @@ export interface Rung {
   locked: string | null;
   where: Piece["where"] | "building";
   reach: boolean; togo: number; /** 0..1 of the price in the purse */ progress: number;
+  /** what it would really add to this shop (null when no cap or swap touches it) */
+  gain?: Gain | null;
 }
 
 /** Everything still for sale, cheapest first: the ladder a purse climbs. Earned pieces are not on it. */
 export function ladder(kit: Kit, coins: number): Rung[] {
+  const raw = rawPerks(kit);
   const mk = (kind: Rung["kind"], id: string, name: string, art: string, price: number, line: string, locked: string | null, where: Rung["where"]): Rung =>
     ({ kind, id, name, art, price, line, locked, where, reach: price <= coins && !locked, togo: Math.max(0, price - coins), progress: Math.max(0, Math.min(1, coins / Math.max(1, price))) });
   return [
@@ -109,12 +171,13 @@ export function ladder(kit: Kit, coins: number): Rung[] {
       ...mk("grade", p.id, `${p.next_grade!.name} ${p.name}`, pieceArt(p.id, p.asset), p.next_grade!.price, `${perkLine(p.next_grade!.perk, p.next_grade!.perk_text)}${p.equipped ? "" : " (in your chest)"}`, null, p.where), grade: p.next_grade!.grade,
     })),
     ...(kit.slots.next_spot ? [mk("spot", "spot", spotName(kit.slots.open + 1), "/assets/ui/coin.png", kit.slots.next_spot.price, "One more piece out front, for good", null, "front")] : []),
-  ].sort((a, b) => a.price - b.price || a.name.localeCompare(b.name));
+  ].map((r) => (r.kind === "piece" || r.kind === "grade" ? { ...r, gain: gainOf(kit, r.kind, r.id, raw) } : r))
+    .sort((a, b) => a.price - b.price || a.name.localeCompare(b.name));
 }
 
 /** The thing to dream about, past the next purchase: the next building if there is one, else a showpiece well up the ladder. */
 export function farGoal(kit: Kit, coins: number, near: Goal | null): Rung | null {
-  const rungs = ladder(kit, coins);
+  const rungs = ladder(kit, coins).filter((r) => !addsNothing(r.gain));
   const nearId = near && near.kind !== "rank" && near.kind !== "done" ? near.id : null;
   const nearPrice = near && near.kind !== "rank" && near.kind !== "done" ? near.price : 0;
   const rest = rungs.filter((r) => r.id !== nearId && r.price > Math.max(coins, nearPrice));
@@ -173,20 +236,24 @@ export function rentLine(n: RentNow): string {
 /* ───────── how fast the purse fills: for "about N days" under a goal ───────── */
 
 /** What a day of trade has left in the purse lately: takings less rent over the last closed days (steadier than one rush, and a
-    crate's borrowed goods do not make one lucky day the yardstick). Falls back to the last rush on a town with no lease book. */
-export function pace(front: Front): { per: number; unit: "day" | "rush" } | null {
+    crate's borrowed goods do not make one lucky day the yardstick), never less than what the last rush alone kept, since a slow
+    shelf-only day should not make a goal look further off than one good rush. `rush` is that last rush's keep, for "one good rush away". */
+export interface Pace { per: number; unit: "day" | "rush"; rush?: number | null }
+export function pace(front: Front): Pace | null {
   const mine = front.rent?.compare?.find((c) => c.current) ?? null;
   const days = mine?.days.filter((d) => d.takings > 0) ?? [];
+  const l = front.rush.last;
+  const rush = l ? Math.max(0, l.kept ?? l.revenue ?? 0) : 0;
   if (days.length > 0) {
     const kept = days.reduce((n, d) => n + d.takings - d.rent, 0) / days.length;
-    if (kept > 0) return { per: kept, unit: "day" };
+    if (kept > 0 || rush > 0) return { per: Math.max(kept, rush), unit: "day", rush: rush || null };
   }
-  const last = front.rush.last?.revenue ?? 0;
-  return last > 0 ? { per: last, unit: "rush" } : null;
+  return rush > 0 ? { per: rush, unit: "rush", rush } : null;
 }
-/** "about 3 days of trade" for a sum still to save, or null when it is too far off to say. */
-export function awayLine(togo: number, p: { per: number; unit: "day" | "rush" } | null, cap = 30): string | null {
+/** "about 3 days of trade" for a sum still to save ("one good rush away" when the last rush alone would cover it), or null when it is too far off to say. */
+export function awayLine(togo: number, p: Pace | null, cap = 30): string | null {
   if (!p || togo <= 0) return null;
+  if (p.rush && togo <= p.rush) return "one good rush away";
   const n = Math.ceil(togo / p.per);
   if (n > cap) return null;
   return p.unit === "day" ? `about ${n} ${n === 1 ? "day" : "days"} of trade` : `about ${n} ${n === 1 ? "rush" : "rushes"}`;

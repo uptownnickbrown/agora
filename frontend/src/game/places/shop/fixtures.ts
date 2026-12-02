@@ -14,7 +14,7 @@ const folk: [name: string, portrait: string, type: string][] = [
 const breadBudgets = [236, 228, 221, 214, 206, 198, 190, 184, 176, 172, 148, 131, 118, 104];
 
 /** A late-game rush: 150 on bread all the way through, when 172 was the sweet spot. The sums are exact: ten buyers took
-    eleven loaves at 150 (1,650); the same eleven at 172 is 1,892; garments took 1,100 against 1,340 at a steady 268. */
+    eleven loaves at 150 (1,650); the same eleven at 172 is 1,892. Garments had three customers, too few to claim a sweet spot. */
 export const fixtureRevealRaw = {
   session_id: "fixture-rush", revenue: 2750, units: 15, walked: 4, stars: 3, best_streak: 7, tips: 34,
   renown: { gained: 21, total: 1541, rank: { id: "merchant", name: "Merchant" }, rank_up: null },
@@ -29,8 +29,9 @@ export const fixtureRevealRaw = {
     { i: 16, name: "Lord Pettibone", portrait: "folk/nobleman", type: "flush", good_id: "garments", qty: 1, budget: 340, outcome: "bought", paid: 275 },
   ],
   curves: {
-    bread: { budgets: breadBudgets, your_tag: 150, sweet_spot: { price: 172, revenue: 1892 }, your_revenue: 1650 },
-    garments: { budgets: [340, 292, 268], your_tag: 275, sweet_spot: { price: 268, revenue: 1340 }, your_revenue: 1100 },
+    bread: { budgets: breadBudgets, your_tag: 150, sweet_spot: { price: 172, revenue: 1892 }, sweet: { price: 172, revenue: 1892 }, your_revenue: 1650, market_pays: 141, market_asks: 158 },
+    // three customers is too few to claim a sweet spot (the server's rule: five or more who wanted the good, four or more units out)
+    garments: { budgets: [340, 292, 268], your_tag: 275, sweet_spot: { price: 268, revenue: 1340 }, sweet: null, sweet_reason: "too_few", your_revenue: 1100, market_pays: 248, market_asks: 266 },
   },
   question: {
     id: "rq:revenue_test:fixture", lo_id: "ch5-total-revenue", shape: "revenue_test",
@@ -48,10 +49,10 @@ export const fixtureFrontRaw = {
   front: "front_grand", equipped: ["awning_gold", "sign_gilt", "cat", "lantern", "window_box", "bunting"], slots: { open: 8, used: 6 },
   perks: { walk_ins: 3, patience: 3, duration: 10, tip_pct: 0, streak_start: 2, overnight_pct: 0, charm: 0, flush: 1, stretch_pct: 3, regulars: 0, caravan: 0, forecast: false },
   shelves: [
-    { good_id: "bread", name: "Bread", price: 155, qty: 18, sold_total: 240, going: 150, rivals: [{ name: "Santos Fine Loaves", portrait: "avatars/a04", price: 140 }], yesterday: { sold: 6, walked: 3, price: 160 } },
-    { good_id: "garments", name: "Garments", price: 275, qty: 9, sold_total: 88, going: 262, rivals: [], yesterday: { sold: 2, walked: 0, price: 270 } },
+    { good_id: "bread", name: "Bread", price: 155, qty: 18, sold_total: 240, going: 150, market_pays: 141, market_asks: 158, rivals: [{ name: "Santos Fine Loaves", portrait: "avatars/a04", price: 140 }], yesterday: { sold: 6, walked: 3, price: 160 } },
+    { good_id: "garments", name: "Garments", price: 275, qty: 9, sold_total: 88, going: 262, market_pays: 248, market_asks: 266, rivals: [], yesterday: { sold: 2, walked: 0, price: 270 } },
   ],
-  stockable: [{ good_id: "bread", name: "Bread", held: 8, going: 150 }, { good_id: "cloth", name: "Cloth", held: 10, going: 118 }],
+  stockable: [{ good_id: "bread", name: "Bread", held: 8, going: 150, market_pays: 141, market_asks: 158 }, { good_id: "cloth", name: "Cloth", held: 10, going: 118, market_pays: 110, market_asks: 125 }],
   rush: { available: true, reason: null, used_today: 0, limit: 2, open_session_id: null, last: null },
   history: { bread: [{ day: 21, price: 150, sold: 9, walked: 3 }, { day: 22, price: 165, sold: 6, walked: 6 }, { day: 23, price: 160, sold: 6, walked: 3 }] },
   forecast: [],

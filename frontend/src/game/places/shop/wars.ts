@@ -5,7 +5,7 @@
    /tournament); nothing is worked out that the server did not say. */
 import { useGame } from "../../store";
 import { tintOf } from "../guild/crests";
-import { normWars } from "../guild/finale";
+import { normWars, standingText, warsStanding, WarsStanding } from "../guild/finale";
 import { ordinal } from "../guild/hooks";
 
 export interface ShopWars {
@@ -17,6 +17,8 @@ export interface ShopWars {
   /** today's house objective, when it is about rush stars */
   bells: { title: string; progress: number; target: number; met: boolean; bonus: number } | null;
   day: number | null; of: number | null;
+  /** THE one rank and gap every Wars surface prints (the Guild's reader, from the same tally) */
+  standing: WarsStanding | null;
 }
 
 export function readWars(raw: unknown): ShopWars | null {
@@ -33,7 +35,7 @@ export function readWars(raw: unknown): ShopWars | null {
     pos: mine.pos, behind: mine.pos > 1 ? Math.max(0, (w.race[0]?.score ?? 0) - mine.score) : 0, leader: mine.pos > 1 ? w.race[0]?.short ?? null : null,
     starPts: rule?.points ?? 0, starCap: today?.cap ?? rule?.cap ?? 0, starsToday: today?.units ?? 0,
     bells: o && aboutStars ? { title: o.title, progress: o.progress, target: o.target, met: o.met, bonus: o.bonus } : null,
-    day: w.day, of: w.of,
+    day: w.day, of: w.of, standing: warsStanding(w),
   };
 }
 
@@ -43,8 +45,8 @@ export function useShopWars(): ShopWars | null {
   return readWars(raw);
 }
 
-/** "3rd, 110 behind Anchor" / "leading the Wars" */
-export const standingLine = (w: ShopWars) => (w.pos <= 1 ? "leading the Wars" : `${ordinal(w.pos)}${w.leader && w.behind > 0 ? `, ${w.behind.toLocaleString("en-US")} behind ${w.leader}` : " in the Wars"}`);
+/** "3rd of 6, 110 behind Anchor" / "1st of 6, 20 clear": the same words the Guild, the dawn and the Docks print */
+export const standingLine = (w: ShopWars) => (w.standing ? standingText(w.standing) : w.pos <= 1 ? "leading the Wars" : `${ordinal(w.pos)}${w.leader && w.behind > 0 ? `, ${w.behind.toLocaleString("en-US")} behind ${w.leader}` : " in the Wars"}`);
 
 /** How many more stars can still score for the house today (null when the town sets no limit). */
 export const starsLeft = (w: ShopWars) => (w.starCap > 0 ? Math.max(0, w.starCap - w.starsToday) : null);

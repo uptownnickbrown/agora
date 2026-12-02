@@ -24,7 +24,7 @@ import { Rush } from "./Rush";
 import { Plot, Shopfront, Street } from "./Shopfront";
 import { Pile, StockSheet } from "./Stock";
 import type { Front, HistoryDay, Kit, Pays, Reveal as RevealData, Rival, RushShelf, RushStart, Shelf } from "./types";
-import { noteSensible, noteSuggest, recommend, shelfVerdict } from "./verdict";
+import { marketFor, marketWords, noteSensible, noteSuggest, recommend, shelfVerdict } from "./verdict";
 import { Noticed, pieceWord } from "./voice";
 import { standingLine, useShopWars } from "./wars";
 import { frontArt, pieceArt } from "./kit";
@@ -45,8 +45,12 @@ function lessonOf(shelves: Shelf[], history: Record<string, HistoryDay[]>, today
     if (!y || !was || y.price === was.price || y.sold + y.walked === 0) continue;
     const name = goodName(s.good_id), when = was.day === today - 2 ? "the day before" : `${today - 1 - was.day} days earlier`;
     const say = (n: number) => (n === 0 ? "none sold" : `${n} sold`);
-    if (y.price > was.price && y.sold < was.sold) best = pick(best, { line: `${name} at ${fmt(y.price)}: ${say(y.sold)}. At ${fmt(was.price)} ${when}: ${say(was.sold)}.`, weight: (was.sold - y.sold) * was.price });
-    else if (y.price < was.price && y.sold * y.price < was.sold * was.price) best = pick(best, { line: `${name} at ${fmt(y.price)} took less than it did at ${fmt(was.price)} ${when}.`, weight: was.sold * was.price - y.sold * y.price });
+    // two days are only a fair test of the tag when about the same number of people came by; otherwise say so, and point at what holds the crowd still
+    const came = y.sold + y.walked, cameThen = was.sold + was.walked;
+    const fair = Math.abs(came - cameThen) <= Math.max(1, Math.round(Math.max(came, cameThen) * 0.1));
+    const caveat = fair ? "" : ` Different crowds on those two days, so this is not a clean comparison. The reveal and a practice rush keep the crowd the same.`;
+    if (y.price > was.price && y.sold < was.sold) best = pick(best, { line: `${name} at ${fmt(y.price)}: ${say(y.sold)}. At ${fmt(was.price)} ${when}: ${say(was.sold)}.${caveat}`, weight: (was.sold - y.sold) * was.price * (fair ? 2 : 1) });
+    else if (y.price < was.price && y.sold * y.price < was.sold * was.price) best = pick(best, { line: `${name} at ${fmt(y.price)} took less than it did at ${fmt(was.price)} ${when}.${caveat}`, weight: (was.sold * was.price - y.sold * y.price) * (fair ? 2 : 1) });
   }
   return best?.line ?? null;
 }
@@ -132,6 +136,12 @@ function ShelfRow({ s, front, dots, today, mood, fresh, onTap }: { s: Shelf; fro
 
 interface Practice { driver: RushDriver; real: RevealData; realSid: string; tags: Record<string, number> }
 
+/** A few goods out for a whole street of customers: most would find nothing to buy, so the bell asks first. */
+function thinOf(f: Front): { units: number; coming: number } | null {
+  const units = f.shelves.reduce((n, s) => n + Math.max(0, s.qty), 0), coming = seatsFor(f.perks, f.stage5);
+  return units > 0 && units * 3 < coming ? { units, coming } : null;
+}
+
 export function Shop({ initial, preflight, crateLook }: { initial?: ShopView; /** open on the look-over before the bell (the Lab) */ preflight?: boolean; /** open on the look-over before a crate is taken (the Lab) */ crateLook?: boolean }) {
   const wid = useGame((s) => s.wid);
   const state = useGame((s) => s.state);
@@ -150,10 +160,14 @@ export function Shop({ initial, preflight, crateLook }: { initial?: ShopView; /*
   const [bells, setBells] = useState(false);
   /** the look-over before a crate is taken on trust (a bell token is only rung from there) */
   const [crateOpen, setCrateOpen] = useState(!!crateLook);
+  /** the bell was reached for over nearly bare shelves: one look before it is rung (the Lab can open on it) */
+  const [thin, setThin] = useState(() => typeof location !== "undefined" && game().offline && /[?&]thin=1/.test(location.search));
   /** the Dress room opened on its lease, from the landlord's strip */
   const [dressAt, setDressAt] = useState<"lease" | null>(() => (typeof location !== "undefined" && game().offline && /[?&]lease=1/.test(location.search) ? "lease" : null));
   /** the shop payload has been re-read since the last rush closed, so what it says about the next rush can be trusted */
   const [settled, setSettled] = useState(true);
+  /** a last rush this device never saw: whether its till really holds an unanswered question (read once, so the till never flags a rush with none) */
+  const [lastAsks, setLastAsks] = useState<{ sid: string; asks: boolean } | null>(null);
   const [failed, setFailed] = useState<{ line: string; old: boolean } | null>(null);
   // `?view=dress` is an older spelling of `?room=dress` that links still carry
   const viewParam = useGame((s) => (s.place === "shop" ? s.params?.view : undefined));
@@ -210,6 +224,15 @@ export function Shop({ initial, preflight, crateLook }: { initial?: ShopView; /*
   useEffect(() => { game().setParams?.(view === "dress" || view === "row" ? { room: view } : {}); }, [view]);
   // each room starts at its top, whatever the last one was scrolled to
   useEffect(() => { document.querySelector(".a2-main .a2-view")?.scrollTo({ top: 0 }); }, [view]);
+
+  // the server says the last rush is unanswered, but this device never saw its till: look once, so a rush with no question is never flagged
+  const lastSid = front?.rush.last?.session_id ?? null, lastUnanswered = front?.rush.last?.answered === false && front?.rush.question_waiting === undefined;
+  useEffect(() => {
+    if (!lastSid || !lastUnanswered || mem.seen.includes(lastSid) || lastAsks?.sid === lastSid) return;
+    let live = true;
+    shopApi().rushGet(lastSid).then((r) => { if (live) setLastAsks({ sid: lastSid, asks: "reveal" in r && !!r.reveal.question && !r.reveal.answered }); }).catch(() => {});
+    return () => { live = false; };
+  }, [lastSid, lastUnanswered]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // a rush left running: how long is left on its clock
   const openSid = front?.rush.open_session_id ?? null;
@@ -360,7 +383,12 @@ export function Shop({ initial, preflight, crateLook }: { initial?: ShopView; /*
               tags={pr ? pr.tags : Object.fromEntries(Object.keys(reveal.data.curves).map((g) => [g, reveal.data.curves[g].your_tag]))}
               onPractice={(tags) => goAgain(pr ? pr.real : reveal.data, pr ? pr.realSid : reveal.sid, tags)}
               next={pr || !settled ? undefined : { rush: front.rush, stocked: front.shelves.some((x) => x.qty > 0), busy: opening }}
-              onAgain={pr ? undefined : () => openShop()} onStock={() => { setView("home"); setPractice(null); load(); setStock({ open: true, focus: null }); }}
+              onAgain={pr ? undefined : () => {
+                // a bell rung from the till goes through the same look as one rung from the shop: nearly bare shelves ask first
+                if (thinOf(front)) { setView("home"); setThin(true); return; }
+                if (!lookOver(front, mem.dots, today).clear) { setView("home"); setPre(true); return; }
+                openShop();
+              }} onStock={() => { setView("home"); setPractice(null); load(); setStock({ open: true, focus: null }); }}
               onHome={() => {
                 // a dry run hands back to the real till it came from, with the day's next rush still on offer there
                 if (pr) { setPractice(null); setReveal({ data: pr.real, sid: pr.realSid, shelved: shelved.current }); return; }
@@ -413,8 +441,9 @@ export function Shop({ initial, preflight, crateLook }: { initial?: ShopView; /*
   /** goods in the pack come before a crate on trust: the crate is the gold button only when there is nothing of your own to sell */
   const crateFirst = !!crate && packCount === 0;
   const packLine = [...front.stockable].filter((p) => p.held > 0).sort((a, b) => b.held - a.held).slice(0, 2).map((p) => `${p.held} ${goodName(p.good_id).toLowerCase()}`).join(" and ");
-  const crateGoing = crate ? front.shelves.find((x) => x.good_id === crate.good_id)?.going ?? front.stockable.find((x) => x.good_id === crate.good_id)?.going ?? 0 : 0;
-  const crateRead = crate ? front.shelves.find((x) => x.good_id === crate.good_id)?.suggest ?? front.stockable.find((x) => x.good_id === crate.good_id)?.suggest ?? null : null;
+  // the crate's good against the two live Market numbers (never a midpoint called "the Market price"), and the town's one read of it
+  const crateMarket = crate ? marketFor(crate.good_id) : null;
+  const crateRead = crate ? recommend({ good: crate.good_id, going: 0, qty: crate.qty, dots: null, today }) : null;
   // shut with no bell on the rope: the day's errands are the way back in, so say which one is next
   const errands = errandsOf(state, signals, null);
   const nextErrand = errands.items.find((e) => !e.done) ?? null;
@@ -422,7 +451,18 @@ export function Shop({ initial, preflight, crateLook }: { initial?: ShopView; /*
   const firstEver = !rush.last && rush.used_today === 0 && Object.values(front.history).every((h) => h.length === 0);
   const spent = !rush.open_session_id && !canOpen && !crate && !(bare && (freeLeft > 0 || !!tokens?.can_use));
   const canPractice = spent && !!rush.last?.session_id && (rush.last.units + (rush.last.walked ?? 0)) > 0;
-  const toAnswer = rush.last?.answered === false && !rush.last.grand_opening && !wasSkipped(rush.last.session_id);
+  /* Pip's question waits on the rush it was put after, not on whichever rush rang last. The server's word wins when it sends one;
+     otherwise this device's book: the oldest question put today or yesterday and not yet answered, then a last rush never seen here. */
+  const waitingOn: string | null = (() => {
+    if (rush.question_waiting !== undefined) return rush.question_waiting?.session_id ?? null;
+    const open = (mem.asked ?? []).find((a) => (today == null || a.day >= today - 1) && !mem.answers[a.sid]);
+    if (open) return open.sid;
+    const l = rush.last;
+    return l?.session_id && l.answered === false && !l.grand_opening && !wasSkipped(l.session_id) && !mem.seen.includes(l.session_id) && lastAsks?.sid === l.session_id && lastAsks.asks ? l.session_id : null;
+  })();
+  const toAnswer = !!waitingOn;
+  /** the question is on an earlier rush than the one the till shows */
+  const askEarlier = !!waitingOn && waitingOn !== rush.last?.session_id;
   /** shut with an empty rope: the chest of errands is the next bell, so the door points at it */
   const chase: { line: React.ReactNode; cta: string; sub: string; place: string } | null = !spent || !tokens || tokens.held > 0 || tokens.used_today >= tokens.per_day || !errands.fromServer || errands.claimed ? null
     : errands.chestReady ? { line: <>Your errands chest is ready to open, and it usually holds a bell token.</>, cta: "Open your chest", sub: "it usually holds a bell", place: "town" }
@@ -431,8 +471,9 @@ export function Shop({ initial, preflight, crateLook }: { initial?: ShopView; /*
   const secsLeft = openLeft ? Math.max(0, Math.ceil((openLeft.until - Date.now()) / 1000)) : null;
   const ringBell = (e: React.MouseEvent) => {
     sfx.play(onToken ? "bell" : "press"); haptic("press"); fx.burst({ at: e, kind: "spark", n: onToken ? 16 : 10, dist: 60 });
-    // shelves in order: the bell rings straight away. Anything worth a second look gets the look-over first.
-    if (look.clear) openShop(); else setPre(true);
+    // nearly bare shelves ask first; shelves in order ring straight away; anything worth a second look gets the look-over first
+    if (thinOf(front)) setThin(true);
+    else if (look.clear) openShop(); else setPre(true);
   };
 
   return (
@@ -484,12 +525,12 @@ export function Shop({ initial, preflight, crateLook }: { initial?: ShopView; /*
           </header>
 
           {rush.last && (
-            <button type="button" className={cx("a2-till", toAnswer && "is-ask")} onClick={() => rush.last?.session_id && showTill(rush.last.session_id)}
-                    disabled={!rush.last.session_id}>
+            <button type="button" className={cx("a2-till", toAnswer && "is-ask")} onClick={() => { const sid = waitingOn ?? rush.last?.session_id; if (sid) showTill(sid); }}
+                    disabled={!rush.last.session_id && !waitingOn}>
               <img src={toAnswer ? "/assets/pip/pip_talking.png" : "/assets/ui/bell.png"} alt="" />
               <span className="a2-grow">
-                <b>{toAnswer ? "Pip has a question about your rush" : "Today's rush"}</b>
-                <small>{recapLine({ revenue: rush.last.revenue, units: rush.last.units, walked: rush.last.walked ?? 0, stars: rush.last.stars })}{rush.last.edge_pct != null && rush.last.edge_pct > 0 ? `. ${rush.last.edge_pct}% over the Market.` : ""}</small>
+                <b>{toAnswer ? (askEarlier ? "Pip's question from an earlier rush is waiting" : "Pip has a question about your rush") : "Today's rush"}</b>
+                <small>{askEarlier ? "It is still in Pip's ledger, waiting for you. Tap to answer it." : recapLine({ revenue: rush.last.revenue, units: rush.last.units, walked: rush.last.walked ?? 0, stars: rush.last.stars })}{!askEarlier && rush.last.edge_pct != null && rush.last.edge_pct > 0 ? `. ${rush.last.edge_pct}% more than the Market's buyers would have paid.` : ""}</small>
               </span>
               {rush.last.session_id && <Icon.chevron />}
             </button>
@@ -505,12 +546,13 @@ export function Shop({ initial, preflight, crateLook }: { initial?: ShopView; /*
                       aria-label={`Rent tonight: ${rentLine(rentNow)}. See the lease.`}>
                 <img src={frontArt(front.front)} alt="" draggable={false} />
                 <span className="a2-grow">
+                  {firstEver && !live ? <b>Rent tonight: <span className="a2-num">{rentLine(rentNow)}</span>{rentNow.sharePct > 0 ? "" : ", every night"}</b> : <>
                   <b>{live ? <>The landlord's cut tonight: about <span className="a2-num">{fmt(rentNow.due)}</span> so far</> : <>Rent tonight: <span className="a2-num">{rentLine(rentNow)}</span></>}</b>
                   <small>
                     {live ? <>{fmt(rentNow.fixed)} a night and {rentNow.sharePct}% of today's {fmt(rentNow.takings)}. Every sale before the close adds to it.</>
                       : rentNow.last != null ? <>Last night it came to {fmt(rentNow.last)}.</> : rentNow.sharePct > 0 ? <>The better the day, the bigger the landlord's share.</> : <>The same every night, whatever the day takes.</>}
                     {elsewhere.length > 0 && <> {live ? "The same day would cost" : "It would have been"} {elsewhere.join(", ")}.</>}
-                  </small>
+                  </small></>}
                 </span>
                 <Icon.chevron />
               </button>
@@ -538,7 +580,7 @@ export function Shop({ initial, preflight, crateLook }: { initial?: ShopView; /*
                 <p>{count(crate.good_id, crate.qty)}, on trust. You pay <b className="a2-num">{fmt(crate.wholesale)}</b> each for what sells, out of the till, and the rest goes back on the cart.</p>
                 <span className="a2-crate__sum">
                   <span className="a2-crate__art" aria-hidden><Pile good={crate.good_id} n={crate.qty} max={4} size={26} /></span>
-                  <span>They go out at <b className="a2-num">{fmt(crate.tag ?? crate.suggest_tag)}</b>, so every sale keeps about <b className="a2-num">{fmt(Math.max(0, (crate.tag ?? crate.suggest_tag) - crate.wholesale))}</b>.{crateGoing > 0 ? <> The Market's going price is <b className="a2-num">{fmt(crateGoing)}</b> today.</> : null}</span>
+                  <span>They go out at <b className="a2-num">{fmt(crate.tag ?? crate.suggest_tag)}</b>, so every sale keeps about <b className="a2-num">{fmt(Math.max(0, (crate.tag ?? crate.suggest_tag) - crate.wholesale))}</b>.{crateMarket?.asks != null ? <> Stalls sell {goodName(crate.good_id).toLowerCase()} at <b className="a2-num">{fmt(crateMarket.asks)}</b> right now.</> : null}</span>
                 </span>
                 {!crateFirst && <Btn variant="paper" size="sm" onClick={() => { sfx.play("open"); setCrateOpen(true); }}>Look at the crate</Btn>}
               </div>
@@ -550,7 +592,7 @@ export function Shop({ initial, preflight, crateLook }: { initial?: ShopView; /*
           {firstEver && !bare && !(pays && pays.goods.length > 0) && (
             <div className="a2-shop__pip" role="note">
               <img src="/assets/pip/pip_pointing.png" alt="" draggable={false} />
-              <p><b>The Market is quick. The shop is where people pay for convenience.</b> Walk-ins often pay over the going price. After the bell you see what each would have paid.</p>
+              <p><b>The Market is quick. The shop is where people pay for convenience.</b> Walk-ins often pay more than the stalls ask. After the bell you see what each would have paid.</p>
             </div>
           )}
 
@@ -601,7 +643,7 @@ export function Shop({ initial, preflight, crateLook }: { initial?: ShopView; /*
 
         <div className="a2-shop__doors">
           {rush.open_session_id ? <p className="a2-shop__ctanote">Your doors are still open. The clock is running.</p>
-            : grand ? <p className="a2-shop__ctanote"><b>Your grand opening.</b> Pip stands at your elbow for this one, and a second rush is on the house today.</p>
+            : grand ? <p className="a2-shop__ctanote"><b>Your grand opening.</b> Pip stands at your elbow{firstEver ? "." : ", and a second rush is on the house today."}</p>
               : onToken ? <p className="a2-shop__ctanote">Today's free {rush.limit > 1 ? "rushes are" : "rush is"} spent. <b>A bell token opens the doors again</b>: you hold {tokens?.held ?? 1}.</p>
                 : crateFirst && crate ? <p className="a2-shop__ctanote"><b>Nothing to sell? Ring a bell token anyway.</b> {folkName(crate.supplier.name)}'s crate goes on your shelf for this one rush.</p>
                 : canOpen ? <p className="a2-shop__ctanote"><b>{walkIns} customers</b> on their way{closers > 0 ? <>, <b>{closers}</b> of them at closing time</> : null}. <b>{60 + front.perks.duration} seconds</b> on the clock{wars ? <>. Stars score for <b>{wars.short}</b></> : null}{rush.encore ? ". This one is on the house too" : rush.limit > 1 ? `, ${freeLeft} of ${rush.limit} rushes left today` : ""}.</p>
@@ -653,6 +695,45 @@ export function Shop({ initial, preflight, crateLook }: { initial?: ShopView; /*
                   onSaved={(g) => { loadPays(); load().then((f) => { if (f) { setFresh(g); setTimeout(() => setFresh((x) => (x === g ? null : x)), 900); } }); void game().refresh(); void game().refreshSignals(true); }} />
       <Preflight open={pre} front={front} busy={opening} onClose={() => setPre(false)} onGo={() => openShop()} onFixed={load} wars={wars} />
       <BellSheet open={bells} onClose={() => setBells(false)} tokens={tokens} />
+      {(() => {
+        const t = thinOf(front);
+        const token = !!rush.needs_token && !rush.open_session_id;
+        const ringAnyway = () => { setThin(false); if (look.clear) openShop(); else setPre(true); };
+        return (
+          <Sheet open={thin && !!t} onClose={() => setThin(false)} title="Nearly bare shelves" label="Nearly bare shelves"
+                 sub={t ? `${stocked.length === 1 ? count(stocked[0].good_id, t.units) : `${t.units} goods`} out for ${t.coming} customers` : undefined}
+                 icon={<img src="/assets/ui/bell.png" alt="" width={44} height={44} />}
+                 footer={t && (
+                   <div className="a2-cratelook__foot">
+                     {packCount > 0 ? (
+                       <>
+                         <Btn variant="gold" size="lg" block shine sound={false} onClick={() => { setThin(false); openStock(null); }}>Restock first</Btn>
+                         <button type="button" className="a2-linkbtn" disabled={opening} onClick={ringAnyway}>{token ? "Ring a bell token anyway" : "Ring the bell anyway"}</button>
+                       </>
+                     ) : (
+                       <>
+                         <Btn variant="gold" size="lg" block busy={opening} sound={false} onClick={ringAnyway}
+                              icon={token ? <BellRow held={1} cap={1} size={34} spend /> : <img className="a2-shop__bell" src="/assets/ui/bell.png" alt="" />}>{token ? "Ring a bell token anyway" : "Ring the bell anyway"}</Btn>
+                         <button type="button" className="a2-linkbtn" onClick={() => { setThin(false); game().go("workshop"); }}>Make more at the Workshop first</button>
+                       </>
+                     )}
+                   </div>
+                 )}>
+            {t && (
+              <div className="a2-cratelook">
+                <p className="a2-cratelook__read is-steep" role="note">
+                  <img src="/assets/pip/pip_pointing.png" alt="" draggable={false} />
+                  <span>
+                    <b>{t.units === 1 ? "One sale" : `${t.units} sales at most`}, and {t.coming - t.units} of the {t.coming} who come would find nothing to buy.</b>{" "}
+                    {packCount > 0 ? <>You are carrying <b>{packLine}</b>. Put {packCount === 1 ? "it" : "them"} out first and every customer is a chance at a sale{token ? ", for the same bell token" : ""}.</>
+                      : token ? <>A bell token is spent the moment the doors open, however few goods are out.</> : <>Your free rush is spent the moment the doors open, however few goods are out.</>}
+                  </span>
+                </p>
+              </div>
+            )}
+          </Sheet>
+        );
+      })()}
       <Sheet open={crateOpen && !!crate} onClose={() => setCrateOpen(false)} title="Before you take the crate" label="Before you take the crate"
              sub={crate ? `${folkName(crate.supplier.name)} leaves ${count(crate.good_id, crate.qty)} on trust` : undefined}
              icon={crate ? <Portrait name={crate.supplier.name} src={portraitUrl(crate.supplier.portrait)} size={44} /> : undefined}
@@ -666,8 +747,9 @@ export function Shop({ initial, preflight, crateLook }: { initial?: ShopView; /*
              )}>
         {crate && (() => {
           const tag = crate.tag ?? crate.suggest_tag, keep = Math.max(0, tag - crate.wholesale);
-          // a tag well over what the stalls ask is worth a second look before a bell is spent on it
-          const steep = crateGoing > 0 && tag > crateGoing * 1.35 && (!crateRead || tag > crateRead.tag * 1.15);
+          // a tag past the town's band (1.6 times what the stalls ask), or well over its own read, is worth a second look before a bell is spent
+          const asks = crateMarket?.asks ?? null, said = marketWords(crate.good_id, crateMarket);
+          const steep = (asks != null && tag > asks * 1.6) || (!!crateRead && crateRead.confidence !== "too_few" && tag > crateRead.price * 1.15);
           return (
             <div className="a2-cratelook">
               <div className="a2-cratelook__row">
@@ -682,9 +764,9 @@ export function Shop({ initial, preflight, crateLook }: { initial?: ShopView; /*
               <p className={cx("a2-cratelook__read", steep && "is-steep")} role="note">
                 <img src={steep ? "/assets/pip/pip_pointing.png" : "/assets/pip/pip_idle.png"} alt="" draggable={false} />
                 <span>
-                  {crateRead ? <><b>{crateRead.line}</b> </> : null}
-                  {crateGoing > 0 ? <>The Market's going price for {goodName(crate.good_id).toLowerCase()} is <b className="a2-num">{fmt(crateGoing)}</b> today. </> : null}
-                  {steep ? <>A tag of {fmt(tag)} is well over that, so expect some to walk. Turn it down at the counter if the first few balk.</> : <>Walk-ins pay for convenience, so a tag a little over the Market can hold.</>}
+                  {crateRead?.line ? <><b>{crateRead.line}</b> </> : null}
+                  {said ? <>Right now {said}. </> : null}
+                  {steep ? <>A tag of {fmt(tag)} is well over {crateRead && crateRead.confidence !== "too_few" && tag > crateRead.price * 1.15 ? <>the {fmt(crateRead.price)} Pip reads for it</> : "what the stalls ask"}, so expect some to walk. Turn it down at the counter if the first few balk.</> : <>Walk-ins pay for convenience, so a tag a little over what the stalls ask can hold.</>}
                 </span>
               </p>
               {wars && <p className="a2-cratelook__wars"><img src={`/assets/rank/house_${wars.key}.webp`} alt="" draggable={false} />Every sale is a shot at a star for House {wars.short}.</p>}
