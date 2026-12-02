@@ -966,7 +966,7 @@ if (x.tip > 0 && !reducedMotion()) setTimeout(() => L.alive && fx.floatText({ at
           <div className="a2-grow">
             {!pending && stealNudge && phase !== "closing" ? (
               <button type="button" className="a2-rush__quick a2-rush__quick--up a2-rush__quick--big" onClick={() => { setTag(stealNudge); fx.burst({ at: refs.tag.current, kind: "spark", n: 8, dist: 44 }); }}>
-                <small>That tag is a steal</small><span>Raise the tag to <b>{fmt(stealNudge)}</b></span>
+                <small>That tag is a steal</small><span>Raise it to <b>{fmt(stealNudge)}</b></span>
               </button>
             ) : !pending && quick ? (
               <button type="button" className="a2-rush__quick a2-rush__quick--big" onClick={() => matchTo(quick.to, good, false)}>

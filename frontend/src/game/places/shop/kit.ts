@@ -37,9 +37,9 @@ export const PLACEMENTS: Record<string, Placement> = {
 
 /* Pieces first painted as small icons (assets/cosmetics) that now have a proper painting in the kit: the kit's
    painting and kit.json's placement win over whatever the server remembers. */
-/* the Market Wars banner (art pass 3) waits in shopkit/pending/ until the server's registry claims it as a layer; the
-   fallback below finds it in either place, so the day it moves nothing here has to change */
-const REPAINTED: Record<string, string> = { banner_wars: "/assets/shopkit/pending/banner_wars.webp", peacock: "/assets/shopkit/peacock.webp", fountain_small: "/assets/shopkit/fountain.webp", fountain: "/assets/shopkit/fountain.webp" };
+/* the Market Wars banner (art pass 3) now lives in shopkit/ with the rest of the kit (the server's registry claims it
+   as a layer); kitArtFallback still tries shopkit/pending/ for any later painting staged there */
+const REPAINTED: Record<string, string> = { banner_wars: "/assets/shopkit/banner_wars.webp", peacock: "/assets/shopkit/peacock.webp", fountain_small: "/assets/shopkit/fountain.webp", fountain: "/assets/shopkit/fountain.webp" };
 const baseOf = (asset?: string | null) => asset?.split("/").pop()?.replace(/\.(png|webp)$/, "") ?? "";
 
 /* What the server's kit says about each piece id (its painting, its spot),

@@ -38,20 +38,20 @@ export function portraitUrl(slot: string | null | undefined): string | undefined
 export const RANKS: { name: RankName; id: string; at: number; perk: string; opens: string[] }[] = [
   { name: "Peddler", id: "peddler", at: 0, perk: "A pack, a patch of cobbles and two spots to dress your shop.",
     opens: ["A shopfront on Shop Row", "Two spots to dress your shop", "Three carts a day at the Auction Ring"] },
-  { name: "Hawker", id: "hawker", at: 80, perk: "A third dressing spot, and the Fine Front and the showpieces go on sale.",
-    opens: ["A third spot to dress your shop", "The Fine Front and the showpieces go on sale"] },
-  { name: "Shopkeeper", id: "shopkeeper", at: 250, perk: "A fourth dressing spot, and the Grand Front goes on sale.",
-    opens: ["A fourth spot to dress your shop", "The Grand Front goes on sale"] },
-  { name: "Trader", id: "trader", at: 600, perk: "A fifth dressing spot and a second rush each day.",
-    opens: ["A second rush every day", "A fourth cart a day at the Auction Ring", "A second caravan visitor each day", "A fifth spot to dress your shop"] },
-  { name: "Merchant", id: "merchant", at: 1200, perk: "A sixth dressing spot. The Row measures itself against your window.",
-    opens: ["A sixth spot to dress your shop", "The Row measures itself against your window"] },
-  { name: "Magnate", id: "magnate", at: 2400, perk: "Eight dressing spots. The town sets its clocks by your shutters.",
-    opens: ["Eight spots to dress your shop", "A fifth cart a day at the Auction Ring", "Prestige stars from here: one every 600 renown"] },
+  { name: "Hawker", id: "hawker", at: 80, perk: "One more dressing spot, and the Fine Front and the showpieces go on sale.",
+    opens: ["One more spot to dress your shop", "The Fine Front and the showpieces go on sale"] },
+  { name: "Shopkeeper", id: "shopkeeper", at: 250, perk: "One more dressing spot, and the Grand Front goes on sale.",
+    opens: ["One more spot to dress your shop", "The Grand Front goes on sale"] },
+  { name: "Trader", id: "trader", at: 600, perk: "One more dressing spot and a second rush each day.",
+    opens: ["A second rush every day", "A fourth cart a day at the Auction Ring", "A second caravan visitor each day", "One more spot to dress your shop"] },
+  { name: "Merchant", id: "merchant", at: 950, perk: "One more dressing spot. The Row measures itself against your window.",
+    opens: ["One more spot to dress your shop", "The Row measures itself against your window"] },
+  { name: "Magnate", id: "magnate", at: 1500, perk: "Two more dressing spots. The town sets its clocks by your shutters.",
+    opens: ["Two more spots to dress your shop", "A fifth cart a day at the Auction Ring", "Prestige stars from here: one every 250 renown"] },
 ];
 
 /** Prestige past the top rank (renown.PRESTIGE_STEP and PRESTIGE_TITLES). */
-export const PRESTIGE_STEP = 600;
+export const PRESTIGE_STEP = 250;
 export const PRESTIGE_TITLES = ["Magnate of the Row", "Magnate of the Square", "Magnate of the Harbour", "Magnate of All Agora"];
 
 /** How much bigger a week's rewards are than week one's (template.REWARD_SCALE_PCT). */

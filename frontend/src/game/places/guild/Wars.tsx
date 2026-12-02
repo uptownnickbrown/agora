@@ -102,7 +102,7 @@ function PlayFor({ wars }: { wars: Wars }) {
     <Paper tone="solid" className="a2-wr-prize">
       <div className="a2-wr-prize__art" aria-hidden="true">
         <Art className="a2-wr-prize__banner" src="/assets/shopkit/banner_wars.webp"
-             fallback={<Art className="a2-wr-prize__banner" src="/assets/shopkit/pending/banner_wars.webp" fallback={<img className="a2-wr-prize__banner" src="/assets/ui/icon_banner_wars.png" alt="" />} />} />
+             fallback={<img className="a2-wr-prize__banner" src="/assets/ui/icon_banner_wars.png" alt="" />} />
         <Art className="a2-wr-prize__cup" src="/assets/rank/wars_champion.webp" />
       </div>
       <div className="a2-wr-prize__txt">

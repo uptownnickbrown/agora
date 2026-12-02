@@ -44,12 +44,12 @@ const QUIPS = [
 export const orlaQuip = (n: number) => QUIPS[Math.abs(n) % QUIPS.length];
 
 /* ───────── past the top of the ladder: prestige stars ─────────
-   Balance v3 (services/renown.py): the ladder tops out at Magnate (2,400) and
-   every 600 renown past it is a prestige star with a title. The server sends
+   Balance v3 (services/renown.py): the ladder tops out at Magnate (1,500) and
+   every 250 renown past it is a prestige star with a title. The server sends
    the live numbers in /ranks (rank.prestige) and on every board row
    (rank.stars); these constants are the fallback for an older server. */
-export const MAGNATE_AT = 2400;
-export const STAR_EVERY = 600;
+export const MAGNATE_AT = 1500;
+export const STAR_EVERY = 250;
 export const STAR_TITLES = [
   "Magnate",
   "Magnate of the Row",

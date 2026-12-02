@@ -152,7 +152,9 @@ export function rentTonight(front: Front, today?: number | null): RentNow | null
   const r = front.rent;
   if (!r) return null;
   const fixed = r.fixed ?? r.per_day ?? 0, sharePct = r.share_pct ?? 0;
-  const takings = sharePct > 0 ? takingsToday(front, today) : 0;
+  // the server's running bill counts the overnight shoppers too; the day book is the fallback for an older server
+  const served = r.tonight && typeof r.tonight.takings === "number" ? r.tonight.takings : null;
+  const takings = sharePct > 0 ? served ?? takingsToday(front, today) : 0;
   const bill = (f: number, pct: number) => f + Math.round((takings * pct) / 100);
   return {
     fixed, sharePct, takings, share: bill(0, sharePct), due: bill(fixed, sharePct), last: r.last?.coins ?? null,

@@ -60,7 +60,7 @@ const FOLK: [string, string, string, number, number][] = [
   ["Zoe Whitaker", "Hearth & Barrel", "a04", 1980, 330], ["Omar Haddad", "The Salty Penny", "a01", 1640, 295],
   ["Ines Duarte", "Ines Imports", "a12", 1320, 210], ["Kofi Mensah", "Kofi's Corner", "a08", 880, 120],
 ];
-const RANKS = [["peddler", "Peddler", 0], ["hawker", "Hawker", 80], ["shopkeeper", "Shopkeeper", 250], ["trader", "Trader", 600], ["merchant", "Merchant", 1200], ["magnate", "Magnate", 2400]] as const;
+const RANKS = [["peddler", "Peddler", 0], ["hawker", "Hawker", 80], ["shopkeeper", "Shopkeeper", 250], ["trader", "Trader", 600], ["merchant", "Merchant", 950], ["magnate", "Magnate", 1500]] as const;
 const PERKS = [
   "A pack, a patch of cobbles and two spots to dress your shop.", "A third dressing spot, and the Fine Front and the showpieces go on sale.",
   "A fourth dressing spot, and the Grand Front goes on sale.", "A fifth dressing spot and a second rush each day.",
@@ -68,10 +68,10 @@ const PERKS = [
 ];
 const PRESTIGE_TITLES = ["Magnate of the Row", "Magnate of the Square", "Magnate of the Harbour", "Magnate of All Agora"];
 const prestigeOf = (renown: number) => {
-  if (renown < 2400) return null;
-  const stars = Math.floor((renown - 2400) / 600), into = (renown - 2400) % 600;
-  return { stars, title: stars ? PRESTIGE_TITLES[Math.min(stars, 4) - 1] : null, step: 600, next_at: 2400 + (stars + 1) * 600, to_next: 600 - into,
-           progress: into / 600, next_title: PRESTIGE_TITLES[Math.min(stars + 1, 4) - 1], next_prize: stars === 0 ? "trophy_shelf" : null };
+  if (renown < 1500) return null;
+  const stars = Math.floor((renown - 1500) / 250), into = (renown - 1500) % 250;
+  return { stars, title: stars ? PRESTIGE_TITLES[Math.min(stars, 4) - 1] : null, step: 250, next_at: 1500 + (stars + 1) * 250, to_next: 250 - into,
+           progress: into / 250, next_title: PRESTIGE_TITLES[Math.min(stars + 1, 4) - 1], next_prize: stars === 0 ? "trophy_shelf" : null };
 };
 const rankFor = (renown: number) => { let i = 0; RANKS.forEach((r, k) => { if (renown >= r[2]) i = k; }); return i; };
 const rankView = (renown: number) => {

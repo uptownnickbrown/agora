@@ -1227,6 +1227,8 @@
 .a2 .a2-swap__delta .a2-perk b s { font-size: .72em; font-weight: 700; opacity: .6; margin-right: 3px; }
 .a2 .a2-rush__quick--big { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 3px; min-height: 44px; padding: 4px 12px; border-radius: 12px; max-width: 100%; }
 .a2 .a2-rush__quick--big small { font: 700 13px/1 var(--f-ui); opacity: .8; }
+.a2 .a2-rush__quick--big > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.a2 .a2-rush__quick--big b { white-space: nowrap; }
 .a2 .a2-rush__quick--big span { font: 800 14px/1 var(--f-ui); }
 @media (max-height: 600px) and (max-width: 899px) {
   .a2 .a2-rush__ring b { font-size: 32px; }

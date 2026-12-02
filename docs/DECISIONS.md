@@ -187,8 +187,10 @@ dated entry, not an edit.
 - **Decision:** renown is game-only experience earned from play. It climbs six ranks
   (Peddler, Hawker, Shopkeeper, Trader, Merchant, Magnate) that open dressing spots, a second
   rush, Ring carts and caravan visitors. It is never a grade input: `pedagogy/grades.py` never
-  reads it. Balance v3 set the floors at 0, 80, 250, 600, 1,200 and 2,400 so a strong player
-  reaches Magnate around week 6, with a prestige star every 600 renown after that.
+  reads it. Balance v3 set the floors at 0, 80, 250, 600, 1,200 and 2,400; measured play left
+  Magnate past the final bell for every simulated player, so the floors are now 0, 80, 250, 600,
+  950 and 1,500 (the top of the class reaches Magnate around day 35), with a prestige star every
+  250 renown after that.
 - **Reason:** the earlier ladder (100 to 3,000) put Magnate past the end of term for all but a
   perfect player, and renown has to keep meaning something after the top rank.
 

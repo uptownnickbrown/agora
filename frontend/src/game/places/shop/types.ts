@@ -29,6 +29,8 @@ export interface Rent {
   /** the fixed part, a night */
   per_day: number; starts?: string | null; fixed: number; share_pct: number; text?: string | null;
   last?: { day: number; coins: number; fixed: number; share: number; takings: number } | null;
+  /** the server's own running bill for tonight (rush and overnight takings so far, at the price paid) */
+  tonight?: { fixed: number; share_pct: number; takings: number; share: number; due: number } | null;
   compare: RentCompare[];
   /** an owned front can be moved back into */
   can_move: boolean;

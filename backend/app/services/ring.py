@@ -115,8 +115,8 @@ TOWN_RIVALS = (2, 3)
 # Final fix round: a rival's price used to come up from 5% of the way to the
 # limit, so the first one fired at the going price and the best grab saved a
 # copper or four a unit. From a quarter of the way, waiting is a real bet: the
-# first townsperson now jumps about 7% under the going price on a buy cart
-# (it was about 3%), and a deep limit with patient rivals can be 20% under.
+# first townsperson now jumps about 5% under the going price on a buy cart
+# (it was about 3%), and a deep limit with patient rivals is up to 18% under.
 RIVAL_ZONE = (0.25, 0.90)            # share of the way from the going price to the limit
 RIVAL_FIRST_MS = 6000                # nobody jumps before the ringer has had a look
 # Where the dial sits around the going price G (fractions of G, with a floor
@@ -130,7 +130,7 @@ OPEN_AWAY_MIN = 4
 # G (it was under 1% to 9%, so a perfectly timed grab saved about a twentieth
 # and the lane's own touch often beat the cart). Rivals in the lane still jump
 # first when their price comes up, so a deep limit is a prize, not a promise.
-DIAL_PAST = 0.26                     # the dial runs this far past G on the other side (was 0.20)
+DIAL_PAST = 0.20                     # the dial runs this far past G on the other side
 DIAL_PAST_MIN = 4
 LIMIT_SHARE = (0.30, 0.90)           # the hidden limit: this share of the way past G
 # A cart is dealt around the retail reference (shops.going_map), which follows
