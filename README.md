@@ -142,10 +142,9 @@ world anytime (or nightly via cron for a public demo) with
 
 **QA testbeds:** `scripts/seed_midcourse.py --suffix wN --week N` seeds any
 course week with 12 bot students (accounts `qa{sfx}.*@agora-u.edu`, password
-`agora-qa`); `scripts/qa_screenshots.py` sweeps a 40+ shot matrix (both roles
-× desktop/phone × clean/mid/late course, including a scripted god-mode
-disruption) into `qa/shots/`. From the repo root, `scripts/landing_shots.py`
-re-shoots the landing page's pictures from the real build.
+`agora-qa`). From the repo root, `scripts/landing_shots.py` re-shoots the
+landing page's pictures from the real build, and `/?lab` shows every screen
+and moment on fixtures.
 
 Or by hand: register → "Create a world" (you become its instructor) → open a
 private window, register a student, join with the code → open your shop and

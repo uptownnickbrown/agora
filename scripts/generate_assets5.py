@@ -5,7 +5,7 @@ badges, crates and seals, more Pip, fish and juice sprites.
 Everything this script ships lives in NEW places only (it never rewrites an
 older asset): assets/scenes, avatars, folk, shopkit, rank, fish, fx, plus new
 files in pip/ and ui/. The manifest with sizes and suggested uses is
-docs-side in the AGORA 2 design scratch (ASSETS.md).
+in docs/design/ASSETS.md.
 
 Technique: paint a SHEET of related subjects on one flat chroma backdrop, then
 cut it into sprites. A sheet keeps line weight, scale and palette identical

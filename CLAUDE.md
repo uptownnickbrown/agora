@@ -62,8 +62,8 @@ file is the orientation an agent needs to work in the code safely.
     `bots.py` plays bot classes. `tests/pg/` is an opt-in Postgres concurrency
     and exploit suite.
   - `scripts/` — `seed_midcourse.py` (seeds a mid-course world through the real
-    service layer; `demo_reset` calls it), `reset_demo.py`, `qa_screenshots.py`,
-    `qa_interactions.py`, `gen_explanations.py`, `scrape_openstax.py`.
+    service layer; `demo_reset` calls it), `reset_demo.py`,
+    `gen_explanations.py`, `scrape_openstax.py`.
 - `frontend/` — React 18 + TypeScript + Vite, a small `zustand` store, `motion`
   for animation. In `src/`: `main.tsx` (entry, and `/?lab` opens the fixture
   gallery), `App.tsx` (sign-in, join, then the game or the console), `api.ts`
