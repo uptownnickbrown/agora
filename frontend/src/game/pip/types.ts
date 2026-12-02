@@ -39,6 +39,25 @@ export interface ForecastToday {
   split: SplitRow[];
   /** one sentence on the figure the call is judged on ("the day's price is the average of its trades...") */
   how: string | null;
+  good_name: string | null;
+  /** what is being called: close | volume | total_volume | stock | smog | givers ... */
+  metric: string;
+  template: string | null;
+  /** where the three answers divide, when the server gives the numbers */
+  band: CallBand | null;
+}
+
+/** The lines between Lower, About the same and Higher. */
+export interface CallBand { base: number; up_at: number; down_at: number; unit: string }
+
+/** Where today's figure stands right now, read from the market board (null when there is nothing live to read). */
+export interface Tape {
+  /** the going price (a price call) or the units sold so far (a volume call) */
+  now: number | null;
+  /** units of the good that changed hands so far today */
+  volume: number | null;
+  /** the last trade of yesterday, as the Crier prints it */
+  last_close: number | null;
 }
 
 /** The week's allowance of feathers, spread over the week's calls (null on a server without one). */
@@ -80,6 +99,12 @@ export interface ForecastYesterday {
   void: boolean;
   /** the figure the outcome was judged on, in plain words (from the explanation or context.how) */
   figure: string | null;
+  good_id: string | null;
+  good_name: string | null;
+  metric: string;
+  /** the number it started from and the number it came to, when the server gives them */
+  base: number | null;
+  value: number | null;
 }
 
 /** One resolved call from the student's own record. */
@@ -170,6 +195,18 @@ export interface AppealResult {
   appeals_left: number | null;
 }
 
+/** Where a question stands, so a card can be put back exactly as it was left (a reload, a walk round the town). */
+export interface CheckSnapshot {
+  phase: "ask" | "missed" | "retry" | "marked";
+  /** the position tapped and not yet handed in */
+  pick: number | null;
+  text: string;
+  res: CheckResult | null;
+  second: CheckResult | null;
+  tried: { pos: number; note: string | null }[];
+  firstPos: number | null;
+}
+
 /** What the card needs to run a question; the Roost and the Shop each supply their own. */
 export interface CheckDriver {
   /** `choice` is the choice id (choice_ids[pos]); `pos` the displayed position tapped */
@@ -212,6 +249,8 @@ export interface PipApi {
   call(body: { pick: string; confidence: number; reason: string | null; because?: string }): Promise<Forecast | null>;
   /** the student's resolved calls, newest first (empty on a server with no record) */
   pastCalls(): Promise<ForecastPast[]>;
+  /** where today's figure stands so far (never throws; null when the board has nothing to say) */
+  tape(good: string | null, metric: string): Promise<Tape | null>;
   deal(lo?: string | null): Promise<CheckDeal>;
   answer(q: CheckQuestion, a: { choice?: number; pos?: number; text?: string }): Promise<CheckResult>;
   refine(q: CheckQuestion, text: string): Promise<CheckResult>;

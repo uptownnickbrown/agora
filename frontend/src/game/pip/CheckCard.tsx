@@ -28,7 +28,7 @@ import { bandOf, pipApi, stripNote } from "./api";
 import { usePipData } from "./data";
 import { LINES, pickLine, pipReact } from "./mood";
 import { BAND_WORD, Diagram, Md, PipFace, Stamp, StampTone, TypingDots, WaxSeal } from "./parts";
-import type { AppealResult, Band, CheckDeal, CheckDriver, CheckMastery, CheckQuestion, CheckResult } from "./types";
+import type { AppealResult, Band, CheckDeal, CheckDriver, CheckMastery, CheckQuestion, CheckResult, CheckSnapshot } from "./types";
 
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 const LETTER = (i: number) => String.fromCharCode(65 + i);
@@ -65,15 +65,16 @@ function markOf(q: CheckQuestion, r: CheckResult): { tone: StampTone; title: str
 const generalOf = (explain: string) => explain.replace(/^(not quite\.\s*)?the answer:\s*["“][^"”]*["”]\.?\s*/i, "").trim();
 
 /** The skill's seal after an answer: the ring fills from where it was to where it is now. */
-export function MasteryTick({ m, short, good }: { m: CheckMastery; short?: string | null; /** the answer just marked was a good one */ good?: boolean }) {
+export function MasteryTick({ m, short, good, settled }: { m: CheckMastery; short?: string | null; /** the answer just marked was a good one */ good?: boolean; /** shown again later: no roll, no chime */ settled?: boolean }) {
   const after = m.after ?? 0;
   // A good answer never shows the seal sliding back: a slip is only ever the price of a miss.
   const held = !!good && m.before != null && after <= m.before;
-  const [pct, setPct] = useState(held ? after : m.before ?? after);
+  const [pct, setPct] = useState(held || settled ? after : m.before ?? after);
   const band: Band = m.band ?? bandOf(after, 1);
   const rose = !!m.band_before && m.band_before !== band && ["unseen", "bronze", "silver", "gold"].indexOf(band) > ["unseen", "bronze", "silver", "gold"].indexOf(m.band_before);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (settled) return;
     const t = window.setTimeout(() => {
       setPct(after);
       if (rose) { sfx.play("star"); haptic("success"); if (ref.current) fx.burst({ at: ref.current.querySelector("svg") ?? ref.current, kind: "spark", n: 12, dist: 54 }); }
@@ -242,6 +243,11 @@ export interface CheckCardProps {
   tail?: React.ReactNode;
   /** how to word the effort a first right answer earns */
   gainLine?: (effort: number) => string;
+  /** put the card back as it was left: the pick not yet handed in, a wrong answer with Pip's note and the second go
+      still open, or the whole thing marked. Read once, when the card mounts. */
+  resume?: CheckSnapshot | null;
+  /** told each time the card comes to rest somewhere worth remembering (never mid-mark) */
+  onSnapshot?: (s: CheckSnapshot) => void;
 }
 
 /** Ways into a written answer: tap one and carry on from there. */
@@ -259,17 +265,24 @@ function startersFor(q: CheckQuestion): string[] {
 
 type Phase = "ask" | "marking" | "missed" | "retry" | "remarking" | "marked";
 
-export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "Another question", onDone, doneLabel = "Done", compact, className, intro, signoff, reply, tail, gainLine }: CheckCardProps) {
+export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "Another question", onDone, doneLabel = "Done", compact, className, intro, signoff, reply, tail, gainLine, resume, onSnapshot }: CheckCardProps) {
   const areaRef = useRef<HTMLTextAreaElement>(null);
-  const [pick, setPick] = useState<number | null>(null);
-  const [text, setText] = useState("");
-  const [phase, setPhase] = useState<Phase>("ask");
-  const [res, setRes] = useState<CheckResult | null>(null);
+  // a snapshot only makes sense against the question it was taken on: a pick past the end, or a mark with no result, is dropped
+  const [from] = useState<CheckSnapshot | null>(() => {
+    if (!resume) return null;
+    const inRange = (n: number | null) => n == null || (Number.isInteger(n) && n >= 0 && n < Math.max(1, q.choices.length));
+    if (!inRange(resume.pick) || !inRange(resume.firstPos) || (resume.phase !== "ask" && !resume.res)) return null;
+    return resume;
+  });
+  const [pick, setPick] = useState<number | null>(from?.pick ?? null);
+  const [text, setText] = useState(from?.text ?? "");
+  const [phase, setPhase] = useState<Phase>(from?.phase ?? "ask");
+  const [res, setRes] = useState<CheckResult | null>(from?.res ?? null);
   /** the second go after a wrong pick (never counted) */
-  const [second, setSecond] = useState<CheckResult | null>(null);
+  const [second, setSecond] = useState<CheckResult | null>(from?.second ?? null);
   /** positions tried and found wrong, with Pip's note on each when there is one */
-  const [tried, setTried] = useState<{ pos: number; note: string | null }[]>([]);
-  const [firstPos, setFirstPos] = useState<number | null>(null);
+  const [tried, setTried] = useState<{ pos: number; note: string | null }[]>(from?.tried ?? []);
+  const [firstPos, setFirstPos] = useState<number | null>(from?.firstPos ?? null);
   const [err, setErr] = useState<string | null>(null);
   const [thread, setThread] = useState<{ me: string; out: CheckResult }[]>([]);
   const [follow, setFollow] = useState("");
@@ -279,6 +292,13 @@ export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "
   const againRef = useRef<HTMLDivElement>(null);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const snapRef = useRef(onSnapshot);
+  snapRef.current = onSnapshot;
+  useEffect(() => {
+    if (phase === "marking" || phase === "remarking") return;          // mid-mark: the last resting place stands
+    if (phase === "ask" && pick == null && !text.trim()) return;       // nothing to remember yet
+    snapRef.current?.({ phase, pick, text, res, second, tried, firstPos });
+  }, [phase, pick, text, res, second, tried, firstPos]);
 
   // a written answer has to say something past the opening it was started from
   const starters = q.kind === "free" ? startersFor(q) : [];
@@ -570,7 +590,7 @@ export function CheckCard({ question: q, driver, onResult, onNext, nextLabel = "
             )}
 
             {graded!.effort_gained > 0 && <p className="a2-check__gain">{gainLine ? gainLine(graded!.effort_gained) : `+${graded!.effort_gained} effort for today's first right answer.`}</p>}
-            {graded!.mastery && (graded!.mastery.after != null || graded!.mastery.band) && <MasteryTick key={thread.length} m={graded!.mastery} short={q.skills[0]} good={markOf(q, graded!).tone === "good"} />}
+            {graded!.mastery && (graded!.mastery.after != null || graded!.mastery.band) && <MasteryTick key={thread.length} m={graded!.mastery} short={q.skills[0]} good={markOf(q, graded!).tone === "good"} settled={from?.phase === "marked" && thread.length === 0} />}
             {!last!.counted && (
               <p className="a2-check__note">
                 {last!.not_counted === "cooldown" ? "This one is resting after a miss, so the ledger stays where it was. It counts again in a couple of days."
@@ -632,7 +652,13 @@ export function useDeal(lo?: string | null, enabled = true) {
     return names.length ? { ...raw, skills: names } : raw;
   }, [deal, skills]);
   useEffect(() => { if (enabled) void usePipData.getState().loadSkills(); }, [enabled]);
-  const driver = React.useMemo<CheckDriver | null>(() => (q ? {
+  const driver = React.useMemo<CheckDriver | null>(() => (q ? tutorDriver(q) : null), [q]);
+  return { deal, question: q, error, reload, driver, round: n };
+}
+
+/** The tutor's own driver for one of its questions (today's letter, practice, or a letter picked back up). */
+export function tutorDriver(q: CheckQuestion): CheckDriver {
+  return {
     submit: async (a) => { const r = await withTick(q, pipApi().answer(q, a)); void game().refresh(); return r; },
     refine: q.kind === "free" ? async (t) => { const r = await withTick(q, pipApi().refine(q, t)); void game().refresh(); return r; } : undefined,
     // the server marks a second go too (never counted), and has a note on every wrong option
@@ -642,8 +668,7 @@ export function useDeal(lo?: string | null, enabled = true) {
       if (r.counted) { void usePipData.getState().loadSkills(true); void game().refresh(); }
       return r;
     } : undefined,
-  } : null), [q]);
-  return { deal, question: q, error, reload, driver, round: n };
+  };
 }
 
 /** A tutor question, loaded and wired: practice on one skill, or today's when `lo` is empty. */

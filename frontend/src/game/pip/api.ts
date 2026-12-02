@@ -6,7 +6,7 @@ import { api } from "../../api";
 import { game } from "../store";
 import type {
   AppealResult, Band, ChatMsg, ChatReply, CheckDeal, CheckMastery, CheckQuestion, CheckResult, EvidenceRow, Forecast, ForecastFact,
-  ForecastMine, ForecastOption, ForecastPast, ForecastReason, ForecastStake, ForecastToday, ForecastYesterday, PipApi, Pouch, Skill, SplitRow,
+  ForecastMine, ForecastOption, ForecastPast, ForecastReason, ForecastStake, ForecastToday, ForecastYesterday, PipApi, Pouch, Skill, SplitRow, Tape,
 } from "./types";
 
 const num = (v: unknown, d = 0): number => (typeof v === "number" && isFinite(v) ? v : typeof v === "string" && v.trim() !== "" && isFinite(+v) ? +v : d);
@@ -156,7 +156,27 @@ function normToday(t: any): ForecastToday | null {
     wrong: normWrong(t.rewards ?? t.stakes), called_renown: num(t.rewards?.called?.renown ?? t.rewards?.called),
     split: normSplit(t.class_split ?? t.split, normOptions(t.options)),
     how: str(c.how ?? t.how, "") || null,
+    good_name: str(t.good_name ?? c.good_name, "") || null,
+    metric: str(t.metric, "close"), template: str(t.template, "") || null,
+    band: typeof c.base === "number" && typeof c.up_at === "number" && typeof c.down_at === "number" && c.up_at > c.down_at
+      ? { base: c.base, up_at: c.up_at, down_at: c.down_at, unit: str(c.unit ?? t.unit, "coppers") } : null,
   };
+}
+
+/** Today's figure so far, from one row of the market board. */
+export function normTape(board: any, good: string | null, metric: string): Tape | null {
+  const goods = arr(board?.goods ?? board);
+  if (!goods.length) return null;
+  if (metric === "total_volume") {
+    const vols = goods.map((g) => numOrNull(g?.volume_today)).filter((v): v is number => v != null);
+    return vols.length ? { now: vols.reduce((s, v) => s + v, 0), volume: null, last_close: null } : null;
+  }
+  const g = good ? goods.find((x) => str(x?.id) === good) : null;
+  if (!g) return null;
+  const volume = numOrNull(g.volume_today), going = numOrNull(g.going ?? g.price);
+  if (metric === "volume") return volume == null ? null : { now: volume, volume, last_close: null };
+  if (metric !== "close" || going == null || going <= 0) return null;
+  return { now: going, volume, last_close: numOrNull(g.last_close) };
 }
 
 /** The week's feathers (`today.feathers`), or null on a server that does not ration them. */
@@ -213,6 +233,9 @@ function normYesterday(y: any): ForecastYesterday | null {
     sound_reason: sound && sound !== chosen ? str(sound.text, "") || null : null,
     because_score: mine?.because ? numOrNull(rw?.because_score) : null,
     void: typeof oc === "object" && !!oc?.void,
+    good_id: str(y.good_id, "") || null, good_name: str(y.good_name, "") || null, metric: str(y.metric, "close"),
+    base: typeof oc === "object" && oc ? numOrNull(oc.base ?? y.context?.base) : numOrNull(y.context?.base),
+    value: typeof n === "number" ? n : null,
   };
 }
 
@@ -366,6 +389,10 @@ function live(wid: string): PipApi {
       return normForecast(out?.today || out?.yesterday ? out : out?.forecast) ?? normForecast(await api.maybe("GET", `${base}/forecast`));
     },
     async pastCalls() { return normPast(await api.maybe("GET", `${base}/forecast/history?limit=60`)); },
+    async tape(good, metric) {
+      if (!["close", "volume", "total_volume"].includes(metric)) return null;
+      try { return normTape(await api.maybe("GET", `${base}/market/board`), good, metric); } catch { return null; }
+    },
     async deal(lo) { return normDeal(await api.get(`${base}/tutor/check${lo ? `?lo=${encodeURIComponent(lo)}` : ""}`)); },
     async answer(q, a) {
       // a hardened server wants the position tapped; an older one the bank index it sent in choice_ids
@@ -388,7 +415,7 @@ function live(wid: string): PipApi {
 }
 
 const noWorld = () => Promise.reject(new Error("Pip is between towns. Give it a moment."));
-const nowhere: PipApi = { forecast: noWorld, call: noWorld, pastCalls: noWorld, deal: noWorld, answer: noWorld, refine: noWorld, appeal: noWorld, mastery: noWorld, history: noWorld, chat: noWorld };
+const nowhere: PipApi = { forecast: noWorld, call: noWorld, pastCalls: noWorld, tape: async () => null, deal: noWorld, answer: noWorld, refine: noWorld, appeal: noWorld, mastery: noWorld, history: noWorld, chat: noWorld };
 
 let mock: PipApi | null = null;
 /** Lab and tests: answer every call from memory. Pass null to go back to the network. */

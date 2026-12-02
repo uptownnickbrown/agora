@@ -30,6 +30,45 @@ export const fixtureToday = {
   rewards: { right: { 1: { coins: 5, renown: 4 }, 2: { coins: 10, renown: 8 }, 3: { coins: 18, renown: 12 } }, called: { renown: 2 }, unsure_wrong: { 1: 2, 2: 1, 3: 0 } },
 };
 
+/** A quiet-day question the morning the drought broke: the server's sentence is wrong, and the world says so. */
+export const fixtureTodayRains = {
+  ...fixtureToday, id: "fc-day-25-rains", template: "quiet_jump", kicker: "A price jumped", good_id: "grain", good_name: "Grain",
+  prompt: "Grain jumped 56% yesterday and settled at 14. Nothing else is in the news. Where will it settle today?",
+  options: OPTIONS("16 coppers or more", "13 to 15 coppers", "12 coppers or less"),
+  reasons: [
+    { id: "r1", text: "A price that jumps keeps jumping, so it climbs again." },
+    { id: "r2", text: "A high price draws out sellers who were holding back, and the extra grain pulls it back down." },
+    { id: "r3", text: "With no news, nothing has shifted supply or demand, so it stays where the jump left it." },
+    { id: "r4", text: "Buyers get used to a new price within a day." },
+  ],
+  context: { ...fixtureToday.context, series: [6, 5, 5, 6, 8, 9, 14], base: 14, up_at: 16, down_at: 12 },
+  lo: { id: "ch3-equilibrium", short: "Equilibrium" },
+};
+
+/** A first morning: no news, a price that has not moved, and a market already trading. */
+export const fixtureTodayQuiet = {
+  ...fixtureToday, id: "fc-day-1", day: 1, template: "quiet_close", kicker: "A quiet day", good_id: "wood", good_name: "Wood",
+  prompt: "No news today. Wood settled at 7 yesterday. Where will it settle today?",
+  options: OPTIONS("9 coppers or more", "6 to 8 coppers", "5 coppers or less"),
+  reasons: [
+    { id: "r1", text: "Prices only ever go up." },
+    { id: "r2", text: "Yesterday's close may have been a high print, so ordinary haggling nudges it back down." },
+    { id: "r3", text: "Yesterday's close may have been a low print, so ordinary haggling nudges it back up." },
+    { id: "r4", text: "With no news, nothing has shifted supply or demand, so the price stays near where buyers and sellers last agreed." },
+  ],
+  context: { ...fixtureToday.context, series: [7, 7, 7, 7], base: 7, up_at: 9, down_at: 5 },
+  lo: { id: "ch3-equilibrium", short: "Equilibrium" },
+};
+
+/** The market board's row for each fixture question's good, as GET /market/board sends it. */
+export const fixtureBoard = {
+  goods: [
+    { id: "bread", name: "Bread", going: 141, last_close: 136, volume_today: 9 },
+    { id: "grain", name: "Grain", going: 9, last_close: 8, volume_today: 48 },
+    { id: "wood", name: "Wood", going: 8, last_close: 7, volume_today: 12 },
+  ],
+};
+
 export const fixtureMine = { pick: "up", confidence: 3, reason: "r1", because: "More buyers tomorrow and the same number of ovens." };
 
 const yesterdayBase = {
@@ -67,6 +106,24 @@ export const fixtureYesterday = {
     ...yesterdayBase, mine: { pick: "up", confidence: 3, reason: "r4", because: null }, correct: true,
     class_split: { n: 23, options: [{ id: "up", label: "Higher", n: 4, pct: 17, mine: true }, { id: "same", label: "About the same", n: 6, pct: 26, mine: false }, { id: "down", label: "Lower", n: 13, pct: 57, mine: false }] },
     reward: { coins: 18, renown: 14, reason_score: 100, reason_note: "sound", because_score: null, streak: 3, right_streak: 3 },
+  },
+  /** the quiet-day question asked the morning the drought broke: the tape went the other way, and the news is why */
+  rains: {
+    ...yesterdayBase, template: "quiet_jump", kicker: "A price jumped",
+    prompt: "Grain jumped 56% yesterday and settled at 14. Nothing else is in the news. Where will it settle today?",
+    options: OPTIONS("16 coppers or more", "13 to 15 coppers", "12 coppers or less"),
+    reasons: [
+      { id: "r1", text: "A price that jumps keeps jumping, so it climbs again.", sound: false },
+      { id: "r2", text: "A high price draws out sellers who were holding back, and the extra grain pulls it back down.", sound: false },
+      { id: "r3", text: "With no news, nothing has shifted supply or demand, so it stays where the jump left it.", sound: true },
+      { id: "r4", text: "Buyers get used to a new price within a day.", sound: false },
+    ],
+    context: { series: [6, 5, 5, 6, 8, 9, 14], condition: null, base: 14, up_at: 16, down_at: 12, unit: "coppers" },
+    outcome: { option: "down", label: "Lower", actual: 9, base: 14, void: false },
+    mine: { pick: "same", confidence: 2, reason: "r3", because: null }, correct: false,
+    class_split: { n: 9, options: [{ id: "up", label: "Higher", n: 1, pct: 11, mine: false }, { id: "same", label: "About the same", n: 6, pct: 67, mine: true }, { id: "down", label: "Lower", n: 2, pct: 22, mine: false }] },
+    reward: { coins: 0, renown: 3, reason_score: 100, reason_note: "sound", because_score: null, streak: 3, right_streak: 0 },
+    explanation: "Grain settled at 9 for the day (the average of the day's trades by units, held inside the town's price band; yesterday 14). The price came back. A price above where sellers would happily offer draws new supply that pulls it down. The textbook reasoning pointed to \"about the same\" and the tape went the other way. That happens when other news or a small sample pushes back, and it does not make the reasoning wrong.",
   },
   /** a thin day: one sale set the price, and the textbook reasoning lost to the tape */
   thin: {

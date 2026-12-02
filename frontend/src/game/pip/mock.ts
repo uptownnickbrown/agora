@@ -5,15 +5,19 @@
    normalisers as live data, in either server contract:
      stage 4 (default): choice_ids 0..n-1, answers by position, why_wrong, appeals, the week's feathers
      stage 3: shuffled bank indices, answers by bank index, no notes, no appeals, no feathers */
-import { normAppeal, normDeal, normForecast, normQuestion, normResult, normSkills } from "./api";
-import { fixtureHistory, fixtureMine, fixturePouch, fixtureQuestions, fixtureReplies, fixtureSkills, fixtureToday, fixtureYesterday, Life, oldExplanation } from "./fixtures";
+import { normAppeal, normDeal, normForecast, normQuestion, normResult, normSkills, normTape } from "./api";
+import { fixtureBoard, fixtureHistory, fixtureMine, fixturePouch, fixtureQuestions, fixtureReplies, fixtureSkills, fixtureToday, fixtureTodayQuiet, fixtureTodayRains, fixtureYesterday, Life, oldExplanation } from "./fixtures";
 import type { ChatMsg, PipApi } from "./types";
 
 export interface MockPipOptions {
   life?: Life;
   /** today's call is already sealed */
   called?: boolean;
-  yesterday?: "right" | "wrong" | "sat" | "bold" | "thin" | "none";
+  yesterday?: "right" | "wrong" | "sat" | "bold" | "thin" | "rains" | "none";
+  /** today's question: the festival call, a quiet-day question the morning the drought broke, or a first quiet morning */
+  today?: "festival" | "rains" | "quiet";
+  /** the class's leaning is sent before the student seals (a server that shows the crowd first) */
+  crowdFirst?: boolean;
   /** no forecasts on this server at all */
   noForecast?: boolean;
   letter?: "mcq" | "diagram" | "free";
@@ -51,10 +55,17 @@ export function createMockPip(o: MockPipOptions = {}): PipApi {
     if (o.noForecast) return null;
     const y: any = o.yesterday === "none" || life === "fresh" ? null : { ...fixtureYesterday[o.yesterday ?? "right"] };
     if (y && stage === 3) { y.explanation = oldExplanation; y.context = { ...y.context }; }
-    const today: any = { ...fixtureToday, mine };
+    const base = o.today === "rains" ? fixtureTodayRains : o.today === "quiet" ? fixtureTodayQuiet : fixtureToday;
+    const today: any = { ...base, mine };
+    // the class's leaning arrives once you have sealed (or before, on a server that shows the crowd first)
+    if (mine || o.crowdFirst) {
+      const lean = o.today === "quiet" ? [1, 9, 2] : [5, 3, 13];
+      const n = lean.reduce((s, x) => s + x, 0);
+      today.class_split = { n, options: base.options.map((op, i) => ({ id: op.id, label: op.label, n: lean[i], pct: Math.round((lean[i] / n) * 100), mine: mine?.pick === op.id })) };
+    }
     if (stage === 4) today.feathers = feathers();
-    else today.context = { ...fixtureToday.context, how: undefined };
-    return normForecast({ today, yesterday: y, streak: { days: life === "late" ? 31 : life === "fresh" ? 0 : 3, right: o.yesterday === "wrong" || o.yesterday === "thin" ? 0 : life === "late" ? 6 : 3 } });
+    else today.context = { ...base.context, how: undefined };
+    return normForecast({ today, yesterday: y, streak: { days: life === "late" ? 31 : life === "fresh" ? 0 : 3, right: o.yesterday === "wrong" || o.yesterday === "thin" || o.yesterday === "rains" ? 0 : life === "late" ? 6 : 3 } });
   };
   const bump = (lo: string, up: boolean) => {
     const s = skills.find((x) => x.lo_id === lo);
@@ -85,9 +96,10 @@ export function createMockPip(o: MockPipOptions = {}): PipApi {
       await wait(Math.min(delay, 150));
       if (life === "fresh") return [];
       // a merchant who says Certain more often than the record supports
-      const rows: [boolean, number][] = [[o.yesterday !== "wrong" && o.yesterday !== "thin", o.yesterday === "wrong" || o.yesterday === "bold" ? 3 : 2], [true, 3], [false, 3], [true, 1], [false, 3], [true, 2], [true, 3], [false, 1], [false, 3], [true, 2]];
+      const rows: [boolean, number][] = [[o.yesterday !== "wrong" && o.yesterday !== "thin" && o.yesterday !== "rains", o.yesterday === "wrong" || o.yesterday === "bold" ? 3 : 2], [true, 3], [false, 3], [true, 1], [false, 3], [true, 2], [true, 3], [false, 1], [false, 3], [true, 2]];
       return rows.slice(o.yesterday === "none" || o.yesterday === "sat" ? 1 : 0).map(([correct, confidence], i) => ({ day: 24 - i, correct, confidence, kicker: null }));
     },
+    async tape(good, metric) { await wait(Math.min(delay, 200)); return stage === 4 ? normTape(fixtureBoard, good, metric) : null; },
     async deal(lo) {
       await wait(delay);
       const key = order[dealt % order.length];

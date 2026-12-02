@@ -5,7 +5,7 @@
    voice, and write back once the answer is marked. The postbag (which days
    were answered, and by whom) is remembered on this device. */
 import type { GameState } from "../types";
-import type { CheckQuestion, Skill } from "./types";
+import type { CheckQuestion, CheckSnapshot, Skill } from "./types";
 
 export interface Sender {
   id: string;
@@ -87,6 +87,31 @@ export function markPosted(pid: string | undefined, day: number, p: Posted) {
     for (const k of Object.keys(bag)) if (+k < day - 60) delete bag[+k];
     localStorage.setItem(bagKey(pid), JSON.stringify(bag));
   } catch { /* private mode */ }
+}
+
+/* ───────── today's letter, as you left it (this device) ───────── */
+
+/** The letter on the desk and where the reply stands: so a reload, or a walk round the town after a wrong answer,
+    comes back to Pip's note and the second go instead of "answered". One letter is kept; a new day replaces it. */
+export interface LetterDraft { day: number; question: CheckQuestion; snap: CheckSnapshot }
+const letterKey = (pid: string) => `a2_letter_${pid}`;
+
+export function readLetter(pid: string | undefined, day: number): LetterDraft | null {
+  if (!pid) return null;
+  try {
+    const v = JSON.parse(localStorage.getItem(letterKey(pid)) || "null");
+    return v && v.day === day && v.question?.id && Array.isArray(v.question.choices) && v.snap ? (v as LetterDraft) : null;
+  } catch { return null; }
+}
+export function saveLetter(pid: string | undefined, d: LetterDraft) {
+  if (!pid) return;
+  try { localStorage.setItem(letterKey(pid), JSON.stringify(d)); } catch { /* private mode: the letter simply forgets */ }
+}
+
+/** True when today's letter was answered wrong and the second go has not been taken or waved off. */
+export function secondGoWaiting(pid: string | undefined, day: number): boolean {
+  const d = readLetter(pid, day);
+  return !!d && (d.snap.phase === "missed" || d.snap.phase === "retry");
 }
 
 /** The last seven days of post, oldest first. Days answered on another device show from the ledger's own record. */

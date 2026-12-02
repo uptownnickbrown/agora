@@ -10,9 +10,9 @@ import { motion } from "motion/react";
 import { fx, haptic, reducedMotion, sfx } from "../../../juice";
 import { Btn, cx, Eyebrow } from "../../../ui";
 import { useGame } from "../../store";
-import { CheckCard, TutorCheck, useDeal } from "../../pip/CheckCard";
+import { CheckCard, TutorCheck, tutorDriver, useDeal } from "../../pip/CheckCard";
 import { usePipData } from "../../pip/data";
-import { markPosted, openerFor, postRun, postWeek, Sender, senderArt, senderById, senderFor, weakestSkill } from "../../pip/letters";
+import { LetterDraft, markPosted, openerFor, postRun, postWeek, readLetter, saveLetter, Sender, senderArt, senderById, senderFor, weakestSkill } from "../../pip/letters";
 import { pipReact } from "../../pip/mood";
 import { WaxSeal } from "../../pip/parts";
 
@@ -86,10 +86,19 @@ export function Letter({ lo, loName, onDone, onLedger }: {
   const available = !!state?.check_available;
   const skills = usePipData((s) => s.skills);
   const [waiting] = useState(available);                              // as it stood when you sat down
-  const [stage, setStage] = useState<"sealed" | "cracking" | "opening" | "read">("sealed");
+  // the letter as it was left on this device: a pick not handed in, or an answer already marked (with its second go)
+  const [kept] = useState<LetterDraft | null>(() => (lo ? null : readLetter(player?.id, day)));
+  const reopened = !waiting && !!kept?.snap.res;                      // answered earlier today: the server has moved on, the desk has not
+  const [stage, setStage] = useState<"sealed" | "cracking" | "opening" | "read">(reopened ? "read" : "sealed");
   const [extra, setExtra] = useState(false);
-  const [marked, setMarked] = useState(false);
-  const { deal, question, error, reload, driver, round } = useDeal(null, !lo && waiting);
+  const [marked, setMarked] = useState(reopened && kept?.snap.phase === "marked");
+  const dealt = useDeal(null, !lo && waiting);
+  const { deal, error, reload, round } = dealt;
+  const question = reopened ? kept!.question : dealt.question;
+  const driver = useMemo(() => (reopened ? tutorDriver(kept!.question) : dealt.driver), [reopened, kept, dealt.driver]);
+  // a pick made before a reload is still on the letter when it is opened again
+  const resume = kept && question && kept.question.id === question.id ? kept.snap : null;
+  useEffect(() => { if (!reopened && resume && stage === "sealed") setStage("read"); }, [reopened, resume]);   // eslint-disable-line react-hooks/exhaustive-deps
   const sealAt = useRef<HTMLDivElement>(null);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -130,7 +139,7 @@ export function Letter({ lo, loName, onDone, onLedger }: {
     );
   }
 
-  const answered = !waiting || (deal && !q);
+  const answered = !reopened && (!waiting || (deal && !q));
   if (answered) {
     const todays = senderById(postWeek(player?.id, day, null, true).find((d) => d.today)?.posted?.sender);
     return (
@@ -205,7 +214,12 @@ export function Letter({ lo, loName, onDone, onLedger }: {
                        </div>
                      )}
                      gainLine={(n) => `+${n} effort, with ${sender.name}'s thanks.`}
-                     tail={marked ? <PostStrip fresh /> : null}
+                     tail={marked ? <PostStrip fresh={!reopened} /> : null}
+                     resume={resume}
+                     onSnapshot={(snap) => {
+                       saveLetter(player?.id, { day, question: q, snap });
+                       if (snap.phase === "marked") setMarked(true);
+                     }}
                      onResult={(r, n) => {
                        if (n === 0 || r.correct) markPosted(player?.id, day, { sender: sender.id, ok: r.correct });
                        setMarked(true); after();

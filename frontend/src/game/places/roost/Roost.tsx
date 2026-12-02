@@ -14,6 +14,8 @@ import { CapCount, FeatherRow, PipFigure, PipSays, PouchMeter, WaxSeal } from ".
 import { capIsLossy, plumeOf } from "../../pip/plume";
 import type { RoostView } from "../../pip/PipSheet";
 import type { Skill } from "../../pip/types";
+import { secondGoWaiting } from "../../pip/letters";
+import { fixPrompt, newsFor, WorldNews } from "../../pip/news";
 import { CallIt, revealWaiting } from "./CallIt";
 import { Ledger } from "./Ledger";
 import { Letter } from "./Letter";
@@ -33,13 +35,18 @@ function Desk({ current, rail, onOpen, onAsk }: { current: RoostView; rail?: boo
   const skills = usePipData((s) => s.skills);
   usePipData((s) => s.revealSeen);
   const today = forecast?.today ?? null, y = forecast?.yesterday ?? null;
-  const waiting = revealWaiting(y, state.player.id, state.world.day);
+  // a seal to break only when it is your own; a day you sat out is not news about you
+  const waiting = revealWaiting(y, state.player.id, state.world.day) && !!y?.mine;
   const letter = !!state.check_available;
+  // answered wrong earlier, with Pip's note read and the second go not yet taken (remembered on this device)
+  const secondGo = !letter && secondGoWaiting(state.player.id, state.world.day);
   const picked = today?.mine ? today.options.find((o) => o.id === today.mine!.pick) ?? null : null;
   const closes = untilClose(today?.closes_in_s ?? state.world.secs_to_close);
   const pressed = skills ? skills.filter((s) => s.band !== "unseen").length : null;
   const top = useMemo(() => (skills ?? []).filter((s) => s.band !== "unseen").sort((a, b) => (b.pct ?? 0) - (a.pct ?? 0)).slice(0, 3), [skills]);
   const prompts = useMemo(() => suggestPrompts(state, forecast), [state, forecast]);
+  // the question as the room shows it: a "no news" line is put right when the morning's news says otherwise
+  const todayPrompt = useMemo(() => (today ? fixPrompt(today.prompt, newsFor(state.world as WorldNews, today.day, today.good_id, (id) => state.goods?.find((g) => g.id === id)?.name ?? id), today.good_name) : ""), [today, state.world, state.goods]);
   const past = usePipData((s) => s.past);
   const lossy = capIsLossy(forecast);
   const plume = useMemo(() => (past && past.length ? plumeOf(past, lossy) : null), [past, lossy]);
@@ -56,7 +63,7 @@ function Desk({ current, rail, onOpen, onAsk }: { current: RoostView; rail?: boo
             {today && !today.mine && closes && <span className="a2-desk__clock"><Icon.clock /> {closes}</span>}
           </span>
           {status === "loading" || status === "idle" ? <span className="a2-desk__prompt a2-desk__prompt--wait">Pip is writing today's question...</span>
-            : today ? <span className="a2-desk__prompt">{today.prompt}</span>
+            : today ? <span className="a2-desk__prompt">{todayPrompt}</span>
             : <span className="a2-desk__prompt a2-desk__prompt--wait">Tomorrow's question arrives with the dawn.</span>}
           {today && (picked ? (
             <span className="a2-desk__sealed">
@@ -89,7 +96,7 @@ function Desk({ current, rail, onOpen, onAsk }: { current: RoostView; rail?: boo
         <button type="button" className={cx("a2-desk__tile", current === "letter" && "is-current", letter && "is-open")} onPointerDown={press} onClick={() => onOpen("letter")}>
           <img className={cx("a2-desk__letter", !letter && "is-open")} src={letter ? "/assets/ui/letter_sealed.png" : "/assets/ui/letter_open.png"} alt="" draggable={false} />
           <b>Today's letter</b>
-          <small>{letter ? "Sealed and waiting" : "Answered. Practise any time."}</small>
+          <small>{letter ? "Sealed and waiting" : secondGo ? "Your second go is waiting" : "Answered. Practise any time."}</small>
         </button>
         <button type="button" className={cx("a2-desk__tile", current === "ledger" && "is-current")} onPointerDown={press} onClick={() => onOpen("ledger")}>
           <span className="a2-desk__seals" aria-hidden="true">
@@ -158,7 +165,7 @@ export function Roost({ initial }: { initial?: RoostView }) {
     const first = state.player.merchant.split(" ")[0];
     const f = usePipData.getState().forecast;
     const t = f?.today, y = f?.yesterday;
-    const waiting = revealWaiting(y, state.player.id, state.world.day);
+    const waiting = revealWaiting(y, state.player.id, state.world.day) && !!y?.mine;
     if (v === "call") {
       return waiting ? `${first}! Yesterday's call is in. Shall we see who was right?`
         : t && !t.mine ? "One question about today's bell. Pick a side, give a reason, stake your feathers."
@@ -166,7 +173,9 @@ export function Roost({ initial }: { initial?: RoostView }) {
         : "No question on the desk just now. The next one comes with the dawn.";
     }
     if (v === "letter" && practice) return "Practice on one seal. Every answer counts on the ledger.";
-    if (v === "letter") return state.check_available ? `Somebody in town wrote to you this morning, ${first}. Break the wax when you are ready.` : "Today's letter is answered. The pile has more if you are keen.";
+    if (v === "letter") return state.check_available ? `Somebody in town wrote to you this morning, ${first}. Break the wax when you are ready.`
+      : secondGoWaiting(state.player.id, state.world.day) ? "Your letter is where you left it, with my note still pinned to it. Have another go."
+      : "Today's letter is answered. The pile has more if you are keen.";
     if (v === "ledger") return "Every seal in here is something you showed me, not something I told you.";
     if (v === "chat") return "Ask away. I answer straight.";
     return waiting ? `${first}! Yesterday's call is in. Shall we see who was right?`
