@@ -1,13 +1,17 @@
 /* WORKS: the buildings that work while you sleep. Each card says what the
    works makes tonight, what it costs to run, who works there (with the next
    hand's added output, so diminishing returns are visible) and why it would
-   sit idle. Building and upgrading always show the honest payback first. */
+   sit idle. Tonight is worked out the way the close runs it, in chain order
+   (the mine's ore reaches the smelter the same night). Building and
+   upgrading always show the honest payback first, set against the nights
+   left before the final bell. */
 import React, { useEffect, useMemo, useState } from "react";
 import { fx, haptic, sfx } from "../../../juice";
 import { Art, Btn, cx, GoodIcon, Icon, Paper, Price, Sheet, Tag } from "../../../ui";
-import { bal, dec1, gatherables, handAdds, honestNight, isSpecialty, marginalPrice, nightFor, outputAt, ownSupply, payback, plural, smogEfficiency, wage, weatherMult, yieldMult } from "./calc";
-import type { Honest, Night } from "./calc";
+import { bal, bellView, chainTonight, dec1, gatherables, handAdds, honestNight, isSpecialty, marginalPrice, nightFor, nightsLeft, outputAt, plural, smogEfficiency, wage, weatherMult, yieldMult } from "./calc";
+import type { BellView, ChainNight, Honest } from "./calc";
 import { useW } from "./data";
+import { PipAsks } from "./PipAsks";
 import type { CatFacility, Tab } from "./types";
 
 /* ───────── small pieces ───────── */
@@ -25,6 +29,24 @@ function Hand({ state }: { state: "hired" | "next" | "later" | "dud" }) {
     <svg viewBox="0 0 24 24" className={cx("a2-wk-hand", `is-${state}`)} aria-hidden>
       <circle cx="12" cy="8" r="4.2" /><path d="M4 21c0-4.6 3.5-7.4 8-7.4s8 2.8 8 7.4z" />
     </svg>
+  );
+}
+
+/** The nights left before the final bell, as a strip: the stretch spent
+    earning the cost back, the flag where it is paid off, and what it makes
+    after that. A spend that is not back by the bell fills the whole strip. */
+function BellBar({ b, nights }: { b: BellView; nights: number }) {
+  if (b.pb == null) return null;
+  const mark = Math.min(1, b.pb / Math.max(1, nights));
+  return (
+    <span className={cx("a2-wk-bellbar", !b.inTime && "is-late")} aria-hidden>
+      <span className="a2-wk-bellbar__track">
+        <i className="a2-wk-bellbar__back" style={{ width: `${mark * 100}%` }} />
+        {b.inTime && <i className="a2-wk-bellbar__gain" style={{ left: `${mark * 100}%`, width: `${(1 - mark) * 100}%` }} />}
+        {b.inTime && <em className="a2-wk-bellbar__flag" style={{ left: `${mark * 100}%` }} />}
+      </span>
+      <Art src="/assets/ui/bell.png" className="a2-wk-bellbar__bell" />
+    </span>
   );
 }
 
@@ -106,6 +128,13 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
   useEffect(() => { if (laneKey) wantLanes(laneKey.split(",")); }, [laneKey, wantLanes, state.world.day]);
 
   const H = (d: CatFacility, tier: number, workers: number, skipId?: string): Honest => honestNight(d, tier, workers, state, catalog, going, lane, skipId);
+  // tonight's close for every works at once, in the order the close runs them
+  const chain = useMemo(() => chainTonight(state, catalog, going), [state, catalog, going]);
+  const nightOf = (f: (typeof state.facilities)[number], def: CatFacility): ChainNight =>
+    chain.nights[f.id] ?? { ...nightFor(def, f.tier, f.workers, state, catalog, going), fed: [], lack: 0 };
+  /** a works you do not own yet, fed from what your chain has spare tonight */
+  const HB = (d: CatFacility): Honest => honestNight(d, 1, 0, state, catalog, going, lane, undefined, chain.spare);
+  const nights = nightsLeft(state, catalog);
   const nameOf = (id: string) => state.goods.find((g) => g.id === id)?.name || catalog?.goods.find((g) => g.id === id)?.name || id;
   const low = (id: string) => nameOf(id).toLowerCase();
 
@@ -121,31 +150,51 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
     if (f.nights >= 1) return { text: `Eats ${eats} a night. Your pack covers ${f.nights} ${plural(f.nights, "night")}, then you buy or gather.`, tone: "warn", fit: f.nights >= 3 ? 1 : 0 };
     return { text: `Idle until you find ${f.short} ${low(f.good)} a night.`, tone: "bad", fit: 0 };
   };
-  /** The works of yours that is short of what this one makes, if any. */
+  /** The works of yours that will run short tonight of what this one makes, if any. */
   const feedsYours = (d: CatFacility) => owned.find((o) => {
-    const od = defOf(o.kind);
-    if (!od || !od.inputs[d.output]) return false;
-    return ownSupply(state, catalog, d.output) < od.inputs[d.output] * outputAt(od, o.tier, o.workers);
+    const n = chain.nights[o.id];
+    if (!n) return false;
+    return n.shortOf === d.output || (n.idle?.kind === "no_inputs" && n.idle.good === d.output);
   }) || null;
 
   const buildable = open.map((d) => {
-    const h = H(d, 1, 0);
+    const h = HB(d);
     const cost = d.tiers[0].build_cost;
     const feed = feedOf(d, h);
     const hungry = feedsYours(d);
-    return { d, h, cost, pb: payback(cost, h.net), feed, hungry, fit: (feed?.fit ?? 0) + (hungry ? 4 : 0) };
+    const bell = bellView(cost, h.net, nights);
+    return { d, h, cost, pb: bell.pb, bell, feed, hungry, fit: (feed?.fit ?? 0) + (hungry ? 4 : 0) };
   });
-  const bestFit = buildable.filter((b) => b.pb != null && b.fit > 0).sort((a, b) => b.fit - a.fit || (a.pb! - b.pb!))[0]?.d.id ?? null;
-  buildable.sort((a, b) => Number(b.d.id === bestFit) - Number(a.d.id === bestFit) || (a.pb ?? 999) - (b.pb ?? 999) || a.cost - b.cost);
+  // a best fit has to earn its cost back before the bell: this late, a works that cannot is no fit at all
+  const bestFit = buildable.filter((b) => b.bell.inTime && b.fit > 0).sort((a, b) => b.fit - a.fit || (a.pb! - b.pb!))[0]?.d.id ?? null;
+  buildable.sort((a, b) => Number(b.d.id === bestFit) - Number(a.d.id === bestFit) || Number(b.bell.inTime) - Number(a.bell.inTime)
+    || (a.pb ?? 999) - (b.pb ?? 999) || a.cost - b.cost);
+  // the quickest to pay back, and the most tempting one that will not before the bell: Pip asks about them
+  const quick = buildable.filter((b) => b.bell.inTime).sort((a, b) => a.pb! - b.pb!)[0] ?? null;
+  const trap = buildable.filter((b) => b.pb != null && !b.bell.inTime).sort((a, b) => b.h.net - a.h.net)[0] ?? null;
+  // when nothing pays back in time, say so once rather than on every card
+  const noneInTime = buildable.length > 0 && !quick;
 
-  const idleLine = (n: Night, def: CatFacility) => {
+  /** Only when the whole chain falls short: what is missing, and how much more would do it. */
+  const idleLine = (n: ChainNight, def: CatFacility) => {
     if (!n.idle && !n.shortOf) return null;
     if (n.idle?.kind === "no_coins") {
-      return { text: <>Idle tonight. Upkeep and wages come to <Price value={n.idle.need} /> and you hold <Price value={n.idle.have} />.</>, fix: null as null | { good: string } };
+      return { text: <>Idle tonight. Upkeep and wages come to <Price value={n.idle.need} /> and you will hold <Price value={n.idle.have} /> by then.</>, fix: null as null | { good: string }, soft: false };
     }
     const g = (n.idle?.kind === "no_inputs" ? n.idle.good : n.shortOf) || Object.keys(def.inputs)[0];
-    if (n.idle) return { text: <>Idle tonight, with no {low(g)} in the pack. It needs {(def.inputs[g] ?? 1) * n.planned} a night to run flat out.</>, fix: { good: g } };
-    return { text: <>Will run short tonight: {n.makes} of {n.planned}, for want of {g}.</>, fix: { good: g } };
+    const per = def.inputs[g] ?? 1;
+    const fed = n.fed.find((x) => x.good === g);
+    const upstream = chain.made[g];
+    if (n.idle && upstream && upstream.qty > 0) {
+      return { text: <>Idle tonight. Your {upstream.from.join(" and ")}'s {upstream.qty} {low(g)} all goes to your other works first, and the pack has none. It needs {per * n.planned} a night to run flat out.</>, fix: { good: g }, soft: false };
+    }
+    if (n.idle) return { text: <>Idle tonight, with no {low(g)} in the pack and none of your works making it. It needs {per * n.planned} a night to run flat out.</>, fix: { good: g }, soft: false };
+    const more = Math.max(1, n.lack);
+    const out = low(def.output);
+    if (fed && fed.tonight > 0) {
+      return { text: <>{n.makes} of {n.planned} {out} tonight. {more} more {low(g)} in the pack would make the rest.</>, fix: { good: g }, soft: true };
+    }
+    return { text: <>Will run short tonight: {n.makes} of {n.planned} {out}, for want of {low(g)}. {more} more would make the rest.</>, fix: { good: g }, soft: n.makes > 0 };
   };
 
   return (
@@ -162,10 +211,10 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
 
       {(owned.length > 0 || (rent?.per_day ?? 0) > 0) && (() => {
         // what a night costs when everything runs: works pay upkeep and wages only on nights they run; the shop pays rent every open night
-        const rows = owned.map((f) => ({ f, def: defOf(f.kind) })).filter((x) => x.def).map(({ f, def }) => ({ f, n: nightFor(def!, f.tier, f.workers, state, catalog, going) }));
+        const rows = owned.map((f) => ({ f, def: defOf(f.kind) })).filter((x) => x.def).map(({ f, def }) => ({ f, n: nightOf(f, def!) }));
         const running = rows.filter((r) => !r.n.idle);
-        const upkeep = running.reduce((n, r) => n + r.n.upkeep, 0);
-        const wages = running.reduce((n, r) => n + r.n.wages, 0);
+        const upkeep = chain.upkeep;
+        const wages = chain.wages;
         const rentDue = rent?.per_day ?? 0;
         const total = upkeep + wages + rentDue;
         if (total <= 0) return null;
@@ -206,7 +255,7 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
           {owned.map((f) => {
             const def = defOf(f.kind);
             if (!def) return null;
-            const night = nightFor(def, f.tier, f.workers, state, catalog, going);
+            const night = nightOf(f, def);
             const draft = drafts[f.id] ?? f.workers;
             const mult = smogEff * weatherMult(state, def);
             const nextTier = f.tier < def.max_tier ? def.tiers[f.tier] : null;
@@ -220,6 +269,9 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
             const addOf = (k: number) => handAdds(def, f.tier, k, mult, catalog);
             const dirty = draft !== f.workers;
             const draftNet = dirty ? H(def, f.tier, draft, f.id).net - h.net : 0;
+            // the upgrade, set against the nights left
+            const up = nextTier ? bellView(nextTier.build_cost, H(def, f.tier + 1, f.workers, f.id).net - h.net, nights) : null;
+            const fedTonight = night.fed.filter((x) => x.tonight > 0);
             return (
               <Paper key={f.id} className={cx("a2-wk-works-card", night.idle && "is-idle")}>
                 <div className="a2-wk-works-card__head">
@@ -249,13 +301,26 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
                 </div>
                 {Object.keys(def.inputs).length > 0 && (
                   <p className="a2-small">
-                    Every one it makes uses {Object.entries(def.inputs).map(([g, n]) => `${n} ${low(g)}`).join(" and ")}, taken from your pack at the close.
-                    {h.feeds.map((x) => x.own >= x.need ? ` Your own works bring in the ${low(x.good)}.` : x.nights >= 1 ? ` The pack holds ${x.pack} ${low(x.good)}: ${x.nights} ${plural(x.nights, "night")}.` : "").join("")}
+                    Every one it makes uses {Object.entries(def.inputs).map(([g, n]) => `${n} ${low(g)}`).join(" and ")}, from your pack and from what your other works make the same night.
+                    {h.feeds.map((x) => fedTonight.some((y) => y.good === x.good) ? "" : x.nights >= 1 ? ` The pack holds ${x.pack} ${low(x.good)}: ${x.nights} ${plural(x.nights, "night")}.` : "").join("")}
                   </p>
+                )}
+                {fedTonight.length > 0 && !night.idle && (
+                  <div className="a2-wk-fed">
+                    {fedTonight.map((x) => (
+                      <span key={x.good} className="a2-wk-fed__link">
+                        <GoodIcon good={x.good} size={28} />
+                        <span><b>{x.tonight} {low(x.good)}</b> from your {x.from.join(" and ")} tonight{x.used > x.tonight ? <>, {x.used - x.tonight} from the pack</> : null}</span>
+                        <Icon.chevron />
+                        <GoodIcon good={def.output} size={28} />
+                        <b className="a2-wk-fed__out">{night.makes}</b>
+                      </span>
+                    ))}
+                  </div>
                 )}
 
                 {idle && (
-                  <div className="a2-wk-idle" role="alert">
+                  <div className={cx("a2-wk-idle", idle.soft && "is-soft")} role={idle.soft ? undefined : "alert"}>
                     <Icon.clock />
                     <span>{idle.text}</span>
                     {idle.fix && (
@@ -317,9 +382,18 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
 
                 <div className="a2-wk-works-card__acts">
                   {nextTier && nextNight && week >= upWeek && (
-                    <Btn variant="paper" size="sm" onClick={() => setAsk({ kind: "upgrade", id: f.id })}>
-                      Upgrade <Price value={nextTier.build_cost} />
-                    </Btn>
+                    <span className="a2-wk-up">
+                      <Btn variant="paper" size="sm" onClick={() => setAsk({ kind: "upgrade", id: f.id })}>
+                        Upgrade <Price value={nextTier.build_cost} />
+                      </Btn>
+                      {up && (
+                        <span className={cx("a2-wk-up__pb", up.inTime ? "a2-up" : "a2-down")}>
+                          {up.pb == null ? "The extra would not cover the bigger upkeep"
+                            : up.inTime ? `Back in about ${up.pb} ${plural(up.pb, "night")}`
+                            : `Back in about ${up.pb} nights: won't pay back before the bell`}
+                        </span>
+                      )}
+                    </span>
                   )}
                   {nextTier && week < upWeek && <span className="a2-small a2-wk-soon"><Icon.lock /> Tier {f.tier + 1} opens in week {upWeek}</span>}
                   {!nextTier && <Tag tone="gold">Top tier</Tag>}
@@ -332,9 +406,27 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
         </div>
       )}
 
-      <h3 className="a2-h a2-wk-sub">{buildable.length > 0 ? "Build a works" : "Works to come"}</h3>
+      <div className="a2-wk-buildhead">
+        <h3 className="a2-h a2-wk-sub">{buildable.length > 0 ? "Build a works" : "Works to come"}</h3>
+        {buildable.length > 0 && (
+          <span className={cx("a2-wk-bellchip", nights <= 14 && "is-near")}>
+            <Art src="/assets/ui/bell.png" />
+            <span><b>{nights}</b> {plural(nights, "night")} to the final bell</span>
+          </span>
+        )}
+      </div>
+      {buildable.length > 0 && (nights <= 21 || noneInTime) && (
+        <p className="a2-small a2-wk-buildnote">
+          {noneInTime ? <><b>Nothing here pays back before the bell.</b> </> : null}A works only pays back on the nights it runs, and the term ends in {nights}. Your class worth counts a works at what you paid, but your purse only sees what it earns before the bell.
+        </p>
+      )}
+      {trap && nights <= 28 && (
+        <PipAsks key={`${state.world.day}-${trap.d.id}`} playerId={state.player.id} day={state.world.day} nights={nights}
+                 trap={{ name: trap.d.name, cost: trap.cost, net: Math.round(trap.h.net), pb: trap.pb!, byBell: trap.bell.byBell }}
+                 quick={quick ? { name: quick.d.name, pb: quick.pb! } : null} />
+      )}
       <div className="a2-wk-build">
-        {buildable.map(({ d, h, cost, pb, feed, hungry }) => {
+        {buildable.map(({ d, h, cost, pb, bell, feed, hungry }) => {
           const have = owned.filter((o) => o.kind === d.id).length;
           const buying = feed && feed.tone !== "ok";
           return (
@@ -344,9 +436,13 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
                 <b>{d.name}{have > 0 && <i className="a2-wk-bcard__own">you own {have}</i>}</b>
                 <span className="a2-small">{h.planned} {low(d.output)} a night</span>
                 {feed && <span className={cx("a2-wk-bcard__feed", `is-${feed.tone}`)}>{feed.text}</span>}
-                <span className={cx("a2-wk-bcard__pb", pb == null ? "a2-down" : "a2-up")}>
+                <span className={cx("a2-wk-bcard__pb", pb == null || !bell.inTime ? "a2-down" : "a2-up")}>
                   {pb == null ? "Loses money at today's prices" : `Pays back in about ${pb} ${plural(pb, "night")}${buying ? `, buying the ${low((h.feeds.find((x) => x.own < x.need) || h.feeds[0]).good)}` : ""}`}
                 </span>
+                {pb != null && <BellBar b={bell} nights={nights} />}
+                {pb != null && (bell.inTime
+                  ? <span className="a2-wk-bcard__bell">Then about <b>+{bell.over.toLocaleString()}</b> before the bell</span>
+                  : <span className="a2-wk-bcard__bell is-late">{!noneInTime && <Tag tone="terra">Won't pay back before the bell</Tag>} About {bell.byBell.toLocaleString()} of its {cost.toLocaleString()} comes back by the bell.</span>)}
                 {d.id === bestFit && <Tag tone="gold">{hungry ? `Best fit: it feeds your ${hungry.name}` : "Best fit for your chain"}</Tag>}
               </span>
               <span className="a2-wk-bcard__cost"><Price value={cost} /></span>
@@ -368,8 +464,8 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
 
       {/* ───── confirms ───── */}
       {ask?.kind === "build" && (() => {
-        const d = ask.def; const cost = d.tiers[0].build_cost; const h = H(d, 1, 0); const pb = payback(cost, h.net);
-        const billsNow = owned.reduce((n, f) => { const fd = defOf(f.kind); return fd ? n + nightFor(fd, f.tier, f.workers, state, catalog, going).upkeep + f.workers * w : n; }, 0) + (rent?.per_day ?? 0);
+        const d = ask.def; const cost = d.tiers[0].build_cost; const h = HB(d); const bell = bellView(cost, h.net, nights); const pb = bell.pb;
+        const billsNow = chain.upkeep + chain.wages + (rent?.per_day ?? 0);
         const feed = feedOf(d, h);
         const eats = h.feeds.map((x) => `${x.need} ${low(x.good)}`).join(" and ");
         return (
@@ -382,11 +478,16 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
                      { k: "Upkeep each night", v: <Price value={h.upkeep} />, tone: "down" as const },
                      ...(billsNow > 0 ? [{ k: "Your nightly bills", v: <><Price value={billsNow} /> to <b><Price value={billsNow + h.upkeep} /></b></> }] : []),
                      { k: h.net >= 0 ? "Left each night" : "Lost each night", v: <Price value={Math.abs(Math.round(h.net))} />, tone: h.net >= 0 ? "up" as const : "down" as const },
+                     ...(pb == null ? [] : bell.inTime
+                       ? [{ k: `Clear by the final bell, ${nights} ${plural(nights, "night")} away`, v: <Price value={bell.over} />, tone: "up" as const }]
+                       : [{ k: `Back by the final bell, ${nights} ${plural(nights, "night")} away`, v: <><Price value={bell.byBell} /> of <Price value={cost} /></>, tone: "down" as const }]),
                    ]}
                    verdict={pb == null
                      ? <>At today's prices this would lose money every night it runs. Wait for a better price or cheaper {h.feeds.length ? low(h.feeds[0].good) : "upkeep"}.</>
-                     : <>Selling to today's buyers, it pays itself back in about <b>{pb} {plural(pb, "night")}</b>. {feed && feed.tone !== "ok" ? <>{feed.text} A works with nothing to eat sits idle and earns nothing.</> : feed ? feed.text : null}</>}
-                   verdictTone={pb == null ? "warn" : "good"} cta={`Build it for ${cost.toLocaleString()}`} cost={cost} coins={coins}
+                     : !bell.inTime
+                     ? <>It would take about <b>{pb} nights</b> to pay for itself, and the term ends in {nights}. About {bell.byBell.toLocaleString()} of the {cost.toLocaleString()} comes back before the bell. Your class worth would still count the {d.name.toLowerCase()} at what you paid, so the board will not drop, but {Math.max(0, cost - bell.byBell).toLocaleString()} of your coppers stay in the bricks.</>
+                     : <>Selling to today's buyers, it pays itself back in about <b>{pb} {plural(pb, "night")}</b>, with {nights} to go. {feed && feed.tone !== "ok" ? <>{feed.text} A works with nothing to eat sits idle and earns nothing.</> : feed ? feed.text : null}</>}
+                   verdictTone={pb == null || !bell.inTime ? "warn" : "good"} cta={`Build it for ${cost.toLocaleString()}`} cost={cost} coins={coins}
                    onConfirm={async () => { const ok = await ops.build(d.id); if (ok) { sfx.play("fanfare"); haptic("success"); fx.confetti(); } return ok; }} />
         );
       })()}
@@ -395,7 +496,7 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
         if (!f || !d || f.tier >= d.max_tier) return null;
         const cost = d.tiers[f.tier].build_cost;
         const now = H(d, f.tier, f.workers, f.id), nxt = H(d, f.tier + 1, f.workers, f.id);
-        const extra = nxt.net - now.net; const pb = payback(cost, extra);
+        const extra = nxt.net - now.net; const bell = bellView(cost, extra, nights); const pb = bell.pb;
         return (
           <Confirm open onClose={() => setAsk(null)} good={d.output} title={`Upgrade the ${d.name}?`} sub={`Tier ${f.tier} to tier ${f.tier + 1}`}
                    rows={[
@@ -404,9 +505,14 @@ export function Works({ onTab }: { onTab: (t: Tab, good?: string) => void }) {
                      { k: "Upkeep a night", v: <>{now.upkeep} to <b>{nxt.upkeep}</b></> },
                      ...(nxt.feeds.length ? [{ k: "Eats a night", v: <>{now.feeds.map((x) => x.need).join(" and ")} to <b>{nxt.feeds.map((x) => `${x.need} ${low(x.good)}`).join(" and ")}</b></> }] : []),
                      { k: extra >= 0 ? "Adds, sold to today's buyers" : "Loses, sold to today's buyers", v: <><Price value={Math.abs(Math.round(extra))} /> a night</>, tone: extra >= 0 ? "up" : "down" },
+                     ...(pb == null ? [] : bell.inTime
+                       ? [{ k: `Clear by the final bell, ${nights} ${plural(nights, "night")} away`, v: <Price value={bell.over} />, tone: "up" as const }]
+                       : [{ k: `Back by the final bell, ${nights} ${plural(nights, "night")} away`, v: <><Price value={bell.byBell} /> of <Price value={cost} /></>, tone: "down" as const }]),
                    ]}
-                   verdict={pb == null ? <>Today's buyers would not pay enough for the extra to cover the bigger upkeep. Hold off.</> : <>Selling the extra to today's buyers, the upgrade pays itself back in about <b>{pb} {plural(pb, "night")}</b>.</>}
-                   verdictTone={pb == null ? "warn" : "good"} cta={`Upgrade for ${cost.toLocaleString()}`} cost={cost} coins={coins}
+                   verdict={pb == null ? <>Today's buyers would not pay enough for the extra to cover the bigger upkeep. Hold off.</>
+                     : !bell.inTime ? <>The extra takes about <b>{pb} nights</b> to cover the upgrade, and the term ends in {nights}. Only about {bell.byBell.toLocaleString()} of the {cost.toLocaleString()} comes back before the bell.</>
+                     : <>Selling the extra to today's buyers, the upgrade pays itself back in about <b>{pb} {plural(pb, "night")}</b>, with {nights} to go.</>}
+                   verdictTone={pb == null || !bell.inTime ? "warn" : "good"} cta={`Upgrade for ${cost.toLocaleString()}`} cost={cost} coins={coins}
                    onConfirm={async () => { const ok = await ops.upgrade(f.id); if (ok) { sfx.play("fanfare"); haptic("success"); fx.confetti({ n: 40 }); } return ok; }} />
         );
       })()}

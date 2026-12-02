@@ -318,7 +318,8 @@ export function ownSupply(state: GameState, c: Catalog | null, good: string, ski
     price: selling eight sacks walks down eight buyers, and grain you feed it
     is grain you did not sell. This is the number a build is judged on. */
 export function honestNight(fac: CatFacility, tier: number, workers: number, state: GameState, c: Catalog | null,
-                            going: Going, lane: (good: string) => LaneLite | null, skipId?: string): Honest {
+                            going: Going, lane: (good: string) => LaneLite | null, skipId?: string,
+                            spare?: Record<string, number>): Honest {
   const mult = smogEfficiency(c, state.world.smog) * weatherMult(state, fac);
   const planned = outputAt(fac, tier, workers, mult);
   const t = fac.tiers[Math.min(tier, fac.tiers.length) - 1];
@@ -335,7 +336,9 @@ export function honestNight(fac: CatFacility, tier: number, workers: number, sta
   let feedCost = 0;
   for (const [g, per] of Object.entries(fac.inputs)) {
     const need = per * planned;
-    const own = Math.min(need, ownSupply(state, c, g, skipId));
+    // a new works gets only what your chain has left over tonight (`spare`); an
+    // existing one is valued on what your other works make of it
+    const own = Math.min(need, spare ? (spare[g] || 0) : ownSupply(state, c, g, skipId));
     const pack = state.inventory[g] || 0;
     const short = Math.max(0, need - own);
     const gatherable = gatherables(state).some((x) => x.id === g);
@@ -396,4 +399,140 @@ export const cap1 = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 export function marginalPrice(l: LaneLite | null, already: number, going: number): number {
   if (!l) return going;
   return walkSell(l, already + 1).total - walkSell(l, already).total;
+}
+
+/* ───────── tonight's close, in chain order ───────── */
+
+/** How far down a chain a good sits: 0 for what comes out of the ground,
+    1 for what is made from that (flour, cloth, iron), 2 for what is made
+    from those, and so on. */
+export function chainDepth(c: Catalog | null, good: string, seen: Set<string> = new Set()): number {
+  if (seen.has(good)) return 0;
+  const d = c?.facilities.find((f) => f.output === good && Object.keys(f.inputs).length > 0);
+  if (!d) return 0;
+  const next = new Set(seen); next.add(good);
+  return 1 + Math.max(0, ...Object.keys(d.inputs).map((g) => chainDepth(c, g, next)));
+}
+
+/** What one input of a works comes from tonight. */
+export interface ChainFeed {
+  good: string;
+  /** units it eats tonight */
+  used: number;
+  /** of those, units your other works make tonight before it runs */
+  tonight: number;
+  /** the names of the works that make them */
+  from: string[];
+}
+
+export interface ChainNight extends Night {
+  /** what each input comes from tonight */
+  fed: ChainFeed[];
+  /** units of `shortOf` it would still need for a full night (0 when it runs flat out) */
+  lack: number;
+}
+
+export interface Chain {
+  /** by facility id */
+  nights: Record<string, ChainNight>;
+  /** units your works make tonight that none of your works eat */
+  spare: Record<string, number>;
+  /** everything your works make tonight, before any of it is eaten, and by whom */
+  made: Record<string, { qty: number; from: string[] }>;
+  /** works that run tonight, and what they charge between them */
+  running: number; upkeep: number; wages: number;
+}
+
+/** Tonight's close for all your works at once, the way the close runs them:
+    what comes out of the ground first, then what is made from it, so a
+    mine's ore reaches the smelter the same night and a pasture's wool feeds
+    the loom, whose cloth feeds the tailor. Inputs come from the pack plus
+    whatever ran before; coppers come off the purse works by works. */
+export function chainTonight(state: GameState, c: Catalog | null, going: Going): Chain {
+  const inv: Record<string, number> = { ...(state.inventory || {}) };
+  const made: Record<string, number> = {};
+  const gross: Record<string, { qty: number; from: string[] }> = {};
+  const makers: Record<string, string[]> = {};
+  let coins = state.player.coins;
+  const smogTax = Number((state.world.market_rules as { smog_tax_per_unit?: number } | null)?.smog_tax_per_unit) || 0;
+  const owned = (state.facilities || []).map((f, i) => ({ f, i, def: c?.facilities.find((d) => d.id === f.kind) }))
+    .filter((x): x is { f: typeof x.f; i: number; def: CatFacility } => !!x.def);
+  owned.sort((a, b) => chainDepth(c, a.def.output) - chainDepth(c, b.def.output) || a.i - b.i);
+  const nights: Record<string, ChainNight> = {};
+  let running = 0, upkeepSum = 0, wageSum = 0;
+  for (const { f, def } of owned) {
+    const mult = smogEfficiency(c, state.world.smog) * weatherMult(state, def);
+    const planned = outputAt(def, f.tier, f.workers, mult);
+    let makes = planned;
+    let shortOf: string | null = null;
+    for (const [g, need] of Object.entries(def.inputs)) {
+      const can = Math.floor((inv[g] || 0) / need);
+      if (can < makes) { makes = can; shortOf = g; }
+    }
+    const t = def.tiers[Math.min(f.tier, def.tiers.length) - 1];
+    const upkeep = t?.upkeep ?? 0;
+    const wages = f.workers * wage(c);
+    let idle: IdleWhy | null = null;
+    if (makes <= 0) idle = { kind: "no_inputs", good: shortOf || Object.keys(def.inputs)[0] || def.output };
+    else if (coins < upkeep + wages) idle = { kind: "no_coins", need: upkeep + wages, have: coins };
+    const lack = shortOf ? Math.max(0, (def.inputs[shortOf] ?? 1) * planned - (inv[shortOf] || 0)) : 0;
+    const fed: ChainFeed[] = [];
+    for (const [g, need] of Object.entries(def.inputs)) {
+      const used = idle ? 0 : need * makes;
+      const tonight = Math.min(used, made[g] || 0);
+      fed.push({ good: g, used, tonight, from: makers[g] || [] });
+      if (!idle) { inv[g] = (inv[g] || 0) - used; made[g] = (made[g] || 0) - tonight; }
+    }
+    if (!idle) {
+      coins -= upkeep + wages;
+      const emissions = Math.round(def.smog_per_unit * makes * (f.scrubber ? bal(c, "scrubber_emission_mult", 0.25) : 1));
+      if (smogTax && emissions) coins -= Math.min(Math.max(0, coins), smogTax * emissions);
+      inv[def.output] = (inv[def.output] || 0) + makes;
+      made[def.output] = (made[def.output] || 0) + makes;
+      (makers[def.output] = makers[def.output] || []).includes(f.name) || makers[def.output].push(f.name);
+      gross[def.output] = { qty: (gross[def.output]?.qty ?? 0) + makes, from: makers[def.output] };
+      running += 1; upkeepSum += upkeep; wageSum += wages;
+    }
+    const inCost = Object.entries(def.inputs).reduce((s, [g, n]) => s + n * planned * going(g), 0);
+    const outWorth = planned * going(def.output);
+    nights[f.id] = {
+      planned, makes: idle ? 0 : makes, upkeep, wages, idle, shortOf: makes < planned ? shortOf : null,
+      net: outWorth - inCost - upkeep - wages, outWorth, fed, lack: makes < planned ? lack : 0,
+    };
+  }
+  const spare: Record<string, number> = {};
+  for (const [g, n] of Object.entries(made)) if (n > 0) spare[g] = n;
+  return { nights, spare, made: gross, running, upkeep: upkeepSum, wages: wageSum };
+}
+
+/* ───────── the final bell ───────── */
+
+/** Closes left in the term, tonight's included: the server's own count when
+    it sends one (state.world.term.nights_left), else seven-day weeks to the
+    end of week seven. */
+export function nightsLeft(state: GameState, c: Catalog | null): number {
+  const term = (state.world as unknown as { term?: { nights_left?: number } | null }).term;
+  if (term && typeof term.nights_left === "number") return Math.max(0, term.nights_left);
+  const per = Math.max(1, bal(c, "days_per_week", 7));
+  const weeks = bal(c, "term_weeks", 7);
+  const week = Math.max(1, Math.min(weeks, state.world.week || 1));
+  return Math.max(1, (weeks - week) * per + (per - ((state.world.day || 0) % per)));
+}
+
+export interface BellView {
+  /** nights to earn back the spend (null: never, at today's prices) */
+  pb: number | null;
+  /** it earns its cost back before the final bell */
+  inTime: boolean;
+  /** coppers it brings in before the bell (net a night times the nights left) */
+  byBell: number;
+  /** what that leaves over the cost (negative: still short of it at the bell) */
+  over: number;
+}
+
+/** A spend set against the nights left. */
+export function bellView(cost: number, perNight: number, nights: number): BellView {
+  const pb = payback(cost, perNight);
+  const byBell = Math.max(0, Math.round(perNight * nights));
+  return { pb, inTime: pb != null && pb <= nights, byBell, over: byBell - cost };
 }
