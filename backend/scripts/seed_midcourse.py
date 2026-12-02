@@ -237,6 +237,14 @@ async def main(days: int, suffix: str, demo: bool = False,
         async with db.begin():
             world = await db.get(World, world_id)
             devkit.remember_class(world, bots, rounds_played=2 if days > 0 else 0)
+            # Numbers round: a world that has not closed a day yet (day 0)
+            # still opens its day with the Market's numbers stored, so Pip's
+            # one tag is fixed from the first morning (shops.day_tag).
+            from app.services.shops import DAY_OPEN_KEY, store_day_open
+
+            snap = (world.config or {}).get(DAY_OPEN_KEY) or {}
+            if int(snap.get("day", -1)) != int(world.world_day):
+                await store_day_open(db, world)
 
     if days > 0:
         async with factory() as db:

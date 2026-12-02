@@ -6,6 +6,7 @@ API uses — no shortcuts past validation, escrow, or effort scarcity.
 """
 from __future__ import annotations
 
+import os
 import random
 import uuid
 from dataclasses import dataclass, field
@@ -606,11 +607,17 @@ async def keep_shop_skilled(db: AsyncSession, world: World, bot: "Bot", player: 
         return
     going = await shops_svc.going_map(db, world)
     conds = await conditions(db, world)
+    # AGORA_SIM_PIP_TAG=1: the skilled player simply takes Pip's tag for the
+    # day (shops.day_tag), so sim/income.py can measure the one recommendation.
+    pip = (await shops_svc.day_tag(db, world, player, list(ready))
+           if os.environ.get("AGORA_SIM_PIP_TAG") == "1" else {})
     for g, n in ready.items():
         ref = int(going[g]["going"])
         suggest = rushfolk.sensible_tag(ref, g, rushfolk.mood_of(conds, g))
         ratio = bot.memo.get(("tag", g))
         tag = max(suggest, round(ref * ratio)) if ratio else suggest
+        if g in pip:
+            tag = int(pip[g]["tag"])
         await _try(shops_svc.set_listing(db, world, player, g, max(2, tag), n))
     for _ in range(6):                        # free rushes first, then bell tokens
         out = await _try(rush_svc.start(db, world, player))

@@ -183,25 +183,32 @@ async def test_a_push_past_the_budget_costs_the_streak_or_the_customer(game):
         r = await _act(game, alice, sid, i, "ring")
         assert r["result"]["tip"] > 0
     assert r["streak"] == 2
-    # an easygoing customer, pushed past the purse: pays the tag, no tip, streak gone
-    await _pin(game, sid, 2, budget=110, touchy=False)
-    r = await _act(game, alice, sid, 2, "push", price=118)
+    # an easygoing customer, asked "a little more" past the purse: pays the
+    # tag, no tip, streak gone (numbers round: a BOLD ask is the gamble below)
+    await _pin(game, sid, 2, budget=104, touchy=False)
+    r = await _act(game, alice, sid, 2, "push", price=106)
     res = r["result"]
     assert res["sold"] and res["price"] == 100 and res["push"] == "missed" and res["tip"] == 0
     assert res["mood"] == "grumble" and res["streak_broken"] and r["streak"] == 0
     assert res["extra"] == 0
     # a touchy one walks out, and nothing is sold
     shelf_before = r["shelves"][0]["qty"]
-    await _pin(game, sid, 3, budget=110, touchy=True)
-    r = await _act(game, alice, sid, 3, "push", price=118)
+    await _pin(game, sid, 3, budget=104, touchy=True)
+    r = await _act(game, alice, sid, 3, "push", price=106)
     res = r["result"]
     assert not res["sold"] and res["push"] == "walked" and res["mood"] == "walk"
     assert r["walked"] == 1 and r["shelves"][0]["qty"] == shelf_before
     # exactly at the budget lands; one copper over does not
-    await _pin(game, sid, 4, budget=118)
-    assert (await _act(game, alice, sid, 4, "push", price=118))["result"]["push"] == "landed"
-    await _pin(game, sid, 5, budget=117)
-    assert (await _act(game, alice, sid, 5, "push", price=118))["result"]["push"] == "missed"
+    await _pin(game, sid, 4, budget=106)
+    assert (await _act(game, alice, sid, 4, "push", price=106))["result"]["push"] == "landed"
+    await _pin(game, sid, 5, budget=105)
+    assert (await _act(game, alice, sid, 5, "push", price=106))["result"]["push"] == "missed"
+    # numbers round: a bold ask (118) on a purse no cue vouches for, refused,
+    # is knocked UNDER the tag by as much as it reached
+    await _pin(game, sid, 6, budget=117)
+    res = (await _act(game, alice, sid, 6, "push", price=118))["result"]
+    assert res["push"] == "missed" and res["knocked"] and res["price"] == 82
+    assert res["extra"] == -18
 
 
 async def test_exact_change_is_exact_at_the_counter_and_on_the_card(game):
@@ -230,7 +237,9 @@ async def test_exact_change_is_exact_at_the_counter_and_on_the_card(game):
     rows = reveal["customers"][:3]
     assert [c["budget"] for c in rows] == [100, 100, 90]
     assert rows[0]["ask"] > rows[0]["budget"] and rows[0]["room"] == 0
-    assert reveal["surplus_left"] == sum(c["room"] or 0 for c in reveal["customers"])
+    # numbers round: every unit sold counts, as the chart counts them
+    assert reveal["surplus_left"] == sum((c["room"] or 0) * (c["sold_qty"] or 0)
+                                         for c in reveal["customers"])
 
 
 async def test_push_prices_come_from_the_tag_and_are_bounded(game):
@@ -309,7 +318,9 @@ async def test_no_hidden_number_reaches_the_client_before_the_reveal(game):
             assert set(res) == {"sold", "qty", "price", "coins", "mood", "line", "tip", "star",
                                 "push", "asked", "extra", "upsell", "streak_broken", "levy",
                                 # trust round: the callback's outcome and the tag it was under
-                                "callback", "offered", "tag"}
+                                "callback", "offered", "tag",
+                                # numbers round: a refused bold push knocked the price down
+                                "knocked"}
     # Pip is not told an open rush's numbers either
     async with game["session_factory"]() as db:
         world = await db.get(__import__("app.models", fromlist=["World"]).World,
@@ -944,14 +955,18 @@ async def test_the_shop_says_honestly_what_the_market_pays(game):
         await _pin(game, sid, i, budget=260)
         await _act(game, alice, sid, i, "ring")
     reveal = await _post(game, alice, "shop/rush/finish", {"session_id": sid})
-    assert reveal["market"] == {"would_pay": 3 * 146, "took": 540, "units": 3, "edge": 540 - 438,
-                                "edge_pct": 23}
-    assert reveal["curves"]["bread"]["market_unit"] == 146
+    # numbers round: measured at the board's own "Market pays" (150) as the bell
+    # rang, never a walk down the bid book the board does not show
+    market = {k: reveal["market"][k] for k in ("would_pay", "took", "units", "edge", "edge_pct")}
+    assert market == {"would_pay": 3 * 150, "took": 540, "units": 3, "edge": 540 - 450,
+                      "edge_pct": 20}
+    assert reveal["market"]["priced_at"] == "market_pays" and "450" in reveal["market"]["line"]
+    assert reveal["curves"]["bread"]["market_unit"] == 150
     assert reveal["curves"]["bread"]["your_unit"] == 180
     yours = (await _get(game, alice, "shop/pays"))["yours"]
-    assert yours["took"] == 540 and yours["market_would_pay"] == 438 and yours["edge_pct"] == 23
-    assert "23% more" in yours["line"]
-    assert (await _get(game, alice, "shop/front"))["rush"]["last"]["edge_pct"] == 23
+    assert yours["took"] == 540 and yours["market_would_pay"] == 450 and yours["edge_pct"] == 20
+    assert "20% more" in yours["line"]
+    assert (await _get(game, alice, "shop/front"))["rush"]["last"]["edge_pct"] == 20
 
 
 async def test_the_ledger_balances_through_pushes_pairs_and_tips(game):

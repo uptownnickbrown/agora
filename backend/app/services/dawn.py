@@ -679,9 +679,67 @@ async def _till(db: AsyncSession, world: World, player: Player, day: int) -> dic
             "rent": await rent_line(db, world, player, day)}
 
 
+async def _ledger(db: AsyncSession, world: World, player: Player, day: int, till: dict,
+                  works: dict, stalls: dict, purchases: dict,
+                  coins_at_close: int | None) -> dict:
+    """THE night's ledger (numbers round, directive 2): one line per source,
+    each at most once, and a net that equals the purse after the close minus
+    the purse after the close before. The dawn prints it and computes nothing.
+    {"lines": [{"key", "label", "amount"}], "net", "purse_before",
+    "purse_after"}. `other` is everything the named lines do not cover
+    (Market buys and open orders, errands, kit, the Ring, the Caravan...)."""
+    rush, levy, rent = till["rush"], till.get("levy") or {}, till.get("rent")
+    # what the crate's supplier was paid in all: taken sale by sale, plus any
+    # balance settled when the crate went back (the settled event's `paid`)
+    settled = [int(p.get("paid") or 0)
+               for _k, p in await _events(db, world, player, day, ("consignment_settled",))]
+    supplier = sum(settled) if settled else int(rush.get("supplier") or 0)
+    lines: list[dict] = []
+
+    def add(key: str, label: str, amount: int) -> None:
+        if amount:
+            lines.append({"key": key, "label": label, "amount": int(amount)})
+
+    add("rush", "Sales over the counter in your rush", int(rush.get("total") or 0))
+    add("tips", "Tips, on top of those sales (no rent on tips)", int(rush.get("tips") or 0))
+    if supplier:
+        who = rush.get("supplier_name") or "The supplier"
+        add("supplier", f"{who}'s share of the crate", -supplier)
+    add("overnight", "Overnight shoppers", int(till.get("total") or 0))
+    add("market_sold", "Sold at the Market", int(stalls.get("total") or 0))
+    add("market_bought", "Bought at the Market", -int(purchases.get("total") or 0))
+    add("levy", "The Crown's levy on those sales",
+        -(int(levy.get("coins") or 0) + int(levy.get("rush") or 0)))
+    if rent:
+        add("rent", rent.get("line") or "Rent", -int(rent.get("coins") or 0))
+    up, wages = int(works.get("upkeep_only") or 0), int(works.get("wages") or 0)
+    if up + wages == int(works.get("upkeep") or 0):
+        add("upkeep", "Upkeep at your works (owed whether they run or not)", -up)
+        add("wages", "Wages at your works (only when they run)", -wages)
+    else:
+        add("works", "Upkeep and wages at your works", -int(works.get("upkeep") or 0))
+    before = None
+    if day >= 1:
+        before = await db.scalar(
+            select(PlayerDayStat.coins).where(PlayerDayStat.player_id == player.id,
+                                              PlayerDayStat.world_day == day - 1))
+    after = coins_at_close
+    named = sum(l["amount"] for l in lines)
+    if before is not None and after is not None:
+        add("other", "Everything else (errands, kit, the Ring, the Caravan, orders still open)",
+            int(after) - int(before) - named)
+        net = int(after) - int(before)
+    else:
+        net = named
+    return {"lines": lines, "net": net,
+            "purse_before": int(before) if before is not None else None,
+            "purse_after": int(after) if after is not None else None}
+
+
 async def _works(db: AsyncSession, world: World, player: Player, day: int,
                  is_latest: bool, coins_at_close: int | None) -> dict:
     produced, idle, upkeep = [], [], 0
+    split = {"upkeep": 0, "wages": 0}
     ran: dict[str, int] = {}
     for kind, p in await _events(db, world, player, day,
                                  ("production", *_IDLE_KINDS)):
@@ -690,6 +748,8 @@ async def _works(db: AsyncSession, world: World, player: Player, day: int,
             fdef = T.FACILITIES.get(fac)
             cost = int(p.get("upkeep") or 0) + int(p.get("wages") or 0)
             upkeep += cost
+            split["upkeep"] += int(p.get("upkeep") or 0)
+            split["wages"] += int(p.get("wages") or 0)
             ran[fac] = ran.get(fac, 0) + 1
             produced.append({"facility": fac, "name": _facility_name(fac),
                              "good": p.get("good") or (fdef.output if fdef else None),
@@ -719,7 +779,10 @@ async def _works(db: AsyncSession, world: World, player: Player, day: int,
                 broke = coins_at_close is not None and coins_at_close < cost
                 idle.append(_idle_row(
                     kind, "no_inputs" if has_inputs and not broke else "no_coins"))
-    return {"produced": produced, "upkeep": upkeep, "idle": idle}
+    # numbers round: the shutdown lesson reads off the morning report, so the
+    # cost owed run or idle (upkeep) and the cost only a run incurs (wages) are apart
+    return {"produced": produced, "upkeep": upkeep, "idle": idle,
+            "upkeep_only": split["upkeep"], "wages": split["wages"]}
 
 
 async def _stalls(db: AsyncSession, world: World, player: Player,
@@ -941,9 +1004,31 @@ async def _standings(db: AsyncSession, world: World, player: Player,
                   if pid in ahead_before and pid not in ahead_now and pid != player.id]
         passed_by = [players[pid].merchant_name for pid in now_order
                      if pid in ahead_now and pid in behind_before]
+    # Numbers round: one sorted list, real ties only (equal worth, equal
+    # place), and one gap to the leader for every line that needs it.
+    def rank(pid: uuid.UUID) -> int:
+        return 1 + sum(1 for w in now.values() if w > now[pid])
+
+    by_name = {players[pid].merchant_name: pid for pid in now_order}
     standing = {"pos": pos, "prev_pos": prev_pos, "of": len(now_order),
                 "passed": passed[:MAX_NAMES], "passed_by": passed_by[:MAX_NAMES],
-                "ahead": None, "behind": None}
+                "rank": rank(player.id) if player.id in now else None,
+                "tied": (sum(1 for w in now.values() if w == mine_now) > 1
+                         if mine_now is not None else False),
+                "passed_rows": [{"merchant": n, "rank": rank(by_name[n]),
+                                 "net_worth": int(now[by_name[n]])}
+                                for n in passed[:MAX_NAMES]],
+                "passed_by_rows": [{"merchant": n, "rank": rank(by_name[n]),
+                                    "net_worth": int(now[by_name[n]])}
+                                   for n in passed_by[:MAX_NAMES]],
+                "leader": None, "ahead": None, "behind": None}
+    if now_order and mine_now is not None:
+        top = now_order[0]
+        standing["leader"] = {"merchant": players[top].merchant_name,
+                              "shop_name": profile_svc.shop_name_of(players[top]),
+                              "net_worth": int(now[top]),
+                              "gap": max(0, int(now[top]) - int(mine_now)),
+                              "me": top == player.id}
     if pos is not None:
         # The neighbours as this close saw them: the same snapshot as `pos`
         # and the passed lists, so the report tells one story.
@@ -1061,7 +1146,8 @@ def _empty_report(world: World) -> dict:
                  "rush": {"total": 0, "units": 0, "tips": 0, "supplier": 0,
                           "supplier_name": None, "kept": 0},
                  "levy": None, "rent": None},
-        "works": {"produced": [], "upkeep": 0, "idle": []},
+        "works": {"produced": [], "upkeep": 0, "idle": [], "upkeep_only": 0, "wages": 0},
+        "ledger": {"lines": [], "net": 0, "purse_before": None, "purse_after": None},
         "stalls": {"sold": [], "more": 0, "returned": [], "refunded": 0,
                    "total": 0, "units": 0},
         "purchases": {"bought": [], "more": 0, "total": 0, "units": 0},
@@ -1105,6 +1191,8 @@ async def report(db: AsyncSession, world: World, player: Player,
                                           PlayerDayStat.world_day == day)
     )
     works = await _works(db, world, player, day, is_latest, coins_at_close)
+    ledger = await _ledger(db, world, player, day, till, works, stalls, purchases,
+                           coins_at_close)
     movers = await _movers(db, world, player, day, is_latest)
 
     earned = (
@@ -1151,6 +1239,8 @@ async def report(db: AsyncSession, world: World, player: Player,
         "latest": is_latest,
         "seen": seen,
         "till": till,
+        # the night's one ledger: print it, compute nothing (numbers round)
+        "ledger": ledger,
         "works": works,
         "stalls": stalls,
         "purchases": purchases,

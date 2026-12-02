@@ -88,17 +88,31 @@ async def test_the_caravan_measures_a_deal_against_the_right_side_of_the_book(ga
 
 # -- 2. one tag recommendation ---------------------------------------------------------------
 
-async def test_the_recommendation_is_held_in_the_live_band(game, monkeypatch):
+async def test_the_recommendation_is_held_in_the_band_and_fixed_for_the_day(game, monkeypatch):
+    """Numbers round: the tag is held inside [Market pays, 1.6 x stalls] as the
+    day OPENED (the close stores those numbers), and a board that moves during
+    the day does not move it."""
     alice = game["students"][0]
     await _day_one_done(game, alice, qty=4)
     await _stock(game, alice, price=150, qty=20)
-    # stalls selling cheap: the tag is held under 1.6 times the cheapest stall
+
+    def shelf_tag(front):
+        return next(x for x in front["shelves"] if x["good_id"] == "bread")["suggest"]
+
+    before = shelf_tag(await _get(game, alice, "shop/front"))
     await _book_bread(game, bid=20, ask=40)
-    sug = next(x for x in (await _get(game, alice, "shop/front"))["shelves"]
-               if x["good_id"] == "bread")["suggest"]
-    assert sug["confidence"] == "steady"
-    assert 20 <= sug["tag"] <= math.ceil(40 * shops_svc.SUGGEST_BAND_TOP)
-    assert str(sug["tag"]) in sug["basis"] and sug["basis"] == sug["line"]
+    after = shelf_tag(await _get(game, alice, "shop/front"))
+    assert after["tag"] == before["tag"] and after["basis"] == before["basis"]
+    assert after["source"] == "walk_ins" and after["confidence"] == "rough"
+    async with game["session_factory"]() as db:
+        world = await db.get(World, uuid.UUID(game["world_id"]))
+        snap = (world.config or {}).get(shops_svc.DAY_OPEN_KEY) or {}
+    if int(snap.get("day", -1)) == int(after["day"]):
+        opened = snap["goods"]["bread"]
+        if opened.get("asks"):
+            assert opened["asks"] <= after["tag"] <= math.ceil(
+                opened["asks"] * shops_svc.SUGGEST_BAND_TOP)
+    assert str(after["tag"]) in after["basis"] and after["basis"] == after["line"]
 
 
 async def test_too_few_customers_names_no_sweet_spot(game):

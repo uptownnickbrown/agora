@@ -582,7 +582,10 @@ async def merchant_state(db: AsyncSession, world: World, player: Player) -> dict
     run = await _merchant_run(db, world, player)
     inst = _merchant_instance(run.seed if run is not None else _merchant_seed(player))
     completed = bool(run and run.completed)
-    out = {**inst, "completed": completed, "profit": run.profit if run is not None else 0}
+    out = {**inst, "completed": completed, "profit": run.profit if run is not None else 0,
+           # numbers round: the bankroll is a stake, not the player's purse
+           "bankroll_line": (f"The caravan master stakes you {int(inst['bankroll']):,} "
+                             "coppers for the ride. You keep the profit.")}
     if completed:
         best = _optimal_profit(inst)
         out["best_profit"] = best
@@ -681,10 +684,21 @@ async def _bump_streak(db: AsyncSession, world: World, player: Player, kind: str
         select(Streak).where(Streak.player_id == player.id, Streak.kind == kind)
     )
     if streak is None:
-        streak = Streak(world_id=world.id, player_id=player.id, kind=kind,
-                        count=0, best=0, last_day=-99)
-        db.add(streak)
-        await db.flush()
+        # Two first-ever requests can both find no row (on SQLite the player
+        # lock is a no-op): the loser re-reads the winner's row instead of
+        # failing the whole request on the unique key.
+        try:
+            async with db.begin_nested():
+                streak = Streak(world_id=world.id, player_id=player.id, kind=kind,
+                                count=0, best=0, last_day=-99)
+                db.add(streak)
+                await db.flush()
+        except IntegrityError:
+            streak = await db.scalar(
+                select(Streak).where(Streak.player_id == player.id, Streak.kind == kind)
+                .execution_options(populate_existing=True))
+            if streak is None:
+                raise
     if streak.last_day == world.world_day:
         return None
     streak.count = streak.count + 1 if streak.last_day == world.world_day - 1 else 1
@@ -735,6 +749,12 @@ COSMETICS = {
 }
 
 
+# Achievements a purchase with coppers can trigger: never Market Wars points.
+# Kept the same as tournament.BOUGHT_ACHIEVEMENTS (the other side of the rule).
+BOUGHT_ACHIEVEMENTS = frozenset({"patron", "first_patron", "lighthouse_patron",
+                                 "lighthouse_founder", "monopolist"})
+
+
 async def _award(db: AsyncSession, world: World, player: Player, achievement_id: str) -> None:
     exists = await db.scalar(
         select(PlayerAchievement).where(
@@ -755,9 +775,13 @@ async def _award(db: AsyncSession, world: World, player: Player, achievement_id:
     # grade input). Imported here so services/renown stays a leaf module.
     from . import renown as renown_svc
 
+    # Numbers round, directive 4: an achievement that coppers bought (the
+    # Patrons' Wall) grants its renown UNSCORED: it lifts rank like any other,
+    # but no house's Market Wars score moves for it.
     await renown_svc.award(db, world, player,
                            renown_svc.achievement_renown(achievement_id),
-                           f"achievement:{achievement_id}")
+                           f"achievement:{achievement_id}",
+                           scores=achievement_id not in BOUGHT_ACHIEVEMENTS)
 
 
 async def award(db, world, player, achievement_id):

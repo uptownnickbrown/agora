@@ -457,102 +457,178 @@ def edge_pct(price: float, against: float) -> int | None:
     return int(round((price - against) * 100.0 / against))
 
 
-async def suggest_for(db: AsyncSession, world: World, player: Player,
-                      units: dict[str, int], ctx: dict | None = None) -> dict[str, dict]:
-    """THE tag recommendation for this merchant's shelves, per good:
-    {"tag", "can_pay_pct", "qty", "why", "line"}. `units[good]` is how many
-    are (or would be) on that shelf. One function for the shelf sheet, the
-    pre-open check, GET /shop/pays and the reveal's "next time", so the
-    screens cannot disagree, and it knows the shelf: with fewer units out than
-    people who will want them, the tag it names is dearer (rushfolk.recommend_tag).
-    `qty` is about one rush's worth of the good for this shop. A pure read."""
+DAY_OPEN_KEY = "day_open"      # World.config: the Market as the day opened (close.py)
+OWN_CROWD_DAYS = 3             # the merchant's last three rush days...
+OWN_CROWD_MIN = 5              # ...and at least five customers who wanted the good
+
+
+async def store_day_open(db: AsyncSession, world: World) -> None:
+    """The close, once the new day is open: keep the Market's numbers and the
+    shoppers' mood as the day starts, so the day's one tag recommendation is
+    built from inputs that cannot move until the next close (numbers round,
+    directive 1). Dict reassigned: JSON change tracking."""
+    ctx = await retail_context(db, world)
+    goods = {}
+    for g, info in ctx["going"].items():
+        mood = rushfolk.mood_of(ctx["conditions"], g)
+        goods[g] = {"ref": int(info.get("going") or T.GOODS[g].anchor),
+                    "pays": info.get("market_pays"), "asks": info.get("market_asks"),
+                    "mood": mood}
+    world.config = {**(world.config or {}),
+                    DAY_OPEN_KEY: {"day": int(world.world_day), "goods": goods}}
+
+
+def _day_open(world: World, ctx: dict, good: str) -> dict:
+    """The day's opening Market for one good: the stored snapshot when the
+    close wrote one for today, else (a brand-new world before its first close)
+    the live numbers."""
+    snap = (world.config or {}).get(DAY_OPEN_KEY) or {}
+    if int(snap.get("day", -1)) == int(world.world_day):
+        row = (snap.get("goods") or {}).get(good)
+        if row:
+            return row
+    live = ctx["going"].get(good) or {}
+    return {"ref": ref_of(ctx, good), "pays": live.get("market_pays"),
+            "asks": live.get("market_asks"),
+            "mood": rushfolk.mood_of(ctx["conditions"], good)}
+
+
+async def own_crowd(db: AsyncSession, world: World, player: Player) -> dict:
+    """What the merchant's own crowd said, from the rushes of their last
+    OWN_CROWD_DAYS rush days BEFORE today (today's rushes never move today's
+    tag): {"days": [..], "rushes": n, "met": {good: [{budget, qty}]},
+    "stocked": {good, ...} of the latest of those rushes}. A pure read."""
+    from . import rush as rush_svc
+
+    days = [int(d) for d in (await db.scalars(
+        select(RushSession.world_day).where(
+            RushSession.world_id == world.id, RushSession.player_id == player.id,
+            RushSession.status == "finished", RushSession.world_day < world.world_day)
+        .group_by(RushSession.world_day)
+        .order_by(RushSession.world_day.desc()).limit(OWN_CROWD_DAYS))).all()]
+    out = {"days": days, "rushes": 0, "met": {}, "stocked": set(), "shelves": {}}
+    if not days:
+        return out
+    sessions = (await db.scalars(
+        select(RushSession).where(
+            RushSession.world_id == world.id, RushSession.player_id == player.id,
+            RushSession.status == "finished", RushSession.world_day.in_(days))
+        .order_by(RushSession.world_day.desc(), RushSession.ordinal.desc()))).all()
+    out["shelves"] = {}
+    for k, s in enumerate(sessions):
+        if k == 0:
+            out["stocked"] = {g for g, q in (s.stock_start or {}).items() if int(q or 0) > 0}
+        out["rushes"] += 1
+        by_i = {c["i"]: c for c in (s.customers or [])}
+        this: dict[str, list[dict]] = {}
+        for r in s.results or []:
+            c = by_i.get(r.get("i"))
+            if c is None:
+                continue
+            row = {"budget": rush_svc._cap(c), "qty": int(c.get("qty") or 1)}
+            out["met"].setdefault(c["good_id"], []).append(row)
+            this.setdefault(c["good_id"], []).append(row)
+        for g, rows in this.items():
+            # each rush as it was: its crowd for the good and the shelf it had
+            out["shelves"].setdefault(g, []).append(
+                {"stock": int((s.stock_start or {}).get(g) or 0), "met": rows})
+    return out
+
+
+def _best_for_crowd(met: list[dict], rushes: list[dict] | None = None) -> int:
+    """The single tag that would have taken the most from these customers. With
+    `rushes` ([{stock, met}], the merchant's own earlier rushes) each rush can
+    sell only what its shelf held then: the tag that would have taken most
+    across those rushes as they really were. Never the units out today."""
+    best_p, best_take = 0, 0
+    for p in sorted({int(c["budget"]) for c in met}):
+        if rushes:
+            take = p * sum(min(r["stock"] if r["stock"] > 0 else 10 ** 6,
+                               sum(c["qty"] for c in r["met"] if c["budget"] >= p))
+                           for r in rushes)
+        else:
+            take = p * sum(c["qty"] for c in met if c["budget"] >= p)
+        if take > best_take or (take == best_take and p > best_p):
+            best_p, best_take = p, take
+    return best_p
+
+
+async def day_tag(db: AsyncSession, world: World, player: Player, goods,
+                  ctx: dict | None = None) -> dict[str, dict]:
+    """THE tag recommendation (numbers round, directive 1): one per (merchant,
+    good, world day). Built only from inputs fixed for the day (the merchant's
+    rushes on earlier days and the Market as the day opened, stored by the
+    close), so every route that asks, at any hour, gets the same object:
+    {"tag", "basis", "line", "source", "confidence", "crowd", "can_pay_pct",
+    "day", "qty", "market_pays", "market_asks", "why"}. It never depends on how
+    many units are out. `market_pays`/`market_asks` are the LIVE board numbers
+    (for the screens that quote the Market beside it); the tag is not moved by
+    them during the day. A pure read."""
     from . import rush as rush_svc
     from . import shopkit
 
-    goods = [g for g in units if g in T.GOODS]
+    goods = [g for g in goods if g in T.GOODS]
     if not goods:
         return {}
     ctx = ctx or await retail_context(db, world)
     perks = (await shopkit.dressing(db, player))["perks"]
     closing = int(perks.get("duration", 0)) // rush_svc.CLOSING_EVERY_S
-    crowd = min(rush_svc.CUSTOMER_CAP,
-                rush_svc.BASE_CUSTOMERS + int(perks["walk_ins"]) + int(perks["flush"])
-                + int(perks["regulars"]) + int(perks["caravan"]) + closing)
-    shelved = {l.good_id for l in (await db.scalars(
-        select(ShopListing).where(ShopListing.world_id == world.id,
-                                  ShopListing.player_id == player.id,
-                                  ShopListing.qty > 0))).all()}
-    first = await rush_svc._first_rush_day(db, world, player) is None
+    walk_ins = min(rush_svc.CUSTOMER_CAP,
+                   rush_svc.BASE_CUSTOMERS + int(perks["walk_ins"]) + int(perks["flush"])
+                   + int(perks["regulars"]) + int(perks["caravan"]) + closing)
+    crowd_data = await own_crowd(db, world, player)
     out: dict[str, dict] = {}
     for g in goods:
-        ref = ref_of(ctx, g)
-        mood = rushfolk.mood_of(ctx["conditions"], g)
-        # who comes for THIS good: the crowd is shared between the shelves
-        on = shelved | {g}
-        weights = {x: T.flow_spec(x).demand_q ** 0.6 for x in on}
-        mine = crowd * weights[g] / sum(weights.values())
-        n = int(units.get(g) or 0)
-        rec = rushfolk.recommend_tag(ref, g, mood, units=n or None, crowd=mine)
         name = T.GOODS[g].name.lower()
+        opened = _day_open(world, ctx, g)
+        ref = max(1.0, float(opened.get("ref") or T.GOODS[g].anchor))
+        mood = opened.get("mood")
+        o_pays, o_asks = opened.get("pays"), opened.get("asks")
+        met = crowd_data["met"].get(g) or []
+        if len(met) >= OWN_CROWD_MIN:
+            source, confidence = "your_crowd", "steady"
+            tag = _best_for_crowd(met, crowd_data["shelves"].get(g))
+            if o_pays:
+                tag = max(tag, int(o_pays))     # never under what the Market pays
+            crowd = int(round(len(met) / max(1, crowd_data["rushes"])))
+            k = len(crowd_data["days"])
+            line = (f"From your own crowd: {len(met)} customers wanted {name} over your last "
+                    f"{k} rush day{'s' if k != 1 else ''}, and a steady {tag} would have taken "
+                    f"the most from them.")
+        else:
+            source, confidence = "walk_ins", "rough"
+            # Walk-ins are centred well above the Market: the dearest tag about
+            # six in ten of them can pay, never under what stalls sell at and
+            # never past the band the trust round set (1.6 x stalls).
+            tag = rushfolk.sensible_tag(ref, g, mood)
+            if o_asks:
+                tag = min(tag, int(math.ceil(int(o_asks) * SUGGEST_BAND_TOP)))
+                tag = max(tag, int(o_asks))
+            if o_pays:
+                tag = max(tag, int(o_pays))
+            on = (crowd_data["stocked"] or set()) | {g}
+            weights = {x: T.flow_spec(x).demand_q ** 0.6 for x in on if x in T.GOODS}
+            crowd = int(round(walk_ins * weights[g] / max(1e-9, sum(weights.values()))))
+            pct0 = int(round(100 * rushfolk.share_who_can_pay(tag, ref, g, mood)))
+            line = (f"Not enough of your own customers for {name} yet, so this is Pip's read "
+                    f"of the walk-ins, who pay more than the stalls: about "
+                    f"{max(1, round(pct0 / 10))} in 10 can pay {tag}.")
+        pct = int(round(100 * rushfolk.share_who_can_pay(tag, ref, g, mood)))
         live = ctx["going"].get(g) or {}
-        pays, asks = live.get("market_pays"), live.get("market_asks")
-        tag = int(rec["tag"])
-        # Trust round, directive 2: the one recommendation is held inside the
-        # band from what the Market pays to 1.6 times what its stalls sell at,
-        # and is never a sweet spot claimed from too few customers or a shelf
-        # of under four: then it falls back to the live Market numbers.
-        top = int(math.ceil(asks * SUGGEST_BAND_TOP)) if asks else None
-        if top is not None:
-            tag = min(tag, top)
-        if pays:
-            tag = max(tag, int(pays))
-        thin = mine < SUGGEST_MIN_CROWD or (0 < n < SUGGEST_MIN_UNITS)
-        if thin:
-            fallback = asks or pays
-            if fallback:
-                tag = int(fallback)
-            confidence = "too_few"
-            why = "too_few"
-        else:
-            confidence = "steady"
-            why = rec["why"] if tag == int(rec["tag"]) else "market"
-        pct = int(round(100 * rushfolk.share_who_can_pay(tag, max(1.0, float(ref)), g, mood)))
-        if first:
-            # The grand opening's first three customers are coached, friendly
-            # ones who can pay any sensible tag: the first-day crowd is kinder.
-            easy = min(3.0, mine)
-            pct = int(round((easy * 100 + max(0.0, mine - easy) * pct) / max(1.0, mine)))
-        market_bits = []
-        if asks:
-            market_bits.append(f"stalls sell at {asks}")
-        if pays:
-            market_bits.append(f"the Market pays {pays}")
-        market_says = " and ".join(market_bits)
-        market_says = market_says[:1].upper() + market_says[1:]
-        if thin:
-            who = (f"only {n} out" if 0 < n < SUGGEST_MIN_UNITS
-                   # "too few" is under five, so it never reads "about 5"
-                   else f"about {max(0, min(round(mine), SUGGEST_MIN_CROWD - 1))} who will want {name}")
-            line = (f"Too few customers to tell with {who}. "
-                    + (f"{market_says}: try {tag}." if market_says else f"Try {tag}."))
-        elif why == "scarce":
-            line = (f"Only {n} out for about {round(mine)} who will want {name}: you can ask "
-                    f"{tag}.")
-        elif why == "market" and top is not None and tag == top:
-            line = (f"Stalls sell {name} at {asks}, so walk-ins will not go far past {tag}.")
-        elif why == "market":
-            line = f"The Market pays {pays} for {name}, so never tag it under that: try {tag}."
-        elif first:
-            line = (f"On your grand opening about {max(1, round(pct / 10))} in 10 walk-ins "
-                    f"can pay {tag}: the first three are easy ones.")
-        else:
-            line = f"About {max(1, round(pct / 10))} in 10 walk-ins can pay {tag}."
-        out[g] = {"tag": tag, "can_pay_pct": pct, "why": why,
-                  "basis": line, "confidence": confidence,
-                  "market_pays": pays, "market_asks": asks,
-                  "qty": max(2, int(math.ceil(mine * 1.3)) + 1),
-                  "crowd": int(round(mine)), "line": line}
+        out[g] = {"tag": int(tag), "basis": line, "line": line, "source": source,
+                  "confidence": confidence, "why": source,
+                  "crowd": max(0, crowd), "can_pay_pct": pct, "day": int(world.world_day),
+                  "qty": max(2, int(math.ceil(max(1, crowd) * 1.3)) + 1),
+                  "market_pays": live.get("market_pays"),
+                  "market_asks": live.get("market_asks")}
     return out
+
+
+async def suggest_for(db: AsyncSession, world: World, player: Player,
+                      units: dict[str, int], ctx: dict | None = None) -> dict[str, dict]:
+    """The one recommendation (`day_tag`) for these goods. `units` names the
+    goods; how many are out no longer changes the tag (numbers round)."""
+    return await day_tag(db, world, player, list(units), ctx)
 
 
 async def pays_view(db: AsyncSession, world: World, player: Player) -> dict:
@@ -630,8 +706,10 @@ async def pays_view(db: AsyncSession, world: World, player: Player) -> dict:
         e = edge_pct(took, would)
         yours = {"rushes": len(recent), "units": units, "took": took, "market_would_pay": would,
                  "edge_pct": e,
-                 "line": (f"Your last {units} units over the counter took {took} coppers. The "
-                          f"Market would have paid {would} for them: "
+                 "priced_at": "market_pays",
+                 "line": (f"Your last {units} units over the counter took {took} coppers. At "
+                          f"what the Market paid when each bell rang, they would have "
+                          f"fetched {would}: "
                           + (f"the shop earned you {e}% more." if e > 0 else
                              f"the Market would have paid {abs(e)}% more. Try a dearer tag."
                              if e < 0 else "it came out even."))}
@@ -639,3 +717,78 @@ async def pays_view(db: AsyncSession, world: World, player: Player) -> dict:
             "premium_note": ("Walk-ins pay more than the Market because they want it now and "
                              "from you. The Market takes any amount at once; the shop sells "
                              "to the people who walk in.")}
+
+
+# -- stock like last time (numbers round, directive 5) ---------------------------------
+
+async def restock_plan(db: AsyncSession, world: World, player: Player) -> dict:
+    """GET /shop/restock: the shelves of the merchant's last rush on their own
+    stock (a crate rush is skipped), filled from the shelf and the pack where
+    they allow, at today's one tag (`day_tag`). Writes nothing.
+    {"session_id", "day", "lines": [{good_id, name, want, qty, tag, on_shelf}],
+    "short": [{good_id, name, want, have}], "line"}."""
+    from . import rush as rush_svc
+
+    sessions = (await db.scalars(
+        select(RushSession).where(
+            RushSession.world_id == world.id, RushSession.player_id == player.id,
+            RushSession.status == "finished")
+        .order_by(RushSession.world_day.desc(), RushSession.ordinal.desc()).limit(8))).all()
+    last = next((s for s in sessions if not (s.context or {}).get("consign")
+                 and any(int(q or 0) > 0 for q in (s.stock_start or {}).values())), None)
+    if last is None:
+        return {"session_id": None, "day": None, "lines": [], "short": [],
+                "line": "Run a rush first, and this will stock the same shelves again."}
+    consigned = await rush_svc.consigned_good(db, world, player)
+    want = {g: int(q) for g, q in sorted((last.stock_start or {}).items())
+            if int(q or 0) > 0 and g in T.GOODS and g != consigned}
+    shelves = {l.good_id: l for l in (await db.scalars(
+        select(ShopListing).where(ShopListing.world_id == world.id,
+                                  ShopListing.player_id == player.id))).all()}
+    held = {g: int(q) for g, q in (await db.execute(
+        select(Inventory.good_id, Inventory.qty).where(
+            Inventory.world_id == world.id, Inventory.player_id == player.id,
+            Inventory.good_id.in_(list(want))))).all()}
+    tags = await day_tag(db, world, player, list(want))
+    lines, short = [], []
+    for g, w in want.items():
+        name = T.GOODS[g].name
+        on = int(shelves[g].qty) if g in shelves else 0
+        have = on + held.get(g, 0)
+        qty = min(w, have)
+        if g not in tags or not good_unlocked(world, g):
+            short.append({"good_id": g, "name": name, "want": w, "have": 0})
+            continue
+        tag = min(int(tags[g]["tag"]),
+                  shelf_tag_cap(world, g, (await town_states(db, world)).get(g)))
+        if qty > 0:
+            lines.append({"good_id": g, "name": name, "want": w, "qty": qty, "tag": tag,
+                          "on_shelf": on})
+        if qty < w:
+            short.append({"good_id": g, "name": name, "want": w, "have": have})
+    if not lines:
+        line = "Nothing in your pack fills those shelves. Make or buy more first."
+    elif short:
+        line = ("Not everything is in your pack: "
+                + ", ".join(f"{s['name'].lower()} {s['have']} of {s['want']}" for s in short)
+                + ".")
+    else:
+        line = "Everything from last time is in your pack."
+    return {"session_id": str(last.id), "day": int(last.world_day), "lines": lines,
+            "short": short, "line": line}
+
+
+async def restock(db: AsyncSession, world: World, player: Player) -> dict:
+    """POST /shop/restock: apply the plan (shelf qty is the shelf's total, as
+    POST /shop takes it; a shelf already fuller than last time is left as it
+    is, only its tag set). Coppers never move: goods go from pack to shelf."""
+    plan = await restock_plan(db, world, player)
+    if not plan["lines"]:
+        raise GameError(plan["line"])
+    for row in plan["lines"]:
+        await set_listing(db, world, player, row["good_id"], row["tag"],
+                          max(int(row["qty"]), int(row["on_shelf"])))
+    await emit(db, world, "shop_restocked",
+               {"session": plan["session_id"],
+                "goods": {r["good_id"]: r["qty"] for r in plan["lines"]}}, actor=player.id)
+    return {**plan, "done": True}

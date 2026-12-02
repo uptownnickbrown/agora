@@ -144,7 +144,9 @@ async def test_front_is_pure_and_complete(game):
                                                        "affordable": False, "short": 1800}}
     sh = front["shelves"][0]
     assert sh["good_id"] == "bread" and sh["qty"] == 20 and sh["going"]
-    assert sh["yesterday"] == {"sold": 0, "walked": 0, "price": None}
+    assert sh["yesterday"] == {"sold": 0, "walked": 0, "price": None,
+                               # numbers round: the shelf tag those sales were under
+                               "tag": None, "tags": []}
     # a merchant's first day is the grand opening: the rush, and one more straight after
     assert front["rush"]["available"] and front["rush"]["limit"] == 2
     assert front["rush"]["grand_opening"] and front["rush"]["free_left"] == 2
@@ -689,7 +691,8 @@ async def test_shop_row_lists_classmates_and_buys_through_the_ledger(game):
     names = {r["player_id"]: r for r in row}
     assert bob["player_id"] in names and names[bob["player_id"]]["open"]
     assert names[bob["player_id"]]["shelves"][0] == {"good_id": "bread", "name": "Bread",
-                                                     "price": 140, "qty": 6}
+                                                     "price": 140, "qty": 6,
+                                                     "classmates_can_buy": True}
     assert names[alice["player_id"]]["me"] is True
     assert row[0]["open"]                                       # open shops first
     a0, b0 = await _player(game, alice), await _player(game, bob)

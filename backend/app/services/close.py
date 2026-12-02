@@ -155,7 +155,15 @@ async def run_daily_close(db: AsyncSession, world: World) -> dict:
     # errands and achievements are in.
     from . import project as project_svc
     from . import tournament as tournament_svc
+    from .errands import collect_for_close
 
+    # Numbers round: during the Wars a finished errand scores even if nobody
+    # collected it at the Guild Hall (its own savepoint: never stops the close).
+    try:
+        async with db.begin_nested():
+            await collect_for_close(db, world)
+    except Exception:  # noqa: BLE001 - the close must go on
+        log.exception("errands: close-time collection failed for world %s", world.id)
     await project_svc.close_hook_safe(db, world)
     await tournament_svc.close_hook_safe(db, world)
     moments = await run_detectors(db, world)
@@ -177,6 +185,15 @@ async def run_daily_close(db: AsyncSession, world: World) -> dict:
     # Tomorrow's NPC flow posts at the open of the new day.
     await refresh_npc_orders(db, world)
     await forecast_svc.open_today(db, world)
+    # Numbers round: the Market as the new day opens, the fixed input of the
+    # day's one tag recommendation per good (shops.day_tag).
+    from .shops import store_day_open
+
+    try:
+        async with db.begin_nested():
+            await store_day_open(db, world)
+    except Exception:  # noqa: BLE001 - the close must go on (day_tag falls back to live)
+        log.exception("shops: storing the day's opening Market failed for world %s", world.id)
     await emit(db, world, "daily_close", {"day": report["world_day"]})
     return report
 

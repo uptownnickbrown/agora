@@ -7,7 +7,9 @@ api/student.py and the old Boutique routes in api/fun.py.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter
+from typing import Annotated
+
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from ..deps import DB, CurrentPlayer, WorldDep
@@ -31,6 +33,18 @@ async def shop_pays(db: DB, world: WorldDep, player: CurrentPlayer):
     """Does the shop pay? The Market's instant price against the tag most
     walk-ins can pay, per good, and what recent rushes really took."""
     return await shops_svc.pays_view(db, world, player)
+
+
+@router.get("/worlds/{world_id}/shop/restock")
+async def shop_restock_plan(db: DB, world: WorldDep, player: CurrentPlayer):
+    """Stock like last time: the plan (writes nothing)."""
+    return await shops_svc.restock_plan(db, world, player)
+
+
+@router.post("/worlds/{world_id}/shop/restock", dependencies=OPEN_WORLD)
+async def shop_restock(db: DB, world: WorldDep, player: CurrentPlayer):
+    """Stock like last time: the last rush's shelves from the pack, at today's tags."""
+    return await shops_svc.restock(db, world, player)
 
 
 @router.get("/worlds/{world_id}/shop/regulars")
@@ -80,11 +94,18 @@ async def rush_view(session_id: str, db: DB, world: WorldDep, player: CurrentPla
     return await rush_svc.view(db, world, player, session_id)
 
 
+def _arrived() -> float:
+    """When the request reached the handler chain, before any lock is waited
+    on (on the rush's own clock, so a test that moves the clock moves this)."""
+    return rush_svc._now().timestamp()
+
+
 @router.post("/worlds/{world_id}/shop/rush/act", dependencies=OPEN_WORLD)
-async def rush_act(body: ActIn, db: DB, world: WorldDep, player: CurrentPlayer):
+async def rush_act(arrived: Annotated[float, Depends(_arrived)], body: ActIn, db: DB,
+                   world: WorldDep, player: CurrentPlayer):
     tag = body.tag.model_dump() if body.tag else None
     return await rush_svc.act(db, world, player, body.session_id, body.i, body.action, tag,
-                              price=body.price)
+                              price=body.price, arrived=arrived)
 
 
 @router.post("/worlds/{world_id}/shop/rush/finish")

@@ -198,14 +198,17 @@ async def award(db: AsyncSession, world: World, player: Player, amount: int,
         payload["prestige"] = stars
     await emit(db, world, "renown", payload, actor=player.id)
     if rank_up or prestige_up:
+        # Bought renown (scores=False) climbs the ladder but hands over no
+        # bell token: an extra rush is stars, and stars are Wars points.
         await _mark_the_step(db, world, player, new, rank_up, prestige_up,
-                             range(stars_before + 1, stars + 1))
+                             range(stars_before + 1, stars + 1), tokens=scores)
     return {"amount": amount, "reason": reason, "renown": after,
             "rank": rank_view(after), "rank_up": rank_up, "prestige_up": prestige_up}
 
 
 async def _mark_the_step(db: AsyncSession, world: World, player: Player, rank: Rank,
-                         rank_up: dict | None, prestige_up: dict | None, new_stars) -> None:
+                         rank_up: dict | None, prestige_up: dict | None, new_stars,
+                         tokens: bool = True) -> None:
     """What a rank-up or a prestige star hands over besides the title: a bell
     token (an extra rush; the rush slice owns tokens and their caps) and, for
     a star with a prize, its earned kit piece. Imported late: both modules
@@ -214,7 +217,7 @@ async def _mark_the_step(db: AsyncSession, world: World, player: Player, rank: R
         from . import rush as rush_svc
 
         grant = getattr(rush_svc, "grant_bell_token", None)
-        if grant is not None:
+        if grant is not None and tokens:
             # a savepoint, so a failed grant cannot poison the caller's transaction
             async with db.begin_nested():
                 if rank_up:

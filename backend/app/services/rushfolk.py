@@ -478,6 +478,17 @@ PUSH_MISSED = {
     "shopper": ["{ask}? I saw the tag. {tag}, or I walk.", "Nice try. {tag}."],
     "caravan": ["We read tags for a living. {tag} each.", "{tag}, as posted. Do not test the caravan."],
 }
+PUSH_KNOCKED = {
+    "regular": ["{ask}? Then I will have it for {paid}, and we will call it even.",
+                "That is a cheeky price. {paid}, and I am doing you a favour."],
+    "thrifty": ["{ask}?! For that I want it at {paid}. Take it or I go.",
+                "You asked too much, so now I ask less. {paid}."],
+    "flush": ["Sized me up, did you? {paid}, and count yourself lucky.",
+              "I will pay {paid} for the cheek of it."],
+    "shopper": ["{ask}? Across town it is less. {paid}, final.", "Now I want a deal. {paid}."],
+    "caravan": ["Squeeze a caravan and it squeezes back. {paid} each.",
+                "{paid}, or the wagons roll on."],
+}
 PUSH_WALKED = {
     "regular": ["{ask}? When the tag says {tag}? Good day to you.",
                 "I do not shop where the price climbs while I stand here."],
@@ -521,6 +532,7 @@ MEMORY_NOTE = {
     "too_dear": "Your tag was over their purse.",
     "bare": "They found the shelf bare.",
     "pair": "They took two for a little less.",
+    "found_price": "You found them a price.",
 }
 
 # How a customer feels about a failed push: the touchy ones walk out, the
@@ -577,6 +589,16 @@ PURSE_TELLS_BY_TYPE = {
 }
 # For these the typed cue is always used (a generic one would contradict the chip).
 TYPED_ONLY = {("thrifty", "plenty"), ("thrifty", "deep"), ("flush", "tight")}
+# The cues that vouch for a deep purse: only these make a bold push a safe bet.
+DEEP_TELL_IDS = frozenset({cue for cue, _ in PURSE_TELLS["deep"]}
+                          | {cue for (_t, b), rows in PURSE_TELLS_BY_TYPE.items()
+                             if b == "deep" for cue, _ in rows})
+# Numbers round, directive 5: a bold push ("Push your luck") on a purse no cue
+# vouches for is a real gamble. Such a customer takes it only if it sits
+# inside a seeded share of their purse (WARY_SHARE), and one who refuses
+# knocks the price UNDER the tag by as much as you over-reached. Measured in
+# BALANCE.md: about half of bold pushes fail without a deep-purse cue.
+WARY_SHARE = (0.90, 1.0)
 HAGGLE_TELLS = {
     # how close an over-budget customer is to paying what you ask
     "firm": [("still_reaching", "Still has a hand on the goods."),
@@ -674,7 +696,9 @@ COACH = {
     "ring": "Easy one to start. Your tag is inside their purse, so ring it up.",
     "push": "See that purse? There is room in it. Try asking for a little more than the tag.",
     "upsell": "This one might take two if you shave the price. More sold, a little less on each.",
-    "offer": "Your tag is over their purse, so they are haggling. Meeting halfway is the safe middle.",
+    "offer": "Your tag is over their purse, so they are haggling. Read their hands before you answer.",
+    "offer_floor": "Arms folded, purse away: that offer is close to all they have. Take it, or let them go.",
+    "offer_firm": "Still reaching for it: they can stretch. Hold your price, or meet them halfway.",
     "rival": "They have seen it cheaper elsewhere. Match the price to keep the sale, or let them go.",
     "walk": "Too dear for this one, and that is fine. You can nudge the tag for the next customer.",
     "steep": "That tag is well above what the town pays. Bring it down a step and watch who stays.",
@@ -697,7 +721,7 @@ def line_for(key: str, typ: str, persona_id: str, seed: str, **fmt) -> str:
     banks = {"open_buy": OPEN_BUY, "open_steal": OPEN_STEAL, "open_offer": OPEN_OFFER,
              "open_rival": OPEN_RIVAL, "open_walk": OPEN_WALK, "sold_happy": SOLD_HAPPY,
              "sold_steal": SOLD_STEAL, "sold_grumble": SOLD_GRUMBLE, "walked": WALKED,
-             "push_landed": PUSH_LANDED, "push_missed": PUSH_MISSED, "push_walked": PUSH_WALKED,
+             "push_landed": PUSH_LANDED, "push_missed": PUSH_MISSED, "push_knocked": PUSH_KNOCKED, "push_walked": PUSH_WALKED,
              "upsell_took": UPSELL_TOOK, "upsell_declined": UPSELL_DECLINED,
              "memory_fond": MEMORY_FOND, "memory_warm": MEMORY_WARM,
              "memory_wary": MEMORY_WARY,

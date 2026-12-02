@@ -422,6 +422,10 @@ def _stance_ask(session: HaggleSession, terms: Terms, stance: str) -> int:
         return base
     sweeten = max(1, round(gap * SWEETEN_SHARE))
     move = sweeten if stance == "sweeten" else max(sweeten + 1, round(gap * MIDDLE_SHARE))
+    if stance == "middle" and gap >= 2:
+        # the middle is between the two prices, never the visitor's own offer
+        # (findings-guild #11: 16 against 14 meets at 15)
+        move = min(gap - 1, max(1, round(gap * MIDDLE_SHARE)))
     return base - sign * min(move, gap)
 
 
@@ -523,6 +527,14 @@ async def view(db: AsyncSession, world: World, player: Player, session: HaggleSe
     out = _view(world, player, session,
                 held=await _held(db, world, player, session.good_id),
                 seen=len(await sessions_today(db, world, player)))
+    if session.state == "open":
+        # Numbers round: an open haggle quotes the Market and sizes its lot
+        # against the merchant's rushes as they are now, never as they were
+        # when the visitor pitched up (read only; the handshake keeps them).
+        now = await _live_numbers(db, world, player, session)
+        if now["market_ref"]:
+            out["market_ref"] = out["going"] = now["market_ref"]
+        out["stake"] = now["stake"]
     out["grand_order"] = await grand_order_view(db, world, player)
     out.update(extra)
     return out
@@ -940,9 +952,36 @@ def _cover(player: Player, session: HaggleSession, price: int, held: int) -> Non
                         f"is {most} each for {session.qty}.")
 
 
+async def _live_numbers(db: AsyncSession, world: World, player: Player,
+                        session: HaggleSession) -> dict:
+    """Numbers round: the Market number and the stake, as they are NOW (the
+    one quotes helper and the one average-rush helper), for an open haggle:
+    {"market_ref", "stake"}. A pure read."""
+    from . import stats
+    from .shops import going_map
+
+    live = (await going_map(db, world)).get(session.good_id) or {}
+    side = (session.meta or {}).get("market_side") or (
+        "market_pays" if _buys(session) else "market_asks")
+    ref = live.get(side)
+    avg = await stats.avg_rush(db, world, player, STAKE_DAYS)
+    value = int(session.going or 0) * int(session.qty)
+    if ref:
+        value = int(ref) * int(session.qty)
+    return {"market_ref": int(ref) if ref else None,
+            "stake": {"value": value, "avg_rush": int(avg),
+                      "share_pct": (max(1, round(value * 100 / avg)) if avg else None),
+                      "priced_at": side}}
+
+
 async def _settle(db: AsyncSession, world: World, player: Player, session: HaggleSession,
                   price: int) -> None:
     """The only place a haggle moves coppers or goods."""
+    # The deal is measured against the Market as it stands at the handshake.
+    now = await _live_numbers(db, world, player, session)
+    if now["market_ref"]:
+        session.meta = {**(session.meta or {}), "market_ref": now["market_ref"],
+                        "stake": now["stake"]}
     buys = _buys(session)
     if price <= 0 or (price > session.reservation if buys else price < session.reservation):
         # Unreachable by construction; refuse rather than pay past the limit.

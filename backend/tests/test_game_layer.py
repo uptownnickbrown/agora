@@ -1113,7 +1113,9 @@ async def test_dawn_report_after_a_real_day(game):
                                          "portrait": b["purchases"]["bought"][0]["portrait"],
                                          "coins": 165}]
     assert b["stalls"]["sold"] == [] and b["till"]["sales"] == []
-    assert b["works"] == {"produced": [], "upkeep": 0, "idle": []}
+    assert b["works"] == {"produced": [], "upkeep": 0, "idle": [],
+                          # numbers round: upkeep (owed run or idle) and wages apart
+                          "upkeep_only": 0, "wages": 0}
     assert b["standing"]["of"] == 3
 
     # Watching it clears the flag and freezes today's errands.

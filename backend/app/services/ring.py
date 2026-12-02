@@ -1120,6 +1120,22 @@ async def view(db: AsyncSession, world: World, player: Player, cart: RingCart, *
     # how long the walk from the opening price takes at most (the host's limit
     # is somewhere before the end of the dial; this says nothing about where)
     out["clock"]["total_ms"] = out["clock"]["dial_steps"] * cart.step_ms
+    # Numbers round, directive 3: the one Market number this cart is measured
+    # against, from the one quotes helper and on the right side (what you buy
+    # is costed at what stalls sell at, what you sell valued at what the
+    # Market pays). `going` is the dial's own centre: never print it as a price.
+    from . import shops
+
+    side = "market_asks" if cart.kind == "buy" else "market_pays"
+    live = (await shops.going_map(db, world)).get(cart.good_id) or {}
+    out["market_side"] = side
+    out["market_ref"] = int(live[side]) if live.get(side) else None
+    if out["stake"] is not None and out["market_ref"]:
+        value = int(cart.units) * out["market_ref"]
+        avg = int(out["stake"]["avg_rush"] or 0)
+        out["stake"] = {**out["stake"], "value": value, "priced_at": side,
+                        "share_pct": max(1, round(value * 100 / avg)) if avg > 0 else None,
+                        "line": _stake_line(value, avg)}
     if done:
         out["reveal"] = dict(cart.reveal or {})
         return out
@@ -1147,18 +1163,27 @@ async def view(db: AsyncSession, world: World, player: Player, cart: RingCart, *
     return out
 
 
+def _stake_line(value: int, avg: int) -> str:
+    """The stake in words, from the real ratio (numbers round)."""
+    if avg <= 0:
+        return f"A cart worth about {value:,} coppers."
+    pct = max(1, round(value * 100 / avg))
+    if pct > 120:
+        size = f"more than a whole rush of yours ({pct}%)"
+    elif pct >= 85:
+        size = f"about one of your rushes ({pct}%)"
+    else:
+        size = f"{pct}% of what one of your rushes takes"
+    return f"A cart worth about {value:,} coppers: {size}."
+
+
 def _stake_view(cart: RingCart) -> dict | None:
     stake = (cart.extra or {}).get("stake")
     if not stake:
         return None
     value = int(cart.units) * int(cart.going)
     avg = int(stake.get("avg_rush") or 0)
-    if avg > 0:
-        pct = max(1, round(value * 100 / avg))
-        line = (f"A cart worth about {value:,} coppers: {pct}% of what one of your "
-                "rushes takes.")
-    else:
-        line = f"A cart worth about {value:,} coppers."
+    line = _stake_line(value, avg)
     # `share_pct` is what the cart IS against the ringer's average rush (the
     # rank floor can lift it past the 20 to 35% it was dealt at); null with no rush yet.
     return {"value": value, "avg_rush": avg,
@@ -1222,8 +1247,12 @@ async def ring_view(db: AsyncSession, world: World, player: Player) -> dict:
     offer = {}
     for kind in ("buy", "sell"):
         rows = await offers(db, world, player, kind, going, held, today) if live else []
+        side = "market_asks" if kind == "buy" else "market_pays"
         offer[kind] = [{**{k: o[k] for k in ("good_id", "name", "going", "held", "why")},
-                        "rare": bool(o.get("rare"))}
+                        "rare": bool(o.get("rare")),
+                        # the one live Market number on the right side (numbers round)
+                        "market_side": side,
+                        "market_ref": (going.get(o["good_id"]) or {}).get(side)}
                        for o in rows if o["weight"] > 0][:8]
     return {
         "day": world.world_day,

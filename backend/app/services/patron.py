@@ -152,6 +152,34 @@ def _next(player: Player, mine: dict | None) -> dict:
             "fixture": next(r.fixture for r in mine["rows"] if r.tier == "statue")}
 
 
+def path_past(have: set[str], my_total: int, target: int) -> dict | None:
+    """The real gifts, in the order they can be made, that take `my_total`
+    past `target` (ties go to the earlier gift, so passing means more):
+    {"coins", "gifts": [names], "line"} or None when it is already past.
+    Numbers round: never a "1 more from you" a merchant cannot give."""
+    if my_total > target:
+        return None
+    gifts, coins = [], 0
+    for tid in TIER_IDS:
+        if tid in have:
+            continue
+        gifts.append(TIER[tid]["name"])
+        coins += TIER[tid]["price"]
+        if my_total + coins > target:
+            break
+    if my_total + coins <= target:
+        steps = (target - my_total - coins) // STONE_STEP + 1
+        coins += steps * STONE_STEP
+        gifts.append(f"{steps:,} {'step' if steps == 1 else 'steps'} on your stone")
+    parts = [g if g[0].isdigit() else f"the {g}" for g in gifts]
+    names = (" and ".join(parts) if len(parts) <= 2
+             else ", ".join(parts[:-1]) + " and " + parts[-1])
+    names = names[:1].upper() + names[1:]
+    return {"coins": coins, "gifts": gifts,
+            "line": (f"{names}, {coins:,} in all, would do it." if len(gifts) > 1
+                     else f"{names}, {coins:,}, would do it.")}
+
+
 async def next_for(db: AsyncSession, world: World, player: Player) -> dict | None:
     """What the merchant could endow next (for the sim's "things to want")."""
     if player.is_npc:
@@ -202,6 +230,16 @@ async def view(db: AsyncSession, world: World, me: Player) -> dict:
             "best": {"tier": t["best"].tier, "fixture": t["best"].fixture},
             "first_patron": pid == lead, "me": pid == me.id})
     my_rank = next((i + 1 for i, (pid, _t) in enumerate(ranked) if pid == me.id), None)
+    # the place above, and the real gifts that would pass it (numbers round)
+    above = None
+    if my_rank is not None and my_rank > 1:
+        pid_up, t_up = ranked[my_rank - 2]
+        above = {"rank": my_rank - 1, "name": people[pid_up].merchant_name,
+                 "shop_name": profile_svc.shop_name_of(people[pid_up]),
+                 "total": int(t_up["total"]),
+                 "tied": int(t_up["total"]) == int((mine or {}).get("total") or 0),
+                 "path": path_past(have, int((mine or {}).get("total") or 0),
+                                   int(t_up["total"]))}
     top = totals[lead]["total"] if lead is not None else 0
     first = None
     if lead is not None:
@@ -224,7 +262,12 @@ async def view(db: AsyncSession, world: World, me: Player) -> dict:
                "best": (_brief(mine, lead == me.id) or {}).get("best"),
                "next": nxt,
                # coppers more than the First Patron's total it would take to hold the title
-               "to_first": (0 if lead == me.id else max(0, top - my_total) + 1) if lead else 0},
+               "to_first": (0 if lead == me.id else max(0, top - my_total) + 1) if lead else 0,
+               # the real gifts that take the title (None when it is yours)
+               "to_first_path": (None if (lead is None or lead == me.id)
+                                 else path_past(have, my_total, int(top))),
+               "above": above,
+               "tie_rule": "Ties go to the earlier gift."},
         "first_patron": first,
         "wall": wall, "ranking": ranking, "pip": PIP,
     }

@@ -649,6 +649,7 @@ async def fill(db: AsyncSession, world: World, player: Player, day: int) -> list
 
     plan = crates(world, player, day)
     avg = await stats.avg_rush(db, world, player)
+    board = await going_map(db, world)
     out = []
     for c in plan:
         c = dict(c)
@@ -657,13 +658,20 @@ async def fill(db: AsyncSession, world: World, player: Player, day: int) -> list
             sized = int(round(avg * float(c.pop("share", 0.25)) / 5.0)) * 5
             c["amount"] = max(int(c["amount"]), sized)
         elif kind == "stock":
-            going = int(((await going_map(db, world)).get(c["good_id"]) or {}).get("going")
+            going = int((board.get(c["good_id"]) or {}).get("going")
                         or T.GOODS[c["good_id"]].anchor)
             value = max(3 * T.scaled(CHEST_COINS[0], world.current_week),
                         avg * float(c.pop("share", 0.2)))
             c["amount"] = max(CHEST_STOCK_UNITS[0],
                               min(CHEST_STOCK_UNITS[1], int(round(value / max(1, going)))))
-            c["worth"] = c["amount"] * going
+            # numbers round: valued at what the Market pays, never a third price
+            pays = (board.get(c["good_id"]) or {}).get("market_pays")
+            c["worth"] = c["amount"] * int(pays) if pays else None
+            c["worth_at"] = "market_pays"
+        elif kind == "fish":
+            pays = (board.get("fish") or {}).get("market_pays")
+            c["worth"] = int(c["amount"]) * int(pays) if pays else None
+            c["worth_at"] = "market_pays"
         elif kind == "kit":
             owned = await shopkit.owned_rows(db, player)
             pick = next((pid for pid, p in sorted(
@@ -1044,3 +1052,23 @@ async def claim(db: AsyncSession, world: World, player: Player, crate: int) -> d
         "effort": player.effort,
         "errands": await view(db, world, player, row=row),
     }
+
+
+async def collect_for_close(db: AsyncSession, world: World) -> int:
+    """The close, while the Market Wars run: every finished errand nobody
+    walked to the Guild Hall to collect is collected for its merchant, so a
+    finished errand always scores for the house on the day it was done
+    (numbers round; findings-guild #16). Runs under the close's locks.
+    Returns how many were collected."""
+    if world.state != "tournament":
+        return 0
+    rows = (await db.scalars(select(DailyErrand).where(
+        DailyErrand.world_id == world.id, DailyErrand.world_day == world.world_day))).all()
+    n = 0
+    for row in rows:
+        player = await db.get(Player, row.player_id)
+        if player is None or player.is_npc:
+            continue
+        got, _rank_up = await _collect(db, world, player, row)
+        n += len(got)
+    return n

@@ -176,6 +176,9 @@ def revenue_test(facts: dict, rng: random.Random) -> dict | None:
     a, b = pair
     qa, qb = min(stock, wanted(met, a)), min(stock, wanted(met, b))
     ra, rb = a * qa, b * qb
+    if qa == qb:
+        # both tags sell the same units: a sum, not a lesson about demand
+        return None
     cost = cost_of(facts, good)
     if cost:
         # Every unit owed a supplier: the question is what the shop KEEPS.
