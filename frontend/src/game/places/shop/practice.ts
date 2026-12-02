@@ -45,6 +45,33 @@ function rng(seed: number) {
 }
 const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h | 0; };
 
+/* What was on each shelf when a real bell rang, kept on this device per rush, so its dry run opens on the very same shelf
+   (and never on one restocked since: two extra loaves would be credited to the new tag). */
+const BELL_KEY = "a2_bellstock";
+const sigOf = (r: Reveal) => String(hash(r.customers.map((c) => `${c.name}${c.budget}${c.outcome}${c.paid ?? ""}`).join("|")));
+function bellBook(): Record<string, Record<string, number>> {
+  try { return JSON.parse(localStorage.getItem(BELL_KEY) || "{}") || {}; } catch { return {}; }
+}
+/** A real rush has closed: remember the shelves it opened on. */
+export function noteBellStock(reveal: Reveal, shelves: RushShelf[]) {
+  try {
+    const book = bellBook(), keys = Object.keys(book);
+    for (const k of keys.slice(0, Math.max(0, keys.length - 7))) delete book[k];
+    book[sigOf(reveal)] = Object.fromEntries(shelves.map((s) => [s.good_id, s.qty]));
+    localStorage.setItem(BELL_KEY, JSON.stringify(book));
+  } catch { /* a convenience: the dry run falls back to what the reveal shows */ }
+}
+/** The units each good had on the shelf when that rush's bell rang, as near as this device can tell. */
+function shelfAtBell(reveal: Reveal, good: string, fallback: number): number {
+  const mine = reveal.customers.filter((c) => c.good_id === good);
+  const sold = mine.filter((c) => c.outcome === "bought").reduce((n, c) => n + Math.max(1, c.qty), 0);
+  const kept = bellBook()[sigOf(reveal)]?.[good];
+  if (kept != null) return Math.max(1, kept, sold);
+  // someone found the shelf bare: it held exactly what it sold
+  if (mine.some((c) => c.outcome === "bare")) return Math.max(1, sold);
+  return Math.max(1, fallback);
+}
+
 const LINES = {
   buy: {
     regular: ["Back again! {qty} {good}, same as before.", "Just the {good}, thanks. {tag}, is it?"],
@@ -127,7 +154,7 @@ interface Dealt {
 /** A rush start and a driver for it: hand both to <Rush practice />. */
 export function practiceRush(setup: PracticeSetup): { start: RushStart; driver: RushDriver } {
   const { reveal, perks } = setup;
-  const shelves: RushShelf[] = setup.shelves.map((s) => ({ ...s }));
+  const shelves: RushShelf[] = setup.shelves.map((s) => ({ ...s, qty: shelfAtBell(setup.reveal, s.good_id, s.qty) }));
   const startStock: Record<string, number> = Object.fromEntries(shelves.map((s) => [s.good_id, s.qty]));
   const id = `practice-${Date.now().toString(36)}`;
   const duration = 60 + (perks.duration || 0);

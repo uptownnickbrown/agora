@@ -47,7 +47,7 @@ export function BellSheet({ open, onClose, tokens }: { open: boolean; onClose: (
         <div className="a2-bells__held">
           <BellRow held={t.held} cap={t.cap} size={46} />
           <p><b>{t.held === 0 ? "No bells on the rope" : `${t.held} of ${t.cap} on your rope`}</b>
-            {t.held >= t.cap ? " The rope is full: ring one before you earn another." : ` It holds ${t.cap}. You can ring ${t.per_day} a day${t.used_today > 0 ? `, and have rung ${t.used_today} today` : ""}.`}
+            {t.held >= t.cap ? " The rope is full. A bell earned while it is full is paid out as effort or renown instead, so ring one first." : ` It holds ${t.cap}. You can ring ${t.per_day} a day${t.used_today > 0 ? `, and have rung ${t.used_today} today` : ""}.`}
             {fresh.length > 0 && <em className="a2-bells__fresh">Fresh from {fresh.join(" and ")}.</em>}</p>
         </div>
         <span className="a2-shoplabel">Where they come from</span>

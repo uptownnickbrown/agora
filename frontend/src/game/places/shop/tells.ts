@@ -77,11 +77,11 @@ export function pushLesson(how: "missed" | "walked", tells: Tell[], /** a face t
   if (how === "walked") {
     if (standing === "wary") return "They remembered the last ask. A wary regular walks the moment the price climbs again.";
     if (temper && STANCE[temper.id] === "tense") return `${quote(temper)} was the warning. The prickly ones walk when the price climbs.`;
-    return temper ? "They looked easy enough, and were not. A read is a guess, never a promise." : "Nothing showed how they would take it. Some walk when the price climbs.";
+    return temper ? "They looked easy enough, and were not. A read is a guess, never a promise." : "Their mood was hard to read, so that ask was a gamble. Some walk when the price climbs.";
   }
   const cue = purse ? PURSE_CUE[purse.id] : null;
   if (purse && cue === "count") return `${quote(purse)} was the hint: that purse had nothing spare.`;
-  if (purse && cue === "weigh") return `${quote(purse)} meant a little room. That ask was more than a little.`;
+  if (purse && cue === "weigh") return `${quote(purse)} meant a little room, just not that much.`;
   if (purse && cue === "hidden") return "They gave nothing away, so that ask was a coin toss.";
   return purse ? "The purse looked fuller than it was. Cues are right most of the time, never always." : "With nothing to read, an ask over the tag is a coin toss.";
 }

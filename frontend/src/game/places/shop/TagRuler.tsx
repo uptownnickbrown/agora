@@ -143,7 +143,7 @@ export function TagRuler({ ctx, value, onChange, lo, hi, step }: {
             const close = folk != null && ctx.going > 0 && Math.abs(pct(folk) - pct(ctx.going)) < 26;
             return (<>
               {ctx.going > 0 && <span className="a2-tagruler__going" style={{ left: `${close ? (pct(ctx.going) + pct(folk!)) / 2 : pct(ctx.going)}%` }}>
-                {!close && <i />}<em>{close ? `Market ${ctx.going} · walk-ins ${folk}` : folk != null ? `Market ${ctx.going}` : `going price ${ctx.going}`}</em></span>}
+                {!close && <i />}<em>{close ? `going ${ctx.going} · walk-ins ${folk}` : `going price ${ctx.going}`}</em></span>}
               {close && <span className="a2-tagruler__going a2-tagruler__going--tick" style={{ left: `${pct(ctx.going)}%` }}><i /></span>}
               {folk != null && <span className={cx("a2-tagruler__going a2-tagruler__going--folk", close && "a2-tagruler__going--tick")} style={{ left: `${pct(folk)}%` }}><i />{!close && <em>walk-ins {folk}</em>}</span>}
             </>);
@@ -162,7 +162,7 @@ export function TagRuler({ ctx, value, onChange, lo, hi, step }: {
             </span>
           </>
         ) : !ctx.crowd?.length ? (
-          <span className="a2-tagruler__piptext">No days on record yet. Your first rush will draw the dots.</span>
+          <span className="a2-tagruler__piptext">No rush on record for this shelf yet. The next one draws the dots.</span>
         ) : null}
         {!!ctx.crowd?.length && (
           <span className="a2-tagruler__piptext a2-tagruler__crowdkey"><i className="a2-tagruler__crowd is-in" />Each tick is someone from your last rush. Tomorrow's street is a new draw.</span>

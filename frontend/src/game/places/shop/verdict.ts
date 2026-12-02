@@ -37,6 +37,8 @@ export interface TagFacts {
   qty?: number; held?: number; history?: HistoryDay[]; dots?: GoodDots | null; today?: number;
   /** about how many walk-ins will want this good in one rush (the street, shared between the shelves that are out) */
   wanting?: number;
+  /** the next rush is the shop's first ever: the opening-day crowd is a kind one, and Pip stands at the counter */
+  grand?: boolean;
 }
 
 /* What the town says a walk-in will pay (GET /shop/pays): the tag about six walk-ins in ten can meet. */
@@ -160,14 +162,35 @@ export function tagVerdict(f: TagFacts): Verdict {
     const s = sug ? { suggest: sug.tag, pct: sug.pct, market: SENSIBLE.get(good)?.market ?? 0 } : SENSIBLE.get(good)!, n = inTen(s.pct), step = stepFor(rec.price);
     // a short shelf beside a busy door: the few there are will go to whoever pays most, so there is room to ask more
     const wanting = f.wanting ?? 0, scarce = !sug && stock > 0 && wanting >= 4 && stock <= wanting * 0.6;
+    /* The town worked its tag out for `sug.qty` units. With far fewer out than that, its tag is a floor and never a ceiling:
+       a tag the sheet calls too dear for six loaves must not be called too dear for one (and then too cheap a screen later). */
+    const fewer = !!sug && stock > 0 && sug.qty > stock && (stock <= 2 || stock <= sug.qty * 0.6);
+    if (fewer) {
+      const few = `With only ${out} you need just ${stock === 1 ? "your keenest customer" : `your ${stock} keenest customers`}`;
+      if (price <= rec.price * 1.06) {
+        const up = snap(rec.price * 1.25, stepFor(rec.price * 1.25));
+        return { tone: "note", short: `Only ${stock} out: room to ask more`, fix: { label: `Try ${fmt(up)}`, price: up },
+          line: `${fmt(rec.price)} is the tag for a shelf of ${sug!.qty}. ${few}, so there is room to ask more.` };
+      }
+      if (price / rec.price <= 1.7) {
+        return { tone: "good", short: `over the ${fmt(rec.price)} most can pay, with only ${stock} to sell`, aside: rivalAside,
+          line: `Over the ${fmt(rec.price)} most walk-ins can pay, and with so few out that is the idea. ${few}.` };
+      }
+    }
+    // Opening day: the first crowd is a kind one, and the reveal will show purses well over the everyday tag. Never call a
+    // tag too dear here that the till will call the sweet spot ten minutes later.
+    if (f.grand && price > rec.price && price / rec.price <= 1.8 && !near(price, rec.price)) {
+      return { tone: "good", short: "dear for an everyday crowd, fair game on opening day", aside: rivalAside,
+        line: `Dearer than an everyday crowd pays (about ${fmt(rec.price)}). Opening day brings the fat purses, though, so it may well sell. Tomorrow's crowd will not be this kind.` };
+    }
     if (scarce && price <= rec.price * 1.06) {
       const up = snap(rec.price * 1.25, stepFor(rec.price * 1.25));
       return { tone: "note", short: `Only ${stock} for about ${wanting} wanting: room to ask more`, fix: { label: `Try ${fmt(up)}`, price: up },
         line: `Only ${out} for about ${wanting} who will want ${name}. With so few to sell you only need the keenest, so there is room to ask more than the ${fmt(rec.price)} most can pay.` };
     }
     if (near(price, rec.price)) {
-      return { tone: "good", short: `about ${n} in 10 walk-ins can pay this`, aside: rivalAside, fix: moreOut,
-        line: `About ${n} in 10 walk-ins can pay this${s.market > 0 && price > s.market ? `, and it beats the ${fmt(s.market)} the Market pays` : ""}. Some will pay a good deal more: watch their hands, and ask.` };
+      return { tone: "good", short: `about ${n} in 10 walk-ins can pay this`, aside: f.grand ? "Opening day brings the fat purses: a dearer tag can sell today. Tomorrow's crowd will not be this kind." : rivalAside, fix: moreOut,
+        line: `About ${n} in 10 walk-ins can pay this${s.market > 0 && price > s.market ? `, and it beats the ${fmt(s.market)} the Market's buyers pay right now` : ""}. Some will pay a good deal more: watch their hands, and ask.` };
     }
     if (price > rec.price) {
       // a few units only need a few buyers: with a nearly bare shelf a dearer tag can still sell through
@@ -185,14 +208,14 @@ export function tagVerdict(f: TagFacts): Verdict {
         line: `${far ? "Far" : "Well"} over what most walk-ins can pay. About ${n} in 10 can pay ${fmt(rec.price)}; ${far ? "hardly anyone" : "fewer than that"} can pay ${fmt(price)}.` };
     }
     return { tone: "note", short: `Room to ask more: about ${fmt(rec.price)}`, fix,
-      line: going > 0 && price <= going ? `No more than the Market pays. Walk-ins pay for having it here and now: about ${n} in 10 can pay ${fmt(rec.price)}.`
+      line: going > 0 && price <= going ? `No more than the going price around town. Walk-ins pay for having it here and now: about ${n} in 10 can pay ${fmt(rec.price)}.`
         : `Under what most walk-ins can pay. About ${n} in 10 can pay ${fmt(rec.price)}, so there is room to ask more.` };
   }
 
   // the Market's going price is all there is to go on
   const g = rec.price, r = price / g;
   if (r >= 1.75) return { tone: "warn", short: `${r >= 2.15 ? "More than double" : "Nearly double"} the going price of ${fmt(g)}`, fix: { label: `Try ${fmt(g)}`, price: g }, aside: rivalAside,
-    line: `Your ${name} tag is ${r >= 2.15 ? "more than double" : "nearly double"} what the Market pays. Most folks will walk.` };
+    line: `Your ${name} tag is ${r >= 2.15 ? "more than double" : "nearly double"} the going price. Most folks will walk.` };
   if (r >= 1.3) return { tone: "note", short: `Well over the going price of ${fmt(g)}`, fix: { label: `Try ${fmt(snap(g * 1.15, stepFor(g)))}`, price: snap(g * 1.15, stepFor(g)) }, aside: rivalAside,
     line: `Well over the going price of ${fmt(g)}. Only the keenest will pay it.` };
   if (r <= 0.86) return { tone: "note", short: `Well under the going price of ${fmt(g)}`, fix: { label: `Try ${fmt(g)}`, price: g },
@@ -206,5 +229,5 @@ export function shelfVerdict(front: Front, s: Shelf, dots?: GoodDots | null, tod
   const held = front.stockable.find((p) => p.good_id === s.good_id)?.held ?? 0;
   const out = Math.max(1, front.shelves.filter((x) => x.qty > 0).length);
   const wanting = Math.round(seatsFor(front.perks, front.stage5) / out);
-  return tagVerdict({ good: s.good_id, price: s.price, going: s.going, rivals: s.rivals, qty: s.qty, held, history: front.history[s.good_id] ?? [], dots, today, wanting });
+  return tagVerdict({ good: s.good_id, price: s.price, going: s.going, rivals: s.rivals, qty: s.qty, held, history: front.history[s.good_id] ?? [], dots, today, wanting, grand: !!front.rush.grand_opening });
 }

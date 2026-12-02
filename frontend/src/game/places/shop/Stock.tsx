@@ -82,7 +82,7 @@ function NoneLeft({ line, onBack }: { line: Line; onBack: () => void }) {
         <img src="/assets/ui/icon_basket.png" alt="" width={44} height={44} draggable={false} />
         <span className="a2-grow">
           <b>Buy {name} at the Market</b>
-          <small>{line.going > 0 ? <>Going for about <Coin size={13} /> {line.going}. Walk-ins pay more than that at your counter.</> : "See what the stalls are asking today."}</small>
+          <small>{line.going > 0 ? <>Going price about <Coin size={13} /> {line.going}. Walk-ins pay more than that at your counter.</> : "See what the stalls are asking today."}</small>
         </span>
         <Icon.chevron />
       </button>
@@ -125,7 +125,7 @@ function Editor({ line, front, onDone }: { line: Line; front: Front; onDone: (sa
   const [busy, setBusy] = useState(false);
   const foot = useRef<HTMLDivElement>(null);
   const ctx = { good: line.good_id, going: line.going, rivals: line.shelf?.rivals ?? [], history, today, crowd: crowd?.map(([b]) => b), suggest: rec?.basis === "town" ? rec.price : null };
-  const hint = tagVerdict({ good: line.good_id, price, going: line.going, rivals: ctx.rivals, qty, history, dots, today });
+  const hint = tagVerdict({ good: line.good_id, price, going: line.going, rivals: ctx.rivals, qty, history, dots, today, grand: !!front.rush.grand_opening });
   // the chip moves the tag or the pile, never both, and never to a tag the stepper cannot reach
   const fixTo = hint.fix?.price != null && hint.fix.price >= range.lo && hint.fix.price <= range.hi ? hint.fix.price : null;
   const fixQty = hint.fix?.qty != null && hint.fix.qty <= max ? hint.fix.qty : null;
@@ -155,7 +155,7 @@ function Editor({ line, front, onDone }: { line: Line; front: Front; onDone: (sa
       <div className="a2-stock__tag">
         <div className="a2-stock__head">
           <span className="a2-shoplabel">Your {goodName(line.good_id).toLowerCase()} tag</span>
-          {line.going > 0 && <span className="a2-small">Going for about <Coin size={13} /> <b>{line.going}</b> at the Market</span>}
+          {line.going > 0 && <span className="a2-small">Going price about <Coin size={13} /> <b>{line.going}</b> around town</span>}
         </div>
         <TagStepper good={line.good_id} value={price} onChange={setPrice} {...range} />
         <TagRuler ctx={ctx} value={price} onChange={setPrice} {...range} />
