@@ -197,7 +197,7 @@ export function composeOpening(r: OpeningReads): Edition | null {
     const close = num(g?.going), prev = g?.last_close == null ? null : num(g.last_close);
     const delta = prev == null ? 0 : close - prev;
     return {
-      good: str(g?.id), name: str(g?.name, str(g?.id)), tier: str(g?.tier), close, prev, delta, pct: num(g?.change_pct),
+      good: str(g?.id), name: str(g?.name, str(g?.id)), tier: str(g?.tier), close, prev, delta, pct: num(g?.change_pct), day_price: null,
       dir: delta > 0 ? "up" as const : delta < 0 ? "down" as const : "flat" as const, volume: num(g?.volume_today), trail: [...arr(g?.spark).map((v) => num(v)), close],
     };
   }).filter((p) => p.good && p.close > 0).sort((a, b) => (tier[a.tier] ?? 9) - (tier[b.tier] ?? 9));

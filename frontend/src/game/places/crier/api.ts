@@ -8,18 +8,22 @@ import { mockCrier } from "./fixtures";
 import { composeOpening } from "./opening";
 import type {
   Cover, CoverList, CrierApi, Edition, Fishery, HarbourBand, House, HouseRow, Item, ItemKind, Lead, LeadKind, MerchantRow, PriceRow,
-  StampId, StampKind, StampResult, Tally, Teaser, Who,
+  PrizeNotice, StampId, StampKind, StampResult, Tally, TavernCount, Teaser, Who,
 } from "./types";
 import { STAMP_IDS } from "./types";
-import { bandOf, DEFAULT_KINDS, sentenceCase } from "./words";
+import { bandOf, DEFAULT_KINDS, sentenceCase, tidy } from "./words";
 
 const num = (v: unknown, d = 0): number => (typeof v === "number" && isFinite(v) ? v : typeof v === "string" && v.trim() !== "" && isFinite(+v) ? +v : d);
 const str = (v: unknown, d = ""): string => (typeof v === "string" ? v : v == null ? d : String(v));
 const arr = <T = any>(v: unknown): T[] => (Array.isArray(v) ? v : []);
 
-const ITEM_KINDS: ItemKind[] = ["rush", "sellout", "rank", "undercut", "fishery", "houses", "mover", "works", "busy", "plain", "arrival", "purse", "wars", "project", "window", "ring"];
+const ITEM_KINDS: ItemKind[] = ["rush", "sellout", "rank", "undercut", "fishery", "houses", "mover", "works", "busy", "plain", "arrival", "purse", "wars", "project", "window", "ring", "patron", "prize", "order"];
 /** other names the server (or a story's template) may give the same section */
-const KIND_ALIAS: Record<string, ItemKind> = { tournament: "wars", wars: "wars", lighthouse: "project", fund: "project", cart: "ring", carts: "ring", ring: "ring", cheer: "window", cheers: "window" };
+const KIND_ALIAS: Record<string, ItemKind> = {
+  tournament: "wars", wars: "wars", lighthouse: "project", fund: "project", cart: "ring", carts: "ring", ring: "ring", cheer: "window", cheers: "window",
+  patrons: "patron", endow: "patron", endowment: "patron", first_patron: "patron", plaque: "patron",
+  prize_cart: "prize", ring_prize: "prize", grand_order: "order", caravan_order: "order", caravan: "order",
+};
 const itemKind = (k: unknown): ItemKind => (typeof k === "string" ? (ITEM_KINDS.includes(k as ItemKind) ? (k as ItemKind) : KIND_ALIAS[k] ?? "plain") : "plain");
 const LEAD_KINDS: LeadKind[] = ["beat", "mover", "quiet"];
 
@@ -41,13 +45,14 @@ function normLead(l: any): Lead {
 
 /* The Docks call the water "the harbour"; editions printed before that say
    "the pond" or "the fishery". One name everywhere: set the Docks' word. */
-export const harbourWords = (t: string): string => t
+export const harbourWords = (t: string): string => tidy(t
   .replace(/\b(P|p)ond\b/g, (_m, c) => (c === "P" ? "Harbour" : "harbour"))
-  .replace(/\b(F|f)ishery\b/g, (_m, c) => (c === "F" ? "Harbour" : "harbour"));
+  .replace(/\b(F|f)ishery\b/g, (_m, c) => (c === "F" ? "Harbour" : "harbour")));
 
 const normItem = (it: any, i: number): Item => ({
   id: str(it?.id, `i${i + 1}`), kind: itemKind(it?.kind), headline: harbourWords(str(it?.headline)), text: harbourWords(str(it?.text)),
   who: normWho(it?.who), good: it?.good ? str(it.good) : null, art: it?.art ? str(it.art) : null,
+  cta: it?.cta && typeof it.cta.go === "string" && it.cta.go ? { label: str(it.cta.label, "Take a look"), go: str(it.cta.go) } : null,
 });
 
 const normPrice = (p: any): PriceRow => {
@@ -56,6 +61,7 @@ const normPrice = (p: any): PriceRow => {
     good: str(p?.good), name: str(p?.name, str(p?.good)), tier: str(p?.tier), close: num(p?.close), prev: p?.prev == null ? null : num(p.prev), delta,
     pct: num(p?.pct), dir: p?.dir === "up" || p?.dir === "down" ? p.dir : delta > 0 ? "up" : delta < 0 ? "down" : "flat", volume: num(p?.volume),
     trail: arr(p?.trail).map((n) => num(n)),
+    day_price: typeof p?.day_price === "number" && isFinite(p.day_price) ? p.day_price : null,
   };
 };
 
@@ -74,7 +80,7 @@ function normFishery(f: any): Fishery | null {
   const share = capacity > 0 ? stock / capacity : num(f.pct) / 100;
   return { stock, capacity, pct: num(f.pct), delta_pct: num(f.delta_pct), band: BANDS.includes(f.band) ? f.band : bandOf(share) };
 }
-const normTeaser = (t: any): Teaser | null => (t && t.title ? { kind: str(t.kind, "none"), title: str(t.title), detail: str(t.detail), art: t.art ? str(t.art) : null, in_days: num(t.in_days, 1) } : null);
+const normTeaser = (t: any): Teaser | null => (t && t.title ? { kind: str(t.kind, "none"), title: tidy(str(t.title)), detail: tidy(str(t.detail)), art: t.art ? str(t.art) : null, in_days: num(t.in_days, 1) } : null);
 
 export const emptyTally = (): Tally => ({ counts: { cheer: 0, laugh: 0, gasp: 0, clip: 0 }, total: 0, mine: null });
 
@@ -126,6 +132,25 @@ function normResult(r: any): StampResult {
   return { day: num(r?.day), item: str(r?.item), stamp: STAMP_IDS.includes(r?.stamp) ? r.stamp : null, removed: !!r?.removed, ...normTally(r) };
 }
 
+/** GET /puzzle -> the class count on today's board, or null when the read has none. */
+export function normTavern(r: any): TavernCount | null {
+  const c = r?.class;
+  if (!c || typeof c !== "object" || !(num(c.of) > 0)) return null;
+  const mine = r?.solved ? "solved" : r?.finished ? "missed" : "open";
+  return { solved: num(c.solved), finished: Math.max(num(c.finished), num(c.solved)), of: num(c.of), mine, day: r?.day == null ? null : num(r.day) };
+}
+
+/** GET /ring -> prize: only a cart still to come or still open is news. */
+export function normPrize(p: any): PrizeNotice | null {
+  if (!p || (p.status !== "soon" && p.status !== "open")) return null;
+  const piece = p.piece && typeof p.piece === "object" ? p.piece : null;
+  const name = piece?.name ? `${piece.grade_name ? `${str(piece.grade_name)} ` : ""}${str(piece.name)}` : p.kind === "trophy" ? "the Auctioneer's Gavel" : "something rare";
+  return {
+    status: p.status, name, line: tidy(str(p.line, `This week's prize cart: ${name}.`)), worth: num(p.worth), openPrice: num(p.open_price),
+    opensDay: p.opens_day == null ? null : num(p.opens_day), closesDay: p.closes_day == null ? null : num(p.closes_day),
+  };
+}
+
 function realApi(): CrierApi {
   const base = () => `/worlds/${game().wid}/crier`;
   return {
@@ -143,6 +168,8 @@ function realApi(): CrierApi {
       const [posts, boards, shops, board, docks] = await Promise.all([quiet("/crier"), quiet("/leaderboards"), quiet("/shops"), quiet("/market/board"), quiet("/docks")]);
       return composeOpening({ state: game().state, posts, boards, shops, board, docks });
     },
+    tavern: async () => normTavern(await api.maybe("GET", `/worlds/${game().wid}/puzzle`).catch(() => null)),
+    prize: async () => normPrize((await api.maybe("GET", `/worlds/${game().wid}/ring`).catch(() => null))?.prize),
     shopNames: async () => {
       const rows = await api.maybe("GET", `/worlds/${game().wid}/shops`).catch(() => null);
       const out: Record<string, string> = {};

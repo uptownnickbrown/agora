@@ -20,6 +20,9 @@ export const KICKER: Record<ItemKind, string> = {
   project: "The Lighthouse Fund",
   window: "Shop Row",
   ring: "The Auction Ring",
+  patron: "The Patrons' Wall",
+  prize: "Prize cart",
+  order: "The Caravan",
 };
 
 /** A painted icon for stories that are about a thing, not a person. */
@@ -31,18 +34,24 @@ export const KIND_ICON: Partial<Record<ItemKind, string>> = {
   busy: "/assets/ui/icon_scale.png",
   plain: "/assets/ui/icon_book.png",
   mover: "/assets/ui/icon_scale.png",
-  wars: "/assets/ui/icon_banner.png",
-  project: "/assets/ui/icon_lifering.png",
+  wars: "/assets/ui/icon_wars.png",
+  project: "/assets/ui/icon_lighthouse.png",
   window: "/assets/shopkit/window_box.webp",
   ring: "/assets/ui/bell.png",
+  patron: "/assets/ui/plaque_hub.png",
+  prize: "/assets/ui/bell.png",
+  order: "/assets/ui/crate_2.png",
 };
 
 /** The painting a story wears when the server did not name one. `at` is the focal point (object-position). */
 export const KIND_SCENE: Partial<Record<ItemKind, { src: string; at: string }>> = {
   wars: { src: "/assets/events/market_wars.png", at: "50% 40%" },
-  project: { src: "/assets/scenes/docks_water.webp", at: "92% 30%" },
+  project: { src: "/assets/events/lighthouse_fund.png", at: "50% 45%" },
   window: { src: "/assets/scenes/shop_row.webp", at: "50% 45%" },
   ring: { src: "/assets/scenes/auction_ring.webp", at: "60% 45%" },
+  prize: { src: "/assets/scenes/auction_ring.webp", at: "60% 45%" },
+  order: { src: "/assets/scenes/caravan_camp.webp", at: "50% 50%" },
+  patron: { src: "/assets/scenes/guild_hall.webp", at: "50% 50%" },
 };
 
 /** Where a story's button takes you when the server sent no button of its own. */
@@ -51,6 +60,9 @@ export const KIND_GO: Partial<Record<ItemKind, { label: string; go: string }>> =
   project: { label: "See the fund", go: "guild?room=lighthouse" },
   window: { label: "Visit Shop Row", go: "shop" },
   ring: { label: "To the Ring", go: "ring" },
+  prize: { label: "To the Ring", go: "ring" },
+  order: { label: "To the Caravan", go: "caravan" },
+  patron: { label: "See the Wall", go: "guild?room=patrons" },
 };
 
 /* A model likes Title Case. The server brings the lead back to sentence case,
@@ -126,6 +138,30 @@ export const DEFAULT_KINDS = [
 ] as const;
 
 export const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
+
+/* ───────── tidy type: the last pass over every line the paper prints ─────────
+   Big numbers get their commas (1,988, not 1988), a good whose name is plural
+   takes a plural verb ("Tools soar", not "Tools soars") and a singular count
+   ("1 garment", "every garment sold"), and a stray double full stop is set right. */
+const PLURAL_ONE: Record<string, string> = { tools: "tool", garments: "garment", tapestries: "tapestry", herbs: "bunch of herbs" };
+const PLURAL_RE = "(tools|garments|tapestries|herbs)";
+const VERBS = "soars|climbs|edges|jumps|leaps|slips|falls|drops|tumbles|rises|sinks|crashes|dips|slides|holds|is|has|goes|does|surges|sags|slumps|recovers|rallies|stays|sits|creeps|eases|firms|softens|plunges|spikes|doubles|halves";
+const VERB_PLURAL: Record<string, string> = { is: "are", has: "have", goes: "go", does: "do", rallies: "rally" };
+const plainVerb = (v: string): string => {
+  const low = v.toLowerCase();
+  const out = VERB_PLURAL[low] ?? (/(sh|ch|ss|x)es$/.test(low) ? low.slice(0, -2) : low.slice(0, -1));
+  return v[0] === v[0].toUpperCase() ? out.charAt(0).toUpperCase() + out.slice(1) : out;
+};
+export function tidy(text: string): string {
+  if (!text) return text;
+  return text
+    .replace(/(^|[^\d,.])(\d{4,})(?![\d,]|\.\d)/g, (_m, pre, n) => `${pre}${fmt(Number(n))}`)
+    .replace(new RegExp(`\\b1 ${PLURAL_RE}\\b`, "gi"), (_m, g) => `1 ${PLURAL_ONE[g.toLowerCase()]}`)
+    .replace(new RegExp(`\\b(every|each) ${PLURAL_RE}\\b`, "gi"), (_m, w, g) => `${w} ${PLURAL_ONE[g.toLowerCase()]}`)
+    .replace(new RegExp(`\\b${PLURAL_RE} (${VERBS})\\b`, "gi"), (_m, g, v) => `${g} ${plainVerb(v)}`)
+    .replace(/([^.])\.\.(?!\.)/g, "$1.")
+    .replace(/\s+—\s+/g, ": ");
+}
 
 /** "Day 21" for the arrows either side of the dateline. */
 export const dayLabel = (day: number | null | undefined) => (day == null ? "" : `Day ${day}`);

@@ -39,6 +39,8 @@ export type ItemKind =
   | "rush" | "sellout" | "rank" | "undercut" | "fishery" | "houses" | "mover" | "works" | "busy" | "plain"
   /* stage 4: the Market Wars, the lighthouse fund, the best window on the Row, the Auction Ring's carts */
   | "wars" | "project" | "window" | "ring"
+  /* stage 5: a patron's plaque or a new First Patron, the Ring's weekly prize cart, a Caravan grand order */
+  | "patron" | "prize" | "order"
   /* opening day only (composed here, see opening.ts) */
   | "arrival" | "purse";
 
@@ -67,6 +69,8 @@ export type PriceRow = {
   dir: "up" | "down" | "flat";
   volume: number;
   trail: number[];
+  /** stage 5: the day's price of record (what forecasts are judged on); null when the server does not send it */
+  day_price: number | null;
 };
 
 export type MerchantRow = {
@@ -120,7 +124,15 @@ export type Edition = {
   warsMeans?: string | null;
   /** the fund closed this day, and only just short */
   nearMiss?: NearMiss | null;
+  /** "What this means for you" under a scripted beat that is still in force (front.ts tidyLead) */
+  eventMeans?: string | null;
 };
+
+/** This week's prize cart at the Ring (GET /ring -> prize, STAGE5_API section 5), as the paper announces it. */
+export type PrizeNotice = { status: "soon" | "open"; line: string; name: string; worth: number; openPrice: number; opensDay: number | null; closesDay: number | null };
+
+/** The Tavern board's class count, from GET /puzzle (the board is the same for everyone today). */
+export type TavernCount = { solved: number; finished: number; of: number; mine: "solved" | "missed" | "open"; day: number | null };
 
 export type Cover = {
   day: number;
@@ -150,6 +162,10 @@ export type CrierApi = {
   opening: () => Promise<Edition | null>;
   /** what every shop is called right now, by player id (stored editions can be out of date) */
   shopNames: () => Promise<Record<string, string>>;
+  /** the Tavern board's class count today (GET /puzzle), or null */
+  tavern: () => Promise<TavernCount | null>;
+  /** this week's prize cart while it is announced or open (GET /ring -> prize), or null */
+  prize: () => Promise<PrizeNotice | null>;
 };
 
 /** The Market Wars as of one edition's close, re-told in points (the server's houses table is in coppers, which the Wars do not count). */

@@ -14,7 +14,13 @@
    slow=800           every call takes this many ms (see the waiting state)
    unseen=1           nothing stamped yet by anyone (lead stamps cleared)
    wars=1             the live Wars read (with variant=finale: houses in points, "What this means for you")
-   fund=miss|stop     the live lighthouse read: closed twenty short today / closes tonight twenty short   */
+   fund=miss|stop     the live lighthouse read: closed twenty short today / closes tonight twenty short
+   page=2             open on page two (the stories that did not make the front, and the tables)
+   variant=beat       the lead testers saw say one thing three times (a wordless quiet spell), with the type slips they listed
+   variant=stage5     a First Patron, the Ring's prize cart, a Caravan grand order, and the day's price in the table
+   yours=1            a story about you in the paper: it leads the front page's column
+   tavern=open|solved|missed   the Tavern board's class count on the front page
+   prize=soon|open    this week's prize cart at the Ring, announced on the front page (GET /ring -> prize)   */
 import React, { useEffect, useState } from "react";
 import type { Me } from "../../../api";
 import { FxLayer } from "../../../juice";
@@ -37,17 +43,29 @@ export function CrierLabPage() {
   useEffect(() => {
     const q = new URLSearchParams(location.search);
     const variant = q.get("variant");
-    resetMockCrier({ empty: variant === "empty", opening: variant === "opening", quiet: variant === "quiet", finale: variant === "finale", polish: variant === "polish", slow: Number(q.get("slow")) || 0 });
+    const tav = q.get("tavern");
+    resetMockCrier({
+      empty: variant === "empty", opening: variant === "opening", quiet: variant === "quiet", finale: variant === "finale", polish: variant === "polish", slow: Number(q.get("slow")) || 0,
+      beat: variant === "beat", stage5: variant === "stage5", yours: !!q.get("yours"), tavern: tav === "open" || tav === "solved" || tav === "missed" ? tav : null,
+      prize: q.get("prize") === "soon" || q.get("prize") === "open" ? (q.get("prize") as "soon" | "open") : null,
+    });
     const day = Number(q.get("day")) || FIXTURE_LATEST;
     const unread = Number(q.get("unread")) || 0;
+    // the morning after the newest paper, with the quiet spell on tools and garments in force from that day
+    const base = fixtureState();
+    const st: any = { ...base, world: { ...base.world, day: FIXTURE_LATEST + 1,
+      conditions: variant === "beat" ? [{ kind: "slump", title: "A quiet spell falls over the market.", goods: ["tools", "garments"], since_day: FIXTURE_LATEST, until_day: FIXTURE_LATEST + 1, art: null }] : base.world.conditions } };
+    if (unread) st.badges = { ...(base.badges ?? {}), crier_unread: unread };
+    const params: Record<string, string> = day === FIXTURE_LATEST ? {} : { day: String(day) };
+    if (q.get("page") === "2") Object.assign(params, { day: String(day), page: "2" });
     useGame.setState({
-      wid: FIXTURE_WID, status: "ready", offline: true, state: unread ? { ...fixtureState(), badges: { ...(fixtureState().badges ?? {}), crier_unread: unread } } : fixtureState(),
+      wid: FIXTURE_WID, status: "ready", offline: true, state: st,
       signals: {
         ...fixtureSignals, loadedAt: Date.now(),
         wars: q.get("wars") ? FIXTURE_WARS : null,
         project: q.get("fund") === "miss" ? FIXTURE_PROJECT_MISS : q.get("fund") === "stop" ? FIXTURE_PROJECT_STOP : null,
       }, place: "crier", from: null, crierSeenDay: 22, moments: [],
-      params: day === FIXTURE_LATEST ? {} : { day: String(day) },
+      params,
       refresh: async () => useGame.getState().state,
       refreshSignals: async () => {},
       checkDawn: async () => false,
@@ -70,6 +88,12 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "The lighthouse fund closed twenty short", q: "fund=miss" },
   { label: "Stop press: the fund closes tonight", q: "fund=stop" },
   { label: "Three papers waiting to be read", q: "unread=3" },
+  { label: "Page two: the rest of the stories and the tables", q: "page=2" },
+  { label: "A story about you leads the column; the Tavern's count", q: "yours=1&tavern=open" },
+  { label: "The quiet spell told once, type tidied", q: "variant=beat&tavern=solved" },
+  { label: "Stage 5: First Patron, prize cart, grand order, day's price", q: "variant=stage5" },
+  { label: "Stage 5 page two: the day's price of record", q: "variant=stage5&page=2" },
+  { label: "Stage 5: this week's prize cart announced", q: "prize=open&tavern=missed" },
   { label: "Day 0: the Opening Day Extra", q: "variant=opening" },
   { label: "The first morning, nothing to print from", q: "variant=empty" },
   { label: "The optional rewrite lands (wait six seconds)", q: "variant=polish" },

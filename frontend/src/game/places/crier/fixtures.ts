@@ -2,10 +2,10 @@
    see editions.data.ts) laid out as consecutive days, a few stamps already on
    them, and an in-memory server so the Lab can press stamps, flip pages and
    open the paper with no backend. */
-import { normEdition } from "./api";
+import { normEdition, normPrize } from "./api";
 import { RAW_EDITIONS } from "./editions.data";
 import { composeOpening, type OpeningReads } from "./opening";
-import type { Cover, CoverList, CrierApi, Edition, StampId, StampResult, Tally } from "./types";
+import type { Cover, CoverList, CrierApi, Edition, StampId, StampResult, Tally, TavernCount } from "./types";
 import { STAMP_IDS } from "./types";
 
 export const FIXTURE_LATEST = 24;
@@ -78,6 +78,57 @@ export function finaleEdition(base: Edition): Edition {
   return normEdition(e);
 }
 
+/** The lead playtesters found saying one thing three times: a scripted quiet spell with no words of its own, the server's
+    "Meanwhile..." line under it, the same move in the Market story, and the type slips they listed (1988, "Tools soars",
+    "1 garments", a double full stop). The Lab sets a slump on tools and garments in force from this day (CrierLab). */
+export function beatEdition(base: Edition): Edition {
+  const e: any = JSON.parse(JSON.stringify(base));
+  const wool = e.prices.find((p: any) => p.good === "wool") ?? e.prices[0];
+  wool.close = 12; wool.prev = 8; wool.delta = 4; wool.dir = "up"; wool.pct = 50;
+  for (const [g, c, d] of [["tools", 284, -96], ["garments", 184, -62]] as const) {
+    const row = e.prices.find((p: any) => p.good === g);
+    if (row) { row.close = c; row.prev = c - d; row.delta = d; row.dir = "down"; row.pct = Math.round((d / (c - d)) * 1000) / 10; }
+  }
+  e.lead = { kind: "beat", headline: "A quiet spell falls over the market", lede: "The Crier has it on good authority, and the authority was standing right there.",
+    body: ["Meanwhile wool closed at 12 coppers, up 4 coppers on the day."], art: null, good: null, scripted: true, polished: false };
+  e.items = [
+    { id: "i1", kind: "mover", headline: "Tools soars to 358!", text: "Up 74 coppers on yesterday. Sellers noticed first, buyers second..", who: null, good: "tools", art: null },
+    { id: "i2", kind: "mover", headline: "Wool edges up to 12 coppers", text: "Up 4 coppers on yesterday. Sellers noticed first, buyers second.", who: null, good: "wool", art: null },
+    { id: "i3", kind: "rush", headline: "Lena's shop had the queue out the door", text: "14 sold, 1988 coppers banked, and the awning is reported to be smug.",
+      who: { player_id: "p-lena", name: "Lena F.", shop_name: "Lena's", shop: "Lena's", portrait: "avatars/a05", rank: null, house: null }, good: null, art: null },
+    { id: "i4", kind: "sellout", headline: "Nothing left on the garments shelf at The Brass Button", text: "1 garments went home with a happy customer. A levy of 23 coppers on every garments sold did not slow anyone down.",
+      who: { player_id: "p-zoe", name: "Zoe M.", shop_name: "The Brass Button", shop: "The Brass Button", portrait: "avatars/a09", rank: null, house: null }, good: null, art: null },
+    { id: "i5", kind: "houses", headline: "Lantern holds the front of the table", text: "Ahead of Anchor by 5596 coppers. Everyone behind has a plan, and some of them are even good ones.", who: null, good: null, art: null },
+  ];
+  return normEdition(e);
+}
+
+/** Stage 5's new stories: a First Patron, the Ring's weekly prize cart and a Caravan grand order, with the day's price of record. */
+export function stage5Edition(base: Edition): Edition {
+  const e: any = JSON.parse(JSON.stringify(base));
+  for (const p of e.prices) p.day_price = Math.max(1, Math.round(p.close * (p.delta > 0 ? 0.96 : 1.03)));
+  const who = (id: string, name: string, shop: string, portrait: string) => ({ player_id: id, name, shop_name: shop, shop, portrait, rank: null, house: null });
+  e.items = [
+    { id: "s1", kind: "patron", headline: "The Velvet Bolt is the town's First Patron", text: "Priya endowed the market clock's upkeep for 9,000 coppers, and the brass plaque went up before lunch. Lena held the title for three days.", who: who("p-priya", "Priya S.", "The Velvet Bolt", "avatars/a08"), good: null, art: null },
+    { id: "s2", kind: "prize_cart", headline: "A prize cart at the Ring this week", text: "Madam Gavel will ring one Fine awning, and only once. Rivals are already circling.", who: null, good: null, art: null },
+    { id: "s3", kind: "grand_order", headline: "A grand order: 20 garments by tomorrow's close", text: "A caravan from the coast wants 20 garments and will pay 4,200 coppers for the lot. One merchant can fill it.", who: null, good: "garments", art: null, cta: { label: "See the order", go: "caravan" } },
+    ...e.items.slice(0, 2),
+  ];
+  return normEdition(e);
+}
+
+/** A story about you (the Lab's fixture player) in the day's paper: it leads the front page's column. */
+export function yoursEdition(base: Edition): Edition {
+  const e: any = JSON.parse(JSON.stringify(base));
+  const rush = e.items.find((i: any) => i.kind === "rush") ?? e.items[0];
+  if (rush) {
+    rush.who = { ...(rush.who ?? {}), player_id: "fixture-player", name: "Maya Okafor", shop_name: "The Merry Shuttle", shop: "The Merry Shuttle", portrait: "avatars/a07" };
+    rush.headline = "The Merry Shuttle had the queue out the door";
+    rush.text = "15 sold, 3076 coppers banked, and the awning is reported to be smug.";
+  }
+  return normEdition(e);
+}
+
 /** A pretend first morning: the press has nothing to print yet. */
 export const EMPTY_LIST: CoverList = { latest: null, covers: [], kinds: [] };
 
@@ -140,8 +191,14 @@ let blank = false;
 let extra = false;
 const fresh = () => (world ??= build());
 
-export function resetMockCrier(opts: { empty?: boolean; opening?: boolean; quiet?: boolean; finale?: boolean; slow?: number; polish?: boolean } = {}) {
+export function resetMockCrier(opts: { empty?: boolean; opening?: boolean; quiet?: boolean; finale?: boolean; slow?: number; polish?: boolean;
+  beat?: boolean; stage5?: boolean; yours?: boolean; tavern?: TavernCount["mine"] | null; prize?: "soon" | "open" | null } = {}) {
   world = build();
+  tavernMine = opts.tavern ?? null;
+  prizeStatus = opts.prize ?? null;
+  if (opts.beat) world[FIXTURE_LATEST] = beatEdition(world[FIXTURE_LATEST]);
+  if (opts.stage5) world[FIXTURE_LATEST] = stage5Edition(world[FIXTURE_LATEST]);
+  if (opts.yours) world[FIXTURE_LATEST] = yoursEdition(world[FIXTURE_LATEST]);
   blank = !!opts.empty || !!opts.opening;
   extra = !!opts.opening;
   polishing = !!opts.polish;
@@ -152,6 +209,8 @@ export function resetMockCrier(opts: { empty?: boolean; opening?: boolean; quiet
 }
 
 let slowMs = 0;
+let tavernMine: TavernCount["mine"] | null = null;
+let prizeStatus: "soon" | "open" | null = null;
 let polishing = false;
 let opened = false;
 const wait = (ms = slowMs) => new Promise<void>((r) => setTimeout(r, ms));
@@ -199,6 +258,12 @@ export function mockCrier(): CrierApi {
     },
     opening: async () => { await wait(); return extra ? composeOpening(OPENING_READS) : null; },
     shopNames: async () => ({}),
+    prize: async () => (prizeStatus ? normPrize({
+      week: 4, status: prizeStatus, opens_day: FIXTURE_LATEST + (prizeStatus === "soon" ? 2 : 0), closes_day: FIXTURE_LATEST + 4, kind: "piece",
+      piece: { id: "olive_tree", name: "Olive Tree", grade: 1, grade_name: "Fine" }, worth: 3000, open_price: 3600,
+      line: "This week's prize cart: a Fine Olive Tree. The price falls until somebody takes it.",
+    }) : null),
+    tavern: async () => (tavernMine ? { solved: tavernMine === "solved" ? 4 : 3, finished: 5, of: 12, mine: tavernMine, day: FIXTURE_LATEST + 1 } : null),
   };
 }
 

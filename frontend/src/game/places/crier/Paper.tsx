@@ -9,7 +9,8 @@ import { reducedMotion } from "../../../juice";
 import { Art, Btn, cx, GoodIcon, Icon, Meter, Portrait } from "../../../ui";
 import { portraitUrl } from "../../model";
 import { InkMark, Stamps } from "./Stamps";
-import type { Arrival, Edition, House, HouseRow, Item, ItemKind, MerchantRow, NearMiss, PriceRow, StampId, StopPress as StopPressT, Tally, WarsDay } from "./types";
+import { ordinal, standingOf, type Contents } from "./front";
+import type { Arrival, Edition, House, HouseRow, Item, ItemKind, MerchantRow, NearMiss, PriceRow, PrizeNotice, StampId, StopPress as StopPressT, Tally, TavernCount, WarsDay } from "./types";
 import { artUrl, bandName, countWord, fmt, harbourDrift, KICKER, KIND_GO, KIND_ICON, KIND_SCENE, leadArt } from "./words";
 
 type Press = (item: string, stamp: StampId, at: Element) => void;
@@ -33,7 +34,7 @@ export function Masthead({ e }: { e: Edition }) {
   );
 }
 
-export function Dateline({ e, onFlip }: { e: Edition; onFlip: (day: number, dir: 1 | -1) => void }) {
+export function Dateline({ e, onFlip, today }: { e: Edition; onFlip: (day: number, dir: 1 | -1) => void; today?: number | null }) {
   const { prev, next } = e.nav;
   if (e.special) {
     return (
@@ -45,17 +46,19 @@ export function Dateline({ e, onFlip }: { e: Edition; onFlip: (day: number, dir:
       </div>
     );
   }
+  // one day number per edition: the arrows say which way, never another day's number beside this one
+  const fresh = today != null && e.day === today - 1;
   return (
     <nav className="a2-cr-date" aria-label="Editions">
       <button type="button" className="a2-cr-flip" disabled={prev == null} onClick={() => prev != null && onFlip(prev, 1)} aria-label={prev != null ? `Earlier edition, day ${prev}` : "No earlier edition"}>
-        <Icon.chevron className="a2-cr-flip__ic is-left" /><span>Day {prev ?? e.day - 1}</span>
+        <Icon.chevron className="a2-cr-flip__ic is-left" /><span>Earlier</span>
       </button>
       <div className="a2-cr-date__mid">
         <b>{e.dateline.split(/(?<=,)\s+/).map((part, i) => <span key={i}>{i ? " " : ""}{part}</span>)}</b>
-        {e.masthead.price_line && <small>{e.masthead.price_line}</small>}
+        {fresh ? <small className="is-fresh">Last night's paper</small> : e.masthead.price_line && <small>{e.masthead.price_line}</small>}
       </div>
       <button type="button" className="a2-cr-flip is-next" disabled={next == null} onClick={() => next != null && onFlip(next, -1)} aria-label={next != null ? `Later edition, day ${next}` : "This is the latest edition"}>
-        <span>{next != null ? `Day ${next}` : "Latest"}</span><Icon.chevron className="a2-cr-flip__ic" />
+        <span>{next != null ? "Later" : "Latest"}</span><Icon.chevron className="a2-cr-flip__ic" />
       </button>
     </nav>
   );
@@ -167,14 +170,14 @@ export function StopPress({ s, onGo }: { s: StopPressT; onGo: () => void }) {
 }
 
 /** "What this means for you" under Wars news: said for where the Wars stand now, never "every trade counts". */
-export function WarsMeans({ text, onGo }: { text: string; onGo?: () => void }) {
+export function WarsMeans({ text, onGo, go = "See the race" }: { text: string; onGo?: () => void; go?: string }) {
   return (
     <aside className="a2-cr-means" aria-label="What this means for you">
       <img src="/assets/pip/pip_talking.png" alt="" />
       <div>
         <b>What this means for you</b>
         <p>{text}</p>
-        {onGo && <button type="button" className="a2-cr-means__go" onClick={onGo}>See the race<Icon.chevron size={14} /></button>}
+        {onGo && <button type="button" className="a2-cr-means__go" onClick={onGo}>{go}<Icon.chevron size={14} /></button>}
       </div>
     </aside>
   );
@@ -191,19 +194,19 @@ function Face({ it }: { it: Item }) {
 }
 
 /** The stories that are about the town's big occasions wear a painting of their own. */
-const SCENIC: ItemKind[] = ["wars", "project", "window", "ring"];
+const SCENIC: ItemKind[] = ["wars", "project", "window", "ring", "prize", "order"];
 
-export function Story({ e, it, tally, onPress, busy, onGo }: { e: Edition; it: Item; tally?: Tally; onPress: Press; busy: boolean; onGo?: (place: string) => void }) {
+export function Story({ e, it, tally, onPress, busy, onGo, yours }: { e: Edition; it: Item; tally?: Tally; onPress: Press; busy: boolean; onGo?: (place: string) => void; yours?: boolean }) {
   const art = artUrl(it.art);
   // a painting the lead already wears is not hung twice on the same page
   const scenic = SCENIC.includes(it.kind) && !(it.kind === "wars" && artUrl(e.lead.art) === KIND_SCENE.wars?.src) ? KIND_SCENE[it.kind] : undefined;
   const cta = it.cta ?? KIND_GO[it.kind];
   return (
-    <article className={cx("a2-cr-item", it.who?.player_id && e.arrivals?.[0]?.you && e.arrivals[0].player_id === it.who.player_id && "is-yours")} data-kind={it.kind}>
+    <article className={cx("a2-cr-item", (yours || (it.who?.player_id && e.arrivals?.[0]?.you && e.arrivals[0].player_id === it.who.player_id)) && "is-yours")} data-kind={it.kind}>
       <div className="a2-cr-item__top">
         <Face it={it} />
         <div className="a2-cr-item__txt">
-          <span className="a2-cr-kick">{KICKER[it.kind]}{it.kind === "wars" && <Crest house={it.who?.house ?? null} size={16} />}</span>
+          <span className="a2-cr-kick">{yours && <em className="a2-cr-kick__you">That's you</em>}{KICKER[it.kind]}{it.kind === "wars" && <Crest house={it.who?.house ?? null} size={16} />}</span>
           <h4>{it.headline}</h4>
         </div>
       </div>
@@ -241,16 +244,18 @@ function Spark({ trail, dir }: { trail: number[]; dir: PriceRow["dir"] }) {
 
 export function PriceTable({ rows, lead, live }: { rows: PriceRow[]; lead: string | null; live?: boolean }) {
   if (!rows.length) return null;
+  // stage 5: the day's price (the one forecasts are judged on) is the price of record when the server sends it
+  const dayPrice = !live && rows.some((p) => p.day_price != null);
   return (
-    <section className="a2-cr-box a2-cr-prices" aria-label="The price table">
-      <h4 className="a2-cr-box__h">The Price Table<small>{live ? "coppers, right now" : "coppers, at the close"}</small></h4>
+    <section className="a2-cr-box a2-cr-prices" aria-label="The price table" id="a2-cr-prices">
+      <h4 className="a2-cr-box__h">The Price Table<small>{live ? "coppers, right now" : dayPrice ? "coppers, the day's price" : "coppers, at the close"}</small></h4>
       <ul>
         {rows.map((p) => (
           <li key={p.good} className={cx(p.good === lead && "is-lead")} data-dir={p.dir}>
             <GoodIcon good={p.good} size={26} />
             <span className="a2-cr-prices__name">{p.name}</span>
             <Spark trail={p.trail} dir={p.dir} />
-            <b className="a2-cr-prices__close a2-num">{fmt(p.close)}</b>
+            <b className="a2-cr-prices__close a2-num">{fmt(dayPrice ? p.day_price ?? p.close : p.close)}</b>
             <span className="a2-cr-prices__d a2-num" aria-label={p.delta === 0 ? "unchanged" : `${p.delta > 0 ? "up" : "down"} ${Math.abs(p.delta)}`}>
               {p.delta === 0 ? "" : <>{p.delta > 0 ? <Icon.up size={11} /> : <Icon.down size={11} />}{fmt(Math.abs(p.delta))}</>}
             </span>
@@ -285,7 +290,7 @@ export function Standings({ e }: { e: Edition }) {
   if (!s.merchants.length && !s.houses.length) return null;
   const top = Math.max(1, ...s.houses.map((h) => h.net_worth));
   return (
-    <section className="a2-cr-box a2-cr-stand" aria-label="The merchants' table">
+    <section className="a2-cr-box a2-cr-stand" aria-label="The merchants' table" id="a2-cr-table">
       <h4 className="a2-cr-box__h">The Merchants' Table<small>{e.special ? "as they arrived" : "by worth at the close"}</small></h4>
       <ol>
         {s.merchants.map((m) => <MerchantLine key={m.player_id} m={m} />)}
@@ -404,5 +409,106 @@ export function Tomorrow({ e }: { e: Edition }) {
       <b>{t.title}</b>
       {t.detail && <p>{t.detail}</p>}
     </aside>
+  );
+}
+
+/* ───────── stage 5 round: the front page and the inside page ───────── */
+
+/** Where you stand, on the front page: the line a reader looks for first. */
+export function YourLine({ e, me, onTable }: { e: Edition; me: { name: string; portrait: string | null } | null; onTable: () => void }) {
+  const s = standingOf(e);
+  if (!s) return null;
+  const myHouse = e.wars?.rows.findIndex((r) => r.you) ?? -1;
+  const house = myHouse >= 0 ? e.wars!.rows[myHouse] : null;
+  return (
+    <section className="a2-cr-you" aria-label="Your line in the paper">
+      <span className="a2-cr-you__kick">Your line in the paper</span>
+      <div className="a2-cr-you__row">
+        <Portrait name={me?.name ?? "You"} src={portraitUrl(me?.portrait ?? null)} size={52} />
+        <div className="a2-cr-you__txt">
+          <b><span className="a2-cr-you__pos a2-num">{ordinal(s.pos)}</span> of {s.of} on the Merchants' Table</b>
+          <small>
+            {s.move > 0 ? <em className="is-up">Up {s.move} {s.move === 1 ? "place" : "places"}.</em> : s.move < 0 ? <em className="is-down">Down {-s.move} {s.move === -1 ? "place" : "places"}.</em> : null}
+            {" "}{fmt(s.worth)} in coppers and goods at the close.
+          </small>
+          {house && <small className="a2-cr-you__wars"><Crest house={house.house} size={16} />{house.house.short} {ordinal(myHouse + 1)} in the Market Wars, {fmt(house.points)} points</small>}
+        </div>
+      </div>
+      <button type="button" className="a2-cr-you__go" onClick={onTable}>See the whole table<Icon.chevron size={14} /></button>
+    </section>
+  );
+}
+
+/** The Tavern board's class count: who has cracked today's board, so a classmate's go is felt from the paper. */
+export function TavernBox({ t, onGo }: { t: TavernCount; onGo: () => void }) {
+  const head = t.solved > 0
+    ? `${t.solved === 1 ? "One" : countWord(t.solved).replace(/^./, (c) => c.toUpperCase())} of ${t.of} ${t.solved === 1 ? "has" : "have"} cracked today's board`
+    : t.finished > 0 ? "Today's board has beaten everyone so far" : "Nobody has cracked today's board yet";
+  const line = t.mine === "solved" ? "You are one of them. Tomorrow's board goes up at dawn."
+    : t.mine === "missed" ? "It beat you today. Tomorrow's board goes up at dawn."
+    : t.solved > 0 ? "Your go is waiting, with four mistakes to spare." : "Be the first name on the slate.";
+  return (
+    <section className={cx("a2-cr-tav", t.mine === "open" && "is-open")} aria-label="At the Tavern">
+      <Art className="a2-cr-tav__art" src="/assets/scenes/tavern.webp" alt="" />
+      <div className="a2-cr-tav__txt">
+        <span className="a2-cr-kick">At the Tavern</span>
+        <b>{head}</b>
+        <small>{line}</small>
+        {t.of > 0 && (
+          <span className="a2-cr-tav__slate" aria-hidden>
+            {Array.from({ length: Math.min(t.of, 24) }, (_, i) => <i key={i} className={i < t.solved ? "is-in" : i < t.finished ? "is-out" : ""} />)}
+          </span>
+        )}
+      </div>
+      {t.mine === "open" && <Btn size="sm" variant="paper" className="a2-cr-tav__go" onClick={onGo}>Try the board<Icon.chevron size={14} /></Btn>}
+    </section>
+  );
+}
+
+/** This week's prize cart at the Ring, announced: the one cart worth waking up for. */
+export function PrizeBox({ p, today, onGo }: { p: PrizeNotice; today: number | null; onGo: () => void }) {
+  const when = p.status === "soon"
+    ? (p.opensDay != null && today != null ? (p.opensDay - today <= 1 ? "It rolls in tomorrow." : `It rolls in on day ${p.opensDay}.`) : "It rolls in soon.")
+    : (p.closesDay != null && today != null ? (p.closesDay <= today ? "Last day to ring for it." : `Open until day ${p.closesDay}, unless somebody takes it first.`) : "Open now, until somebody takes it.");
+  return (
+    <section className="a2-cr-tav a2-cr-prize" aria-label="The prize cart">
+      <Art className="a2-cr-tav__art" src="/assets/scenes/auction_ring.webp" alt="" />
+      <div className="a2-cr-tav__txt">
+        <span className="a2-cr-kick">The Auction Ring</span>
+        <b>A prize cart: {p.name}</b>
+        <small>{p.line} {when}{p.worth > 0 ? ` Worth about ${fmt(p.worth)} coppers.` : ""}</small>
+      </div>
+      {p.status === "open" && <Btn size="sm" variant="paper" className="a2-cr-tav__go" onClick={onGo}>To the Ring<Icon.chevron size={14} /></Btn>}
+    </section>
+  );
+}
+
+/** "Turn the page": what is inside, each line a reason to turn it. */
+export function TurnPage({ contents, onTurn }: { contents: Contents; onTurn: () => void }) {
+  if (!contents.length) return null;
+  return (
+    <button type="button" className="a2-cr-turn" onClick={onTurn} aria-label={`Turn the page. Inside: ${contents.map((c) => c.text).join(". ")}`}>
+      <span className="a2-cr-turn__h"><span>Inside the paper</span><b>Turn the page<Icon.chevron size={18} /></b></span>
+      <ul aria-hidden>
+        {contents.map((c) => (
+          <li key={c.key}>
+            {c.icon.good ? <GoodIcon good={c.icon.good} size={24} /> : <Art src={c.icon.art ?? ""} alt="" />}
+            <span>{c.text}</span>
+          </li>
+        ))}
+      </ul>
+      <span className="a2-cr-turn__curl" aria-hidden />
+    </button>
+  );
+}
+
+/** The top of the inside page: back to the front, and which paper this is. */
+export function InsideHead({ e, onFront }: { e: Edition; onFront: () => void }) {
+  return (
+    <div className="a2-cr-inhead">
+      <button type="button" className="a2-cr-flip" onClick={onFront}><Icon.chevron className="a2-cr-flip__ic is-left" /><span>Front page</span></button>
+      <div className="a2-cr-inhead__mid"><b>{e.masthead.title}</b><small>{e.dateline}, page two</small></div>
+      <span className="a2-cr-inhead__pad" aria-hidden />
+    </div>
   );
 }
