@@ -13,7 +13,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../juice";
-import { Art, Btn, cx, GoodIcon, Icon, Tag } from "../../ui";
+import { Art, Btn, cx, finePointer, GoodIcon, Icon, pointerWords, Tag, useModalKeys } from "../../ui";
 import { ProfileFields, ShopSign, useProfileEditor } from "../hud/profile";
 import { errandsOf } from "../model";
 import { resolvePlace } from "../places";
@@ -89,15 +89,49 @@ const PIP: Record<string, string> = {
 
 /* ───────── the scenes ───────── */
 
+/* The keyboard: Tab stays inside the scene, Escape is "Skip the tour", and Enter or Space press the scene's
+   primary button. With a mouse the primary button takes focus as soon as it can be pressed (the wagon's waits
+   for the haul); a phone never gets a focus ring it did not ask for. Typing in the name field is never interrupted. */
+function useSceneKeys(ref: React.RefObject<HTMLDivElement>, step: ArrivalStep, skip: () => void) {
+  useModalKeys(ref, true, skip);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const primary = () => node.querySelector<HTMLButtonElement>(".a2-arr__foot .a2-btn:not(:disabled)");
+    const lost = () => { const a = document.activeElement; return !a || a === document.body || a === node || !node.contains(a); };
+    const fine = finePointer();
+    let n = 0;
+    const t = window.setInterval(() => {
+      n += 1;
+      const btn = primary();
+      if (btn && lost()) {
+        if (fine) btn.focus({ preventScroll: true });
+        else if (document.activeElement !== node) node.focus({ preventScroll: true });
+      }
+      if (n > 40) window.clearInterval(t);
+    }, 150);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      if (document.activeElement !== node && document.activeElement !== document.body) return;
+      const btn = primary();
+      if (btn) { e.preventDefault(); btn.click(); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => { window.clearInterval(t); document.removeEventListener("keydown", onKey); };
+  }, [ref, step]);
+}
+
 function Scenes({ step }: { step: ArrivalStep }) {
   const state = useGame((s) => s.state);
-  const still = reducedMotion();
+  const ref = useRef<HTMLDivElement>(null);
+  const skip = () => { sfx.play("page"); arrival().finish(); };
+  useSceneKeys(ref, step, skip);
   if (!state) return null;
   return createPortal(
-    <div className="a2 a2-arr" data-step={step} role="dialog" aria-modal="true" aria-label="Welcome to the Agora">
+    <div ref={ref} tabIndex={-1} className="a2 a2-arr" data-step={step} role="dialog" aria-modal="true" aria-label="Welcome to the Agora">
       <div className="a2-arr__bg" />
       <div className="a2-arr__veil" />
-      <button type="button" className="a2-arr__skip" onClick={() => { sfx.play("page"); arrival().finish(); }}>Skip the tour</button>
+      <button type="button" className="a2-arr__skip" onClick={skip}>Skip the tour</button>
       <div className="a2-arr__dots" aria-hidden="true">
         {["gate", "face", "wagon"].map((k) => <i key={k} className={cx(k === step && "is-on")} />)}
       </div>
@@ -284,10 +318,10 @@ function pickTarget(place: string, apt: string, aptName: string): Target {
     return { el, kind: "market", text: (arrival().late ? GUIDE_LATE.market : GUIDE.market)(aptName.toLowerCase()) };
   }
   const sell = q('[data-arrival="sell-now"]');
-  if (sell) return { el: sell, kind: "sell", text: GUIDE.sell };
+  if (sell) return { el: sell, kind: "sell", text: pointerWords(GUIDE.sell) };
   const side = q('[data-arrival="sell-side"]');
   if (side && !q('[data-arrival="sell-side"].is-on, [data-arrival="sell-side"][aria-pressed="true"], [data-arrival="sell-side"][aria-selected="true"]')) {
-    return { el: side, kind: "side", text: GUIDE.side };
+    return { el: side, kind: "side", text: pointerWords(GUIDE.side) };
   }
   const good = q(`[data-arrival="good-${apt}"]`);
   if (good) return { el: good, kind: "good", text: GUIDE.good(aptName.toLowerCase()) };

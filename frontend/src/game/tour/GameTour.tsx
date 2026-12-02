@@ -13,7 +13,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { reducedMotion, sfx } from "../../juice";
-import { cx } from "../../ui";
+import { cx, pointerWords } from "../../ui";
 import { useArrival } from "../arrival/flow";
 import { useGame } from "../store";
 import "./tour.css";
@@ -83,7 +83,7 @@ function pickView(stop: StopId, place: string, next: () => void, end: () => void
       if (seen.dealt) return { el: null, text: "Sold. The keenest buyer pays first, and each one after pays a little less.", cta: { label: "One more stop", go: next } };
       return { el: dock, text: "Sell a few and watch the price give way under you.", cta: { label: "One more stop", go: next } };
     }
-    return { el: null, text: "Tap any good to walk its lane. Sell a few and watch the price give way under you.", cta: { label: "One more stop", go: next } };
+    return { el: null, text: pointerWords("Tap any good to walk its lane. Sell a few and watch the price give way under you."), cta: { label: "One more stop", go: next } };
   }
   return {
     el: null,

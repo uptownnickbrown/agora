@@ -24,6 +24,9 @@ export function ArrivalSection() {
         <Frame label="The Market lesson after the grand opening, phone" w={390} h={844} scale={0.6} src={shellUrl({ arrival: "guide", late: 1, variant: "day" })} />
         <Frame label="Its last word, phone" w={390} h={844} scale={0.6} src={shellUrl({ arrival: "cheer", late: 1, variant: "day" })} />
         <Frame label="Guide, desktop" w={1280} h={800} scale={0.5} src={shellUrl({ arrival: "guide", variant: "day" })} />
+        <Frame label="Name the shop on a short phone (Safari's real iPhone height)" w={390} h={664} scale={0.6} src={shellUrl({ arrival: "face", variant: "day" })} />
+        <Frame label="Name the shop, 360 by 640" w={360} h={640} scale={0.6} src={shellUrl({ arrival: "face", variant: "day" })} />
+        <Frame label="A tablet or narrow window: the phone layout in a centred column" w={820} h={1180} scale={0.4} src={shellUrl({ variant: "day", place: "market" })} />
       </div>
     </>
   );

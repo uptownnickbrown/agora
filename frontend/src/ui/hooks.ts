@@ -19,6 +19,29 @@ export function useIsDesktop(): boolean {
   return useMedia(DESKTOP_QUERY);
 }
 
+/** A mouse or trackpad (hover and a fine pointer): pick "Click" over "Tap", focus a primary button for the keyboard. */
+export const FINE_POINTER_QUERY = "(hover: hover) and (pointer: fine)";
+export function useFinePointer(): boolean {
+  return useMedia(FINE_POINTER_QUERY);
+}
+export function finePointer(): boolean {
+  try { return window.matchMedia(FINE_POINTER_QUERY).matches; } catch { return false; }
+}
+/** "Tap" on a touch screen, "Click" with a mouse. Lower case with `{ lower: true }`. */
+export function tapWord(opts?: { lower?: boolean }): string {
+  const w = finePointer() ? "Click" : "Tap";
+  return opts?.lower ? w.toLowerCase() : w;
+}
+
+/** Touch words for a mouse: "Tap" becomes "Click" and "Swipe along" becomes "Scroll along" when the pointer is
+    fine. Leaves the text alone on a phone. `pointerWords("Tap anywhere")` -> "Click anywhere". */
+export function pointerWords(text: string): string;
+export function pointerWords(text: string | null | undefined): string | null | undefined;
+export function pointerWords(text: string | null | undefined) {
+  if (!text || !finePointer()) return text;
+  return text.replace(/\bTap\b/g, "Click").replace(/\btap\b/g, "click").replace(/\bSwipe\b/g, "Scroll").replace(/\bswipe\b/g, "scroll");
+}
+
 /** True for `ms` after `trigger` changes (skipping the first render). Handy
     for one-shot CSS classes. */
 export function useFlash(trigger: unknown, ms = 400): boolean {
@@ -57,6 +80,8 @@ export function useModalKeys(el: React.RefObject<HTMLElement>, active: boolean, 
         'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])');
       if (!items.length) { e.preventDefault(); return; }
       const first = items[0], last = items[items.length - 1];
+      // Focus that slipped out (to the page behind, or to a button that has since left) comes back inside.
+      if (!node.contains(document.activeElement)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); return; }
       if (e.shiftKey && (document.activeElement === first || document.activeElement === node)) { e.preventDefault(); last.focus(); }
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     };

@@ -13,7 +13,7 @@ import React, { useEffect, useReducer, useRef } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { fx, haptic, reducedMotion, RollNumber, sfx } from "../../juice";
-import { Art, Btn, Eyebrow, Icon, Portrait, useModalKeys } from "../../ui";
+import { Art, Btn, Eyebrow, Icon, Portrait, pointerWords, useModalKeys } from "../../ui";
 import { useArrival } from "../arrival/flow";
 import { honourFor } from "../hud/honours";
 import { useGame } from "../store";
@@ -74,7 +74,7 @@ export function MomentFrame({ ctx, dots, at = 0, skip, foot, hint = "Tap to cont
       <div className={wide ? "a2-moment__body is-wide" : "a2-moment__body"}>{children}</div>
       <div className="a2-moment__foot" onClick={(e) => e.stopPropagation()}>
         {foot}
-        {hint && <span className="a2-moment__hint">{hint}</span>}
+        {hint && <span className="a2-moment__hint">{pointerWords(hint)}</span>}
       </div>
     </>
   );

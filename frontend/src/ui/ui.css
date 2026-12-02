@@ -82,8 +82,23 @@
 .a2 .a2-btn__busy i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: a2-dots 1s infinite; }
 .a2 .a2-btn__busy i:nth-child(2) { animation-delay: .15s; }
 .a2 .a2-btn__busy i:nth-child(3) { animation-delay: .3s; }
-@media (hover: hover) {
-  .a2 .a2-btn:hover:not(:disabled):not(:active) { filter: brightness(1.04); }
+/* A mouse should feel every control answer. Buttons brighten and rise a pixel; round icon buttons rise; every
+   other a2 control (shelves, rows, picks, tiles, doors, HUD stats) gets a soft gold ring and the same small lift.
+   The generic rule is all :where() (only :hover counts), so any hover, focus ring or transform a screen sets for
+   itself still wins. `translate` composes with a control's own transform instead of replacing it. Touch screens
+   never see any of it: a sticky hover after a tap is worse than none. */
+@media (hover: hover) and (pointer: fine) {
+  .a2 .a2-btn:hover:not(:disabled):not(:active) { filter: brightness(1.09) saturate(1.06); translate: 0 -1px; }
+  .a2 .a2-btn--ghost:hover:not(:disabled):not(:active) { filter: none; translate: none; text-decoration-color: currentColor; }
+  .a2 .a2-ibtn:hover:not(:disabled):not(:active) { translate: 0 -1px; background: linear-gradient(#FFFFF8, #F7EDD3); }
+  :where(.a2 :is(button, a, [role="button"])[class*="a2-"]:not(:disabled, .a2-btn, .a2-ibtn, .a2-tabs__tab, .a2-spot, .a2-nav__slot, [aria-disabled="true"])):hover {
+    outline: 2px solid rgba(217, 169, 63, .6);
+    outline-offset: 2px;
+    translate: 0 -1px;
+  }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: reduce) {
+  .a2 .a2-btn:hover, .a2 .a2-ibtn:hover, :where(.a2 :is(button, a, [role="button"])[class*="a2-"]):hover { translate: none !important; }
 }
 
 /* round icon button (sound, menu, close, back) */

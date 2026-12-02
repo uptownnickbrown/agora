@@ -125,7 +125,7 @@ export function Hud({ onMenu, onGuide }: { onMenu: () => void; onGuide: () => vo
       </button>
 
       <span className="a2-spacer" />
-      <span className="a2-hud__day">Week {state.world.week} · Day {state.world.day}</span>
+      <span className="a2-hud__day"><span className="a2-hud__wk">Week {state.world.week} · </span>Day {state.world.day}</span>
 
       <button type="button" ref={purse} className="a2-stat" data-fx-target="purse" onClick={onGuide}
               aria-label={`${(coins ?? 0).toLocaleString()} coppers`}>

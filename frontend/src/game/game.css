@@ -278,10 +278,24 @@
 }
 @media (min-width: 900px) and (max-width: 1179px) {
   .a2-hud { gap: 6px; padding-left: 14px; padding-right: 14px; }
-  .a2-hud__brand, .a2-hud .a2-hud__day { display: none; }
+  .a2-hud__brand { display: none; }
+  /* the week chip stays: the day is the one thing a merchant checks every visit */
+  .a2-hud .a2-hud__day { padding: 0 10px; margin-right: 0; }
   .a2-tabs { gap: 3px; margin-left: 0; }
   .a2 .a2-tabs__tab { padding: 0 10px 0 6px; font-size: 13.5px; gap: 5px; }
   .a2 .a2-stat { font-size: 16px; padding-right: 10px; }
+}
+@media (min-width: 900px) and (max-width: 999px) {
+  .a2-hud__wk { display: none; }
+}
+/* A tablet or a narrow window (760 to 899): still the phone layout, but in a 640px column down the middle, on the
+   green felt, so no screen stretches into empty bands and the bottom bar's slots stay a thumb's reach apart. */
+@media (min-width: 760px) and (max-width: 899px) {
+  .a2-game { --mid-pad: max(12px, calc((100vw - 640px) / 2)); background: var(--forest-d, #24402F) url("/assets/ui/felt_texture.png") center / 360px; }
+  .a2-main { width: 100%; max-width: 640px; margin: 0 auto; background: var(--parch); box-shadow: 0 0 0 1.5px rgba(217, 169, 63, .4), 0 0 28px rgba(8, 16, 10, .45); }
+  .a2-hud { padding-left: var(--mid-pad); padding-right: var(--mid-pad); }
+  .a2-nav { padding-left: var(--mid-pad); padding-right: var(--mid-pad); }
+  .a2-perchdock { width: 100%; max-width: 640px; margin: 0 auto; }
 }
 /* Small phones: tighter chips; the sound toggle steps aside (it is in the menu). */
 @media (max-width: 419px) {
