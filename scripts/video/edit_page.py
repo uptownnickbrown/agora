@@ -80,6 +80,8 @@ def main() -> int:
     ap.add_argument("--title", default="Agora tour, edit 1")
     ap.add_argument("--page", default=None, help="the page to write (default qa/video/edit1.html for edit 1)")
     ap.add_argument("--intro", default="")
+    ap.add_argument("--landing", help="a folder under qa/video holding tour.webm, tour.mp4, tour.vtt and tour-poster.jpg: the page then "
+                                      "plays exactly those, the way the landing page will (native player, captions off until switched on)")
     a = ap.parse_args()
     stem = Path(a.stem) if Path(a.stem).is_absolute() else ROOT / a.stem
     plan = json.loads(stem.with_suffix(".plan.json").read_text())
@@ -101,11 +103,19 @@ def main() -> int:
         rows.append(f"<tr data-t='{s['from']}' data-id='{html.escape(s['id'])}'><td class='t'>{k + 1}</td><td class='t'>{clock(s['from'])}<br>{s['to'] - s['from']:.1f} s</td>"
                     f"<td><b>{html.escape(s['id'].split('/')[1])}</b>{todo}<br>{html.escape(str(sp.get('sees', '')))}</td></tr>")
     data = {"name": a.title}
+    if a.landing:
+        L = html.escape(a.landing.strip("/"))
+        player = (f"<video id='v' controls playsinline preload='none' poster='{L}/tour-poster.jpg'>"
+                  f"<source src='{L}/tour.webm' type='video/webm'><source src='{L}/tour.mp4' type='video/mp4'>"
+                  f"<track kind='captions' src='{L}/tour.vtt' srclang='en' label='English'></video>"
+                  "<p class='fine'>Captions are off until you switch them on in the player (the CC button, or the menu in Safari).</p>")
+    else:
+        player = (f"<video id='v' controls playsinline preload='metadata' src='{html.escape(cuts[0][1])}' poster='{html.escape(stem.name)}.jpg'>"
+                  f"<track kind='captions' src='{html.escape(stem.name)}.vtt' srclang='en' label='English'></video>"
+                  "<div class='cuts'>" + "".join(f"<button type='button' data-src='{html.escape(f)}' aria-pressed='{str(i == 0).lower()}'>{html.escape(lab)}</button>"
+                                                 for i, (lab, f) in enumerate(cuts)) + "</div>")
     body = (f"<main><h1>{html.escape(a.title)}</h1><p class='sub'>{len(plan['shots'])} shots, {plan['seconds']:.1f} seconds. {html.escape(a.intro)}</p>"
-            f"<video id='v' controls playsinline preload='metadata' src='{html.escape(cuts[0][1])}' poster='{html.escape(stem.name)}.jpg'>"
-            f"<track kind='captions' src='{html.escape(stem.name)}.vtt' srclang='en' label='English'></video>"
-            "<div class='cuts'>" + "".join(f"<button type='button' data-src='{html.escape(f)}' aria-pressed='{str(i == 0).lower()}'>{html.escape(lab)}</button>"
-                                           for i, (lab, f) in enumerate(cuts)) + "</div>"
+            + player +
             "<div class='grid'><div><table><tbody>" + "".join(rows) + "</tbody></table></div>"
             "<div class='side'><h2 style='font:600 18px Georgia,serif;margin:0 0 6px'>Notes</h2>"
             "<div class='row'><button type='button' id='stamp'>Note at this moment</button><span class='fine' id='st'></span></div>"

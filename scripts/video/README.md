@@ -13,6 +13,7 @@ generated voiceover. Six small tools and one spec:
 | `build.py` | Pans, push-ins, tilts, phone-in-frame, two-ups, crossfades, captions, mix, MP4 + WebM + poster. |
 | `voiceclean.py` | Clean-up chains for the owner's own recording, and the measurements that judge them. Local only. |
 | `music.py` | A quiet synthesised music bed (harp and pad), licence-free, timed to land on the end card. |
+| `landing.py` | The landing-page files from a finished render: tour.mp4, tour.webm, tour.vtt, tour-poster.jpg. |
 | `edit_page.py` | A review page for a rendered edit: player, shot list with timecodes, notes that save to the review server. |
 | `test_pipeline.yaml` | A 15 second proof of the whole path, same schema as `tour.yaml`. |
 | `common.py` | Paths, loudness tools (BS.1770), WAV I/O, the spend ledger. |
@@ -309,3 +310,36 @@ begins before the download ends. On the landing page:
 ```
 
 If the captions are burned in, leave the `<track>` out.
+
+### The landing-page files (approved edit 1: no music, captions as a track only)
+
+```
+$PY scripts/video/build.py --out qa/video/agora_tour_final --no-captions --no-webm     # picture + mix + tour .vtt, no tag
+$PY scripts/video/landing.py                                                         # frontend/public/landing/tour.{mp4,webm,vtt} + tour-poster.jpg
+$PY scripts/video/edit_page.py --stem qa/video/agora_tour_final --title "Agora tour, landing" --landing final --page qa/video/final.html
+```
+
+- `tour.mp4`: H.264 High 1080p30, two-pass 900 kbit/s, keyframes at every cut, AAC stereo 96k, faststart (about 15.3 MB).
+- `tour.webm`: VP9 two-pass 660 kbit/s, qmax 48, same keyframes, Opus stereo 64k (about 11.2 MB). Without a keyframe at each
+  cut, VP9 smears the first frames of a shot inside a dip (VMAF 12 on those frames; 57 with the keyframe).
+- `tour.vtt`: his spoken words (`said:`), timed from local word timings. Over a phone shot a cue sits to the right of
+  the phone on the blurred painting (`captions.vtt_phone`), hard-wrapped and split into short cues; over desktop
+  screens it keeps the player's place at the bottom. No cue over the end card. Not muxed into the MP4 (browsers
+  ignore it there and Safari would list it twice).
+- `tour-poster.jpg`: the town painting behind the hub (assets/town/day.webp) cropped 16:9 around the square, with
+  no UI and no text, at 1920x1080 under 200 KB (the linework needs a light softening to fit).
+
+### The final capture pass (when the UI has settled)
+
+```
+$PY scripts/video/capture.py --all --final        # web :5175, API and worlds from scratchpad/integrate4/wids.json, into qa/video/captures_final/
+$PY scripts/video/capture.py --sheet --out qa/video/captures_final
+$PY scripts/video/build.py --plan                 # any shot still standing in for a missing re-shoot is named
+```
+
+`film.captures` in tour.yaml makes build.py look in captures_final/ first; anything not re-shot comes from captures/
+(the approved edit-1 stills), and a shot whose new capture is missing uses its `stand_in` with a warning. New or
+changed for the current build: `inst_thisweek` (the dashboard's This week card, beat 2), `inst_lesson` (the one-click
+"Shortage by nightfall" lesson, beat 5; previewed, never launched), `inst_brief` (opens at the part that names a
+student who needs a nudge), `letter_q2note` (scrolls to "Why not B?"), `guild_standing` (the standing now lives in
+the Hall room).

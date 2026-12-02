@@ -54,6 +54,16 @@ FONT_URLS = {
 FONT_FALLBACK = {"Inter": "/System/Library/Fonts/Helvetica.ttc", "Fraunces": "/System/Library/Fonts/Supplemental/Georgia.ttf"}
 TRANSITIONS = {"cut": 0.0, "crossfade": 0.6, "dip": 0.6}
 SOFT_ZOOM = 1.2            # warn when a shot shows source pixels enlarged by more than this
+CAPTURE_DIRS = [CAPTURES]  # film.captures (a re-shoot) is searched first, then captures/
+
+
+def find_capture(name: str, suffix: str = ".png") -> Path:
+    """A capture by name: the first of film.captures and captures/ that has it (a still, or a frames folder)."""
+    for d in CAPTURE_DIRS:
+        p = d / f"{name}{suffix}" if suffix else d / name
+        if p.exists():
+            return p
+    return CAPTURE_DIRS[-1] / (f"{name}{suffix}" if suffix else name)
 
 
 class BuildError(RuntimeError):
@@ -356,7 +366,7 @@ class Stage:
         if spec.get("beside"):
             # a two-up: a desktop screen in a window beside the phone (e.g. the instructor's view of the same class)
             bx0, by0, bx1, by1 = (float(c) for c in spec.get("beside_box", [0.36, 0.16, 0.97, 0.80]))
-            side = Image.open(CAPTURES / f"{spec['beside']}.png").convert("RGB")
+            side = Image.open(find_capture(spec["beside"])).convert("RGB")
             ww = round((bx1 - bx0) * cw)
             wh = round(ww * side.height / side.width)
             wx, wy = round(bx0 * cw), round((by0 + by1) / 2 * ch - wh / 2)
@@ -567,25 +577,26 @@ def resolve_source(spec: dict, sid: str, W: int, H: int, draft: bool, warnings: 
     name = spec.get("capture")
     if not name:
         raise BuildError(f"{sid}: a shot needs capture:, image: or card:")
-    still, seq, vid = CAPTURES / f"{name}.png", CAPTURES / name, CAPTURES / f"{name}.webm"
+    still, seq, vid = find_capture(name), find_capture(name, ""), find_capture(name, ".webm")
     if (seq / "frames.json").exists():
         return Frames(seq, spec, sid), False
     if still.exists():
         return Still(Image.open(still)), False
     if vid.exists():
         return Frames(video_frames(vid), spec, sid), False
+    alt = spec.get("stand_in")                    # the closest screen that does exist (the approved edit-1 picture)
+    if alt and find_capture(alt).exists():
+        warnings.append(f"{sid}: capture {name!r} missing, {alt!r} stands in" + ("" if draft else " (FINAL BUILD: re-shoot it)"))
+        return Still(Image.open(find_capture(alt))), True
     if not draft:
         raise BuildError(f"{sid}: capture {name!r} is not on disk (run capture.py {name})")
-    alt = spec.get("stand_in")                    # draft only: the closest screen that does exist
-    if alt and (CAPTURES / f"{alt}.png").exists():
-        warnings.append(f"{sid}: capture {name!r} missing, {alt!r} stands in")
-        return Still(Image.open(CAPTURES / f"{alt}.png")), True
     warnings.append(f"{sid}: capture {name!r} missing, placeholder shown")
     return Still(placeholder(spec, 1920, 1080) if spec.get("size") != "phone" else placeholder(spec, 780, 1688)), True
 
 
 def plan(spec: dict, draft: bool, warnings: list[str]) -> dict:
     film, v = spec.get("film") or {}, spec.get("voice") or {}
+    CAPTURE_DIRS[:] = ([ROOT / str(film["captures"])] if film.get("captures") else []) + [CAPTURES]
     fps = int(film.get("fps", 30))
     W, H = (960, 540) if draft else tuple(film.get("size", [1920, 1080]))
     defaults = spec.get("defaults") or {}
@@ -994,6 +1005,48 @@ def _vtt_time(t: float) -> str:
     return f"{int(t // 3600):02d}:{int(t % 3600 // 60):02d}:{t % 60:06.3f}"
 
 
+def _shot_captions(sh) -> str:
+    w = sh.spec.get("captions", "bottom")
+    return "off" if w is False else str(w)
+
+
+def vtt_text(cues: list, shots: list, fps: int, cfg: dict) -> str:
+    """The captions track. A cue is cut short where a shot has captions off (the end card already says the line)
+    and dropped if little is left. A cue that sits mostly over a phone shot gets `captions.vtt_phone` cue settings,
+    which put it beside the phone on the blurred painting instead of over the screen; elsewhere it uses
+    `captions.vtt_desktop` (bottom by default)."""
+    out, k = ["WEBVTT", ""], 0
+    for s, e, lines, *where in cues:
+        for sh in shots:
+            if _shot_captions(sh) == "off" and sh.b / fps < e and sh.e / fps > s:
+                e = min(e, sh.b / fps)
+        if e - s < 0.5:
+            continue
+        over = {}
+        for sh in shots:
+            ov = min(e, sh.e / fps) - max(s, sh.b / fps)
+            if ov > 0:
+                kind = sh.spec.get("vtt") or ("phone" if sh.spec.get("size") == "phone" and not sh.spec.get("beside") else "desktop")
+                over[kind] = over.get(kind, 0.0) + ov
+        kind = max(over, key=over.get) if over else "desktop"
+        setting = str(cfg.get(f"vtt_{kind}", "") or "") if kind in ("phone", "desktop") else str(kind)
+        pieces = [(s, e, " ".join(lines) if kind == "phone" else "\n".join(lines))]
+        side = int(cfg.get("vtt_phone_chars", 26))
+        if kind == "phone" and where and len(" ".join(lines)) > 2 * side:
+            # beside a phone the cue box is narrow: split long cues into shorter ones, timed by the words
+            b, c0, c1 = where
+            sub = caption_chunks(b["text"][c0:c1], side)
+            ts = [b["start"] + b["al"].time(c0 + a0) for a0, _, _ in sub] + [e]
+            pieces = [(max(s, ts[i]) if i else s, ts[i + 1] if i + 1 < len(sub) else e, " ".join(ln)) for i, (_, _, ln) in enumerate(sub)]
+        for ps, pe, text in pieces:
+            if kind == "phone":                 # browsers do not all wrap inside a sized cue box: break the lines here
+                import textwrap
+                text = "\n".join(textwrap.wrap(text, int(cfg.get("vtt_phone_wrap", 20))))
+            k += 1
+            out += [str(k), f"{_vtt_time(ps)} --> {_vtt_time(pe)}" + (f" {setting}" if setting else ""), text, ""]
+    return "\n".join(out)
+
+
 def build(a) -> int:
     t0 = time.time()
     spec = load_tour(Path(a.spec) if a.spec else None)
@@ -1030,11 +1083,10 @@ def build(a) -> int:
         for k, (c0, c1, lines) in enumerate(chunks):
             start, end = times[k], min(times[k + 1], b["start"] + b["al"].time(c1) + 0.25)
             end = max(end, min(start + 0.9, times[k + 1]))
-            cues.append((start, end, lines))
+            cues.append((start, end, lines, b, c0, c1))
             if burn:
                 cards.append((start, end, *caption_image(lines, W, H, cfg)))
-    stem.with_suffix(".vtt").write_text("WEBVTT\n\n" + "\n".join(
-        f"{k + 1}\n{_vtt_time(s)} --> {_vtt_time(e)}\n" + "\n".join(lines) + "\n" for k, (s, e, lines) in enumerate(cues)))
+    stem.with_suffix(".vtt").write_text(vtt_text(cues, p["shots"], fps, cfg))
 
     plan_out = {"seconds": round(total / fps, 2), "size": [W, H], "fps": fps,
                 "beats": [{"id": b["id"], "voice_at": round(b["start"], 2), "voice_s": round(b["dur"], 2)} for b in p["beats"]],

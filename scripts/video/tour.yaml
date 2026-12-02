@@ -40,6 +40,7 @@
 
 film:
   size: [1920, 1080]
+  captures: qa/video/captures_final   # the final re-shoot (capture.py --all --final); anything not there comes from captures/
   fps: 30
   fade_in: 0.7              # up from paper
   fade_out: 0               # the film ends on its last frame (the end card), which is what a paused player shows
@@ -71,6 +72,12 @@ captions:
   font: Inter
   size: 38
   max_chars: 46             # per line, two lines at most
+  # cue settings for the .vtt track (WebVTT): over a phone shot the cue sits to the right of the phone on the
+  # blurred painting; over a desktop screen it keeps the player's default place at the bottom
+  vtt_phone: "line:68% position:84% size:32% align:center"
+  vtt_phone_chars: 24       # a phone-side cue is split above two lines of this many characters...
+  vtt_phone_wrap: 24        # ...and hard-wrapped to it (not every browser wraps inside a sized cue box)
+  vtt_desktop: ""
 
 music:
   file: null                # a bed, e.g. music/bed.wav in this folder; ducked under the voice.
@@ -193,14 +200,15 @@ beats:
     say: What does it cost you to teach with Agora? About half an hour a week.
     shots:
       - id: console
-        capture: inst_dashboard
+        capture: inst_thisweek
+        stand_in: inst_dashboard      # the edit-1 picture, until the re-shoot
         size: desktop
         transition: dip
         transition_s: 0.6
-        camera: {move: hold, from: {zoom: 1.08, x: 0.5, y: 0.5}}
-        sees: The instructor console, locked off. Trade volume, prices and the roster for one class on one page.
-        why: The first screen an instructor would open, held still while the cost question is asked and answered.
-        todo: No screen shows the half hour itself yet. This is the closest fit, and it will be replaced if a view of the instructor's week is built.
+        camera: {move: hold, from: {zoom: 1.12, x: 0.5, y: 0.42}}   # check the framing on the new capture
+        sees: 'The instructor dashboard''s "This week" card, locked off: "Week 4, about 30 minutes", item by item with the minutes each takes.'
+        why: The half hour, on the screen an instructor opens first, held still while the question is asked and answered.
+        todo: Re-shoot from the dashboard's new This week card (capture.py inst_thisweek).
 
   - id: b03_brief
     title: The Monday Brief
@@ -215,7 +223,7 @@ beats:
         camera: {from: {zoom: 1.55, x: 0.5, y: 0.32}, to: {zoom: 1.55, x: 0.5, y: 0.7}, ease: in-out}
         sees: A tilt down the Monday Brief as it arrives, from the header through the week in review to the line on who needs a nudge.
         why: This is the email the line describes, read top to bottom.
-        todo: Will be captured from a week where the brief names a student who needs a nudge, with the stray asterisks in it fixed.
+        todo: Re-shoot (capture.py inst_brief); it now opens at the part that names a student who needs a nudge when the week has one, and the stray asterisks are gone in the current build.
       - id: questions
         capture: inst_brief_questions
         size: desktop
@@ -274,13 +282,15 @@ beats:
       to argue about. You have a teaching moment.
     shots:
       - id: ceiling
-        capture: inst_ceiling
+        capture: inst_lesson
+        stand_in: inst_ceiling        # the edit-1 picture, until the re-shoot
         size: desktop
         transition: dip
         transition_s: 0.6
-        camera: {from: {zoom: 1.45, x: 0.42, y: 0.5}, to: {zoom: 1.45, x: 0.58, y: 0.52}, ease: soft}
-        sees: A pan across the interventions panel, open on a price ceiling for bread, to its preview of a shortage.
-        why: The instructor setting up the topic of Thursday's lecture.
+        camera: {from: {zoom: 1.45, x: 0.42, y: 0.5}, to: {zoom: 1.45, x: 0.58, y: 0.52}, ease: soft}   # check the framing on the new capture
+        sees: 'A pan across the one-click lesson "Shortage by nightfall": a drought and a ceiling on bread that take effect together, with what to watch tonight.'
+        why: The one click on Wednesday that sets up Thursday's lecture.
+        todo: Re-shoot from the Lessons panel once "Shortage by nightfall" is in the build (capture.py inst_lesson); nothing is launched.
       - id: day
         capture: town_day
         size: desktop
@@ -471,7 +481,7 @@ beats:
         camera: {from: {zoom: 1.6, x: 0.5, y: 0.6}, to: {zoom: 2.05, x: 0.5, y: 0.62}, ease: in}
         sees: 'Pushing in on Pip''s note: below the price where the curves cross, buyers want 70 and sellers bring 30, so the gap of 40 is the shortage.'
         why: The feedback that follows the wrong answer.
-        todo: Will be captured once Pip's note speaks to the particular mistake, here choosing a surplus. Today the note is the same whichever wrong answer is picked.
+        todo: 'Re-shoot (capture.py letter_q2note): the note now answers the option picked, "Why not B?".'
       - id: seal
         capture: letter_seal
         size: phone
@@ -532,7 +542,7 @@ beats:
         camera: {from: {zoom: 1.2, x: 0.42, y: 0.46}, to: {zoom: 2.1, x: 0.26, y: 0.38}, ease: in-out}
         sees: The gradebook, pushing in to the sentence at its top, "In-game wealth is never graded."
         why: The line is already written on the screen.
-        todo: Will be captured to match the LMS line you choose, either the sync screen once it ships or the CSV export.
+        todo: Re-shoot from the current gradebook (the real gradebook stays, by the owner's call on the LMS line).
 
   - id: b13_back
     title: Why they come back

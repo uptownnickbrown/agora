@@ -19,9 +19,17 @@ Sizes: `desktop` is a 1280x720 CSS viewport at 3x (3840x2160 pixels, so UI type 
 legible after the film is scaled down for the web and push-ins stay sharp), `wide` is
 1920x1080 at 2x, `phone` is 390x844 at 3x for the phone-in-frame shots.
 
-The app must already be running (the Vite dev server on :5174, which also serves the Lab
-harnesses, and the API on :8001). Nothing here restarts a server. When the UI changes, fix
-the selectors in the one shot that broke and re-run just that shot.
+The app must already be running (the Vite dev server, which also serves the Lab harnesses,
+and the API). Defaults: web http://localhost:5175, and the API named in the integration's
+wids.json (scratchpad/integrate4/wids.json, read at capture time because a reseed rewrites it;
+--wids to point elsewhere, --base/--api to override). Nothing here restarts a server. When the
+UI changes, fix the selectors in the one shot that broke and re-run just that shot.
+
+The final pass for the landing film writes to qa/video/captures_final/ (`film.captures` in
+tour.yaml), so the approved edit-1 stills in captures/ stay as they are; build.py looks in
+captures_final first and falls back to captures/ for anything not re-shot:
+
+  backend/.venv/bin/python scripts/video/capture.py --all --final
 """
 from __future__ import annotations
 
@@ -38,8 +46,10 @@ from pathlib import Path
 
 from common import CAPTURES, OUT, load_tour
 
-BASE = "http://localhost:5174"
-API = "http://localhost:8001"
+BASE = "http://localhost:5175"
+API = "http://localhost:8002"
+WIDS = Path("/private/tmp/claude-501/-Users-nbrown-Desktop-agora/4836d492-458d-48bd-8dbe-768f5d2266a3/scratchpad/integrate4/wids.json")
+WORLDS: dict = {}            # from wids.json at run time: {"demo": {"world_id", "prefix", ...}, "w4": {...}}
 PASSWORD = "agora-qa"
 EMAIL_DOMAIN = "agora-u.edu"
 
@@ -129,6 +139,9 @@ def login(account: str) -> tuple[str, str]:
     """(token, world id). 'demo:student' and 'demo:instructor' mint one visitor of our own per run in the
     demo world (exactly what /?demo=student does); anything else is a seeded QA account such as
     'qaw4.student03', for use only on a world nobody else is playing in."""
+    if account.startswith("wids:"):              # wids:demo.instructor -> that world's seeded account (read-only looks only)
+        key, role = account[5:].split(".", 1)
+        account = f"{WORLDS[key]['prefix']}.{role}"
     if account.startswith("demo:"):
         role = account.split(":", 1)[1]
         if role not in _DEMO:
@@ -537,7 +550,7 @@ LAB_STILLS = [
     ("shop_tycoon", "phone", PLACE.format("shop", "preset=tycoon&view=home"), 3000, "A fully dressed late-game shopfront."),
     ("shop_stock", "phone", PLACE.format("shop", "preset=late&view=stock"), 3000, "Stocking a shelf: the price tag ruler with the going price and classmates' tags."),
     ("shop_pre", "phone", PLACE.format("shop", "preset=late&view=rush&pre=1"), 3000, "The look-over before the bell."),
-    ("shop_rush", "phone", PLACE.format("shop", "preset=late&view=rush&hold=1"), 5200, "The rush: a townsperson at the counter, the bell to ring them up."),
+    ("shop_rush", "phone", PLACE.format("shop", "preset=late&view=rush&hold=1"), 5200, "The rush: a townsperson at the counter, with ring it up, ask a little more and push your luck."),
     ("shop_haggle", "phone", PLACE.format("shop", "preset=late&view=rush&hold=1&tagx=2"), 5200,
      "A tag set too high: the customer balks, and the student can match the going price or hold firm."),
     ("shop_reveal", "phone", PLACE.format("shop", "preset=late&view=reveal&fixture=1"), 4200, "After the bell: every customer's budget as a dot, the tag charged and the best tag."),
@@ -573,7 +586,8 @@ LAB_STILLS = [
     ("shop_dress", "phone", PLACE.format("shop", "preset=late&view=dress"), 3200, "Dressing the shop: the pieces owned, the open spots and what each piece does."),
     ("bench", "phone", PLACE.format("workshop", "scenario=mid&wk=bench"), 3200, "The workshop bench: what a craft costs in goods and effort and what it is worth."),
     ("rankup", "phone", SHELL + "&moment=rankup", 3200, "A rank-up moment: Shopkeeper to Trader."),
-    ("guild_standing", "phone", PLACE.format("guild", "place=guild&room=standing"), 3200, "The Guild Hall: rank, renown and how far to the next rank."),
+    ("guild_standing", "phone", PLACE.format("guild", "place=guild&room=hall"), 3200,
+     "The Guild Hall: rank, renown and how far to the next rank (the standing moved into the Hall; room=standing no longer exists)."),
     ("market_undercut", "phone", PLACE.format("market", "scenario=mid&good=bread&alive=0&beat=undercut&at=1200"), 7000,
      "The bread lane just after a classmate undercuts the student's stall."),
     ("dawn_wide", "desktop", SHELL + "&moment=dawn", 3400, "The dawn report opening on a new morning, at desktop size."),
@@ -656,8 +670,9 @@ def _letter(s: Session, upto: str):
     if upto in ("q2wrong", "q2note"):
         s.tap(".a2-check__opt", nth=1, wait=600)        # the second question, answered wrong
         s.tap(".a2-check__go", wait=2800)
-        if upto == "q2note":
-            s.js(bottom)
+        if upto == "q2note":            # Pip's note for the option picked: "Why not B?"
+            s.js("(() => { const w = document.querySelector('.a2-check__whyhead');"
+                 " if (w) w.scrollIntoView({ block: 'center' }); else { " + bottom + " } })()")
             s.wait(500)
         return
     s.tap(".a2-check__opt", nth=0, wait=600)
@@ -674,7 +689,7 @@ for _state, _doc in (("question", "Today's letter opened: one question written f
                      ("sealed", "The second answer checked."),
                      ("seal", "After the right answer: the wax seal for the skill fills a little more."),
                      ("q2wrong", "The second question answered wrong: marked on the spot."),
-                     ("q2note", "The note Pip writes for that particular wrong answer.")):
+                     ("q2note", "The note Pip writes for that particular wrong answer: \"Why not B?\"")):
     def _fn(s: Session, _state=_state):
         _letter(s, _state)
         s.still()
@@ -715,14 +730,47 @@ for _row in INSTRUCTOR_TABS:
 
 @shot(size="desktop", account="demo:instructor")
 def inst_brief(s: Session):
-    """Instructor console: the Monday Brief previewed (the demo world previews, it never sends)."""
+    """Instructor console: the Monday Brief previewed (the demo world previews, it never sends), opened at the
+    part that names a student who needs a nudge when the week has one, else at the top."""
     s.goto("town", wait=2600).dismiss().settle(400)
     s.tap('.place-tile:text-matches("^Playbook", "i")', wait=2000)
     s.tap_text("Preview this week's brief", wait=600)
     s.wait_for('iframe[title="Monday Brief preview"]', timeout=45000)
     s.wait(1500)
     s.js("document.querySelector('iframe[title=\"Monday Brief preview\"]').scrollIntoView({ block: 'start' })")
+    fr = next((f for f in s.page.frames if f != s.page.main_frame), None)
+    if fr is not None:
+        found = fr.evaluate("""() => { const els = [...document.querySelectorAll('h1,h2,h3,h4,p,li,td')];
+            const t = els.find(e => /check in with|needs? a nudge|worth a word|worth a check/i.test(e.textContent)
+                                    && !/nobody needs a nudge/i.test(e.textContent));
+            if (t) { t.scrollIntoView({ block: 'center' }); return t.textContent.trim().slice(0, 80); } return null; }""")
+        print("    brief nudge section:", found or "none this week (left at the top)")
     s.wait(600)
+    s.still()
+
+
+@shot(size="desktop", account="demo:instructor")
+def inst_thisweek(s: Session):
+    """Instructor console: the dashboard's "This week" card, the half hour laid out item by item with minutes."""
+    s.goto("town", wait=2600).dismiss().settle(400)
+    s.tap('.place-tile:text-matches("^Dashboard", "i")', wait=2200, optional=True)
+    s.wait_for('h3:text-is("This week")', timeout=30000)
+    s.js("[...document.querySelectorAll('h3')].find(h => h.textContent.trim() === 'This week')?.closest('.panel')?.scrollIntoView({ block: 'start' })")
+    s.settle(700)
+    s.still()
+
+
+@shot(size="desktop", account="demo:instructor")
+def inst_lesson(s: Session):
+    """Instructor console: the one-click lesson "Shortage by nightfall" (a drought and a bread ceiling that take
+    effect together) opened with its steps and what to watch. Nothing is launched."""
+    s.goto("town", wait=2600).dismiss().settle(400)
+    s.tap('.place-tile:text-matches("^Interventions", "i")', wait=2200)
+    s.wait_for('h3:text-is("Lessons")', timeout=30000)
+    s.tap_text("Shortage by nightfall", wait=1200)
+    s.js("[...document.querySelectorAll('*')].find(e => e.children.length === 0 && /^Shortage by nightfall$/.test(e.textContent.trim()))"
+         "?.scrollIntoView({ block: 'start' })")
+    s.settle(700)
     s.still()
 
 
@@ -805,12 +853,21 @@ def main() -> int:
     ap.add_argument("--sheet", action="store_true", help="write captures/_sheet.png and exit")
     ap.add_argument("--out", default=str(CAPTURES))
     ap.add_argument("--base", default=BASE)
-    ap.add_argument("--api", default=API)
+    ap.add_argument("--api", default=None, help="default: the api in wids.json, else " + API)
+    ap.add_argument("--wids", default=str(WIDS), help="the integration's world ids (read now, since a reseed changes them)")
+    ap.add_argument("--final", action="store_true", help="write to qa/video/captures_final/ (the landing film's re-shoot)")
     ap.add_argument("--headed", action="store_true")
     ap.add_argument("--heavy", action="store_true", help="with --all: include shots that close a day or play a rush")
     a = ap.parse_args()
-    BASE, API = a.base.rstrip("/"), a.api.rstrip("/")
-    out = Path(a.out)
+    wp = Path(a.wids)
+    if wp.exists():
+        w = json.loads(wp.read_text())
+        WORLDS.update(w.get("worlds") or {})
+        API = w.get("api") or API
+        print(f"  worlds from {wp}: " + ", ".join(f"{k} {v['world_id'][:8]}" for k, v in WORLDS.items()))
+    BASE, API = a.base.rstrip("/"), (a.api or API).rstrip("/")
+    out = Path(a.out) if not a.final else OUT / "captures_final"
+    out.mkdir(parents=True, exist_ok=True)
     if a.list:
         for d in SHOTS.values():
             print(f"  {d.name:<22} {d.size:<8} {d.mode:<7} {d.doc.splitlines()[0] if d.doc else ''}"
