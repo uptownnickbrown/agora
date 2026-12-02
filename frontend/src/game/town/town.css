@@ -483,8 +483,10 @@ div.a2-tonight__row { color: rgba(255, 246, 224, .86); font-weight: 500; }
 /* Short phones: the map gives a strip of its height to the Today tray, so the day's first line is in view under the
    painting (it was entirely below the fold at 360x640). The painting is cropped from the top: sky, not buildings. */
 @media (max-height: 700px) and (max-width: 599px) {
-  .a2-town__stage { margin-top: -7%; }
-  .a2-town__tray .a2-warsrib { margin: -2px 0 0; border-radius: 12px; }
+  .a2-town__stage { margin-top: -13%; }
+  /* one line for the Wars on a short phone, so the Today heading shows under it without a scroll */
+  .a2-town__tray .a2-warsrib { margin: -2px 0 0; border-radius: 12px; min-height: 44px; padding-block: 2px; }
+  .a2-town__tray .a2-warsrib__txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
 /* the "Still in force" chips never push past their panel (they overflowed by 30px at 1280 wide) */
 .a2-force__chips { flex: 1 1 0; }

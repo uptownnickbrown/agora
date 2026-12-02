@@ -343,7 +343,7 @@ export function CratesMoment({ m, ctx }: { m: Extract<Moment, { kind: "crates" }
   return (
     <MomentFrame ctx={ctx}
                  hint={failed ? null : done ? null : stage === "choose" ? "Pick one crate" : past(stage, "open") ? "Tap to skip" : null}
-                 foot={done || failed ? <Btn variant="gold" size="lg" shine onClick={ctx.done}>Back to town</Btn> : undefined}>
+                 foot={done || failed ? <Btn variant="gold" size="lg" shine onClick={() => { ctx.done(); useGame.getState().go("town"); }}>Back to town</Btn> : undefined}>
       <div className={cx("a2-rays", stage === "choose" && "a2-rays--soft")} />
       <div ref={room} className={cx("a2-chestroom", `is-${stage}`, failed && "is-failed")}>
         <div className="a2-chestroom__spot" aria-hidden />

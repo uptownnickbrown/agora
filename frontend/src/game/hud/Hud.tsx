@@ -89,6 +89,8 @@ export function Hud({ onMenu, onGuide }: { onMenu: () => void; onGuide: () => vo
   const brimming = state.player.effort > cap - perDay;
   const badges = badgesOf(state, signals, crierSeen, shopSeen);
   const pipNews = !!(state.nudge || state.check_available);
+  // The first session: fewer meters, and the one that is not obvious says what it is.
+  const newcomer = (state.player.renown ?? 0) === 0 && !state.world.demo;
 
   return (
     <header className="a2-rail a2-hud">
@@ -137,14 +139,18 @@ export function Hud({ onMenu, onGuide }: { onMenu: () => void; onGuide: () => vo
               title={brimming ? `Anything over ${cap} at dawn is lost. Spend some today.` : undefined}>
         <img src="/assets/ui/effort_token.png" alt="" />
         <RollNumber value={state.player.effort} duration={350} hold /><small>/{cap}</small>
+        {newcomer && <small className="a2-stat__word">effort</small>}
         <Deltas deltas={effortDeltas} />
       </button>
 
-      <button type="button" className={cx("a2-stat a2-stat--streak", streak < 2 && "is-cold")} data-fx-target="streak"
-              onClick={onGuide} aria-label={`${streak} day streak`}>
-        <img src="/assets/ui/icon_flame.png" alt="" />
-        {streak}
-      </button>
+      {/* A brand-new merchant has no streak to read yet: the flame arrives with the first day kept. */}
+      {!(newcomer && streak < 2) && (
+        <button type="button" className={cx("a2-stat a2-stat--streak", streak < 2 && "is-cold")} data-fx-target="streak"
+                onClick={onGuide} aria-label={`${streak} day streak`}>
+          <img src="/assets/ui/icon_flame.png" alt="" />
+          {streak}
+        </button>
+      )}
 
       {state.world.dev && (
         <IconBtn className="a2-hud__dev" label="Playtest drawer" icon={<Icon.wrench />} onClick={() => setDevOpen(true)} />

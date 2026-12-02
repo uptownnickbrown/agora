@@ -369,7 +369,16 @@ export function tonightOf(state: GameState | null, signals: Signals, streak: num
       else out.push({ id: "shelf", text: `${units} ${units === 1 ? "thing" : "goods"} on your shelves will sell overnight.`, place: "shop", icon: "/assets/places/shop.png" });
     }
   }
-  if (signals.call?.called) out.push({ id: "call", text: `Your call${signals.call.good ? ` on ${signals.call.good.toLowerCase()}` : ""} is sealed. The answer comes with the dawn.`, icon: "/assets/ui/letter_sealed.png" });
+  const call = signals.call;
+  if (call?.called && call.now != null && call.pick && call.goodId && call.upAt != null && call.downAt != null) {
+    // The tape so far: where the called good stands today against the line the call needs. It can still turn before the bell.
+    const good = (call.good ?? "the price").toLowerCase();
+    const sofar = call.now >= call.upAt ? "up" : call.now <= call.downAt ? "down" : "same";
+    const said = `${call.pickLabel ?? "your call"}${call.pickDetail ? ` (${call.pickDetail.replace(/ coppers/i, "")})` : ""}`;
+    out.push({ id: "call", warn: sofar !== call.pick, place: "market", params: { good: call.goodId }, icon: "/assets/ui/letter_sealed.png",
+               text: sofar === call.pick ? `Your call on ${good}, ${said}: at ${call.now.toLocaleString()} so far today. On course, and the bell settles it.`
+                 : `Your call on ${good}, ${said}: at ${call.now.toLocaleString()} so far today. Against you, with trading left before the bell.` });
+  } else if (signals.call?.called) out.push({ id: "call", text: `Your call${signals.call.good ? ` on ${signals.call.good.toLowerCase()}` : ""} is sealed. The answer comes with the dawn.`, icon: "/assets/ui/letter_sealed.png" });
   else if (state.badges?.forecast_open) out.push({ id: "call", warn: true, text: "Pip's call is still open. Seal one before the bell and it is read at dawn.", place: "roost", params: { view: "call" }, icon: "/assets/ui/feather_2.png" });
   const wars = signals.wars;
   if (wars?.status === "active" && wars.day != null && wars.of != null) {
@@ -930,7 +939,18 @@ export function mergedLines(r: DawnReport, cards: string[]): string[] {
 
 export interface FirstMove { place: PlaceId; label: string; why: string;
   /** what the big button says, when "Go to <place>" would undersell it */
-  cta?: string }
+  cta?: string;
+  /** the room or lane inside the place */
+  params?: Record<string, string> }
+
+/** A class fund that closes within a day and is still short: how much is missing, and when the box shuts. */
+export function fundLastCall(r: DawnReport): { short: number; when: string } | null {
+  const p = r.project, now = r.projectNow;
+  if (!p || p.lit || p.news === "funded" || p.news === "failed" || p.news === "lit" || p.daysLeft == null || p.daysLeft > 1) return null;
+  if (now && (now.state === "funded" || now.state === "lit" || now.state === "failed")) return null;
+  const short = Math.max(0, p.target - Math.max(p.raised, now?.raised ?? 0));
+  return short > 0 ? { short, when: p.daysLeft <= 0 ? "tonight" : "tomorrow night" } : null;
+}
 
 /** The Market Wars morning: which day of the Wars TODAY is (the dawn's block recaps the day that closed). */
 export function warsToday(w: DawnWars | undefined | null): { index: number; of: number; last: boolean } | null {
@@ -953,6 +973,13 @@ export function firstMove(r: DawnReport, state: GameState | null): FirstMove {
     // The objective's own name is the rallying cry ("Ring the Bells"); a long one falls back to where it sends you.
     return { place, label: today.title, cta: today.title.length <= 20 ? today.title : verb[place],
              why: `${last ? "The final day. The bell rings tonight. " : ""}${today.blurb || "Today's house objective. Reach it together and the house earns a bonus."}` };
+  }
+  // A class fund about to close short is the one thing today that cannot wait for tomorrow.
+  const fund = fundLastCall(r);
+  if (fund) {
+    const name = (r.project!.name || "The fund").replace(/^The\s+/i, "").toLowerCase();
+    return { place: "guild", params: { room: "lighthouse" }, label: `The ${name} fund closes ${fund.when}`, cta: `To the ${name} fund`,
+             why: `It is ${fund.short.toLocaleString()} coppers short. If the class does not fill it, every copper goes home and the ${name} stays dark.` };
   }
   const effort = r.effort?.now ?? state?.player.effort ?? 0;
   const cap = r.effort?.cap ?? state?.effort_cap ?? 40;

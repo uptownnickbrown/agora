@@ -9,8 +9,13 @@
      cheer  the first coins land
      end    the three errands and the shop
 
-   It is remembered per device (a2_arrival_<player>): the last step, or
-   "done". The server remembers the part that matters (profile_set), so a
+   The wagon scene can go straight to the shop instead (Pip stocks the shelf,
+   the grand opening is one tap away). The guided Market sale then waits,
+   remembered as "open", until the first rush is done and the merchant is
+   back in town with goods still in the wagon.
+
+   It is remembered per device (a2_arrival_<player>): the last step, "open",
+   or "done". The server remembers the part that matters (profile_set), so a
    merchant who has named the shop never meets the arrival again.         */
 import { create } from "zustand";
 import { game, useGame } from "../store";
@@ -33,7 +38,11 @@ export interface ArrivalStore {
   sale: { coins: number; good?: string; qty?: number } | null;
   /** the cold open is being shown by hand (dev drawer, Lab): never writes memory */
   rehearsal: boolean;
-  start: (step?: ArrivalStep, opts?: { rehearsal?: boolean }) => void;
+  /** the guided Market sale is running after the grand opening, not before it */
+  late: boolean;
+  start: (step?: ArrivalStep, opts?: { rehearsal?: boolean; late?: boolean }) => void;
+  /** the scenes are over and the shop opens first: the Market lesson waits for later */
+  shopFirst: () => void;
   to: (step: ArrivalStep) => void;
   /** leave early (skip) or at the end; both are "done" */
   finish: () => void;
@@ -51,9 +60,15 @@ export const useArrival = create<ArrivalStore>((set, get) => ({
   step: null,
   sale: null,
   rehearsal: false,
+  late: false,
   start(step = "gate", opts) {
-    set({ step, sale: null, rehearsal: !!opts?.rehearsal });
+    set({ step, sale: null, rehearsal: !!opts?.rehearsal, late: !!opts?.late });
     remember(step);
+  },
+  shopFirst() {
+    const pid = useGame.getState().state?.player.id;
+    if (pid && !get().rehearsal) ls.set(keyFor(pid), "open");
+    set({ step: null, sale: null });
   },
   to(step) {
     set({ step });
@@ -78,7 +93,7 @@ export function arrivalDue(state: GameState | null): boolean {
   if (!state) return false;
   const p = state.player;
   const saved = ls.get(keyFor(p.id));
-  if (saved === "done") return false;
+  if (saved === "done" || saved === "open") return false;
   // Begun on this device and not finished: pick it up where it was left.
   if (saved && ORDER.includes(saved as ArrivalStep)) return true;
   if (!p.profile_set) return false;
@@ -103,6 +118,22 @@ export function maybeStartArrival(): boolean {
   const a = arrival();
   if (offline || a.step || !state || !arrivalDue(state)) return false;
   a.start(resumeStep(state));
+  return true;
+}
+
+/** The grand opening is behind them and the Market lesson is still owed: start it once the merchant is back in
+    town after a first rush, with goods still to sell. (A new day, or an empty wagon, and it is quietly dropped.) */
+export function maybeStartLateGuide(): boolean {
+  const g = game();
+  const a = arrival();
+  const st = g.state;
+  if (g.offline || a.step || !st || ls.get(keyFor(st.player.id)) !== "open") return false;
+  const left = Number(st.inventory?.[st.player.aptitude]) || 0;
+  const ran = (g.signals.shop?.rush?.used ?? 0) > 0;
+  // Nothing left to sell, or a merchant who has plainly found their feet: the lesson is not owed any more.
+  if ((ran && left <= 0) || (st.player.renown ?? 0) > 150) { ls.set(keyFor(st.player.id), "done"); return false; }
+  if (!ran || left <= 0 || g.place !== "town" || g.moments.length > 0 || g.instructorView) return false;
+  a.start("guide", { late: true });
   return true;
 }
 

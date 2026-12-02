@@ -8,7 +8,8 @@
        &hud=2                                ...as one of fixtureHudStates
        &dev=1                                ...with the playtest drawer available
        &moment=dawn                          ...with a moment on stage (any key of fixtureMoments)
-       &arrival=gate                         ...mid cold open (gate face wagon guide cheer end)
+       &arrival=gate                         ...mid cold open (gate face wagon guide cheer end; &late=1: the Market
+                                               lesson as it runs after the grand opening)
 
    The gallery shows the shell inside iframes, because an iframe has its own
    viewport: the phone frame really is 390 wide, so every media query and
@@ -146,7 +147,7 @@ function LabShell({ q }: { q: URLSearchParams }) {
     if (perch) window.setTimeout(() => pipSay(perch as any, { good: "wool", rank: "Trader", n: 31, line: REPAINT_LINES[variant ?? ""] }, { force: true }), 800);
     const arr = q.get("arrival");
     if (arr) {
-      arrival().start(arr as any, { rehearsal: true });
+      arrival().start(arr as any, { rehearsal: true, late: q.get("late") === "1" });
       if (arr === "cheer" || arr === "end") useArrival.setState({ sale: { coins: 148, good: "wool", qty: 3 } });
     }
     const onPop = () => {

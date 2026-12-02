@@ -37,7 +37,7 @@ export const TOURS: Record<"student" | "instructor", Step[]> = {
     { go: "interventions", title: "Interventions",
       text: "Choose an intervention, preview its effect, then run it now or schedule it for a later day. Students see only the Town Crier's headlines, never your hand." },
     { go: "heatmap", title: "Mastery",
-      text: "Every learning objective for every student, measured by in-game tutor checks — hover any column for the full Bloom-aligned objective. Students see their own row in Pip's Study and can practice weak objectives directly, so expect red cells to heal between lectures." },
+      text: "Every learning objective for every student, measured by in-game tutor checks — hover any column for the full Bloom-aligned objective. Students see their own row as the Ledger of Seals in Pip's Roost and can practice weak objectives there, so expect red cells to heal between lectures." },
     { go: "playbook", title: "The Playbook and the Monday Brief",
       text: "A lecture-prep brief built from your class's actual market data, with discussion questions tied to trades your students really made. It is also emailed to you every Monday with the gradebook attached, so the default workload is reading one email." },
     { go: "dashboard", title: "That's the whole job",

@@ -10,6 +10,7 @@ const CARDS: { key: string; title: string; note: string; art: string }[] = [
   { key: "dawn5Week", title: "The first morning of week five", note: "The opening card names the week, and the page leads with what it opens.", art: "/assets/goods/glowdye.png" },
   { key: "dawn5FinalDay", title: "The last day of the Market Wars", note: "The opening card says so, the button is the objective, and it goes to the shop.", art: "/assets/ui/icon_banner_wars.png" },
   { key: "dawn5FundFull", title: "Deadline day, read after the fund filled", note: "The tile says it is full, the last-call headline wears a stop press, and nothing offers a gift.", art: "/assets/ui/lighthouse_building.png" },
+  { key: "dawn5FundShort", title: "The fund closes tomorrow, 470 short", note: "The fund leads the phone's Today tile, and the big button goes to the lighthouse room.", art: "/assets/ui/lighthouse_building.png" },
   { key: "dawn5FirstPatron", title: "The First Patron's title moved to you", note: "A brass plaque, and what the title is.", art: "/assets/ui/icon_medal_gold.png" },
   { key: "crates5", title: "The errand chest as a choice", note: "Coppers, a crate of bread or renown: three kinds, amounts hidden. Pick the bread.", art: "/assets/ui/crate_1.png" },
   { key: "crates5Kit", title: "A chest with a kit piece and a catch", note: "Sometimes the Guild puts something for the shop in a crate.", art: "/assets/ui/crate_2.png" },
@@ -40,6 +41,7 @@ export function Stage5Section({ play }: { play: (key: string) => void }) {
         <Frame label="Phone, week five opens" w={390} h={844} scale={0.6} src={shellUrl({ s4: 1, moment: "dawn5Week", variant: "day" })} />
         <Frame label="Short phone, the final day" w={360} h={640} scale={0.6} src={shellUrl({ s4: 1, moment: "dawn5FinalDay", variant: "tournament" })} />
         <Frame label="Phone, the fund filled since the bell" w={390} h={844} scale={0.6} src={shellUrl({ s4: 1, moment: "dawn5FundFull", variant: "day" })} />
+        <Frame label="Phone, the fund closes tomorrow" w={390} h={844} scale={0.6} src={shellUrl({ s4: 1, moment: "dawn5FundShort", variant: "day" })} />
         <Frame label="Desktop, the same morning as tiles" w={1280} h={800} scale={0.5} src={shellUrl({ s4: 1, moment: "dawn5", variant: "day" })} />
         <Frame label="Phone, town with your plaque" w={390} h={844} scale={0.6} src={shellUrl({ s4: 1, patron: "mine", variant: "day" })} />
         <Frame label="Desktop, town, First Patron" w={1280} h={800} scale={0.5} src={shellUrl({ s4: 1, patron: "first", variant: "day" })} />

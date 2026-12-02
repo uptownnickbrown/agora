@@ -18,6 +18,18 @@ export const FACE_LINE = "First things first: a face and a name for your shop. T
 export const WAGON_LINE = (gift: string) =>
   `${gift}: three for every one. Nobody in class gathers it faster, so sell it to everyone who does not.`;
 
+/** The wagon, when Pip can stock the shelf himself: the first customer is one tap away. */
+export const WAGON_SHOP_LINE = (gift: string, qty: number, tag: number) =>
+  `${gift}: three for every one. I will set ${qty} on your shelf at ${tag} apiece. Somebody is already at the door!`;
+export const SHOP_FIRST_LINE = (qty: number, tag: number) =>
+  `There: ${qty} on the shelf at ${tag} apiece. Ring the bell, and read each face before you name a price.`;
+
+/** The Market lesson, when it comes after the grand opening. */
+export const GUIDE_LATE = {
+  market: (good: string) => `The rest of your ${good} is still in the wagon. The Market is where the whole town trades, and it buys at once.`,
+  cheer: "The Market pays the going price, no haggling and no waiting. Your counter can beat it when you read the customer right. That choice is the whole game.",
+};
+
 export const GUIDE = {
   market: (good: string) => `Now the fun part, selling. The Market is where the whole town trades, and your ${good} is already wanted.`,
   good: (good: string) => `There is your ${good}. Open it up.`,

@@ -52,6 +52,10 @@ function viewFor(stop: StopId, place: string, next: () => void, end: () => void,
 function pickView(stop: StopId, place: string, next: () => void, end: () => void, seen: Seen): View {
   // Anything modal has the floor: a sheet (the look-over before the bell), the rush clock, a moment.
   if (q(".a2-sheet") || q(".a2-moment")) return { el: null, text: "", hidden: true };
+  // A visitor who has wandered off to another room is exploring: the tour waits in town and never sits on that room
+  // (the bubble used to cover Pip's Roost). It picks up again in town, or wherever its own stops are.
+  const mine: Record<StopId, string[]> = { shop: ["town", "shop"], market: ["town", "shop", "market"], call: ["town", "shop", "market"] };
+  if (!mine[stop].includes(place)) return { el: null, text: "", hidden: true };
   if (stop === "shop") {
     if (place !== "shop") {
       const spot = place === "town" ? q('.a2-spot[data-place="shop"]') : null;
@@ -129,6 +133,8 @@ export function GameTour({ onDone }: { onDone: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [i, place]);
   useEffect(() => { if (!view.hidden && view.text) sfx.play("pop"); }, [view.text, view.hidden]);
+  // The last stop only points at the Roost: a visitor who walked there already has what it was going to show.
+  useEffect(() => { if (stop === "call" && place === "roost") onDone(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [stop, place]);
 
   const rect = useRect(view.hidden ? null : view.el);
   if (waiting || arriving || view.hidden || !view.text) return null;

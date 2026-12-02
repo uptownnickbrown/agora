@@ -84,6 +84,9 @@ export const dawnWeek = made(dawnRawWeek, 28);
 export const dawnFinalDay = made(dawnRawFinalDay, 46);
 export const dawnFundFull = made(dawnRawFundFull, 40, (r) => { r.projectNow = { state: "funded", raised: 4800, target: 4800, sinceCoins: 470, sinceMatched: 235, lightDay: 42, inDays: 2 }; });
 
+/** The same morning read on time: 470 short with a day to go, so the fund is the day's first move. */
+export const dawnFundShort = made({ ...dawnRawFundFull, teaser: null }, 40);
+
 /** `player.patron` for the profile and the town card. */
 export const patronBrief: PatronBrief = { total: 3700, plaques: 2, first_patron: false, best: { tier: "bench", fixture: "The Rosy Loaf Bench" } };
 export const patronFirst: PatronBrief = { total: 8700, plaques: 3, first_patron: true, best: { tier: "well", fixture: "The Rosy Loaf Well" } };
@@ -100,6 +103,7 @@ export const stage5Moments: Record<string, Moment> = {
   dawn5Week: { kind: "dawn", report: dawnWeek, mode: "page" },
   dawn5FinalDay: { kind: "dawn", report: dawnFinalDay, mode: "page" },
   dawn5FundFull: { kind: "dawn", report: dawnFundFull, mode: "page" },
+  dawn5FundShort: { kind: "dawn", report: dawnFundShort, mode: "page" },
   crates5: { kind: "crates", offer: OFFER5,
              result: { crate: 1, reward: { kind: "stock", good: "bread", amount: 8, gained: 8, label: "8 bread", worth: 208, picked: true }, bonus_renown: 5, renown_gained: 5,
                        crates: [{ kind: "coins", amount: 580, label: "580 coppers" }, { kind: "stock", good: "bread", amount: 8, label: "8 bread", worth: 208 }, { kind: "renown", amount: 30, label: "30 renown" }] } },

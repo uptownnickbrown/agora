@@ -285,7 +285,9 @@ export function Today({ week, day, errands, chestReady, secsToClose, headline, e
   const goTo = goRaw;
   // The list is done: the card turns to what is left before the bell, and what the night will bring.
   const dayDone = errands.length > 0 && left === 0 && !chestReady;
-  const nextPerk = rank?.next ? RANKS.find((r) => r.name === rank.next!.name)?.perk : null;
+  // Worded so it is true for any shop: a front or a bought spot may already have taken it past the rank's own count.
+  const nextPerk = rank?.next ? RANKS.find((r) => r.name === rank.next!.name)?.perk
+    ?.replace(/^An? (third|fourth|fifth|sixth|seventh|eighth) dressing spot/i, "One more dressing spot").replace(/^Eight dressing spots/i, "Two more dressing spots") : null;
 
   const tonightCard = dayDone && tonight.length > 0 && (
     <Paper pad="tight" tone="forest" className="a2-tonight">

@@ -21,6 +21,8 @@ export function ArrivalSection() {
       </div>
       <div className="a2-lab__frames" style={{ marginTop: 18 }}>
         <Frame label="Wagon, desktop" w={1280} h={800} scale={0.5} src={shellUrl({ arrival: "wagon", variant: "day" })} />
+        <Frame label="The Market lesson after the grand opening, phone" w={390} h={844} scale={0.6} src={shellUrl({ arrival: "guide", late: 1, variant: "day" })} />
+        <Frame label="Its last word, phone" w={390} h={844} scale={0.6} src={shellUrl({ arrival: "cheer", late: 1, variant: "day" })} />
         <Frame label="Guide, desktop" w={1280} h={800} scale={0.5} src={shellUrl({ arrival: "guide", variant: "day" })} />
       </div>
     </>

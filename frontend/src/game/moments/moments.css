@@ -399,15 +399,15 @@
 .a2-d-stamp.is-void { color: var(--ink2); font-size: 15px; }
 
 /* the morning page */
-.a2-ledger { flex: 1 1 auto; min-height: 0; width: 100%; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; cursor: default; padding: 2px 2px 12px; scrollbar-width: none; }
-.a2-ledger::-webkit-scrollbar { display: none; }
-.a2-ledger__head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin: 2px 4px 12px; color: #FFF6E0; }
-.a2-ledger__head h1 { margin: 0; font: 900 40px/1 var(--f-display); letter-spacing: -.02em; text-shadow: 0 2px 0 rgba(15, 29, 21, .6); }
-.a2-ledger__head p { margin: 0; font: 600 14.5px/1.35 var(--f-ui); color: rgba(255, 246, 224, .88); text-shadow: 0 1px 0 rgba(15, 29, 21, .7); }
-.a2-ledger__head p b { color: var(--gold-l); }
-.a2-ledger__grid { column-count: 1; column-gap: 12px; }
-@media (min-width: 760px) { .a2-ledger__grid { column-count: 2; } }
-@media (min-width: 1100px) { .a2-ledger__grid { column-count: 3; } }
+.a2-dawnpg { flex: 1 1 auto; min-height: 0; width: 100%; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; cursor: default; padding: 2px 2px 12px; scrollbar-width: none; }
+.a2-dawnpg::-webkit-scrollbar { display: none; }
+.a2-dawnpg__head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin: 2px 4px 12px; color: #FFF6E0; }
+.a2-dawnpg__head h1 { margin: 0; font: 900 40px/1 var(--f-display); letter-spacing: -.02em; text-shadow: 0 2px 0 rgba(15, 29, 21, .6); }
+.a2-dawnpg__head p { margin: 0; font: 600 14.5px/1.35 var(--f-ui); color: rgba(255, 246, 224, .88); text-shadow: 0 1px 0 rgba(15, 29, 21, .7); }
+.a2-dawnpg__head p b { color: var(--gold-l); }
+.a2-dawnpg__grid { column-count: 1; column-gap: 12px; }
+@media (min-width: 760px) { .a2-dawnpg__grid { column-count: 2; } }
+@media (min-width: 1100px) { .a2-dawnpg__grid { column-count: 3; } }
 .a2-lg-tile {
   break-inside: avoid; margin: 0 0 12px; padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 9px; color: var(--ink);
   border-radius: 18px; border: 2px solid var(--wood-dd); overflow: hidden;
@@ -547,14 +547,14 @@
 .a2-dawn-open.is-final .a2-dawn-open__banner { background: linear-gradient(135deg, #FFF3C4, #F3D683); }
 
 /* the phone page: three tiles and a way to the rest */
-.a2-ledger--beats .a2-ledger__head { margin-bottom: 10px; }
-.a2-ledger--beats .a2-ledger__head h1 { font-size: 34px; }
-.a2-ledger--beats .a2-lg-tile { margin-bottom: 10px; padding: 12px 14px 14px; gap: 8px; }
-.a2-ledger--beats .a2-lg-tile.is-flush { padding: 0; }
-.a2-ledger--beats .a2-d-total { padding: 8px 12px; }
-.a2-ledger--beats .a2-d-total b { font-size: 32px; }
-.a2-ledger--beats .a2-d-total b img { width: 26px; height: 26px; }
-.a2-ledger--beats .a2-d-ledger { margin-top: 0; }
+.a2-dawnpg--beats .a2-dawnpg__head { margin-bottom: 10px; }
+.a2-dawnpg--beats .a2-dawnpg__head h1 { font-size: 34px; }
+.a2-dawnpg--beats .a2-lg-tile { margin-bottom: 10px; padding: 12px 14px 14px; gap: 8px; }
+.a2-dawnpg--beats .a2-lg-tile.is-flush { padding: 0; }
+.a2-dawnpg--beats .a2-d-total { padding: 8px 12px; }
+.a2-dawnpg--beats .a2-d-total b { font-size: 32px; }
+.a2-dawnpg--beats .a2-d-total b img { width: 26px; height: 26px; }
+.a2-dawnpg--beats .a2-d-ledger { margin-top: 0; }
 .a2-d-sold { display: flex; align-items: flex-start; gap: 6px; margin: -2px 2px 0 !important; font: 600 13.5px/1.35 var(--f-ui) !important; color: var(--ink2) !important; }
 .a2-d-sold svg { width: 15px; height: 15px; margin-top: 2px; flex: none; color: var(--sage-d); }
 .a2-d-ledger__row.is-aside { color: var(--ink2); }
@@ -585,7 +585,7 @@
 .a2-d-lead[data-lead="news"] { margin: -12px -14px 4px; padding: 0 0 2px; }
 .a2-d-newslead .a2-lg-art { border-radius: 16px 16px 0 0; }
 .a2-d-newslead .a2-lg-pad { padding: 10px 14px 10px; }
-.a2-ledger--beats .a2-d-race2 { margin: 2px 0 4px; }
+.a2-dawnpg--beats .a2-d-race2 { margin: 2px 0 4px; }
 .a2 .a2-d-morebtn { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 52px; margin: 0 0 12px; padding: 8px 14px; text-align: left; cursor: pointer;
   border-radius: 16px; border: 1.5px dashed rgba(255, 246, 224, .5); background: rgba(15, 29, 21, .45); color: #FFF6E0; }
 .a2-d-morebtn span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

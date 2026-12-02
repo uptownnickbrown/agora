@@ -142,6 +142,7 @@ let refreshing: Promise<GameState | null> | null = null;
 let liveSeq = 1;
 /** a place-to-place hop made from inside a sub-view: finished when the browser has stepped back */
 let pendingHop: { place: PlaceId; params: PlaceParams } | null = null;
+let hopTimer = 0;
 let leaveOk = false;
 /** coppers that arrived since this device last looked (first read of a new day); null when it cannot know */
 let awayGain: number | null = null;
@@ -250,9 +251,16 @@ export const useGame = create<GameStore>((set, get) => {
     if (!s.wid) return;
     if (pendingHop) {
       // We stepped back out of a sub-view so that the hop replaces the place's own entry (Back still lands on town).
-      const hop = pendingHop; pendingHop = null;
+      const hop = pendingHop; pendingHop = null; window.clearTimeout(hopTimer);
       if (hop.place === "town") history.replaceState({ a2: 0 }, "", hashFor(s.wid, "town"));
       else writePlace(s.wid, hop.place, hop.params, depth() === 0 ? "push" : "replace");
+      return;
+    }
+    if (leaveOk && wid === s.wid && !s.instructorView) {
+      // A second step of the same walk (a sheet that was closing took its own step back as the tap landed).
+      // The tap already said where to go: write that over whatever entry this is, and never follow its address.
+      const at = hashFor(s.wid, s.place, s.params);
+      if (location.hash !== at) history.replaceState({ a2: s.place === "town" ? 0 : Math.max(1, depth()) }, "", at);
       return;
     }
     if (wid !== s.wid) {
@@ -279,6 +287,23 @@ export const useGame = create<GameStore>((set, get) => {
       // Same place, a different room or lane (a pasted link, the back button).
       set({ params });
     }
+  }
+
+  /** A walk back through the history is about to happen, and `place` is to be written where it lands. If the walk
+      never comes (there was nothing to step over after all), write the place where we stand, so no later Back
+      is mistaken for it. */
+  function armHop(place: PlaceId, params: PlaceParams) {
+    pendingHop = { place, params };
+    window.clearTimeout(hopTimer);
+    hopTimer = window.setTimeout(() => {
+      const hop = pendingHop, wid = get().wid;
+      pendingHop = null;
+      if (!hop || !wid || get().place !== hop.place) return;
+      try {
+        if (hop.place === "town") history.replaceState({ a2: 0 }, "", hashFor(wid, "town"));
+        else history.replaceState({ a2: Math.max(1, depth()) }, "", hashFor(wid, hop.place, hop.params));
+      } catch { /* sandboxed frame */ }
+    }, 350);
   }
 
   function startPolling() {
@@ -727,6 +752,19 @@ export const useGame = create<GameStore>((set, get) => {
       if (forecast && typeof forecast === "object" && forecast.today) {
         const t = forecast.today;
         next.call = { open: !!t.id && !t.mine, called: !!t.mine, good: typeof t.good_name === "string" ? t.good_name : null };
+        // A sealed call on a price: where that price stands so far today, so the day has a tape worth a second look.
+        const pick = t.mine?.pick;
+        if (t.mine && typeof t.good_id === "string" && (pick === "up" || pick === "same" || pick === "down") && (t.metric == null || t.metric === "close")) {
+          const board: any = await api.maybe("GET", `${base}/market/board`).catch(() => null);
+          if (get().wid !== wid) return;
+          const row = Array.isArray(board?.goods) ? board.goods.find((g: any) => g?.id === t.good_id) : null;
+          const now = Number(row?.day_price ?? row?.going);
+          const opt = Array.isArray(t.options) ? t.options.find((o: any) => o?.id === pick) : null;
+          next.call = { ...next.call, goodId: t.good_id, pick, pickLabel: typeof t.mine.pick_label === "string" ? t.mine.pick_label : opt?.label ?? null,
+                        pickDetail: typeof opt?.detail === "string" ? opt.detail : null,
+                        upAt: typeof t.context?.up_at === "number" ? t.context.up_at : null, downAt: typeof t.context?.down_at === "number" ? t.context.down_at : null,
+                        now: now > 0 ? Math.round(now) : null };
+        }
       }
       if (boards && Array.isArray(boards.wealth)) next.boards = { wealth: boards.wealth };
       if (errands && Array.isArray(errands.items)) {
@@ -779,11 +817,12 @@ export const useGame = create<GameStore>((set, get) => {
       const over = sheets();   // an open sheet (the menu, an errand list) sits on top of the stack: step out of it first
       if (place === "town") {
         // Prefer a real Back so the browser's stack unwinds to the town's own entry.
-        if (depth() + over > 0 && !opts?.replace) { if (over) dropSheetHistory(); history.go(-(depth() + over)); return; }
-        history.replaceState({ a2: 0 }, "", hashFor(s.wid, "town"));
+        // The tab tapped is where you go: the place is set here, and the entry the walk lands on is rewritten as the town.
+        if (depth() + over > 0 && !opts?.replace) { armHop("town", {}); if (over) dropSheetHistory(); history.go(-(depth() + over)); }
+        else history.replaceState({ a2: 0 }, "", hashFor(s.wid, "town"));
       } else if (depth() >= 2 || over > 0) {
         // Hopping out of a lane, a room or a sheet: step back to the entry underneath first, then write the new place there.
-        pendingHop = { place, params };
+        armHop(place, params);
         if (over) dropSheetHistory();
         history.go(-(over + (depth() >= 2 ? 1 : 0)));
       } else if (s.place === "town" && !s.instructorView && !opts?.replace) {
@@ -1002,6 +1041,15 @@ export const useGame = create<GameStore>((set, get) => {
         const room = Math.max(0, Math.min(get().state!.player.coins - get().purseHeld, awayGain != null ? awayGain : report.stalls.earned));
         report.purse = { till: 0, stalls: Math.min(report.stalls.earned, room) };
         if (report.purse.stalls > 0) get().holdPurse(report.purse.stalls);
+      }
+      // The sealed call pays at the close too. Its coppers stay out of the purse until the seal is broken, or the
+      // top bar gives the verdict away before the letter does.
+      const fc = report.forecast;
+      const callCoins = fresh && fc && fc.yours && fc.called !== false && !fc.void ? Math.round(fc.reward?.coins ?? 0) : 0;
+      if (callCoins > 0) {
+        const room = Math.max(0, get().state!.player.coins - get().purseHeld);
+        const call = Math.min(callCoins, room);
+        if (call > 0) { report.purse = { till: report.purse?.till ?? 0, stalls: report.purse?.stalls ?? 0, call }; get().holdPurse(call); }
       }
       get().pushMoment([...special, { kind: "dawn", key: `dawn:${stamp}${force ? `:${Date.now()}` : ""}`, report, replay: !fresh, mode }], { front: true });
       return true;

@@ -18,8 +18,10 @@ import { ProfileFields, ShopSign, useProfileEditor } from "../hud/profile";
 import { errandsOf } from "../model";
 import { resolvePlace } from "../places";
 import { game, useGame } from "../store";
-import { arrival, ArrivalStep, maybeStartArrival, useArrival, watchSales } from "./flow";
-import { CHEER_LINE, END_LINE, FACE_LINE, GATE_LINES, giftLine, GUIDE, WAGON_LINE } from "./lines";
+import { api } from "../../api";
+import { usePerch } from "../pip/perch";
+import { arrival, ArrivalStep, maybeStartArrival, maybeStartLateGuide, useArrival, watchSales } from "./flow";
+import { CHEER_LINE, END_LINE, FACE_LINE, GATE_LINES, giftLine, GUIDE, GUIDE_LATE, SHOP_FIRST_LINE, WAGON_LINE, WAGON_SHOP_LINE } from "./lines";
 import "./arrival.css";
 
 /* ───────── the director: mounted once by the shell ───────── */
@@ -32,6 +34,15 @@ export function Arrival() {
   // Due? Start it. (Once per world entry; the dev drawer and the Lab start it by hand.)
   useEffect(() => { if (ready && playerId) maybeStartArrival(); }, [ready, playerId]);
   useEffect(() => watchSales(), []);
+  // The shop opened first: the Market lesson starts when they are back in town after that first rush.
+  const place = useGame((s) => s.place);
+  const rushes = useGame((s) => s.signals.shop?.rush?.used ?? 0);
+  const quiet = useGame((s) => s.moments.length === 0);
+  useEffect(() => {
+    if (!ready || !playerId || step || place !== "town" || !quiet) return;
+    const t = window.setTimeout(() => maybeStartLateGuide(), 900);
+    return () => window.clearTimeout(t);
+  }, [ready, playerId, step, place, rushes, quiet]);
   // Leaving the world mid-way pauses it; coming back resumes from memory.
   useEffect(() => () => { if (!useGame.getState().wid) useArrival.setState({ step: null }); }, []);
 
@@ -171,6 +182,38 @@ function Wagon() {
   const qty = Math.max(0, Number(state.inventory?.[apt]) || 0);
   const [phase, setPhase] = useState<"roll" | "count" | "ready">(reducedMotion() ? "ready" : "roll");
   const still = reducedMotion();
+  const offline = useGame((s) => s.offline);
+  const wid = useGame((s) => s.wid);
+  // Pip can stock the shelf himself when the shop says what would sell: then the first customer is one tap away,
+  // and the Market lesson waits until there is a reason to care about it.
+  const [plan, setPlan] = useState<{ qty: number; tag: number } | null>(() => (offline && qty > 0 ? { qty: Math.min(14, qty), tag: Math.max(2, Math.round(Number((good as any)?.price) || 8)) } : null));
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (offline || !wid) return;
+    let alive = true;
+    api.maybe("GET", `/worlds/${wid}/shop/front`).then((f: any) => {
+      if (!alive || !f || (Array.isArray(f.shelves) && f.shelves.some((x: any) => Number(x?.qty) > 0))) return;
+      const row = (Array.isArray(f.stockable) ? f.stockable : []).find((x: any) => x?.good_id === apt);
+      const held = Number(row?.held) || 0, tag = Math.round(Number(row?.suggest?.tag) || Number(row?.going) || 0);
+      const n = Math.min(held, Math.round(Number(row?.suggest?.qty) || 14));
+      if (n > 0 && tag > 0) setPlan({ qty: n, tag });
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [offline, wid, apt]);
+  const toMarket = () => { sfx.play("whoosh"); game().go("town"); arrival().to("guide"); };
+  const toShop = async () => {
+    if (!plan || busy) return;
+    const a = arrival();
+    if (!offline && !a.rehearsal && wid) {
+      setBusy(true);
+      try { await api.post(`/worlds/${wid}/shop`, { good_id: apt, price: plan.tag, qty: plan.qty }); await game().refresh(); }
+      catch { setBusy(false); setPlan(null); toMarket(); return; }
+    }
+    sfx.play("bell"); haptic("success");
+    a.shopFirst();
+    game().go("shop");
+    window.setTimeout(() => { if (game().place === "shop") usePerch.getState().say(SHOP_FIRST_LINE(plan.qty, plan.tag), 9000); }, 1100);
+  };
 
   useEffect(() => {
     if (still) return;
@@ -211,11 +254,18 @@ function Wagon() {
       </motion.div>
       <div className="a2-arr__pipline a2-arr__pipline--low" style={{ opacity: phase === "ready" ? 1 : 0 }}>
         <img src={PIP.cheer} alt="" />
-        <Bubble text={WAGON_LINE(giftLine(apt, name))} className="is-small" />
+        <Bubble key={plan ? "shop" : "market"} text={plan ? WAGON_SHOP_LINE(giftLine(apt, name), plan.qty, plan.tag) : WAGON_LINE(giftLine(apt, name))} className="is-small" />
       </div>
       <div className="a2-arr__foot">
-        <Btn variant="gold" size="lg" block shine={phase === "ready"} disabled={phase !== "ready"}
-             onClick={() => { sfx.play("whoosh"); game().go("town"); arrival().to("guide"); }}>To the Market</Btn>
+        {plan ? (
+          <>
+            <Btn variant="gold" size="lg" block shine={phase === "ready"} disabled={phase !== "ready"} busy={busy} data-arrival="open-shop"
+                 icon={<img src="/assets/ui/bell.png" alt="" style={{ width: 26, height: 26 }} />} onClick={toShop}>Open my shop</Btn>
+            <button type="button" className="a2-arr__later" disabled={phase !== "ready" || busy} onClick={toMarket}>Show me the Market first</button>
+          </>
+        ) : (
+          <Btn variant="gold" size="lg" block shine={phase === "ready"} disabled={phase !== "ready"} onClick={toMarket}>To the Market</Btn>
+        )}
       </div>
     </motion.div>
   );
@@ -231,7 +281,7 @@ function pickTarget(place: string, apt: string, aptName: string): Target {
     Array.from(document.querySelectorAll(s)).find((e) => e.getClientRects().length > 0) ?? null;
   if (place !== "market") {
     const el = place === "town" ? q('.a2-spot[data-place="market"]') : q('[data-nav="market"]');
-    return { el, kind: "market", text: GUIDE.market(aptName.toLowerCase()) };
+    return { el, kind: "market", text: (arrival().late ? GUIDE_LATE.market : GUIDE.market)(aptName.toLowerCase()) };
   }
   const sell = q('[data-arrival="sell-now"]');
   if (sell) return { el: sell, kind: "sell", text: GUIDE.sell };
@@ -285,6 +335,7 @@ function GuideCoach() {
     return () => window.clearInterval(t);
   }, [place, apt, aptName]);
 
+  const late = useArrival((s) => s.late);
   const rect = useRect(target.el);
   const vh = typeof window !== "undefined" ? window.innerHeight : 800;
   const onTop = rect ? rect.top + rect.height / 2 > vh * 0.52 : false;
@@ -308,7 +359,7 @@ function GuideCoach() {
                   transition={{ type: "spring", stiffness: 320, damping: 24 }}>
         <img className="a2-coach__pip" src={PIP.point} alt="" />
         <div className="a2-coach__body">
-          <span className="a2-coach__step">Your first sale · {stepNo} of 3</span>
+          <span className="a2-coach__step">{late ? "Selling at the Market" : "Your first sale"} · {stepNo} of 3</span>
           <p>{target.text}</p>
           {offline && (
             <button type="button" className="a2-coach__lab" onClick={() => arrival().noteSale({ coins: 24, good: apt, qty: 3 })}>Pretend I sold</button>
@@ -323,6 +374,7 @@ function GuideCoach() {
 
 function Finale({ step }: { step: ArrivalStep }) {
   const sale = useArrival((s) => s.sale);
+  const late = useArrival((s) => s.late);
   const state = useGame((s) => s.state)!;
   const signals = useGame((s) => s.signals);
   const crierSeen = useGame((s) => s.crierSeenDay);
@@ -346,9 +398,9 @@ function Finale({ step }: { step: ArrivalStep }) {
                     transition={{ type: "spring", stiffness: 260, damping: 20 }}>
           <img className="a2-coach__pip" src={PIP.cheer} alt="" />
           <div className="a2-coach__body">
-            <span className="a2-coach__step">First sale</span>
+            <span className="a2-coach__step">{late ? "Sold at the Market" : "First sale"}</span>
             <b className="a2-coach__coins"><img src="/assets/ui/coin.png" alt="" /><RollNumber value={coins} from={0} duration={900} /></b>
-            <p>{CHEER_LINE(coins)}</p>
+            <p>{late ? GUIDE_LATE.cheer : CHEER_LINE(coins)}</p>
             <Btn variant="gold" block size="lg" shine onClick={() => { sfx.play("page"); arrival().to("end"); }}>What next?</Btn>
           </div>
         </motion.div>

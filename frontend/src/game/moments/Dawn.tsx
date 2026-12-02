@@ -136,9 +136,11 @@ function NightLedger({ rep, rushLine }: { rep: DawnReport; rushLine?: boolean })
   const ran = !!works?.items.some((w) => (w.made ?? 0) > 0);
   // The levy was taken but this server does not say how much: name it, and do not pretend the sum is exact.
   const sootUnknown = !soot && ran && !!sootRule;
-  if (!rent && !upkeep && !soot && !sootUnknown && !levy) return null;
+  // On the phone the rush is the first line of the sum, so the column adds up to the figure under it.
+  const rush = rushLine ? till?.rush ?? 0 : 0;
+  if (!rent && !upkeep && !soot && !sootUnknown && !levy && !rush) return null;
   const made = (works?.items ?? []).filter((w) => w.made && w.good).map((w) => `${w.made} ${w.good}`);
-  const net = rep.night ? rep.night.after - rep.night.before : overnight - rent - upkeep - soot - levy;
+  const net = rush + (rep.night ? rep.night.after - rep.night.before : overnight - rent - upkeep - soot - levy);
   const exact = !!rep.night || !sootUnknown;
   const lease = till?.rent;
   // The lease (stage 5): a fixed part and a share of the day's takings, printed as the sum it is.
@@ -146,7 +148,7 @@ function NightLedger({ rep, rushLine }: { rep: DawnReport; rushLine?: boolean })
   return (
     <div className="a2-d-ledger" aria-label="What the night did to your purse">
       {!rushLine && <span className="a2-d-ledger__eyebrow">The night, all told</span>}
-      {rushLine && till?.rush ? <div className="a2-d-ledger__row is-aside"><span>Yesterday's rush, banked at the counter</span><b>{till.rush.toLocaleString()}</b></div> : null}
+      {rush > 0 && <div className="a2-d-ledger__row"><span>Yesterday's rush at the counter<small>Already in your purse when you went to bed{till?.rushTips ? `, ${till.rushTips.toLocaleString()} of it in tips` : ""}.</small></span><b className="is-up">+{rush.toLocaleString()}</b></div>}
       <div className="a2-d-ledger__row"><span>The shelves sold while you slept</span><b className="is-up">+{overnight.toLocaleString()}</b></div>
       {levy > 0 && <div className="a2-d-ledger__row"><span>The Crown's levy on those sales</span><b className="is-down">−{levy.toLocaleString()}</b></div>}
       {rent > 0 && <div className="a2-d-ledger__row" data-rent><span>Rent{lease?.front ? ` for the ${lease.front}` : ""}{leaseLine ? <small>{leaseLine}</small> : null}</span><b className="is-down">−{rent.toLocaleString()}</b></div>}
@@ -159,7 +161,7 @@ function NightLedger({ rep, rushLine }: { rep: DawnReport; rushLine?: boolean })
       {soot > 0 && <div className="a2-d-ledger__row"><span>Soot levy on your smoke</span><b className="is-down">−{soot.toLocaleString()}</b></div>}
       {sootUnknown && <div className="a2-d-ledger__row"><span>Soot levy on your smoke<small>{sootRule?.per_unit ? `${sootRule.per_unit} coppers a measure, taken with the upkeep.` : "Taken with the upkeep."}</small></span><b className="is-down">paid</b></div>}
       <div className="a2-d-ledger__row is-net">
-        <span>{exact ? "Your purse since the bell" : "Your purse since the bell, before the soot levy"}</span>
+        <span>{rush > 0 ? (exact ? "The day's takings, after the night's bills" : "The day's takings, before the soot levy") : exact ? "Your purse since the bell" : "Your purse since the bell, before the soot levy"}</span>
         <b className={net >= 0 ? "is-up" : "is-down"}>{signed(net)}</b>
       </div>
     </div>
@@ -188,7 +190,7 @@ function WalkedNote({ r, onShop }: { r: NonNullable<DawnReport["till"]>; onShop?
 const tillTitle = (r: NonNullable<DawnReport["till"]>) => {
   const split = r.rush != null && r.rush > 0;
   const overnight = r.overnight ?? r.total;
-  return split ? (overnight > 0 ? "The shelves kept selling" : "A quiet night after the rush") : r.sales.length ? "The till was ringing" : "A quiet night at the shop";
+  return split ? (overnight > 0 ? "The shelves kept selling" : "Yesterday at your shop") : r.sales.length ? "The till was ringing" : "A quiet night at the shop";
 };
 
 function TillCard({ r, rep, also = [], pay, fresh, onShop, max = 5 }: { r: NonNullable<DawnReport["till"]>; rep?: DawnReport; also?: string[]; pay: Pay; fresh: number; onShop?: () => void; max?: number }) {
@@ -206,15 +208,15 @@ function TillCard({ r, rep, also = [], pay, fresh, onShop, max = 5 }: { r: NonNu
         <div className="a2-d-rows">{rows.map((s, i) => <SaleRow key={i} s={s} i={i} verb="to" />)}</div>
       )}
       {r.sales.length > rows.length && <More n={r.sales.length - rows.length} onClick={() => setAll(true)} what="sales" />}
-      {split && (
+      <Total label={split ? "Your shop took yesterday" : "Your shop took, since yesterday morning"} value={split ? (r.rush ?? 0) + overnight : r.total}
+             rows={Math.min(max, r.sales.length)} quiet={fresh <= 0} onLand={(el) => pay("till", el)} />
+      {split && !rep && (
         <div className="a2-d-rush">
           <img src="/assets/ui/bell.png" alt="" />
-          <span>Yesterday's rush took <b>{r.rush!.toLocaleString()}</b>{r.rushTips ? <> ({r.rushTips} in tips)</> : null} at the counter. That was banked on the spot, so it is not counted again here.</span>
+          <span><b>{r.rush!.toLocaleString()}</b> of that came over the counter in yesterday's rush{r.rushTips ? <> ({r.rushTips} in tips)</> : null}, and was in your purse before you slept.</span>
         </div>
       )}
-      <Total label={split ? "While you slept" : "Your shop took, since yesterday morning"} value={split ? overnight : r.total}
-             rows={Math.min(max, r.sales.length)} quiet={fresh <= 0} onLand={(el) => pay("till", el)} />
-      {rep ? <NightLedger rep={rep} /> : r.rent && (
+      {rep ? <NightLedger rep={rep} rushLine /> : r.rent && (
         <div className="a2-d-rent">
           <img src="/assets/places/shop.png" alt="" />
           <span>Rent{r.rent.front ? ` for the ${r.rent.front}` : ""}, taken at the close</span>
@@ -251,42 +253,70 @@ function NightBeat({ rep, pay, fresh, onShop, who }: { rep: DawnReport; pay: Pay
   const split = !!r && r.rush != null && r.rush > 0;
   const overnight = r ? r.overnight ?? r.total : 0;
   const worksOnly = !r && rep.works;
+  const st = rep.standing;
+  const passed = st?.passed ?? [], passedBy = st?.passedBy ?? [];
+  const more = (l: string[]) => (l.length > 1 ? ` and ${l.length - 1} more` : "");
+  // The whole of yesterday leads: who you passed, or what the day was worth. The night's small sums sit beneath it.
+  const lead = passed.length ? `You passed ${passed[0]}${more(passed)}`
+    : passedBy.length ? `${passedBy[0]}${more(passedBy)} passed you in the night`
+    : st?.delta != null && st.delta > 0 ? `Up ${st.delta.toLocaleString()} on the day`
+    : r ? (split ? (overnight > 0 ? "The shelves kept selling" : "Yesterday at your shop") : tillTitle(r))
+    : worksOnly ? (rep.works!.items.some((w) => w.made) ? "The works kept working" : "The works stood still") : "While you slept";
   return (
     <>
-      <Eyebrow>The night</Eyebrow>
-      {r ? <h2>{tillTitle(r)}</h2> : <h2>{worksOnly ? (rep.works!.items.some((w) => w.made) ? "The works kept working" : "The works stood still") : "While you slept"}</h2>}
+      <Eyebrow>Yesterday</Eyebrow>
+      <h2>{lead}</h2>
+      {st && (
+        <>
+          <StandingStrip r={st} open={race} onToggle={() => setRace((v) => !v)} led />
+          {race && <div className="a2-d-fold"><StandingCard r={st} who={who} wars={!!rep.wars} bare /></div>}
+        </>
+      )}
       {r && (
         <>
-          <Total label={split ? "While you slept" : "Your shop took, since yesterday morning"} value={split ? overnight : r.total} rows={0} quiet={fresh <= 0} onLand={(el) => pay("till", el)} />
+          <Total label={split ? "Your shop took yesterday" : "Your shop took, since yesterday morning"} value={split ? (r.rush ?? 0) + overnight : r.total} rows={0} quiet={fresh <= 0} onLand={(el) => pay("till", el)} />
           {r.sales.length > 0 && <p className="a2-d-sold"><Icon.check />{soldLine(r.sales)}</p>}
         </>
       )}
       <NightLedger rep={rep} rushLine />
       {r?.rent?.short ? <p className="a2-d-note">Your purse came up {r.rent.short} short of the {r.rent.due} rent, and the landlord let the rest go.</p> : null}
       {r && <WalkedNote r={r} onShop={onShop} />}
-      {rep.standing && (
-        <>
-          <StandingStrip r={rep.standing} open={race} onToggle={() => setRace((v) => !v)} />
-          {race && <div className="a2-d-fold"><StandingCard r={rep.standing} who={who} wars={!!rep.wars} bare /></div>}
-        </>
-      )}
     </>
   );
 }
 
-/** Where the night left you, in one row: place, worth, and the classmate you passed (or who passed you). */
-function StandingStrip({ r, open, onToggle }: { r: NonNullable<DawnReport["standing"]>; open: boolean; onToggle: () => void }) {
+/** The classmate just ahead and just behind, from the standings as they are now. Only told when they agree with the
+    place the night left you in, and never about someone the same card says you passed. */
+function useNear(r: NonNullable<DawnReport["standing"]>) {
+  const live = useGame((s) => s.state?.player.standing);
   const passed = r.passed ?? [], passedBy = r.passedBy ?? [];
-  const beat = passed.length ? `You passed ${passed[0]}${passed.length > 1 ? ` and ${passed.length - 1} more` : ""}`
+  const sameOrder = !!live && (r.place == null || live.pos == null || live.pos === r.place);
+  return sameOrder ? {
+    ahead: live!.ahead && !passed.includes(live!.ahead.merchant) ? live!.ahead : null,
+    behind: live!.behind && !passedBy.includes(live!.behind.merchant) ? live!.behind : null,
+  } : null;
+}
+
+/** Where the night left you, in one row: place, worth, and the classmate you passed (or who passed you). */
+function StandingStrip({ r, open, onToggle, led }: { r: NonNullable<DawnReport["standing"]>; open: boolean; onToggle: () => void;
+  /** the tile's own heading already says who passed whom: the strip tells the gap to the next shop up instead */
+  led?: boolean }) {
+  const passed = r.passed ?? [], passedBy = r.passedBy ?? [];
+  const near = useNear(r);
+  const chase = led && near?.ahead && near.ahead.gap > 0 ? `${near.ahead.merchant} is ${near.ahead.gap.toLocaleString()} ahead`
+    : led && r.place === 1 && near?.behind && near.behind.gap > 0 ? `${near.behind.merchant} is ${near.behind.gap.toLocaleString()} behind you` : null;
+  const beat = chase ? chase
+    : passed.length ? `You passed ${passed[0]}${passed.length > 1 ? ` and ${passed.length - 1} more` : ""}`
     : passedBy.length ? `${passedBy[0]}${passedBy.length > 1 ? ` and ${passedBy.length - 1} more` : ""} passed you in the night`
     : r.delta != null ? `${signed(r.delta)} since yesterday` : "Net worth";
+  const showDelta = r.delta != null && (chase != null || passed.length > 0 || passedBy.length > 0);
   return (
     <button type="button" className={cx("a2-d-strip", passed.length > 0 && "is-up", !passed.length && passedBy.length > 0 && "is-down")} aria-expanded={open}
             onClick={(e) => { e.stopPropagation(); sfx.play("tap"); onToggle(); }}>
       {r.place != null && <span className="a2-d-strip__place"><b>{ordinal(r.place)}</b>{r.of != null && <small>of {r.of}</small>}</span>}
       <span className="a2-d-strip__main">
-        <b><img src="/assets/ui/coin.png" alt="" /><RollNumber value={r.netWorth} from={r.netWorth - (r.delta ?? 0)} duration={1100} />{(passed.length > 0 || passedBy.length > 0) && r.delta != null && <em className={r.delta >= 0 ? "a2-up" : "a2-down"}>{signed(r.delta)}</em>}</b>
-        <small>{passed.length ? <Icon.up /> : passedBy.length ? <Icon.down /> : null}{beat}</small>
+        <b><img src="/assets/ui/coin.png" alt="" /><RollNumber value={r.netWorth} from={r.netWorth - (r.delta ?? 0)} duration={1100} />{showDelta && <em className={r.delta! >= 0 ? "a2-up" : "a2-down"}>{signed(r.delta!)}</em>}</b>
+        <small>{chase ? null : passed.length ? <Icon.up /> : passedBy.length ? <Icon.down /> : null}{beat}</small>
       </span>
       <span className={cx("a2-d-strip__chev", open && "is-open")}><Icon.chevron /></span>
     </button>
@@ -439,15 +469,10 @@ function StandingCard({ r, who, wars, bare }: { r: NonNullable<DawnReport["stand
   const passed = r.passed ?? [], passedBy = r.passedBy ?? [];
   const honours = r.honours ?? [];
   useEffect(() => { if (bare) return; const t = window.setTimeout(() => sfx.play((r.placeDelta ?? 0) > 0 ? "success" : "chime"), 500); return () => window.clearTimeout(t); }, [r.placeDelta, bare]);
-  const live = useGame((s) => s.state?.player.standing);
   // The gaps below come from the standings as they are RIGHT NOW, the rank and the passed list from the close. They
   // are only printed together when they tell one story: same place, and nobody you passed shown as ahead of you
   // ("You passed them" beside "is 337 ahead of you" was two snapshots arguing).
-  const sameOrder = !!live && (r.place == null || live.pos == null || live.pos === r.place);
-  const near = sameOrder ? {
-    ahead: live!.ahead && !passed.includes(live!.ahead.merchant) ? live!.ahead : null,
-    behind: live!.behind && !passedBy.includes(live!.behind.merchant) ? live!.behind : null,
-  } : null;
+  const near = useNear(r);
   let i = 0;
   return (
     <>
@@ -639,7 +664,9 @@ function ProjectCard({ r, now, onGive }: { r: DawnProject; now?: DawnReport["pro
     : r.news === "failed" ? "The fund fell short"
     : `The ${short} fund: ${pct}%`;
   const open = !full && !lost && !r.lit && r.news !== "failed" && r.news !== "funded" && pct < 100;
-  const when = now?.inDays == null ? null : now.inDays <= 0 ? "tonight" : now.inDays === 1 ? "tomorrow night" : `in ${now.inDays} days`;
+  // Named by the night it happens, as the Guild's fund page does: the lamp is lit at the close of the day before `light_day`.
+  const when = now?.lightDay != null ? `at the close of day ${Math.max(0, now.lightDay - 1)}`
+    : now?.inDays == null ? null : now.inDays <= 0 ? "tonight" : now.inDays === 1 ? "tomorrow night" : `in ${now.inDays} days`;
   return (
     <>
       <Eyebrow>{r.name}</Eyebrow>
@@ -649,7 +676,7 @@ function ProjectCard({ r, now, onGive }: { r: DawnProject; now?: DawnReport["pro
           : <Lighthouse pct={shown} lit={r.lit} size={78} />}
         <div className="a2-d-proj__txt">
           <h2>{title}</h2>
-          <p className="a2-d-proj__sum"><b>{raised.toLocaleString()}</b> of {r.target.toLocaleString()} coppers{open && r.daysLeft != null ? `, ${r.daysLeft === 0 ? "closing tonight" : `${r.daysLeft} ${r.daysLeft === 1 ? "day" : "days"} left`}` : ""}</p>
+          <p className="a2-d-proj__sum"><b>{raised.toLocaleString()}</b> of {r.target.toLocaleString()} coppers{open && r.daysLeft != null ? `, ${r.daysLeft === 0 ? "closing tonight" : r.daysLeft === 1 ? "closing tomorrow night" : `${r.daysLeft} days left`}` : ""}</p>
           <span className="a2-d-proj__meter"><i style={{ width: `${shown}%` }} /></span>
         </div>
       </div>
@@ -1067,7 +1094,14 @@ export function DawnMoment({ m, ctx }: { m: Extract<Moment, { kind: "dawn" }>; c
   const card = cards[at];
 
   // Money that arrived unseen is held back from the purse (store.checkDawn) until its total has rolled.
-  const left = useRef({ till: m.replay ? 0 : r.purse?.till ?? 0, stalls: m.replay ? 0 : r.purse?.stalls ?? 0 });
+  const left = useRef({ till: m.replay ? 0 : r.purse?.till ?? 0, stalls: m.replay ? 0 : r.purse?.stalls ?? 0, call: m.replay ? 0 : r.purse?.call ?? 0 });
+  /** The seal breaks: the verdict shows, and only now do the call's coppers reach the purse. */
+  const openSeal = () => {
+    setSealOpen(true);
+    const call = left.current.call;
+    left.current.call = 0;
+    if (call > 0) window.setTimeout(() => { sfx.play("ching"); ctx.release(call); }, reducedMotion() ? 0 : 700);
+  };
   const pay: Pay = (kind, from) => {
     const share = left.current[kind];
     left.current[kind] = 0;
@@ -1083,8 +1117,8 @@ export function DawnMoment({ m, ctx }: { m: Extract<Moment, { kind: "dawn" }>; c
 
   const finish = (dest?: string, params?: Record<string, string>) => {
     const g = useGame.getState();
-    const rest = left.current.till + left.current.stalls;
-    left.current = { till: 0, stalls: 0 };
+    const rest = left.current.till + left.current.stalls + left.current.call;
+    left.current = { till: 0, stalls: 0, call: 0 };
     if (rest > 0) g.landPurse(rest);
     // Seen to the end (or skipped on purpose): only now is the morning marked as read, here and on the server.
     g.dawnPlayed();
@@ -1108,8 +1142,8 @@ export function DawnMoment({ m, ctx }: { m: Extract<Moment, { kind: "dawn" }>; c
   const next = () => {
     if (card === "page") return;                       // the page ends on its button, not on a stray tap
     if (!ready) return;
-    if (sealed) { sfx.play("stamp"); haptic("heavy"); setSealOpen(true); return; }
-    if (last) { finish(move.place); return; }
+    if (sealed) { sfx.play("stamp"); haptic("heavy"); openSeal(); return; }
+    if (last) { finish(move.place, move.params); return; }
     haptic("tap");
     sfx.play("page");
     setAt((n) => n + 1);
@@ -1172,7 +1206,7 @@ export function DawnMoment({ m, ctx }: { m: Extract<Moment, { kind: "dawn" }>; c
                  skip={mode === "cards" && !last && card !== "open"} wide={card === "page"}
                  hint={card === "open" ? "Tap anywhere" : card === "page" ? null : "Tap to continue"}
                  foot={<>
-                   <Btn variant="gold" size="lg" shine={last || card === "open"} disabled={!ready} onClick={card === "page" ? () => finish(move.place) : next}>{cta}</Btn>
+                   <Btn variant="gold" size="lg" shine={last || card === "open"} disabled={!ready} onClick={card === "page" ? () => finish(move.place, move.params) : next}>{cta}</Btn>
                    {last && <button type="button" className="a2-d-later" onClick={() => finish()}>I will look around first</button>}
                  </>}>
       <div className="a2-dawn-bg" data-dim={card === "open" ? undefined : ""} />
@@ -1182,18 +1216,18 @@ export function DawnMoment({ m, ctx }: { m: Extract<Moment, { kind: "dawn" }>; c
             <OpenCard r={r} />
           </motion.div>
         ) : card === "page" && phone ? (
-          <motion.div key="page" className="a2-ledger a2-ledger--beats" initial={still ? false : { opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }}
+          <motion.div key="page" className="a2-dawnpg a2-dawnpg--beats" initial={still ? false : { opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }} onClick={(e) => e.stopPropagation()}>
-            <header className="a2-ledger__head">
+            <header className="a2-dawnpg__head">
               <h1>Day {r.day}</h1>
               <p>
                 {r.week != null ? `Week ${r.week}. ` : ""}
                 {r.effort ? <>You wake with <b>{r.effort.now} effort</b>{r.effort.wasted ? `, and ${r.effort.wasted} spilled over the cap overnight.` : "."}</> : "The town was busy while you slept."}
               </p>
             </header>
-            <div className="a2-ledger__grid">
+            <div className="a2-dawnpg__grid">
               {nightTile && <Tile i={0} kind="night"><NightBeat rep={r} pay={pay} fresh={fresh.till} onShop={toShop} who={ctx.who} /></Tile>}
-              {r.forecast && <Tile i={1} kind="call"><ForecastCard r={r.forecast} opened={sealOpen} onOpen={() => setSealOpen(true)} onCallToday={callToday} brief /></Tile>}
+              {r.forecast && <Tile i={1} kind="call"><ForecastCard r={r.forecast} opened={sealOpen} onOpen={openSeal} onCallToday={callToday} brief /></Tile>}
               <Tile i={2} kind="first">
                 {lead && <div className="a2-d-lead" data-lead={lead.kind}>{leadBlock(lead)}</div>}
                 <FirstCard r={r} move={move} also={1} />
@@ -1208,23 +1242,23 @@ export function DawnMoment({ m, ctx }: { m: Extract<Moment, { kind: "dawn" }>; c
             </div>
           </motion.div>
         ) : card === "page" ? (
-          <motion.div key="page" className="a2-ledger" initial={still ? false : { opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }}
+          <motion.div key="page" className="a2-dawnpg" initial={still ? false : { opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }} onClick={(e) => e.stopPropagation()}>
-            <header className="a2-ledger__head">
+            <header className="a2-dawnpg__head">
               <h1>Day {r.day}</h1>
               <p>
                 {r.week != null ? `Week ${r.week}. ` : ""}
                 {r.effort ? <>You wake with <b>{r.effort.now} effort</b>{r.effort.wasted ? `, and ${r.effort.wasted} spilled over the cap overnight.` : "."}</> : "The town was busy while you slept."}
               </p>
             </header>
-            <div className="a2-ledger__grid">
+            <div className="a2-dawnpg__grid">
               {(() => {
                 let i = 0;
                 const tiles: React.ReactNode[] = [];
                 if (r.wars) tiles.push(<Tile key="wars" i={i++} kind="wars"><WarsCard r={r.wars} compact /></Tile>);
                 if (r.till) tiles.push(<Tile key="till" i={i++} kind="till"><TillCard r={r.till} rep={r} pay={pay} fresh={fresh.till} onShop={toShop} max={3} /></Tile>);
                 if (r.standing) tiles.push(<Tile key="standing" i={i++} kind="standing"><StandingCard r={r.standing} who={ctx.who} wars={!!r.wars} /></Tile>);
-                if (r.forecast) tiles.push(<Tile key="call" i={i++} kind="call"><ForecastCard r={r.forecast} opened={sealOpen} onOpen={() => setSealOpen(true)} onCallToday={callToday} /></Tile>);
+                if (r.forecast) tiles.push(<Tile key="call" i={i++} kind="call"><ForecastCard r={r.forecast} opened={sealOpen} onOpen={openSeal} onCallToday={callToday} /></Tile>);
                 if (r.newWeek && r.week && WEEK_OPENS[r.week]) tiles.push(<Tile key="week" i={i++} kind="week"><WeekCard week={r.week} onGo={toPlace} /></Tile>);
                 if (r.project) tiles.push(<Tile key="project" i={i++} kind="project"><ProjectCard r={r.project} now={r.projectNow} onGive={give} /></Tile>);
                 if (r.order) tiles.push(<Tile key="order" i={i++} kind="order"><OrderCard r={r.order} onGo={toCaravan} /></Tile>);
@@ -1252,7 +1286,7 @@ export function DawnMoment({ m, ctx }: { m: Extract<Moment, { kind: "dawn" }>; c
                 {card === "stalls" && r.stalls && <StallsCard r={r.stalls} pay={pay} fresh={fresh.stalls} />}
                 {card === "movers" && r.movers && <MoversCard r={r.movers} />}
                 {card === "standing" && r.standing && <StandingCard r={r.standing} who={ctx.who} wars={!!r.wars} />}
-                {card === "forecast" && r.forecast && <ForecastCard r={r.forecast} opened={sealOpen} onOpen={() => setSealOpen(true)} />}
+                {card === "forecast" && r.forecast && <ForecastCard r={r.forecast} opened={sealOpen} onOpen={openSeal} />}
                 {card === "wars" && r.wars && <WarsCard r={r.wars} />}
                 {card === "project" && r.project && <ProjectCard r={r.project} now={r.projectNow} onGive={give} />}
                 {card === "ring" && r.ring && <RingCard r={r.ring} />}

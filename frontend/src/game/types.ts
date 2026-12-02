@@ -183,7 +183,10 @@ export interface Signals {
     rush?: { used: number; limit: number; available: boolean; open: boolean; freeLeft?: number; tokens?: number };
   };
   /** today's forecast question, as far as the hub needs it */
-  call?: { open: boolean; called: boolean; good?: string | null };
+  call?: { open: boolean; called: boolean; good?: string | null; goodId?: string | null;
+           /** the sealed call, and where its good stands so far today (the day's price as the Market has it now) */
+           pick?: "up" | "same" | "down" | null; pickLabel?: string | null; pickDetail?: string | null;
+           upAt?: number | null; downAt?: number | null; now?: number | null };
   boards?: { wealth: Standing[] };
   /** GET /errands (v2): the day's three, with progress */
   errands?: { items: Errand[]; allDone: boolean; chest: { claimable: boolean; claimed: boolean; offer?: CrateOffer[] } };
@@ -283,7 +286,7 @@ export interface DawnReport {
   rankUp?: string;
   /** Coppers this report lets the player watch arrive: money that landed while they were away. The purse is shown
       this much short until the till and the stalls count it in (store.checkDawn works it out). */
-  purse?: { till: number; stalls: number };
+  purse?: { till: number; stalls: number; /** the sealed call's coppers, held until the seal breaks */ call?: number };
   /** the Market Wars on the day that closed (week 7): the race, the house objective, my points; the final tally */
   wars?: DawnWars;
   /** the town project (the lighthouse fund) on the day that closed */
