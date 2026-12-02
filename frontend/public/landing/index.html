@@ -111,6 +111,14 @@
   @media (min-width: 900px) { .stage { width: min(100%, max(560px, calc((100vh - 474px) * 16 / 9))); } }
   .stage__frame { position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: var(--felt-ink); border: 5px solid var(--wood-dark); border-radius: 18px; box-shadow: 0 0 0 1.5px var(--wood-deep), 0 6px 0 var(--wood-deep), 0 26px 50px rgba(0, 0, 0, .5); }
   .stage__frame img, .stage__frame video { width: 100%; height: 100%; object-fit: cover; border-radius: 12px; }
+  /* Captions switch under the video. Phones and tablets only: a laptop's own
+     player controls already offer captions, and its first screen stays as it was. */
+  .stage__bar { display: none; justify-content: flex-end; margin-top: 12px; }
+  @media (hover: none), (max-width: 899px) { .stage__bar.ready { display: flex; } }
+  .cc-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 22px; border: 1.5px solid rgba(246, 239, 221, .45); background: rgba(19, 36, 27, .55); color: var(--parchment); font: 600 15px/1 var(--font-body); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .cc-toggle::before { content: ""; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid currentColor; }
+  .cc-toggle[aria-pressed="true"] { background: linear-gradient(180deg, var(--gold-light), var(--gold)); border-color: var(--gold-dark); color: var(--ink-strong); }
+  .cc-toggle[aria-pressed="true"]::before { background: currentColor; }
   .reassure { margin-top: 16px; font-size: 15px; font-style: italic; color: var(--sky); }
 
   /* ---- sections ---- */
@@ -353,11 +361,26 @@
   /* ---- a picture, opened large ---- */
   .lightbox { position: fixed; inset: 0; z-index: 200; display: none; background: rgba(16, 26, 20, .94); cursor: zoom-out; }
   .lightbox.open { display: block; }
-  .lightbox .lb-pan { position: absolute; inset: 0; overflow: auto; padding: 64px 16px 24px; text-align: center; }
-  .lightbox img { display: inline-block; max-width: min(100%, 1180px); max-height: calc(100vh - 96px); width: auto; border-radius: 12px; border: 3px solid var(--wood-dark); box-shadow: 0 24px 70px rgba(0, 0, 0, .6); cursor: default; }
+  .lightbox .lb-pan { position: absolute; inset: 0; overflow: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 64px 16px calc(24px + env(safe-area-inset-bottom, 0px)); text-align: center; }
+  /* 100dvh is the height actually visible between iOS Safari's bars; 100vh is the fallback. */
+  .lightbox img { display: inline-block; max-width: min(100%, 1180px); max-height: calc(100vh - 96px); max-height: calc(100dvh - 96px - env(safe-area-inset-bottom, 0px)); width: auto; border-radius: 12px; border: 3px solid var(--wood-dark); box-shadow: 0 24px 70px rgba(0, 0, 0, .6); cursor: default; }
   .lightbox.wide img { max-height: none; }
   @media (max-width: 760px) { .lightbox.wide img { max-width: none; width: 720px; } .lightbox.wide .lb-pan { text-align: left; } }
-  .lightbox .lb-close { position: fixed; top: 10px; right: 12px; width: 48px; height: 48px; border-radius: 50%; border: 1.5px solid rgba(246, 239, 221, .4); background: var(--felt); color: var(--parchment); font: 400 28px/1 var(--font-body); cursor: pointer; }
+  .lightbox button { position: fixed; z-index: 1; display: flex; align-items: center; justify-content: center; width: 48px; height: 48px; padding: 0; border-radius: 50%; border: 1.5px solid rgba(246, 239, 221, .4); background: var(--felt); color: var(--parchment); font: 400 28px/1 var(--font-body); cursor: pointer; box-shadow: 0 4px 14px rgba(0, 0, 0, .45); -webkit-tap-highlight-color: transparent; }
+  .lightbox button:hover { background: var(--felt-dark); border-color: var(--gold); color: var(--gold-light); }
+  .lightbox button svg { width: 22px; height: 22px; }
+  .lightbox .lb-close { top: 10px; right: 12px; }
+  /* Phone: the arrows sit top left, clear of the picture and the thumb that pans it. */
+  .lightbox .lb-prev { top: 10px; left: 12px; }
+  .lightbox .lb-next { top: 10px; left: 70px; }
+  @media (min-width: 761px) {
+    .lightbox .lb-pan { padding-left: 84px; padding-right: 84px; }
+    .lightbox .lb-prev, .lightbox .lb-next { top: 50%; width: 56px; height: 56px; margin-top: -28px; }
+    .lightbox .lb-prev { left: 16px; }
+    .lightbox .lb-next { left: auto; right: 16px; }
+  }
+  /* The page behind an open picture holds still. iOS ignores overflow:hidden on body, so it is pinned. */
+  body.lb-locked { position: fixed; left: 0; right: 0; width: 100%; overflow: hidden; }
 
   /* ---- reveal on scroll: the hidden state is opt-in via JS, so content is always visible without it ---- */
   .js-anim .reveal { opacity: 0; transform: translateY(16px); transition: opacity .6s ease, transform .6s ease; }
@@ -397,11 +420,12 @@
            published, the script at the foot of the page shows a still instead. -->
       <div class="stage__frame" id="tour">
         <video controls preload="none" playsinline poster="/landing/tour-poster.jpg" width="1600" height="900" aria-label="A video tour of Agora">
-          <source src="/landing/tour.webm" type="video/webm">
           <source src="/landing/tour.mp4" type="video/mp4">
+          <source src="/landing/tour.webm" type="video/webm">
           <track kind="captions" srclang="en" label="English" src="/landing/tour.vtt">
         </video>
       </div>
+      <div class="stage__bar"><button class="cc-toggle" type="button" aria-pressed="false">Captions</button></div>
     </div>
 
     <div class="cta-row">
@@ -1262,6 +1286,8 @@
 <!-- ================= LIGHTBOX ================= -->
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Picture, enlarged" hidden>
   <div class="lb-pan"><img id="lb-img" src="data:," alt=""></div>
+  <button class="lb-prev" type="button" aria-label="Previous picture"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <button class="lb-next" type="button" aria-label="Next picture"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
   <button class="lb-close" type="button" aria-label="Close">&times;</button>
 </div>
 
@@ -1293,8 +1319,20 @@
         var track = video.querySelector('track');
         if (!has[1] && track) track.remove();
         if (!has[2]) video.poster = '/landing/shots/hero-town-1600.webp';
-        // A missing tour.webm needs nothing: the browser fails over to the mp4 source by itself.
+        // mp4 (H.264) is listed first so Apple devices decode in hardware; a missing tour.webm needs nothing.
+        if (has[1] && track) captions();
       });
+    }
+    // Captions switch beside the player, for phones that play muted and whose
+    // inline controls may not offer a captions menu. It follows the player's own menu too.
+    function captions() {
+      var bar = document.querySelector('.stage__bar'), cc = bar && bar.querySelector('.cc-toggle');
+      var tracks = video.textTracks;
+      if (!cc || !tracks || !tracks.length) return;
+      function sync() { cc.setAttribute('aria-pressed', tracks[0].mode === 'showing' ? 'true' : 'false'); }
+      cc.addEventListener('click', function () { tracks[0].mode = tracks[0].mode === 'showing' ? 'hidden' : 'showing'; sync(); });
+      if (tracks.addEventListener) tracks.addEventListener('change', sync);
+      sync(); bar.classList.add('ready');
     }
 
     // OpenStax map: tuck the partial-coverage rows behind a toggle. Without
@@ -1311,23 +1349,58 @@
     }
 
     // Pictures open large. Each one is a plain link to its file, so this is a nicety.
-    var lb = document.getElementById('lightbox'), big = document.getElementById('lb-img'), shut = lb.querySelector('.lb-close'), from = null;
+    // Arrows (buttons or keys) step through every picture on the page; Escape or a tap outside closes.
+    var lb = document.getElementById('lightbox'), big = document.getElementById('lb-img'), pan = lb.querySelector('.lb-pan'),
+        shut = lb.querySelector('.lb-close'), prev = lb.querySelector('.lb-prev'), next = lb.querySelector('.lb-next'),
+        from = null, links = [], at = 0, savedY = 0, root = document.documentElement;
+    function isOpen() { return lb.classList.contains('open'); }
+    function show(i) {
+      at = (i + links.length) % links.length;
+      var a = links[at], img = a.querySelector('img');
+      big.alt = img ? img.alt : '';
+      // Guess the shape from the page's picture, then settle it from the large file once it loads.
+      lb.classList.toggle('wide', !!img && +img.getAttribute('width') > +img.getAttribute('height'));
+      big.src = a.href; pan.scrollTop = 0; pan.scrollLeft = 0;
+    }
+    big.addEventListener('load', function () { if (big.naturalWidth) lb.classList.toggle('wide', big.naturalWidth > big.naturalHeight); });
+    function openLb(a) {
+      links = Array.prototype.slice.call(document.querySelectorAll('a.zoom'));
+      from = a; savedY = window.pageYOffset;
+      document.body.style.top = (-savedY) + 'px'; document.body.classList.add('lb-locked');
+      lb.hidden = false; lb.classList.add('open');
+      show(Math.max(0, links.indexOf(a)));
+      shut.focus({ preventScroll: true });
+    }
     function closeLb() {
-      lb.classList.remove('open'); lb.hidden = true; big.src = 'data:,'; document.body.style.overflow = '';
-      if (from) from.focus();
+      lb.classList.remove('open'); lb.hidden = true; big.src = 'data:,';
+      document.body.classList.remove('lb-locked'); document.body.style.top = '';
+      // Put the page back exactly where it was, without the smooth-scroll glide.
+      var sb = root.style.scrollBehavior; root.style.scrollBehavior = 'auto';
+      window.scrollTo(0, savedY); root.style.scrollBehavior = sb;
+      if (from) { try { from.focus({ preventScroll: true }); } catch (err) { from.focus(); } }
     }
     document.addEventListener('click', function (e) {
       var a = e.target.closest ? e.target.closest('a.zoom') : null;
       if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
       e.preventDefault();
-      var img = a.querySelector('img');
-      from = a; big.alt = img ? img.alt : '';
-      lb.classList.toggle('wide', !!img && img.naturalWidth > img.naturalHeight);
-      big.src = a.href; lb.hidden = false; lb.classList.add('open'); document.body.style.overflow = 'hidden';
-      shut.focus();
+      openLb(a);
     });
-    lb.addEventListener('click', function (e) { if (e.target !== big) closeLb(); });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && lb.classList.contains('open')) closeLb(); });
+    prev.addEventListener('click', function () { show(at - 1); });
+    next.addEventListener('click', function () { show(at + 1); });
+    shut.addEventListener('click', closeLb);
+    lb.addEventListener('click', function (e) { if (e.target === lb || e.target === pan) closeLb(); });
+    document.addEventListener('keydown', function (e) {
+      if (!isOpen()) return;
+      if (e.key === 'Escape') { e.preventDefault(); closeLb(); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); show(at + 1); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); show(at - 1); }
+      else if (e.key === 'Tab') {
+        // Keep focus inside the open picture: previous, next, close.
+        var order = [prev, next, shut], k = order.indexOf(document.activeElement);
+        e.preventDefault();
+        order[(k + (e.shiftKey ? order.length - 1 : 1) + order.length) % order.length].focus();
+      }
+    });
 
     // Gentle reveal-on-scroll, skipped if the user prefers reduced motion
     // or the browser lacks IntersectionObserver.
