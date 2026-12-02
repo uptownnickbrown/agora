@@ -120,7 +120,7 @@
 .a2 .a2-gcard__chg.is-up { color: var(--mk-up); }
 .a2 .a2-gcard__chg.is-down { color: var(--mk-down); }
 .a2 .a2-gcard--big { grid-template-columns: 52px minmax(0, 1fr) auto auto; grid-template-areas: "icon id spark price" "touch touch touch touch"; gap: 8px 10px; padding: 12px 14px 12px 10px; }
-/* the figures you can act on: cheapest stall, best buyer, yesterday's day price */
+/* the two live numbers: what the Market pays, what stalls sell at */
 .a2 .a2-gcard__touch {
   grid-area: touch; display: flex; flex-wrap: wrap; gap: 2px 12px; margin: -2px -2px 0; padding-top: 7px;
   border-top: 1px dashed var(--line); font: 500 13px/1.25 var(--f-ui); color: var(--ink3); min-width: 0;
@@ -128,6 +128,7 @@
 .a2 .a2-gcard__touch > span { white-space: nowrap; }
 .a2 .a2-gcard__touch b { display: inline-flex; align-items: center; gap: 2px; color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
 .a2 .a2-gcard--locked .a2-gcard__touch { display: none; }
+.a2 .a2-gcard__touch > span.is-none { font-style: italic; }
 .a2 .a2-gcard--big .a2-gcard__id > b { font-size: 18px; }
 .a2 .a2-gcard--big .a2-gcard__price { min-width: 62px; }
 .a2 .a2-gcard--big .a2-gcard__price > b { font-size: 28px; }

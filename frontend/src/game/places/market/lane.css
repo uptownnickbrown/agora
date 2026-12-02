@@ -564,3 +564,22 @@
 .a2 .a2-against__pip img { width: 54px; height: auto; flex: none; }
 .a2 .a2-against__pip p { margin: 0; padding: 10px 12px; border-radius: 14px; background: #fff; border: 1.5px solid var(--line); font: 500 14.5px/1.45 var(--f-ui); color: var(--ink); }
 .a2 .a2-against__pip p b { display: block; font: 800 13px/1 var(--f-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--forest); margin-bottom: 5px; }
+
+/* ───────── a shortage at a Crown cap: buyers queued at the legal price, nothing for sale ───────── */
+.a2 .a2-who__wait {
+  position: absolute; left: 50%; bottom: -4px; z-index: 8; transform: translateX(-50%); padding: 2px 7px 3px; border-radius: 7px;
+  background: rgba(255, 249, 232, .95); border: 1.5px dashed var(--rose-d, #86304A); color: var(--rose-d, #86304A);
+  font: 700 13px/1 var(--f-ui); white-space: nowrap; pointer-events: none;
+}
+.a2 .a2-who.is-queued .a2-who__sign { box-shadow: 0 0 0 2px var(--rose, #C2577A); }
+.a2 .a2-lst__cap.is-short span { color: var(--rose-d, #86304A); font-weight: 700; }
+.a2 .a2-against.is-short > span b { color: var(--rose-d, #86304A); }
+.a2 .a2-curve__capline { stroke: var(--rose-d, #86304A); stroke-width: 1.5; stroke-dasharray: 3 4; }
+.a2 .a2-curve__gap { fill: rgba(194, 87, 122, .28); stroke: var(--rose-d, #86304A); stroke-width: 1.5; }
+@media (prefers-reduced-motion: reduce) { .a2 .a2-who__wait { animation: none; } }
+.a2 .a2-curves__shortnote {
+  position: absolute; right: 12px; top: 30px; margin: 0; display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 70px);
+  font: 700 13px/1.2 var(--f-ui); color: var(--rose-d, #86304A);
+}
+.a2 .a2-curves__shortnote i { flex: none; width: 14px; height: 10px; border-radius: 3px; background: rgba(194, 87, 122, .28); border: 1.5px solid var(--rose-d, #86304A); }
+@media (min-width: 900px) { .a2 .a2-curves__shortnote { right: 18px; top: 38px; font-size: 14px; } }

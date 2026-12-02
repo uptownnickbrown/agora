@@ -6,7 +6,7 @@
      /src/game/places/market/lab.html?scenario=late&good=bread&side=sell    one full-page harness
      <MarketLabSection />                                                    the gallery block (drop into Lab.tsx)
 
-   scenario: fresh | mid | late | thin | rains (the morning a drought ended; shelf=0 drops the shop tag) | spike (bread falls in a drought)     good: any good id (omit for the board)     side: sell | buy
+   scenario: fresh | mid | late | thin | rains (the morning a drought ended; shelf=0 drops the shop tag) | spike (bread falls in a drought) | capped | shortage (the lesson day: buyers queued at a bread cap)     good: any good id (omit for the board)     side: sell | buy
    view=curves opens on the staircase      alive=0 freezes the town (steady screenshots)
    beat=mysale | undercut | outbid | sellout | jump (&at=ms) stages that moment      click=<sel>|<sel> taps in turn */
 import React, { useEffect, useState } from "react";
@@ -114,7 +114,10 @@ const SHOTS: { label: string; q: string }[] = [
   { label: "Pip's why, opened", q: "scenario=spike&good=bread&alive=0&click=.a2-against" },
   { label: "A price cap on bread", q: "scenario=late&good=bread" },
   { label: "Board: bread capped the morning after a drought spike (no \"yet falling\")", q: "scenario=capped&alive=0" },
-  { label: "Lane: held down by the Crown, and the gap before the cap", q: "scenario=capped&good=bread&alive=0" },
+  { label: "Lane: held down by the Crown, one loaf at the cap (too few for a shortage strip)", q: "scenario=capped&good=bread&alive=0" },
+  { label: "Shortage by nightfall: buyers queued at the cap, none for sale", q: "scenario=shortage&good=bread&alive=0&side=buy" },
+  { label: "Shortage by nightfall: the curves shade the gap at the cap", q: "scenario=shortage&good=bread&alive=0&side=buy&view=curves" },
+  { label: "Shortage by nightfall: wanted against offered, and Pip's why", q: "scenario=shortage&good=bread&alive=0&side=buy&click=.a2-against" },
   { label: "Held down by the Crown: Pip names the shortage", q: "scenario=capped&good=bread&alive=0&click=.a2-against" },
   { label: "Taxed tools, two stalls open", q: "scenario=late&good=tools" },
   { label: "Glowdye needs a Crown licence", q: "scenario=late&good=glowdye&side=sell" },

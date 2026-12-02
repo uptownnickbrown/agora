@@ -9,8 +9,8 @@ import { fx, haptic, reducedMotion, sfx } from "../../../juice";
 import { Btn, Coin, cx, Empty, GoodIcon, Icon, IconBtn, Loading, Paper, PriceTag, Tag, useIsDesktop } from "../../../ui";
 import { game, useGame } from "../../store";
 import type { MarketSource } from "./data";
-import { AgainstStrip, Decrees, HeldStrip, OrderSheet, PriceChart, StandHint, withoutOrder } from "./lanebits";
-import { chipOf, contraryTag, decreeHold, freeDir, loudDir } from "./prices";
+import { AgainstStrip, Decrees, HeldStrip, OrderSheet, ShortageStrip, PriceChart, StandHint, withoutOrder } from "./lanebits";
+import { capQueue, chipOf, contraryTag, decreeHold, freeDir, loudDir } from "./prices";
 import {
   ago, bestInstant, chanceWord, clamp, count, counterparts, fairQty, fmt, friendly, makePlan, ord, queueSpot, quip, rowKey,
   nick, rulerSpan, shortName, suppressedLine, TAGS, unit,
@@ -146,7 +146,12 @@ function chatter(lane: Lane, n: number): { face: Face; from: Side; text: string 
   ] : [
     i === 0 ? `Who'll sell me a ${u} for ${r.price}?` : `${r.price} is my limit. I can wait.`,
     tag === "over:drought" ? "The drought is over. I'll wait for it to get cheaper." : tag === "over:festival" ? "Festival's done. My purse is shut again." : tag === "drought" ? "These prices! Blame the drought." : tag === "lull" ? "Quiet today. No hurry on my side." : tag === "festival" ? "Festival coppers burning a hole in my pocket." : `I'd take ${r.qty} at ${r.price}, coppers ready.`,
-    lane.best_sell != null && i === 0 ? `${lane.best_sell} at the cheapest stall? I'll hold at ${r.price}.` : "Somebody always gives in before the bell.",
+    lane.best_sell != null && i === 0 ? `Stalls sell at ${lane.best_sell}? I'll hold at ${r.price}.` : "Somebody always gives in before the bell.",
+    // the same face can be a keen buyer here and a careful one at a shop counter: they say why
+    ...(r.owner.kind === "townsfolk" ? [`Here I buy for the whole household, so ${r.price} it is. At a shop counter it's my own purse, and that's tighter.`] : []),
+    // under a cap with nothing for sale: the queue says so
+    ...(lane.rules.ceiling != null && r.price >= lane.rules.ceiling && !lane.stalls.some((x) => x.price <= lane.rules.ceiling!)
+      ? [`Not one ${u} at ${lane.rules.ceiling} anywhere. I'll stand here till somebody sells.`] : []),
   ];
   return { face: r.owner, from: fromStall ? "sell" : "buy", text: lines[Math.floor(n / (2 * list.length)) % lines.length] };
 }
@@ -769,6 +774,8 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
   // a tag the price defies today reads "Drought, yet falling", and a strip below asks why
   // ...unless a Crown cap or floor made the move: then the lane names the decree and the gap it holds open
   const decree = stand ? null : decreeHold(ready);
+  // buyers queued at a Crown cap with nothing for sale there: the shortage, shown on the day
+  const queue = stand ? null : capQueue(ready);
   const moveDir = freeDir(ready.tags, loudDir(ready.going, ready.last_close));
   const against = decree ? null : contraryTag(ready.tags, moveDir);
   const showAgainst = !!against && !!moveDir && !stand && ready.last_close != null;
@@ -910,7 +917,7 @@ export function LaneView({ src, good, name, lane, error, side0, curves0, mine0, 
           </header>
 
           <Decrees lane={ready}>
-            {decree && <HeldStrip lane={ready} hold={decree} />}
+            {queue ? <ShortageStrip lane={ready} q={queue} hold={decree} /> : decree && <HeldStrip lane={ready} hold={decree} />}
             {showAgainst && <AgainstStrip lane={ready} tag={against!} dir={moveDir!} tagged={tagged} />}
           </Decrees>
           {stand && !gated && (

@@ -9,7 +9,7 @@ import type { WorldEvent } from "../../types";
 import type { MarketSource } from "./data";
 import type { Board, BoardGood, CatalogGood, Face, Lane, LaneRow, LaneRules, MyOrder, OrderBody, OrderResult, Side } from "./types";
 
-export type MarketScenario = "fresh" | "mid" | "late" | "thin" | "rains" | "spike" | "capped";
+export type MarketScenario = "fresh" | "mid" | "late" | "thin" | "rains" | "spike" | "capped" | "shortage";
 export const MARKET_SCENARIOS: Record<MarketScenario, string> = {
   fresh: "Week 1, a wagon of wool and 200 coppers",
   mid: "Week 3, a drought, a stall of your own",
@@ -18,6 +18,7 @@ export const MARKET_SCENARIOS: Record<MarketScenario, string> = {
   rains: "Week 4, the morning the drought ended",
   spike: "Week 4, a drought, and bread falling anyway",
   capped: "Week 5, a drought, and the Crown caps bread the next morning",
+  shortage: "Week 3, the lesson \"Shortage by nightfall\": bread capped at 159 the day it starts, buyers queued at the cap",
 };
 
 const FOLK: Face[] = ([
@@ -76,6 +77,10 @@ interface Setup {
   thinYesterday?: string[];
   /** an older server: no day price on the board */
   noDayPrice?: boolean;
+  /** under a binding cap, the keenest N buyers stand AT the cap (the server queues them there) */
+  queueAtCap?: Record<string, number>;
+  /** the lane's `shortage` block, as a server that counts it sends it */
+  shortage?: Record<string, { waiting?: number; gave_up?: number; offered?: number }>;
 }
 
 const SETUPS: Record<MarketScenario, Setup> = {
@@ -128,6 +133,17 @@ const SETUPS: Record<MarketScenario, Setup> = {
     rules: { bread: { ceiling: 147 } },
     overnight: { bread: 1.8, grain: 0.95, flour: 0.97 },
     news: [{ kind: "news", title: "The Crown caps the price of bread at 147.", day: 33 }, { kind: "news", title: "Drought! The fields crack and the grain withers.", day: 29 }],
+  },
+  shortage: {
+    week: 3, day: 18, coins: 960, held: { bread: 2, flour: 3, grain: 6, wool: 4 },
+    drift: { grain: 1.5, flour: 1.35, bread: 1.12 },
+    tags: { grain: ["drought"], flour: ["drought"], bread: ["drought", "ceiling"] },
+    rules: { bread: { ceiling: 159 } },
+    empty: { bread: "stalls" },
+    queueAtCap: { bread: 6 },
+    shortage: { bread: { gave_up: 3 } },
+    overnight: { bread: 1.3 },
+    news: [{ kind: "news", title: "The Crown caps the price of bread at 159.", day: 18 }, { kind: "news", title: "Drought! The fields crack and the grain withers.", day: 15 }],
   },
   thin: {
     week: 2, day: 9, coins: 340, held: { bread: 4, wool: 6, fish: 2 }, noDayPrice: true,
@@ -194,11 +210,12 @@ export function makeMockMarket(sc: MarketScenario, opts: {
     const buyers: LaneRow[] = [];
     let p = rules.ceiling != null ? Math.min(going, rules.ceiling) : down(going, 0.97);
     const order = FOLK.slice().sort(() => r() - 0.5);
-    const nb = empty === "buyers" ? 0 : cheap ? 4 : 7;
+    const nb = empty === "buyers" ? 0 : Math.max(cheap ? 4 : 7, (setup.queueAtCap?.[g.id] ?? 0) + 3);
     for (let i = 0; i < nb && p > 1; i++) {
       if (rules.floor != null && p < rules.floor) break;
       buyers.push({ owner: order[i], price: p, qty: r() < 0.25 ? 2 : 1 });
-      p = down(p, rules.ceiling != null && i < 3 ? 0.99 : 0.9 + r() * 0.05);
+      const q = setup.queueAtCap?.[g.id] ?? 0;
+      p = i + 1 < q ? p : down(p, rules.ceiling != null && i < 3 ? 0.99 : 0.9 + r() * 0.05);
     }
     const scrap = Math.max(1, Math.round(g.anchor * 0.3));
     if (rules.floor == null && (!buyers.length || scrap < buyers[buyers.length - 1].price)) buyers.push({ owner: FENNICK, price: scrap, qty: 5 });
@@ -289,7 +306,8 @@ export function makeMockMarket(sc: MarketScenario, opts: {
   const laneOf = (b: Book): Lane => {
     const stalls = rowsOf(b, "sell"), buyers = rowsOf(b, "buy");
     const best_sell = stalls[0]?.price ?? null, best_buy = buyers[0]?.price ?? null;
-    const going = Math.max(best_buy ?? 1, Math.min(best_sell ?? Infinity, b.last));
+    // like the server's within_the_law: never quoted over a cap or under a floor
+    const going = Math.max(b.rules.floor ?? 1, Math.min(b.rules.ceiling ?? Infinity, Math.max(best_buy ?? 1, Math.min(best_sell ?? Infinity, b.last))));
     const now = Date.now();
     // the Stage 5 server: a past day's `close` is its DAY PRICE, and the raw last trade rides along as `print`
     const dp = b.dayHist;
@@ -303,6 +321,7 @@ export function makeMockMarket(sc: MarketScenario, opts: {
       my_orders: b.mine.map((o) => ({ ...o })), held: held[b.id] ?? 0,
       today: { volume: b.volume, high: b.high, low: b.low, last: b.prints.length ? b.last : null },
       rules: { ...b.rules }, ...(setup.makerBonus?.[b.id] ? { subsidy_per_made: setup.makerBonus[b.id] } : {}), tags: b.tags.slice(),
+      ...(setup.shortage?.[b.id] ? { shortage: { ...setup.shortage[b.id] } } : {}),
       recent: b.prints.map((x) => ({ price: x.price, qty: x.qty, secs_ago: Math.round((now - x.at) / 1000) })),
       history: dp ? b.history.map((h, i) => ({ day: h.day, close: dp[i], print: h.close, volume: h.volume })) : b.history.slice(),
       ...dayPrices(b),

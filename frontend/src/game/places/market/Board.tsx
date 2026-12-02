@@ -11,7 +11,7 @@ import { ago, count, fmt, listOf, MADE_FROM, OVER, TAGS, TIERS } from "./logic";
 import { Arrow, CartChip, changeOf, Spark, StallMark } from "./parts";
 import type { Board, BoardGood, CatalogGood, Deal, Side } from "./types";
 import { Ended, firstSight, overTagsFor, reachOf } from "./weather";
-import { chipOf, contraryTag, contraryWhy, freeDir, loudDir, PRICE_NAMES } from "./prices";
+import { chipOf, contraryTag, contraryWhy, freeDir, liveLine, loudDir, PRICE_NAMES } from "./prices";
 
 /** What is on my shop shelves, as the town's signals report it. */
 export interface Shelf { good: string; name: string; qty: number; price: number; going?: number | null }
@@ -167,38 +167,62 @@ function pipOn(e: Ended, reach: BoardGood[], shelves: Shelf[], orders: OpenOrder
     const word = SPELL_WORD[e.tag] ?? "the old price";
     for (const g of reach) {
       const name = g.name.toLowerCase();
-      const shelf = shelves.find((x) => x.good === g.id && x.qty > 0 && x.price > g.going * 1.2);
-      if (shelf) {
+      // a shopper's other choice is the cheapest stall, so that is what a shop tag is held against
+      const asks = g.best_sell;
+      const shelf = asks != null ? shelves.find((x) => x.good === g.id && x.qty > 0 && x.price > asks * 1.2) : undefined;
+      if (shelf && asks != null) {
         return {
-          text: `Your ${name} tag in the shop still says ${fmt(shelf.price)}. That was ${word}. ${g.name} goes for about ${fmt(g.going)} now.`,
+          text: `Your ${name} tag in the shop still says ${fmt(shelf.price)}. That was ${word}. In the Market, stalls sell ${name} at ${fmt(asks)} now.`,
           act: { label: "Retag it", run: () => game().go("shop") },
         };
       }
     }
     for (const g of reach) {
-      const stall = orders.find((x) => x.good_id === g.id && x.side === "sell" && x.remaining > 0 && x.price > g.going * 1.12);
-      if (stall) {
+      const pays = g.best_buy;
+      const stall = pays != null ? orders.find((x) => x.good_id === g.id && x.side === "sell" && x.remaining > 0 && x.price > pays * 1.12) : undefined;
+      if (stall && pays != null) {
         return {
-          text: `Your ${g.name.toLowerCase()} stall still asks ${fmt(stall.price)}. That was ${word}. Buyers pay about ${fmt(g.going)} now.`,
+          text: `Your ${g.name.toLowerCase()} stall still asks ${fmt(stall.price)}. That was ${word}. Now ${liveLine(pays, g.best_sell === stall.price ? null : g.best_sell, fmt)}.`,
           act: { label: "Move it", run: () => onOpen(g.id, "sell", true) },
         };
       }
     }
     for (const g of reach) {
       const peak = Math.max(0, ...g.spark.slice(-5));
-      if (g.held > 0 && peak > g.going * 1.15) {
+      const pays = g.best_buy;
+      if (g.held > 0 && pays != null && peak > pays * 1.15) {
         return {
-          text: `You hold ${count(g.id, g.held)}. ${g.name} fetched ${fmt(peak)} a few days ago and goes for ${fmt(g.going)} now. ${e.tag === "festival" ? "Fewer buyers about" : "More of it about"}, so each one fetches less.`,
+          text: `You hold ${count(g.id, g.held)}. ${g.name} had a day price of ${fmt(peak)} a few days ago, and the Market pays ${fmt(pays)} now. ${e.tag === "festival" ? "Fewer buyers about" : "More of it about"}, so each one fetches less.`,
           act: { label: "Sell some", run: () => onOpen(g.id, "sell") },
         };
       }
     }
   }
-  if (e.tag === "drought") return { text: "Less of it about pushed the price up. More of it about is bringing it down. Economists call that a shift in supply." };
-  if (e.tag === "bumper") return { text: "More of it about pulled the price down. Less of it about is lifting it again. Economists call that a shift in supply." };
-  if (e.tag === "festival") return { text: "More buyers pushed the price up. Fewer buyers are bringing it down. Economists call that a shift in demand." };
-  if (e.tag === "lull") return { text: "Fewer buyers pulled the price down. Now they are back, and so is the price. Economists call that a shift in demand." };
-  return null;
+  const story = spellStory(e, reach);
+  return story ? { text: story } : null;
+}
+
+/** What a spell did to a price, told from the day prices the board holds, not
+    from the tag: "Garments went for 160 at the low of the quiet spell and 168
+    yesterday." When the numbers did not move the way the tag says, say that. */
+function spellStory(e: Ended, reach: BoardGood[]): string | null {
+  const shift = e.tag === "drought" || e.tag === "bumper" ? "supply" : e.tag === "festival" || e.tag === "lull" ? "demand" : null;
+  if (!shift) return null;
+  const what = e.tag === "drought" ? "Less of it about" : e.tag === "bumper" ? "More of it about" : e.tag === "festival" ? "More buyers" : "Fewer buyers";
+  const g = reach.find((x) => x.spark.length >= 3);
+  if (!g) return `${what} was meant to move the price. Economists call that a shift in ${shift}. Watch the next few day prices to see whether it really did.`;
+  const days = g.spark.slice(-7);
+  const yday = g.day_price_yesterday ?? days[days.length - 1];
+  const spellUp = e.tag === "drought" || e.tag === "festival";
+  const peak = spellUp ? Math.max(...days) : Math.min(...days);
+  const name = g.name;
+  const start = days[0];
+  const moved = spellUp ? peak >= start * 1.08 && peak > start + 2 : peak <= start * 0.92 && peak < start - 2;
+  const edge = spellUp ? "high" : "low";
+  if (moved) {
+    return `${what} pushed ${name.toLowerCase()} ${spellUp ? "up" : "down"}: its day price went from ${fmt(start)} to ${fmt(peak)} at the ${edge}, and was ${fmt(yday)} yesterday. Economists call that a shift in ${shift}.`;
+  }
+  return `${what} should have pushed ${name.toLowerCase()} ${spellUp ? "up" : "down"}, but its day price barely moved: ${fmt(start)} ${days.length} days ago, ${fmt(yday)} yesterday. Other things were moving it too, so this spell is not a clean lesson in ${shift}.`;
 }
 
 function Turned({ e, wid, day, goods, shelves, orders, onOpen }: {
@@ -305,21 +329,15 @@ function MyStalls({ orders, board, onOpen }: { orders: OpenOrder[]; board: Board
   );
 }
 
-/** The figures you can act on, named the way every Market screen names them.
-    A card for something you hold leads with the best buyer; the rest lead with
-    the cheapest stall. The day price shows once the server sends it. */
-function touchOf(g: BoardGood, big: boolean): { label: string; value: number }[] {
-  const out: { label: string; value: number }[] = [];
-  const buyer = g.best_buy != null ? { label: PRICE_NAMES.buyer, value: g.best_buy } : null;
-  const stall = g.best_sell != null ? { label: PRICE_NAMES.stall, value: g.best_sell } : null;
-  if (big) {
-    if (buyer) out.push(buyer);
-    if (stall) out.push(stall);
-    if (g.day_price_yesterday != null) out.push({ label: PRICE_NAMES.day, value: g.day_price_yesterday });
-    return out;
-  }
-  const lead = stall ?? buyer;
-  return lead ? [lead] : [];
+/** The two live numbers, in the words every screen and every character uses:
+    "Market pays N" (what you can sell for now) and "stalls sell at N" (what a
+    shopper can buy for now). A card for something you hold leads with what the
+    Market pays; the rest lead with the stalls. Nobody standing there says so;
+    it never falls back to a past price. */
+function touchOf(g: BoardGood, big: boolean): { label: string; value: number | null; none: string }[] {
+  const buyer = { label: PRICE_NAMES.buyer, value: g.best_buy, none: "no buyer now" };
+  const stall = { label: PRICE_NAMES.stall, value: g.best_sell, none: "no stall selling" };
+  return big ? [buyer, stall] : [stall, buyer];
 }
 
 function GoodCard({ g, big, hot, onOpen }: { g: BoardGood; big?: boolean; hot?: boolean; onOpen: (id: string) => void }) {
@@ -331,15 +349,16 @@ function GoodCard({ g, big, hot, onOpen }: { g: BoardGood; big?: boolean; hot?: 
   // a tag that pushes against today's move says so ("Drought, yet falling"), and comes first
   const tags = g.tags.filter((t) => TAGS[t]).map((t) => chipOf(t, dir)).sort((a, b) => Number(b.contrary) - Number(a.contrary));
   const touch = touchOf(g, !!big);
+  const known = touch.filter((x) => x.value != null);
   return (
     <button type="button" className={cx("a2-gcard", big && "a2-gcard--big", `is-${ch.dir}`, hot && "is-hot")} data-arrival={`good-${g.id}`}
             onClick={() => onOpen(g.id)}
-            aria-label={`${g.name}, going for ${g.going}${touch.length ? `; ${touch.map((x) => `${x.label} ${x.value}`).join(", ")}` : ""}. Open the lane.`}>
+            aria-label={`${g.name}, last deal ${g.going}; ${touch.map((x) => (x.value != null ? `${x.label} ${x.value}` : x.none)).join(", ")}. Open the lane.`}>
       <span className="a2-gcard__icon"><GoodIcon good={g.id} size={big ? 52 : 42} /></span>
       <span className="a2-gcard__id">
         <b>{g.name}</b>
         {big
-          ? <small>{g.held > 0 ? <>{g.held} in your pack<i> · worth {fmt(g.held * g.going)}</i></> : "all out on your stall"}</small>
+          ? <small>{g.held > 0 ? <>{g.held} in your pack</> : "all out on your stall"}</small>
           : <small>{g.volume_today > 0 ? `${g.volume_today} dealt today` : "quiet today"}</small>}
         {(tags.length > 0 || g.my_stalls > 0) && (
           <span className="a2-gcard__tags">
@@ -354,8 +373,10 @@ function GoodCard({ g, big, hot, onOpen }: { g: BoardGood; big?: boolean; hot?: 
         <span className={cx("a2-gcard__chg", `is-${ch.dir}`, loud && "is-loud")}><Arrow dir={ch.dir} />{ch.text}</span>
       </span>
       <span className="a2-gcard__touch">
-        {touch.length
-          ? touch.map((x) => <span key={x.label}>{x.label} <b><Coin size={13} />{fmt(x.value)}</b></span>)
+        {known.length
+          ? touch.map((x) => (x.value != null
+            ? <span key={x.label}>{x.label} <b><Coin size={13} />{fmt(x.value)}</b></span>
+            : <span key={x.label} className="is-none">{x.none}</span>))
           : <span>no stalls or buyers yet</span>}
       </span>
     </button>
@@ -368,8 +389,9 @@ function PriceKey({ dayServer }: { dayServer: boolean }) {
     <section className="a2-pkey" aria-label="How to read these prices">
       <h2 className="a2-board__h">How to read these prices</h2>
       <dl>
-        <div><dt>Big number</dt><dd>What it is <b>going</b> for now: the latest deal, kept between the best buyer and the cheapest stall.</dd></div>
-        <div><dt>{PRICE_NAMES.stall[0].toUpperCase() + PRICE_NAMES.stall.slice(1)}</dt><dd>The least you can pay this minute. The <b>{PRICE_NAMES.buyer}</b> is the most you can get.</dd></div>
+        <div><dt>{PRICE_NAMES.buyer}</dt><dd>The most you can sell one for this minute: the keenest buyer standing in the lane.</dd></div>
+        <div><dt>{PRICE_NAMES.stall[0].toUpperCase() + PRICE_NAMES.stall.slice(1)}</dt><dd>The least a shopper can buy one for this minute: the cheapest stall in the lane.</dd></div>
+        <div><dt>Big number</dt><dd>The latest deal, kept between those two. Nobody is promised it: sell at what the Market pays, buy at what stalls sell at.</dd></div>
         <div><dt>Arrow</dt><dd>{dayServer
           ? <>The change since <b>{PRICE_NAMES.day}</b>.</>
           : <>The change since <b>{PRICE_NAMES.close}</b>, the last deal before the bell.</>}</dd></div>

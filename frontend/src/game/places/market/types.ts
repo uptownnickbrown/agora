@@ -41,6 +41,10 @@ export interface Lane {
   held: number;
   today: { volume: number; high: number | null; low: number | null; last: number | null };
   rules: LaneRules;
+  /** Under a binding Crown cap (when the server sends it): units wanted at the cap right now,
+      units of buyers who gave up today, and units offered at or under it. The lane counts
+      the buyers it can see when this is absent. */
+  shortage?: { waiting?: number | null; gave_up?: number | null; offered?: number | null } | null;
   /** coppers the Crown pays per unit a maker gathers or crafts (paid at production, never on a sale) */
   subsidy_per_made?: number;
   tags: string[];

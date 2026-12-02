@@ -9,6 +9,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { haptic, reducedMotion, RollNumber, sfx } from "../../../juice";
 import { Coin, cx } from "../../../ui";
 import { clamp, curveGeo, nick, ownerKey, rowKey, shortName, unit } from "./logic";
+import { capQueue } from "./prices";
 import type { Plan } from "./logic";
 import { Awning, FaceChip, hueOf } from "./parts";
 import type { Face, Lane, LaneRow, Side } from "./types";
@@ -125,8 +126,10 @@ function lineUp(rows: LaneRow[], side: Side, plan: Plan | null, me: Face, gone: 
 
 /* ───────── one person ───────── */
 
-function Who({ t, good, going, dealing, tapped, flag, still, reg, onPick, onRetag }: {
+function Who({ t, good, going, dealing, tapped, flag, still, reg, onPick, onRetag, cap }: {
   t: Tok; good: string; going: number; dealing: boolean; tapped: number; flag?: RowFlag; still: boolean;
+  /** a Crown cap that has buyers queued at it: a buyer standing there is waiting, unserved */
+  cap?: number | null;
   reg: (keys: string[], el: HTMLElement | null, was: HTMLElement | null) => void;
   onPick: (row: LaneRow, side: Side) => void;
   onRetag: (row: LaneRow, side: Side, price: number, done: boolean) => void;
@@ -184,12 +187,13 @@ function Who({ t, good, going, dealing, tapped, flag, still, reg, onPick, onReta
     onPointerCancel: () => { drag.current = null; setDragP(null); },
   } : null;
 
+  const queued = !stall && cap != null && t.row.price >= cap && !t.ghost && !t.gone;
   const label = t.ghost ? "you'd be here" : mine ? (stall ? "Your stall" : "Your sign") : shortName(o.name);
   const folded = t.more ? `${t.more.n} more pile${t.more.n === 1 ? "" : "s"} ${stall ? "up" : "down"} to ${t.more.to}. ` : "";
   const aria = t.ghost ? undefined
     : mine ? `Your ${stall ? "stall" : "sign"} at ${t.row.price}. Tap to change it, or drag the price tag.`
     : stall ? `${o.name} sells ${t.row.qty} at ${t.row.price} each. ${folded}Tap to buy from this stall.`
-    : `${o.name} wants ${t.row.qty} and pays ${t.row.price} each. ${folded}Tap to sell to them.`;
+    : `${o.name} wants ${t.row.qty} and pays ${t.row.price} each${queued ? ", waiting at the Crown's cap with nothing for sale" : ""}. ${folded}Tap to sell to them.`;
   const gain = !t.hit ? "" : t.more && t.hit > t.row.qty ? `${t.hit}, some at ${stall ? "more" : "less"}` : t.hit === t.row.qty ? `all ${t.hit}` : `${t.hit} of ${t.row.qty}`;
   const tag = (
     <span className={cx(stall ? "a2-who__tag" : "a2-who__sign", dragP != null && "is-drag")} {...(tagDrag ?? {})}>
@@ -203,7 +207,7 @@ function Who({ t, good, going, dealing, tapped, flag, still, reg, onPick, onReta
       ref={(el: HTMLDivElement | null) => { reg(keysRef.current, el, elRef.current); if (el) elRef.current = el; }}
       data-who={t.key}
       className={cx("a2-who", stall ? "a2-who--stall" : "a2-who--buyer", mine && "is-mine", t.ghost && "is-ghost", t.gone && "is-gone", t.after != null && "is-rung", !!t.more && live && "has-more",
-        !!t.hit && "is-hit", dealing && "is-deal", flag && `is-${flag}`)}
+        !!t.hit && "is-hit", dealing && "is-deal", flag && `is-${flag}`, queued && "is-queued")}
       initial={still ? false : { opacity: 0, scale: 0.5, y: stall ? -18 : 18 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.6, y: stall ? -14 : 14, transition: { duration: still ? 0 : 0.26 } }}
@@ -228,6 +232,7 @@ function Who({ t, good, going, dealing, tapped, flag, still, reg, onPick, onReta
         </span>
         {!!t.hit && !dealing && (t.row.qty > 1 || t.hit > 1) && <span className="a2-who__gain">{gain}</span>}
         {t.gone && <span className="a2-who__stamp">{stall ? "Sold out" : "Served"}</span>}
+        {queued && !t.hit && <span className="a2-who__wait">Unserved</span>}
         {(flag === "undercut" || flag === "outbid") && <span className="a2-who__flag">{flag === "undercut" ? "Undercut" : "Outbid"}</span>}
       </button>
     </motion.div>
@@ -264,6 +269,8 @@ export function Stage({ lane, plan, view, me, deals, say, tapped, flags, quiet, 
   const wide = W > 560;
   const curves = view === "curves";
   const good = lane.good_id;
+  // buyers queued at a Crown cap with nothing for sale there: the shortage, on the day
+  const q = capQueue(lane);
 
   // whose folded piles are spread out along the row: the person last pointed at (point again to fold them away)
   const [open, setOpen] = useState<{ side: Side; who: string } | null>(null);
@@ -370,6 +377,13 @@ export function Stage({ lane, plan, view, me, deals, say, tapped, flags, quiet, 
     [lane, W, H, wide],
   );
   const py = geo.y(plan?.price ?? lane.going);
+  // at the cap: how far the buyers reach along the staircase, and how far the stalls do
+  const short = useMemo(() => {
+    if (!q) return null;
+    const dx = geo.demand.filter((s) => s.price >= q.cap).reduce((x, s) => Math.max(x, s.x1), geo.xc);
+    const sx = geo.supply.filter((s) => s.price <= q.cap).reduce((x, s) => Math.max(x, s.x1), geo.xc);
+    return dx > sx ? { x0: sx, x1: dx, y: geo.y(q.cap) } : null;
+  }, [q?.cap, q?.waiting, q?.offered, geo]);   // eslint-disable-line react-hooks/exhaustive-deps
   const priceOff = plan ? plan.price > geo.hi || plan.price < geo.lo : false;
   const noun = unit(good, 2);
   const mini = wide ? 30 : 26;
@@ -377,12 +391,14 @@ export function Stage({ lane, plan, view, me, deals, say, tapped, flags, quiet, 
   const row = (list: Tok[], side: Side) => (
     <AnimatePresence initial={false}>
       {list.map((t) => (
-        <Who key={t.key} t={t} good={good} going={lane.going} dealing={t.keys.some((k) => deals.has(k))} still={still} reg={reg}
+        <Who key={t.key} t={t} good={good} going={lane.going} cap={q?.cap} dealing={t.keys.some((k) => deals.has(k))} still={still} reg={reg}
              tapped={tapped && t.keys.includes(tapped.key) ? tapped.n : 0} flag={flags[t.key] ?? t.keys.map((k) => flags[k]).find(Boolean)} onPick={onPick} onRetag={onRetag} />
       ))}
       {!list.length && (
         <motion.p key="none" className="a2-lst__none" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-          {side === "sell" ? "No stalls are open. Be the first and name your price." : `Nobody is asking for ${noun} right now.`}
+          {side === "sell"
+            ? (q ? `No stall will sell at the Crown's cap of ${q.cap}. Sell one there and a waiting buyer takes it.` : "No stalls are open. Be the first and name your price.")
+            : `Nobody is asking for ${noun} right now.`}
         </motion.p>
       )}
     </AnimatePresence>
@@ -411,8 +427,9 @@ export function Stage({ lane, plan, view, me, deals, say, tapped, flags, quiet, 
 
         <div className="a2-lst__band">
           <span className={cx("a2-lst__going", flash && `is-${flash}`)}>
-            <small>going for</small>
-            <b><Coin size={wide ? 20 : 17} /><RollNumber value={lane.going} /></b>
+            {/* under a shortage nobody can buy at the going price, so the plaque names the cap instead */}
+            <small>{q ? "Crown cap" : "going for"}</small>
+            <b><Coin size={wide ? 20 : 17} /><RollNumber value={q ? q.cap : lane.going} /></b>
           </span>
           <div className="a2-lst__talk" aria-live="polite">
             <AnimatePresence mode="wait" initial={false}>
@@ -433,7 +450,9 @@ export function Stage({ lane, plan, view, me, deals, say, tapped, flags, quiet, 
         </div>
 
         <motion.div className="a2-lst__row is-buyers" ref={rowB} layoutScroll>{row(B, "buy")}</motion.div>
-        <p className="a2-lst__cap"><b>Buyers</b><span>keenest first. Tap one to sell.</span>{arrows(rowB, more.bl, more.br, "queue")}</p>
+        <p className={cx("a2-lst__cap", q && "is-short")}><b>Buyers</b>{q
+          ? <span>{q.waiting} {unit(good, q.waiting)} wanted at the cap, {q.offered === 0 ? "none" : q.offered} for sale.</span>
+          : <span>keenest first. Tap one to sell.</span>}{arrows(rowB, more.bl, more.br, "queue")}</p>
       </div>
 
       {/* the staircase */}
@@ -471,6 +490,12 @@ export function Stage({ lane, plan, view, me, deals, say, tapped, flags, quiet, 
                 <text x={(geo.X0 + geo.xc) / 2} y={geo.Y1 + (wide ? 19 : 16)} textAnchor="middle" className="a2-curve__lbl">{geo.dealt} dealt so far</text>
               )}
               <text x={(geo.xc + geo.X1) / 2} y={geo.Y1 + (wide ? 19 : 16)} textAnchor="middle" className="a2-curve__lbl">{noun} still waiting for a deal</text>
+              {short && (
+                <g className="a2-curve__short">
+                  <line x1={geo.X0} x2={geo.X1} y1={short.y} y2={short.y} className="a2-curve__capline" />
+                  <rect x={short.x0} y={short.y - 8} width={Math.max(6, short.x1 - short.x0)} height="16" rx="4" className="a2-curve__gap" />
+                </g>
+              )}
               <circle cx={geo.xc} cy={geo.yc} r="9" className="a2-curve__halo" />
               <circle cx={geo.xc} cy={geo.yc} r="6.5" className="a2-curve__dot" />
               <rect x={geo.X0 - (wide ? 46 : 38)} y={geo.yc - 11} width={wide ? 40 : 34} height="22" rx="11" className="a2-curve__pill" />
@@ -483,6 +508,9 @@ export function Stage({ lane, plan, view, me, deals, say, tapped, flags, quiet, 
                 </g>
               )}
             </svg>
+            {q && short && (
+              <p className="a2-curves__shortnote"><i aria-hidden="true" />Shortage at the cap: {q.waiting} wanted, {q.offered === 0 ? "none" : q.offered} for sale</p>
+            )}
             <div className="a2-curves__legend">
               <span className="is-supply">Supply: the stalls</span>
               <span className="is-demand">Demand: the buyers</span>

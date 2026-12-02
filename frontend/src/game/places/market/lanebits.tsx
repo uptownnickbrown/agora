@@ -5,7 +5,7 @@ import { sfx } from "../../../juice";
 import { Btn, cx, GoodIcon, Icon, IconBtn, Paper, PriceTag, Sheet } from "../../../ui";
 import { chanceWord, clamp, count, counterparts, fmt, makePlan, nick, ord, queueSpot, rowKey, rulerSpan, unit } from "./logic";
 import { Ruler, RulerMark } from "./parts";
-import { chipOf, contraryWhy, daysAgoWord, DecreeHold, Dir, yesterdayOf } from "./prices";
+import { CapQueue, chipOf, contraryWhy, daysAgoWord, DecreeHold, Dir, yesterdayOf } from "./prices";
 import type { Lane, MyOrder, Side } from "./types";
 
 /* ───────── Crown decrees, as signage ───────── */
@@ -98,6 +98,56 @@ export function AgainstStrip({ lane, tag, dir, tagged }: {
   );
 }
 
+/* ───────── a cap with a queue at it: the shortage, on the day ───────── */
+
+/** Buyers stand at the legal price and no stall will sell there. The strip
+    counts them (wanted against offered at the cap), and the tap shows the two
+    numbers side by side with Pip naming the gap. When the cap moved the price,
+    the price before it rides along. */
+export function ShortageStrip({ lane, q, hold }: { lane: Lane; q: CapQueue; hold: DecreeHold | null }) {
+  const [open, setOpen] = useState(false);
+  const name = lane.name.toLowerCase();
+  const short = q.waiting - q.offered;
+  const many = unit(lane.good_id, q.waiting);
+  const when = hold ? daysAgoWord(hold.daysAgo) : null;
+  const weather = lane.tags.includes("drought") ? `The drought still pushes ${name} up, so buyers` : lane.tags.includes("festival") ? `The festival crowds still push ${name} up, so buyers` : "Buyers";
+  const pip = `The Crown says no ${name} may sell above ${q.cap}. ${weather} would pay more${hold ? `: ${when} they paid ${hold.free}` : ""}. At ${q.cap}, buyers want ${q.waiting} ${many} and ${q.offered === 0 ? "the stalls offer none" : `the stalls offer only ${q.offered}`}. Economists call that gap of ${short} a shortage: more is wanted at the legal price than anyone will sell.${q.gaveUp ? ` Another ${q.gaveUp} already gave up and went home today.` : ""} The waiting buyers go on tonight's record as unserved.`;
+  return (
+    <>
+      <button type="button" className="a2-against is-held is-short" onClick={() => { sfx.play("page"); setOpen(true); }}
+              aria-label={`Shortage at the cap: ${q.waiting} ${many} wanted at ${q.cap}, ${q.offered} for sale. Why?`}>
+        <img src="/assets/ui/icon_ceiling.png" alt="" draggable={false} />
+        <span><b>Shortage: {q.waiting} wanted at {fmt(q.cap)}</b><small> {q.offered === 0 ? "and not one" : `and only ${q.offered}`} {unit(lane.good_id, Math.max(1, q.offered))} for sale at the cap.</small></span>
+        <i>Why?</i>
+      </button>
+      <Sheet open={open} onClose={() => setOpen(false)} title={`A shortage of ${name}`}
+             sub={`No stall may ask over ${q.cap}.${hold ? ` Buyers paid ${hold.free} ${when}.` : ""}`}
+             icon={<GoodIcon good={lane.good_id} size={40} />}
+             footer={<Btn variant="gold" block onClick={() => setOpen(false)}>Back to the lane</Btn>}>
+        <div className="a2-against__sheet">
+          <div className="a2-against__days">
+            <div className="is-up">
+              <small>Wanted at {q.cap}</small>
+              <b>{fmt(q.waiting)}</b>
+              <span>{q.people === 1 ? "one buyer waiting" : q.people > 1 ? `${q.people} buyers waiting` : "buyers waiting"}</span>
+            </div>
+            <i aria-hidden="true">vs</i>
+            <div className="is-down">
+              <small>For sale at {q.cap}</small>
+              <b>{fmt(q.offered)}</b>
+              <span>{q.offered === 0 ? "no stall will sell" : "on the stalls"}</span>
+            </div>
+          </div>
+          <div className="a2-against__pip">
+            <img src="/assets/pip/pip_pointing.png" alt="" />
+            <p><b>Pip</b>{pip}</p>
+          </div>
+        </div>
+      </Sheet>
+    </>
+  );
+}
+
 /* ───────── a decree holding the price: "Held down by the Crown. Why?" ───────── */
 
 /** When a cap (or floor) is what moved the price, the lane says so and shows
@@ -166,10 +216,15 @@ export function StandHint({ lane, side, price, stand, onReset, onClose }: {
 }) {
   const name = lane.name.toLowerCase();
   const sell = side === "sell";
-  const going = lane.going;
-  const gap = going > 0 ? Math.round(((stand.price - going) / going) * 100) : 0;
-  const where = Math.abs(gap) < 3 ? `about the going ${going}` : sell ? (gap > 0 ? `${gap}% over the going ${going}, so it may wait` : `${-gap}% under the going ${going}, so it should go quickly`)
-    : (gap < 0 ? `${-gap}% under the going ${going}, so it may wait` : `${gap}% over the going ${going}, so a seller should come quickly`);
+  // held against the live numbers on its own side: a stall against the stalls, a sign against the buyers
+  const others = (sell ? lane.stalls : lane.buyers).filter((r) => !r.owner.mine);
+  const ref = others.length ? others[0].price : null;
+  const p = stand.price;
+  const where = ref == null
+    ? (sell ? "and no other stall is selling, so it is the first a shopper sees" : "and nobody else is buying, so it is first in line")
+    : sell
+      ? (p < ref ? `${ref - p} under the next stall (stalls sell at ${ref}), so it should go first` : p === ref ? `level with the cheapest stall at ${ref}` : `${p - ref} over the cheapest stall at ${ref}, so it may wait`)
+      : (p > ref ? `${p - ref} over the keenest buyer (the Market pays ${ref}), so it is first in line` : p === ref ? `level with the keenest buyer at ${ref}` : `${ref - p} under what the Market pays (${ref}), so it may wait`);
   const moved = price != null && price !== stand.price;
   return (
     <div className="a2-lane__stand" role="note">

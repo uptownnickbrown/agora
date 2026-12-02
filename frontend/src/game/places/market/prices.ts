@@ -14,14 +14,45 @@ import { listOf, MADE_FROM, OVER, TAGS } from "./logic";
 
 export type Dir = "up" | "down";
 
-/** The name every Market screen uses for each figure. */
+/** The name every Market screen uses for each figure. The two live numbers
+    carry the town's words, the same on every screen and in every mouth:
+    "the Market pays N" (the best standing buyer: what you can sell for now)
+    and "stalls sell at N" (the cheapest stall: what a shopper can buy for now). */
 export const PRICE_NAMES = {
   going: "going",
-  stall: "cheapest stall",
-  buyer: "best buyer",
+  stall: "stalls sell at",
+  buyer: "Market pays",
   close: "yesterday's close",
   day: "yesterday's day price",
 } as const;
+
+/** "the Market pays 218, stalls sell at 290", with the honest words when nobody stands there. */
+export function liveLine(pays: number | null | undefined, asks: number | null | undefined, fmt: (n: number) => string = String): string {
+  return [pays != null ? `the Market pays ${fmt(pays)}` : "no buyer stands in the Market right now",
+    asks != null ? `stalls sell at ${fmt(asks)}` : "no stall is selling"].join(", ");
+}
+
+/** A Crown cap with buyers queued at it and nothing for sale there: the
+    shortage, visible on the day. `waiting` is the units wanted at the cap
+    (the server's own count when it sends one), `offered` what the stalls hold
+    at or under it. Null when no cap binds. */
+export interface CapQueue { cap: number; waiting: number; offered: number; people: number; gaveUp: number | null }
+export function capQueue(lane: {
+  rules: { ceiling: number | null };
+  stalls: { price: number; qty: number }[]; buyers: { price: number; qty: number }[];
+  shortage?: { waiting?: number | null; gave_up?: number | null; offered?: number | null } | null;
+}): CapQueue | null {
+  const cap = lane.rules.ceiling;
+  if (cap == null) return null;
+  const at = lane.buyers.filter((r) => r.price >= cap);
+  const seen = at.reduce((n, r) => n + r.qty, 0);
+  const sv = lane.shortage;
+  const waiting = typeof sv?.waiting === "number" ? Math.max(sv.waiting, seen) : seen;
+  const offered = typeof sv?.offered === "number" ? sv.offered : lane.stalls.filter((r) => r.price <= cap).reduce((n, r) => n + r.qty, 0);
+  // one stray loaf at the cap is no story: a queue is two or more wanted than offered
+  if (waiting - offered < 2) return null;
+  return { cap, waiting, offered, people: at.length, gaveUp: typeof sv?.gave_up === "number" && sv.gave_up > 0 ? Math.round(sv.gave_up) : null };
+}
 
 /** Which way a tag pushes the price. */
 const PUSH: Record<string, Dir> = { festival: "up", drought: "up", floor: "up", lull: "down", bumper: "down", ceiling: "down" };
