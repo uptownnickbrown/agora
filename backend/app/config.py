@@ -6,7 +6,14 @@ from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
     app_name: str = "agora"
-    env: str = "dev"
+    # FAILS CLOSED: a deploy that forgets AGORA_ENV is treated as production
+    # (no inline magic-link token, no SQLite auto-schema, no unconditional
+    # demo reset). Local runs and the test suite say AGORA_ENV=dev|test.
+    env: str = "prod"
+    # The playtest kit (/dev routes: mint coins, close days, jump weeks) needs
+    # BOTH an explicit AGORA_DEV_TOOLS=true AND env dev|test. Production never
+    # sets it; see `dev_tools_enabled`.
+    dev_tools: bool = False
     database_url: str = "postgresql+asyncpg://agora:agora@localhost:5432/agora"
     # Comma-separated browser origins allowed to call the API.
     cors_origins: str = "http://localhost:5173"
@@ -35,13 +42,23 @@ class Settings(BaseSettings):
     # Shared secret for HTTPS-triggered ops actions (demo rotation). Empty =
     # those endpoints are disabled.
     ops_token: str = ""
-    # Tutor model tiers (DECISIONS.md #7)
-    model_classify: str = "claude-haiku-4-5"
-    model_tutor: str = "claude-sonnet-4-6"
+    # Tutor model tiers (DECISIONS.md #7). How each call uses its model
+    # (thinking, effort, max_tokens, timeout) is a route in pedagogy/llm.py.
+    # Haiku: the Crier's lead polish and the caravan's spoken lines.
+    model_classify: str = "claude-haiku-5-5"
+    # Sonnet: Pip's chat, the refine/appeal loop, questions written on the fly.
+    model_tutor: str = "claude-sonnet-5-5"
     # Grading a one-sentence answer against an explicit rubric is squarely
     # Haiku work, and the latency difference is felt on every single check.
-    model_grader: str = "claude-haiku-4-5"
-    model_playbook: str = "claude-opus-4-8"
+    model_grader: str = "claude-haiku-5-5"
+    # Opus: the weekly lecture playbook.
+    model_playbook: str = "claude-opus-5-5"
+    # Per-world daily spend cap on model calls, in US cents (each call is
+    # priced from its model and usage; see pedagogy/llm.py). Once a world's
+    # day reaches it, every route answers with its canned fallback until the
+    # next world day. A world can carry its own `llm_daily_budget_cents` in
+    # World.config. Default sizing: docs/DEPLOY.md.
+    llm_daily_budget_cents: int = 400
 
     model_config = {"env_prefix": "AGORA_", "protected_namespaces": ()}
 
@@ -49,3 +66,13 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+DEV_ENVS = ("dev", "test")
+
+
+def dev_tools_enabled(settings: Settings | None = None) -> bool:
+    """The one answer to "is the playtest kit on?": an explicit opt-in flag AND
+    a dev/test environment. Either one missing (or mistyped) means off."""
+    s = settings or get_settings()
+    return s.dev_tools is True and s.env in DEV_ENVS

@@ -1,4 +1,4 @@
-"""World lifecycle: create from template, roster join, week pacing, NPC seeding."""
+"""World lifecycle: create from template, roster join, week pacing, town seeding."""
 from __future__ import annotations
 
 import random
@@ -12,7 +12,6 @@ from .. import template as T
 from ..models import (
     Course,
     CrierPost,
-    NPCSchedule,
     Player,
     PriceSnapshot,
     ScheduledEvent,
@@ -26,6 +25,40 @@ from .common import GameError, adjust_goods, emit
 HOUSE_NAMES = ["Lantern", "Anchor", "Quill", "Bellows", "Compass", "Ledger"]
 
 APTITUDE_GOODS = ["grain", "wool", "wood"]  # week-1 gatherables
+
+# -- the world's secret ----------------------------------------------------------
+# Every "hidden" outcome (rush customers and budgets, chest crates, gather
+# bumpers, haggle limits, fishing casts, the errand deal, the choice shuffle)
+# is a seeded roll. The root of those seeds must be something no student can
+# read: world and player ids are in every payload. Each world therefore keeps
+# a random secret in `config["rng_seed"]`. It never leaves the server: no route
+# serialises World.config, and nothing may start to.
+SEED_KEY = "rng_seed"
+
+
+def new_seed() -> str:
+    return secrets.token_hex(16)
+
+
+def seed_root(world: World) -> str:
+    """The root for every seeded roll in this world. An explicit `rng_seed`
+    wins (the pinned demo seed, the QA testbeds, tests). A world created before
+    the secret existed falls back to its id until `ensure_seed` backfills it
+    at its next daily close."""
+    seed = (world.config or {}).get(SEED_KEY)
+    return str(seed) if seed else str(world.id)
+
+
+def ensure_seed(world: World) -> bool:
+    """Lazy backfill: give a legacy world its secret. Call ONLY at a day
+    boundary and with the world row locked (the daily close does): swapping the
+    seed mid-day would redeal today's crates and errands, and writing
+    World.config from an unlocked read could overwrite a concurrent close
+    stamp. Returns True if a secret was written."""
+    if (world.config or {}).get(SEED_KEY):
+        return False
+    world.config = {**(world.config or {}), SEED_KEY: new_seed()}
+    return True
 
 
 async def create_world(
@@ -47,10 +80,14 @@ async def create_world(
         section_id=section.id,
         join_code=secrets.token_hex(4),
         state="onboarding",
+        # rng_seed sits BEFORE the caller's config so a pinned seed (the demo
+        # world, QA testbeds, tests) still wins; a falsy one never does.
         config={"template": T.TEMPLATE_VERSION, "pacing": "manual",
                 "grade_weights": {"participation": 0.5, "mastery": 0.5},
                 "fish_capacity": T.BALANCE["fish_capacity_per_student"] * max(8, n),
-                **(config or {})},
+                SEED_KEY: new_seed(),
+                **{k: v for k, v in (config or {}).items()
+                   if k != SEED_KEY or v}},
         fish_stock=T.BALANCE["fish_stock_per_student"] * max(8, n),
     )
     db.add(world)
@@ -59,7 +96,12 @@ async def create_world(
     for name in HOUSE_NAMES:
         db.add(Team(world_id=world.id, name=f"House {name}"))
 
-    await _seed_npcs(db, world, expected_students=n)
+    # The town: townsfolk demand and caravan supply curves for every good,
+    # scaled by the expected roster (services/townsfolk.py). Lazy import:
+    # townsfolk -> market -> worlds.
+    from .townsfolk import ensure_curves
+
+    await ensure_curves(db, world)
     for beat in T.standard_script(n):
         db.add(ScheduledEvent(world_id=world.id, **beat))
 
@@ -68,12 +110,13 @@ async def create_world(
     db.add(CrierPost(
         world_id=world.id, world_day=0, kind="news",
         title="The Agora opens its gates!",
-        body=("Merchants of every stripe arrive this week. The Countryside's "
-              "caravans have kept the stalls stocked through the quiet season — "
-              "their ledger prices are chalked below. Trade well, neighbors, "
-              "and mind the pigeons. One of them grades."),
+        body=("Merchants of every stripe arrive this week. The caravans have "
+              "kept the stalls stocked through the quiet season, and the "
+              "townsfolk have kept buying: their ledger prices are chalked "
+              "below. Trade well, neighbors, and mind the pigeons. One of "
+              "them grades."),
     ))
-    rng = random.Random(f"prelude:{world.config.get('rng_seed', world.id)}")
+    rng = random.Random(f"prelude:{seed_root(world)}")
     for good in T.GOODS.values():
         if good.unlock_week > 1 or good.id not in T.NPC_FLOWS:
             continue
@@ -90,29 +133,26 @@ async def create_world(
     return world
 
 
-async def _seed_npcs(db: AsyncSession, world: World, expected_students: int) -> None:
-    npc = Player(world_id=world.id, merchant_name="The Countryside", is_npc=True, coins=0)
-    db.add(npc)
-    await db.flush()
-    n = max(8, expected_students)
-    for good_id, (supply_f, demand_f) in T.NPC_FLOWS.items():
-        good = T.GOODS[good_id]
-        if supply_f > 0:
-            lo, hi = T.NPC_BANDS["default_supply"]
-            db.add(NPCSchedule(
-                world_id=world.id, npc_player_id=npc.id, good_id=good_id, side="sell",
-                p_low=round(good.anchor * lo), p_high=round(good.anchor * hi),
-                qty_per_day=max(2, round(n * supply_f)),
-            ))
-        if demand_f > 0:
-            lo, hi = T.NPC_BANDS["demand_overrides"].get(
-                good_id, T.NPC_BANDS["default_demand"]
-            )
-            db.add(NPCSchedule(
-                world_id=world.id, npc_player_id=npc.id, good_id=good_id, side="buy",
-                p_low=round(good.anchor * lo), p_high=round(good.anchor * hi),
-                qty_per_day=max(2, round(n * demand_f)),
-            ))
+def house_order(teams: list) -> list:
+    """The houses in their founding order (HOUSE_NAMES), whatever order the
+    database hands them back in, so the deal below is the same everywhere."""
+    def key(team) -> tuple:
+        short = (team.name or "").removeprefix("House ").strip()
+        return (HOUSE_NAMES.index(short) if short in HOUSE_NAMES else len(HOUSE_NAMES),
+                team.name, str(team.id))
+    return sorted(teams, key=key)
+
+
+def house_slot(n_players: int, n_houses: int) -> int:
+    """Which house the next merchant joins. Each round of `n_houses` joiners
+    fills every house once (sizes never differ by more than one), and the
+    round's starting house shifts by one each time. Aptitudes are dealt
+    `n % 3`, so without the shift a house of six would only ever receive one
+    specialty; with it every house collects all three, which is what lets a
+    house trade within itself and what makes the Market Wars a team game."""
+    if n_houses <= 0:
+        return 0
+    return (n_players % n_houses + n_players // n_houses) % n_houses
 
 
 async def join_world(db: AsyncSession, user: User, join_code: str) -> Player:
@@ -133,8 +173,8 @@ async def join_world(db: AsyncSession, user: User, join_code: str) -> Player:
         select(func.count(Player.id)).where(Player.world_id == world.id, ~Player.is_npc)
     ) or 0
     aptitude = APTITUDE_GOODS[n_players % len(APTITUDE_GOODS)]
-    teams = (await db.scalars(select(Team).where(Team.world_id == world.id))).all()
-    team = teams[n_players % len(teams)] if teams else None
+    teams = house_order((await db.scalars(select(Team).where(Team.world_id == world.id))).all())
+    team = teams[house_slot(n_players, len(teams))] if teams else None
 
     player = Player(
         world_id=world.id,
@@ -172,6 +212,14 @@ async def advance_week(db: AsyncSession, world: World) -> None:
     world.config = {**(world.config or {}),
                     "digest_due_week": world.current_week - 1}
     await emit(db, world, "week_advanced", {"week": world.current_week})
+    # The goods this week unlocks open for trade NOW, with the townsfolk and
+    # the caravans already in their lanes (an instructor who advances the week
+    # mid-class must not present an empty market until the next tick).
+    fresh = [g.id for g in T.GOODS.values() if g.unlock_week == world.current_week]
+    if fresh and world.state in ("onboarding", "active", "tournament"):
+        from .townsfolk import tick   # lazy: townsfolk -> market -> worlds
+
+        await tick(db, world, 0.0, goods=fresh, keep_clock=True)
 
 
 async def set_state(db: AsyncSession, world: World, state: str) -> None:

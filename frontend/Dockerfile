@@ -1,7 +1,9 @@
 FROM node:22-slim AS build
 WORKDIR /srv
-COPY package.json ./
-RUN npm install
+# The lockfile decides every version (npm ci fails if it and package.json
+# disagree), so production builds what was tested.
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build
 

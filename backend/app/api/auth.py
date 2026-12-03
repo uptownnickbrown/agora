@@ -78,11 +78,20 @@ async def me(user: CurrentUser, db: DB):
     players = (
         await db.scalars(select(Player).where(Player.user_id == user.id))
     ).all()
+    async def title_of(w: World) -> str | None:
+        """The class's own name for the tile: the section, else the course."""
+        sec = await db.get(Section, w.section_id) if w.section_id else None
+        if sec is not None and (sec.name or "").strip():
+            return sec.name.strip()
+        course = await db.get(Course, sec.course_id) if sec is not None else None
+        return (getattr(course, "name", None) or getattr(course, "title", None)) if course else None
+
     worlds = []
     for p in players:
         w = await db.get(World, p.world_id)
         worlds.append({"world_id": str(w.id), "merchant": p.merchant_name,
-                       "week": w.current_week, "state": w.state})
+                       "week": w.current_week, "state": w.state,
+                       "title": await title_of(w), "role": "student"})
     # Instructors also see the worlds they own (they have no Player row).
     seen = {w["world_id"] for w in worlds}
     owned = (
@@ -95,7 +104,8 @@ async def me(user: CurrentUser, db: DB):
     for w in owned:
         if str(w.id) not in seen:
             worlds.append({"world_id": str(w.id), "merchant": "Instructor",
-                           "week": w.current_week, "state": w.state})
+                           "week": w.current_week, "state": w.state,
+                           "title": await title_of(w), "role": "instructor"})
     return {"user_id": str(user.id), "email": user.email,
             "display_name": user.display_name, "is_instructor": user.is_instructor,
             "is_admin": user.is_platform_admin, "worlds": worlds}

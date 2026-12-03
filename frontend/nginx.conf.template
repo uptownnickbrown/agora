@@ -17,6 +17,17 @@ server {
     # serve. Relative redirects survive any proxy.
     absolute_redirect off;
 
+    # Compress text (html is always included); never video or images, which
+    # are already compressed and must keep answering Range requests.
+    # gzip_proxied any: requests arrive through Railway's edge proxy.
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_types text/css application/javascript text/javascript application/json
+               image/svg+xml text/vtt text/plain;
+
     location /api/ {
         # Re-resolve the upstream per request: a static proxy_pass caches the
         # api's IP at startup and serves 502s after every api redeploy.
@@ -29,6 +40,33 @@ server {
         proxy_set_header Connection "upgrade";
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    # The SPA shell must be revalidated on every load: a browser that keeps
+    # an old index.html after a deploy asks for chunk hashes the new image no
+    # longer has.
+    location = /index.html {
+        add_header Cache-Control "no-cache";
+    }
+
+    # Static trees are files or 404, never the SPA shell: a missing chunk or
+    # picture served as 200 text/html breaks a module import or an <img> in
+    # a way nobody can see in the logs.
+    location /assets/ {
+        try_files $uri =404;
+    }
+    location /landing/ {
+        try_files $uri $uri/ =404;
+    }
+
+    # Captions for the landing tour. nginx's mime.types has no vtt entry, and
+    # browsers ignore a <track> served as application/octet-stream.
+    location ~* \.vtt$ {
+        types { }
+        default_type text/vtt;
+        charset utf-8;
+        charset_types text/vtt;
+        try_files $uri =404;
     }
 
     location / {

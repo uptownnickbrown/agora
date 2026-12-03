@@ -19,8 +19,8 @@ chat answers and on-the-fly generated practice questions in the course text.
 ## Game art
 
 All images under `frontend/public/assets/` were generated with Google Gemini
-(`gemini-3-pro-image`) via the pipeline in `scripts/generate_assets.py` and
-`scripts/assetlib.py`, then post-processed (chroma-key background removal,
+(`gemini-3-pro-image`) via the pipeline in `scripts/generate_assets.py` through
+`scripts/generate_assets6.py` and `scripts/assetlib.py`, then post-processed (chroma-key background removal,
 crop, resize) for this project. The `ui/felt_texture.png` tile and the PWA
 icon compositions (`brand/icon_192.png`, `brand/icon_512.png`) are procedural.
 

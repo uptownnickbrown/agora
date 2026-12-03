@@ -1,0 +1,40 @@
+/* The FX layer: fixed, above everything, never catches a tap. */
+.a2-fx {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-fx);
+  pointer-events: none;
+  overflow: hidden;
+  contain: strict;
+}
+.a2-fx > * { position: absolute; left: 0; top: 0; will-change: transform, opacity; }
+.a2-fx-fly { display: block; object-fit: contain; filter: drop-shadow(0 2px 2px rgba(60, 40, 20, .35)); }
+.a2-fx-spark {
+  width: 12px; height: 12px;
+  background: var(--gold-l);
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+}
+.a2-fx-dot { width: 8px; height: 8px; border-radius: 50%; }
+.a2-fx-confetti { width: 8px; height: 13px; border-radius: 2px; }
+.a2-fx-ring { width: 40px; height: 40px; border-radius: 50%; border: 3px solid var(--gold-l); }
+.a2-fx-float {
+  display: flex; align-items: center; gap: 4px;
+  font: 900 26px/1 var(--f-display);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: #FFF3C4;
+  -webkit-text-stroke: 5px #5D430A;
+  paint-order: stroke fill;
+}
+.a2-fx-float img { width: 22px; height: 22px; }
+.a2-fx-float--loss { color: #FFE1D3; -webkit-text-stroke-color: var(--terra-d); font-size: 20px; }
+.a2-fx-float--star { color: #fff; -webkit-text-stroke-color: var(--forest-d); font-size: 20px; }
+.a2-fx-float--note {
+  font: 700 13px/1 var(--f-ui);
+  -webkit-text-stroke: 0;
+  color: var(--cream);
+  background: var(--forest);
+  padding: 7px 11px;
+  border-radius: 99px;
+  box-shadow: 0 3px 0 var(--forest-d);
+}

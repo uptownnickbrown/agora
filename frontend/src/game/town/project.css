@@ -1,0 +1,40 @@
+/* The lighthouse on the town map (town/Project.tsx). */
+/* on the map: a small inked lighthouse on the grassy point above the boats */
+.a2-maplh { position: absolute; left: 5.8%; top: 77%; width: 8.6%; min-width: 46px; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center; padding: 0; background: none; border: 0; cursor: pointer; z-index: 3;
+  filter: drop-shadow(0 3px 2px rgba(40, 25, 10, .35)); -webkit-tap-highlight-color: transparent; }
+.a2-maplh .a2-lh { width: 100%; height: auto; }
+.a2-maplh__plaque { margin-top: -4px; padding: 2px 7px; border-radius: 7px; background: #F4E6C8; border: 1.5px solid #5E4630; box-shadow: 0 2px 0 rgba(63, 46, 31, .5);
+  font: 800 clamp(13px, 1.4cqw, 15px)/1.15 var(--f-ui); color: var(--ink-strong); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.a2-maplh.is-lit .a2-maplh__plaque { background: #F7DC8B; }
+.a2-maplh:hover .a2-lh, .a2-maplh:focus-visible .a2-lh { transform: translateY(-2px); }
+.a2-maplh .a2-lh { transition: transform .2s var(--spring, ease-out); }
+.a2-maplh:active .a2-lh { transform: scale(.94); }
+.a2-maplh:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; border-radius: 10px; }
+.a2-maplh .a2-lh { flex: none; }
+/* On the busy painting the unbuilt part of the tower needs a ground to read against: an arched parchment niche. */
+.a2-maplh { padding: 5px 4px 0; border-radius: 999px 999px 10px 10px; background: radial-gradient(90% 70% at 50% 35%, rgba(255, 250, 236, .96), rgba(244, 230, 200, .9));
+  border: 1.5px solid #5E4630; box-shadow: 0 2px 0 rgba(63, 46, 31, .45); }
+.a2-maplh.is-lit { background: radial-gradient(90% 70% at 50% 30%, #FFF6D2, #F3D683); }
+.a2-maplh__plaque { margin: -2px -5px -9px; }
+
+/* Built and lit: the painted lighthouse on the point is the button, with a plaque under it like any other place. */
+.a2-maplh.a2-maplh--built { left: 93%; top: 86%; width: 11%; min-width: 44px; aspect-ratio: 1 / 2.1; padding: 0; background: none; border: 0; box-shadow: none; border-radius: 12px; filter: none; display: block; }
+/* the label keeps clear of the painting's right edge on every phone (it was cut off at 360 wide) */
+.a2-maplh--built .a2-maplh__plaque { position: absolute; left: auto; right: 6px; bottom: 9%; transform: none; margin: 0; background: #F7DC8B; white-space: nowrap; }
+.a2-maplh--built:active .a2-maplh__plaque { transform: scale(.94); }
+/* the lamp on the map: a warm glow at the lantern room and a slow beam, brighter after dark */
+.a2-map__lamp { position: absolute; left: 93%; top: 79.6%; width: 0; height: 0; z-index: 2; pointer-events: none; }
+.a2-map__lamp i { position: absolute; left: -4cqw; top: -4cqw; width: 8cqw; height: 8cqw; border-radius: 50%; background: radial-gradient(circle, rgba(255, 240, 190, .85), rgba(255, 226, 140, .25) 45%, rgba(255, 226, 140, 0) 70%); animation: a2-lamp-breathe 3.2s ease-in-out infinite; mix-blend-mode: screen; }
+.a2-map__lamp b { position: absolute; left: -60cqw; top: -60cqw; width: 120cqw; height: 120cqw; border-radius: 50%; opacity: .28; mix-blend-mode: screen;
+  background: conic-gradient(from 0deg, rgba(255, 236, 170, 0) 0deg 80deg, rgba(255, 240, 190, .8) 90deg, rgba(255, 236, 170, 0) 100deg 360deg);
+  -webkit-mask-image: radial-gradient(circle, #000 0%, rgba(0, 0, 0, .6) 30%, transparent 62%); mask-image: radial-gradient(circle, #000 0%, rgba(0, 0, 0, .6) 30%, transparent 62%);
+  animation: a2-spin 14s linear infinite; }
+.a2-map__lamp[data-dark] b { opacity: .7; }
+.a2-map__lamp[data-dark] i { left: -6cqw; top: -6cqw; width: 12cqw; height: 12cqw; }
+@keyframes a2-lamp-breathe { 0%, 100% { opacity: .7; transform: scale(.92); } 50% { opacity: 1; transform: scale(1.08); } }
+.a2-map__lamp.is-still i, .a2-map__lamp.is-still b { animation: none; }
+@media (prefers-reduced-motion: reduce) { .a2-map__lamp i, .a2-map__lamp b { animation: none; } .a2-map__lamp b { transform: rotate(-150deg); } }
+/* the plaque hangs above the lamp, not across the tower, and clear of the Tavern's label (it covered the lit tower;
+   under the tower the phone's tray hid it) */
+.a2-maplh--built .a2-maplh__plaque { top: auto; bottom: calc(100% - 2px); right: 2px; }

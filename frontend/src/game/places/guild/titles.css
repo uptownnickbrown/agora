@@ -1,0 +1,26 @@
+/* Title plaques (Titles.tsx): forest velvet, a medal on a ribbon, the name in gold. */
+.a2-ttl-shelf { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.a2-ttl { position: relative; display: flex; align-items: center; gap: 14px; min-width: 0; padding: 14px 14px 14px 12px; border-radius: var(--r-lg, 18px); overflow: hidden;
+  background: radial-gradient(120% 160% at 0% 0%, #3E6B55, var(--forest) 55%, var(--forest-dd, #1F3B2E)); color: var(--cream);
+  box-shadow: inset 0 0 0 2px rgba(243, 214, 131, .55), inset 0 0 0 5px rgba(20, 40, 30, .35), 0 4px 0 var(--forest-dd, #1F3B2E), var(--shadow-card); }
+.a2-ttl::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(115deg, transparent 35%, rgba(255, 240, 190, .16) 48%, transparent 60%); transform: translateX(-120%); }
+.a2-ttl.is-fresh::after { animation: a2-ttl-glint 1.6s ease-out calc(.9s + var(--i) * .7s) 1 both; }
+@keyframes a2-ttl-glint { to { transform: translateX(120%); } }
+.a2-ttl__medal { position: relative; flex: none; width: 84px; height: 104px; display: flex; align-items: flex-end; justify-content: center; }
+.a2-ttl__ribbon { position: absolute; top: -16px; left: 50%; width: 30px; height: 62px; transform: translateX(-50%); background: linear-gradient(90deg, #B2452C 0 33%, #F3D683 33% 66%, #B2452C 66%); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 82%, 0 100%); box-shadow: inset 0 -8px 10px rgba(0, 0, 0, .2); }
+.a2-ttl__disc { position: relative; display: grid; place-items: center; width: 78px; height: 78px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #FFF3C4, #F3D683 45%, #C89A3A 100%); box-shadow: 0 0 0 3px #A9792A, 0 0 0 5px rgba(255, 240, 190, .55), 0 5px 8px rgba(0, 0, 0, .35); }
+.a2-ttl__disc img { width: 52px; height: 52px; object-fit: contain; filter: drop-shadow(0 2px 1px rgba(60, 40, 10, .35)); }
+.a2-ttl.is-tall .a2-ttl__ribbon { display: none; }
+.a2-ttl.is-tall .a2-ttl__disc { width: 84px; height: 104px; border-radius: 0; background: none; box-shadow: none; }
+.a2-ttl.is-tall .a2-ttl__disc img { width: auto; height: 104px; max-width: 84px; filter: drop-shadow(0 4px 5px rgba(0, 0, 0, .45)); }
+.a2-ttl.is-fresh .a2-ttl__medal { animation: a2-ttl-drop .75s var(--spring) calc(.25s + var(--i) * .7s) both; }
+@keyframes a2-ttl-drop { 0% { transform: translateY(-130%) rotate(-10deg); opacity: 0; } 60% { opacity: 1; } 100% { transform: none; opacity: 1; } }
+.a2-ttl__txt { min-width: 0; flex: 1 1 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.a2-ttl__eyebrow { font: 800 13px/1.2 var(--f-ui); letter-spacing: .06em; text-transform: uppercase; color: rgba(243, 214, 131, .85); }
+.a2-ttl h3 { margin: 0; font: 800 22px/1.1 var(--f-display); color: var(--gold-l, #F3D683); text-wrap: balance; }
+.a2-ttl p { margin: 0 0 6px; font: 500 14.5px/1.35 var(--f-ui); color: var(--cream); }
+.a2-ttl p b { font-weight: 800; color: #fff; }
+.a2-ttl .a2-btn { min-height: 44px; }
+@media (max-width: 380px) { .a2-ttl { gap: 10px; padding: 12px 10px; } .a2-ttl__medal { width: 70px; } .a2-ttl__disc { width: 66px; height: 66px; } .a2-ttl__disc img { width: 44px; height: 44px; } .a2-ttl h3 { font-size: 20px; } }
+@media (prefers-reduced-motion: reduce) { .a2-ttl.is-fresh::after, .a2-ttl.is-fresh .a2-ttl__medal { animation: none; } }

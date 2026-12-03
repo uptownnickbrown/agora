@@ -1,4 +1,8 @@
 x-backend-env: &backend-env
+  # Local stack only. The app fails closed: without these it behaves as
+  # production (no inline magic-link token, no /dev playtest kit).
+  AGORA_ENV: dev
+  AGORA_DEV_TOOLS: "true"
   AGORA_DATABASE_URL: postgresql+asyncpg://agora:agora@postgres:5432/agora
   AGORA_REDIS_URL: redis://redis:6379/0
   # From repo-root .env (compose interpolates it automatically); empty = canned tutor.

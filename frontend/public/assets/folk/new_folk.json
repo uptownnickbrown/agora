@@ -1,0 +1,85 @@
+{
+ "about": "Eight Shop Rush townsfolk painted in art pass 3 (scripts/generate_assets6.py, job folk_e), same hand, crop and scale as the other folk/*. Proposed personas for template.FOLK / rushfolk.PERSONA_TYPE / template.GOOD_BUYERS. 'type' uses rushfolk.TYPES; 'buys' are goods they would plausibly be dealt for; 'lines' are sample openers in the existing placeholder style ({good}, {tag}, {offer}).",
+ "folk": [
+  {
+   "id": "folk:beekeeper", "portrait": "folk/beekeeper", "px": [415, 512],
+   "name": "Auntie Clover", "type": "shopper",
+   "depicts": "Plump, warm-faced beekeeper in a straw hat with its veil pushed back, cream smock, honey pot in hand, a bumblebee on her shoulder.",
+   "temperament": "Sweet and unhurried, but she has priced honey for thirty years and knows exactly what things are worth.",
+   "speech": "Slow and kindly, full of garden comparisons; calls everyone 'honey' and never raises her voice.",
+   "buys": ["herbs", "wood", "cloth", "tools"],
+   "lines": {"open_buy": ["Now that is a fair {good}, honey. {tag} it is."],
+             "open_offer": ["Bees work all summer for what you're asking, dear. {offer}?"]}
+  },
+  {
+   "id": "folk:lamplighter", "portrait": "folk/lamplighter", "px": [444, 512],
+   "name": "Old Wick", "type": "regular",
+   "depicts": "Very tall, stooped old lamplighter with white sideburns and a dark green coat, holding his brass-tipped pole.",
+   "temperament": "A gentle night owl who has lit every lamp in town for fifty years and is very excited about the lighthouse.",
+   "speech": "Drowsy and dry, talks about the time of day as if it were the weather; every sentence trails off like a yawn.",
+   "buys": ["bread", "fish", "iron", "tools"],
+   "lines": {"open_buy": ["Evening, or is it morning... a {good}, if you please. {tag}, very good."],
+             "open_walk": ["Too dear for a man who works by candlelight. Good night."]}
+  },
+  {
+   "id": "folk:mother", "portrait": "folk/mother", "px": [380, 512],
+   "name": "Meera Swift", "type": "thrifty",
+   "depicts": "Tired but cheerful young mother in a mustard shawl with a sleeping baby in a sling, counting coins in her palm.",
+   "temperament": "Practical and quick; every copper is already spoken for, but she will pay for quality if it will last.",
+   "speech": "Brisk and whispered so as not to wake the baby; short sentences, a lot of 'quickly, please'.",
+   "buys": ["bread", "flour", "medicine", "cloth"],
+   "lines": {"open_buy": ["Shh, he's asleep. One {good}, quickly please. {tag}."],
+             "open_offer": ["I have counted it twice. {offer}, and not a copper more."]}
+  },
+  {
+   "id": "folk:painter", "portrait": "folk/painter", "px": [389, 512],
+   "name": "Lin Ochre", "type": "shopper",
+   "depicts": "Small round young painter in a paint-spattered smock and terracotta beret, palette and brush in hand, blue paint on her cheek.",
+   "temperament": "Dreamy and easily charmed by a colour, but she has been told about the shop down the lane and will check.",
+   "speech": "Wanders off mid-sentence into colours and light; describes goods by their hue rather than their use.",
+   "buys": ["glowdye", "cloth", "lumber", "tapestries"],
+   "lines": {"open_buy": ["Oh, the colour of that {good}! Like wet ochre. {tag}? Yes."],
+             "open_rival": ["{rival} has {good} for {rival_price}, though theirs is a duller shade."]}
+  },
+  {
+   "id": "folk:stable_lad", "portrait": "folk/stable_lad", "px": [297, 512],
+   "name": "Kit Tolley", "type": "regular",
+   "depicts": "Gangly teenage stable boy with straw in his hair, a patched cap and a gap-toothed grin, holding a horseshoe.",
+   "temperament": "Eager, always in a hurry, running an errand for someone else and slightly worried about the change.",
+   "speech": "Breathless and polite, talks fast, says 'sir' or 'missus' to everyone and mentions whoever sent him.",
+   "buys": ["iron", "tools", "grain", "bread"],
+   "lines": {"open_buy": ["Morning, missus! The farrier wants a {good}. {tag}, he said that'd be about right."],
+             "sold_happy": ["Thanks! I'll run it straight back, honest."]}
+  },
+  {
+   "id": "folk:ratcatcher", "portrait": "folk/ratcatcher", "px": [381, 512],
+   "name": "Ferris Nip", "type": "thrifty",
+   "depicts": "Wiry rat-catcher with a crooked hat, long nose and patched coat, a scruffy terrier poking out of his coat.",
+   "temperament": "Sly and good-humoured; haggles as a sport and lets his dog Pepper do half the talking.",
+   "speech": "Out of the side of his mouth, all winks and 'between you and me'; talks to the dog as if it were his partner.",
+   "buys": ["fish", "bread", "wood", "herbs"],
+   "lines": {"open_offer": ["Between you and me, Pepper thinks {offer} is generous. Don't you, Pepper?"],
+             "walked": ["Come on, Pepper. We know where we're not wanted."]}
+  },
+  {
+   "id": "folk:clockmaker", "portrait": "folk/clockmaker", "px": [372, 512],
+   "name": "Master Tock", "type": "flush",
+   "depicts": "Small, neat, elderly clockmaker with a grey moustache and a jeweller's loupe over one eye, holding an open pocket watch.",
+   "temperament": "Precise and well off; pays readily for fine work, but cannot stand to be kept waiting.",
+   "speech": "Clipped and exact, mentions the time constantly and corrects small imprecisions.",
+   "buys": ["iron", "ore", "tools", "medicine"],
+   "lines": {"open_buy": ["Eleven minutes past. A {good}, please. {tag} exactly? Good."],
+             "open_walk": ["I have spent ninety seconds here. That is quite enough."]}
+  },
+  {
+   "id": "folk:dandy", "portrait": "folk/dandy", "px": [409, 512],
+   "name": "Sir Percival Fopp", "type": "flush",
+   "depicts": "Vain young dandy with glossy curls, an enormous frilled cravat and a mustard brocade coat, admiring himself in a hand mirror.",
+   "temperament": "Rich, vain and generous to anything that will make him look splendid; bored by anything that won't.",
+   "speech": "Languid and theatrical, addresses his mirror as often as the shopkeeper, and finds everything 'divine' or 'dreary'.",
+   "buys": ["garments", "tapestries", "glowdye", "cloth"],
+   "lines": {"open_buy": ["Divine. Simply divine. Wrap the {good}, I shan't look at the tag."],
+             "open_walk": ["Dreary. I'd sooner wear a sack. Good day."]}
+  }
+ ]
+}

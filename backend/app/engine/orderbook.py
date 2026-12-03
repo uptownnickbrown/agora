@@ -109,6 +109,20 @@ class OrderBook:
             del self.open_orders[o.order_id]
         return expired
 
+    def rest(self, order: Order) -> None:
+        """Seat an order that is ALREADY resting, without matching it: how the
+        server rebuilds a persisted book (a stored book is never crossed
+        between different agents, so there is nothing to match). Call in
+        time-priority order."""
+        if order.good != self.good:
+            raise ValueError(f"order good {order.good!r} != book good {self.good!r}")
+        if order.price is None:
+            raise ValueError("market orders never rest")
+        heap = self._bids if order.side == BUY else self._asks
+        key = -order.price if order.side == BUY else order.price
+        heapq.heappush(heap, (key, next(self._seq), order))
+        self.open_orders[order.order_id] = order
+
     def submit(self, order: Order, tick: int) -> list[Trade]:
         """Match an incoming order, resting any unfilled limit remainder."""
         if order.good != self.good:

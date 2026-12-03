@@ -1,0 +1,4 @@
+/* numbers round: a finished errand still waits to be collected (guild/Collect.tsx) */
+.a2-collect { display: flex; align-items: center; gap: 10px; margin: 10px 0 0; padding: 10px 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--gold-l) 35%, transparent); border: 1px solid var(--gold); font-size: 14px; line-height: 1.35; text-align: left; }
+.a2-collect img { width: 32px; height: 32px; object-fit: contain; flex: none; }
+.a2-collect .a2-btn { min-height: 44px; flex: none; }

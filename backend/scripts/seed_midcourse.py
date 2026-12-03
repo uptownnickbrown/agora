@@ -32,14 +32,16 @@ from app.services import auth as auth_svc
 from app.services import worlds as worlds_svc
 from app.services.close import run_daily_close
 from app.services.common import GameError
+from app.services import devkit
+from app.services.demo_seed import dress_classmates, open_for_business, stage5_touches
 from app.services.npc import refresh_npc_orders
-from tests.bots import PERSONAS, Bot, bot_day, form_cartel
+from tests.bots import PERSONAS, Bot, class_day, form_cartel, rally_to_finish
 
 # How often each persona gets MCQ tutor checks right — variance makes the
 # instructor's mastery heatmap worth looking at. Calibrated to read like a
 # real section: a couple of stars, a solid middle, one or two strugglers.
 CHECK_SKILL = {"trader": 0.9, "producer": 0.85, "angler": 0.72,
-               "tycoon": 0.82, "cartelist": 0.6}
+               "tycoon": 0.82, "cartelist": 0.52}
 
 # Seeded classmates read like a roster, not a bot farm — index-aligned with
 # PERSONAS (Maya T. is the trader, Jordan P. the producer, and so on).
@@ -57,7 +59,26 @@ async def bot_tutor_check(db, world, bot: Bot) -> None:
         return
     q = QUESTIONS[check["question_id"]]
     answer = _mcq_answer(bot, q, CHECK_SKILL.get(bot.persona, 0.7))
-    await answer_check(db, world, player, q.id, str(answer))
+    # Bots hold the bank, so they name the bank index itself (students send
+    # the position they tapped; the shuffle between the two is server-side).
+    await answer_check(db, world, player, q.id, str(answer), bank_index=True)
+
+
+async def bot_forecast(db, world, bot: Bot) -> None:
+    """Call today's Call It question the way a persona would: the stronger
+    thinkers mostly reach for the sound reason, the rest guess a chip. Builds
+    the class split and each bot's streak so yesterday's result exists at dawn."""
+    from app.services import forecast as forecast_svc
+
+    row = await forecast_svc.ensure_forecast(db, world)
+    if row is None or row.state != "open":
+        return
+    player = await db.get(Player, bot.player_id)
+    chips = sorted(row.spec["key"].items(), key=lambda kv: (-kv[1]["score"], kv[0]))
+    skill = CHECK_SKILL.get(bot.persona, 0.7)
+    cid, key = chips[0] if bot.rng.random() < skill else bot.rng.choice(chips)
+    confidence = bot.rng.choice([1, 2, 2, 3])
+    await forecast_svc.submit(db, world, player, key["supports"], confidence, cid, None)
 
 
 def _mcq_answer(bot: Bot, q, p_correct: float) -> int:
@@ -91,7 +112,7 @@ async def practice_sweep(db, world, bot: Bot) -> None:
         n = 2 + (1 if bot.rng.random() < 0.5 else 0)
         for q in bot.rng.sample(pool, min(len(pool), n)):
             await answer_check(db, world, player, q.id,
-                               str(_mcq_answer(bot, q, p)))
+                               str(_mcq_answer(bot, q, p)), bank_index=True)
 
 # Use the app's normalized URL, not the raw env var: prod sets
 # AGORA_DATABASE_URL as `postgresql://…` (no driver), which SQLAlchemy would
@@ -101,6 +122,12 @@ from app.config import get_settings  # noqa: E402
 
 DB_URL = get_settings().database_url
 PASSWORD = "agora-qa"
+
+
+# How hard each seeded student plays, by seat (tests/bots.Bot.engagement).
+# The two tycoons (seats 3 and 5) stay regular so the licence auction is bid.
+ENGAGEMENT = ("top", "engaged", "engaged", "engaged", "casual", "top",
+              "engaged", "casual", "engaged", "casual", "engaged", "top")
 
 
 async def main(days: int, suffix: str, demo: bool = False,
@@ -146,8 +173,15 @@ async def main(days: int, suffix: str, demo: bool = False,
                     STUDENT_NAMES[i % len(STUDENT_NAMES)], PASSWORD,
                 )
                 player = await worlds_svc.join_world(db, u, join_code)
+                # shopkeeper: the v2 shop life (stocked shelves, a daily rush,
+                # kit bought from the till) so Shop Row is a street, not a list.
+                # ... and a real class's spread of effort (balance v3): three
+                # who never miss a day, six regulars and three who drift in and
+                # out, all spending from the purse like students, so the purses
+                # on the board run from hundreds to a few thousand.
                 bots.append(Bot(player_id=player.id, persona=persona,
-                                rng=random.Random(i * 7)))
+                                shopkeeper=True, rng=random.Random(i * 7),
+                                engagement=ENGAGEMENT[i % len(ENGAGEMENT)]))
             tycoons = [b for b in bots if b.persona == "tycoon"]
             tycoons[0].auction = "glowdye-1"
             tycoons[1].auction = "glowdye-2"
@@ -162,14 +196,56 @@ async def main(days: int, suffix: str, demo: bool = False,
                 if week >= 7 and not cartel_formed:
                     await form_cartel(db, world, bots)
                     cartel_formed = True
-                for bot in bots:
-                    await bot_day(db, world, bot, day, week)
+
+                async def study(bot: Bot) -> None:
                     if bot.rng.random() < 0.7:
                         await bot_tutor_check(db, world, bot)
+                    if bot.rng.random() < 0.8:
+                        await bot_forecast(db, world, bot)
+
+                # The class plays in sittings with the market ticking between
+                # them, the way a real day delivers the town's flow.
+                await class_day(db, world, bots, day, week, each=study)
+                # The lighthouse fund's last day: a class this engaged finishes
+                # what it started, so a world seeded past the deadline shows the
+                # lamp lit (a fund short by more than a third still fails).
+                # (Two days out it is brought within sight of the target, so a
+                # world seeded at day 39 shows a fund somebody can still finish.)
+                rallied = (await rally_to_finish(db, world, bots, within=1.0, upto_pct=80,
+                                                 from_day_before=2)
+                           + await rally_to_finish(db, world, bots, within=1.0))
+                if rallied:
+                    print(f"  the class rallied {rallied} coppers into the lighthouse fund")
                 await run_daily_close(db, world)
         print(f"  closed day {day} (week {week})")
 
+    # A morning of the CURRENT day, left open: half the class has been in, so
+    # the lanes hold classmates' stalls and today already has deals on the tape
+    # when somebody logs in (a freshly closed world looks asleep).
+    if days > 0:
+        async with factory() as db:
+            async with db.begin():
+                world = await db.get(World, world_id)
+                await class_day(db, world, bots, days + 1, world.current_week,
+                                sittings=2)
+        print("  the morning's trade is on the books")
+
     # Study-style practice backfill: dense heatmap, realistic distribution.
+    # The roster stays with the world, so the dev kit's "close a day" can let
+    # these same classmates play it (services/devkit.play_class).
+    async with factory() as db:
+        async with db.begin():
+            world = await db.get(World, world_id)
+            devkit.remember_class(world, bots, rounds_played=2 if days > 0 else 0)
+            # Numbers round: a world that has not closed a day yet (day 0)
+            # still opens its day with the Market's numbers stored, so Pip's
+            # one tag is fixed from the first morning (shops.day_tag).
+            from app.services.shops import DAY_OPEN_KEY, store_day_open
+
+            snap = (world.config or {}).get(DAY_OPEN_KEY) or {}
+            if int(snap.get("day", -1)) != int(world.world_day):
+                await store_day_open(db, world)
+
     if days > 0:
         async with factory() as db:
             async with db.begin():
@@ -177,6 +253,24 @@ async def main(days: int, suffix: str, demo: bool = False,
                 for bot in bots:
                     await practice_sweep(db, world, bot)
         print("  practice sweep complete (mastery backfilled)")
+
+    # A class that has played for weeks has named its shops, picked faces and
+    # earned renown: dress it so boards, lanes and Shop Row look lived-in.
+    # (A day-0 world stays bare: that is the first-run experience.)
+    if days > 0:
+        async with factory() as db:
+            async with db.begin():
+                world = await db.get(World, world_id)
+                dressed = await dress_classmates(db, world)
+                street = await open_for_business(db, world)
+                # Stage 5: a few patrons on the wall, graded pieces on the Row,
+                # a bell token on the first seats' ropes.
+                s5 = await stage5_touches(db, world)
+        print(f"  dressed {dressed} classmates (shop names, portraits, renown, kit)")
+        print(f"  stage 5: {s5['patrons']} patrons on the wall, {s5['graded']} shops with "
+              f"graded pieces, {s5['tokens']} ropes with a token")
+        print(f"  open for business: {street['stalls']} stalls in "
+              f"{street['lanes']} lanes, {street['shops']} stocked shops")
 
     async with factory() as db:
         world = await db.get(World, world_id)

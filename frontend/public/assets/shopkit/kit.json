@@ -1,0 +1,628 @@
+{
+ "about": "x = piece centre, y = piece top (bottom when anchor is 'bottom'), w = piece width; fractions of the front's own width and height.",
+ "fronts": {
+  "front_base": {
+   "file": "/assets/shopkit/front_base.webp",
+   "px": [
+    801,
+    1024
+   ]
+  },
+  "front_fine": {
+   "file": "/assets/shopkit/front_fine.webp",
+   "px": [
+    801,
+    1024
+   ]
+  },
+  "front_grand": {
+   "file": "/assets/shopkit/front_grand.webp",
+   "px": [
+    771,
+    1024
+   ]
+  }
+ },
+ "pieces": {
+  "awning_terracotta": {
+   "slot": "shopkit/awning_terracotta",
+   "file": "/assets/shopkit/awning_terracotta.webp",
+   "px": [
+    1024,
+    188
+   ],
+   "spot": "awning",
+   "z": 6,
+   "on": {
+    "front_base": {
+     "x": 0.5,
+     "y": 0.595,
+     "w": 0.9,
+     "anchor": "top"
+    },
+    "front_fine": {
+     "x": 0.5,
+     "y": 0.595,
+     "w": 0.9,
+     "anchor": "top"
+    },
+    "front_grand": {
+     "x": 0.5,
+     "y": 0.595,
+     "w": 0.9,
+     "anchor": "top"
+    }
+   }
+  },
+  "awning_green": {
+   "slot": "shopkit/awning_green",
+   "file": "/assets/shopkit/awning_green.webp",
+   "px": [
+    1024,
+    188
+   ],
+   "spot": "awning",
+   "z": 6,
+   "on": {
+    "front_base": {
+     "x": 0.5,
+     "y": 0.595,
+     "w": 0.9,
+     "anchor": "top"
+    },
+    "front_fine": {
+     "x": 0.5,
+     "y": 0.595,
+     "w": 0.9,
+     "anchor": "top"
+    },
+    "front_grand": {
+     "x": 0.5,
+     "y": 0.595,
+     "w": 0.9,
+     "anchor": "top"
+    }
+   }
+  },
+  "awning_gold": {
+   "slot": "shopkit/awning_gold",
+   "file": "/assets/shopkit/awning_gold.webp",
+   "px": [
+    1024,
+    188
+   ],
+   "spot": "awning",
+   "z": 6,
+   "on": {
+    "front_base": {
+     "x": 0.5,
+     "y": 0.595,
+     "w": 0.9,
+     "anchor": "top"
+    },
+    "front_fine": {
+     "x": 0.5,
+     "y": 0.595,
+     "w": 0.9,
+     "anchor": "top"
+    },
+    "front_grand": {
+     "x": 0.5,
+     "y": 0.595,
+     "w": 0.9,
+     "anchor": "top"
+    }
+   }
+  },
+  "awning_blue": {
+   "slot": "shopkit/awning_blue",
+   "file": "/assets/shopkit/awning_blue.webp",
+   "px": [
+    1024,
+    188
+   ],
+   "spot": "awning",
+   "z": 6,
+   "on": {
+    "front_base": {
+     "x": 0.5,
+     "y": 0.595,
+     "w": 0.9,
+     "anchor": "top"
+    },
+    "front_fine": {
+     "x": 0.5,
+     "y": 0.595,
+     "w": 0.9,
+     "anchor": "top"
+    },
+    "front_grand": {
+     "x": 0.5,
+     "y": 0.595,
+     "w": 0.9,
+     "anchor": "top"
+    }
+   }
+  },
+  "bunting": {
+   "slot": "shopkit/bunting",
+   "file": "/assets/shopkit/bunting.webp",
+   "px": [
+    1024,
+    225
+   ],
+   "spot": "eaves",
+   "z": 7,
+   "on": {
+    "front_base": {
+     "x": 0.5,
+     "y": 0.215,
+     "w": 0.74,
+     "anchor": "top"
+    },
+    "front_fine": {
+     "x": 0.5,
+     "y": 0.215,
+     "w": 0.74,
+     "anchor": "top"
+    },
+    "front_grand": {
+     "x": 0.5,
+     "y": 0.215,
+     "w": 0.74,
+     "anchor": "top"
+    }
+   }
+  },
+  "sign_plain": {
+   "slot": "shopkit/sign_plain",
+   "file": "/assets/shopkit/sign_plain.webp",
+   "px": [
+    512,
+    498
+   ],
+   "spot": "sign",
+   "z": 8,
+   "on": {
+    "front_base": {
+     "x": 1.07,
+     "y": 0.35,
+     "w": 0.3,
+     "anchor": "top"
+    },
+    "front_fine": {
+     "x": 1.07,
+     "y": 0.35,
+     "w": 0.3,
+     "anchor": "top"
+    },
+    "front_grand": {
+     "x": 1.07,
+     "y": 0.35,
+     "w": 0.3,
+     "anchor": "top"
+    }
+   }
+  },
+  "sign_gilt": {
+   "slot": "shopkit/sign_gilt",
+   "file": "/assets/shopkit/sign_gilt.webp",
+   "px": [
+    445,
+    512
+   ],
+   "spot": "sign",
+   "z": 8,
+   "on": {
+    "front_base": {
+     "x": 1.07,
+     "y": 0.35,
+     "w": 0.3,
+     "anchor": "top"
+    },
+    "front_fine": {
+     "x": 1.07,
+     "y": 0.35,
+     "w": 0.3,
+     "anchor": "top"
+    },
+    "front_grand": {
+     "x": 1.07,
+     "y": 0.35,
+     "w": 0.3,
+     "anchor": "top"
+    }
+   }
+  },
+  "lantern": {
+   "slot": "shopkit/lantern",
+   "file": "/assets/shopkit/lantern.webp",
+   "px": [
+    225,
+    512
+   ],
+   "spot": "doorside",
+   "z": 9,
+   "on": {
+    "front_base": {
+     "x": 0.435,
+     "y": 0.64,
+     "w": 0.075,
+     "anchor": "top"
+    },
+    "front_fine": {
+     "x": 0.435,
+     "y": 0.64,
+     "w": 0.075,
+     "anchor": "top"
+    },
+    "front_grand": {
+     "x": 0.435,
+     "y": 0.64,
+     "w": 0.075,
+     "anchor": "top"
+    }
+   }
+  },
+  "window_box": {
+   "slot": "shopkit/window_box",
+   "file": "/assets/shopkit/window_box.webp",
+   "px": [
+    484,
+    512
+   ],
+   "spot": "sill",
+   "z": 8,
+   "on": {
+    "front_base": {
+     "x": 0.655,
+     "y": 0.915,
+     "w": 0.3,
+     "anchor": "bottom"
+    },
+    "front_fine": {
+     "x": 0.655,
+     "y": 0.915,
+     "w": 0.3,
+     "anchor": "bottom"
+    },
+    "front_grand": {
+     "x": 0.655,
+     "y": 0.915,
+     "w": 0.3,
+     "anchor": "bottom"
+    }
+   }
+  },
+  "doormat": {
+   "slot": "shopkit/doormat",
+   "file": "/assets/shopkit/doormat.webp",
+   "px": [
+    512,
+    211
+   ],
+   "spot": "step",
+   "z": 4,
+   "on": {
+    "front_base": {
+     "x": 0.3,
+     "y": 0.998,
+     "w": 0.22,
+     "anchor": "bottom"
+    },
+    "front_fine": {
+     "x": 0.3,
+     "y": 0.998,
+     "w": 0.22,
+     "anchor": "bottom"
+    },
+    "front_grand": {
+     "x": 0.3,
+     "y": 0.998,
+     "w": 0.22,
+     "anchor": "bottom"
+    }
+   }
+  },
+  "cat": {
+   "slot": "shopkit/cat",
+   "file": "/assets/shopkit/cat.webp",
+   "px": [
+    302,
+    512
+   ],
+   "spot": "pet",
+   "z": 10,
+   "on": {
+    "front_base": {
+     "x": 0.47,
+     "y": 0.99,
+     "w": 0.12,
+     "anchor": "bottom"
+    },
+    "front_fine": {
+     "x": 0.47,
+     "y": 0.99,
+     "w": 0.12,
+     "anchor": "bottom"
+    },
+    "front_grand": {
+     "x": 0.47,
+     "y": 0.99,
+     "w": 0.12,
+     "anchor": "bottom"
+    }
+   }
+  },
+  "peacock": {
+   "slot": "shopkit/peacock",
+   "file": "/assets/shopkit/peacock.webp",
+   "px": [
+    512,
+    353
+   ],
+   "spot": "pet",
+   "z": 10,
+   "on": {
+    "front_base": {
+     "x": 0.05,
+     "y": 0.995,
+     "w": 0.3,
+     "anchor": "bottom"
+    },
+    "front_fine": {
+     "x": 0.05,
+     "y": 0.995,
+     "w": 0.3,
+     "anchor": "bottom"
+    },
+    "front_grand": {
+     "x": 0.05,
+     "y": 0.995,
+     "w": 0.3,
+     "anchor": "bottom"
+    }
+   }
+  },
+  "olive_tree": {
+   "slot": "shopkit/olive_tree",
+   "file": "/assets/shopkit/olive_tree.webp",
+   "px": [
+    405,
+    512
+   ],
+   "spot": "corner",
+   "z": 9,
+   "on": {
+    "front_base": {
+     "x": 0.94,
+     "y": 0.995,
+     "w": 0.2,
+     "anchor": "bottom"
+    },
+    "front_fine": {
+     "x": 0.94,
+     "y": 0.995,
+     "w": 0.2,
+     "anchor": "bottom"
+    },
+    "front_grand": {
+     "x": 0.94,
+     "y": 0.995,
+     "w": 0.2,
+     "anchor": "bottom"
+    }
+   }
+  },
+  "weather_vane": {
+   "slot": "shopkit/weather_vane",
+   "file": "/assets/shopkit/weather_vane.webp",
+   "px": [
+    451,
+    512
+   ],
+   "spot": "roof",
+   "z": 3,
+   "on": {
+    "front_base": {
+     "x": 0.5,
+     "y": 0.045,
+     "w": 0.24,
+     "anchor": "bottom"
+    },
+    "front_fine": {
+     "x": 0.5,
+     "y": 0.045,
+     "w": 0.24,
+     "anchor": "bottom"
+    },
+    "front_grand": {
+     "x": 0.5,
+     "y": 0.045,
+     "w": 0.24,
+     "anchor": "bottom"
+    }
+   }
+  },
+  "display_stand": {
+   "slot": "shopkit/display_stand",
+   "file": "/assets/shopkit/display_stand.webp",
+   "px": [
+    512,
+    508
+   ],
+   "spot": "pavement",
+   "z": 9,
+   "on": {
+    "front_base": {
+     "x": 0.67,
+     "y": 1.0,
+     "w": 0.3,
+     "anchor": "bottom"
+    },
+    "front_fine": {
+     "x": 0.67,
+     "y": 1.0,
+     "w": 0.3,
+     "anchor": "bottom"
+    },
+    "front_grand": {
+     "x": 0.67,
+     "y": 1.0,
+     "w": 0.3,
+     "anchor": "bottom"
+    }
+   }
+  },
+  "bench": {
+   "slot": "shopkit/bench",
+   "file": "/assets/shopkit/bench.webp",
+   "px": [
+    512,
+    380
+   ],
+   "spot": "pavement",
+   "z": 9,
+   "on": {
+    "front_base": {
+     "x": 0.67,
+     "y": 1.0,
+     "w": 0.34,
+     "anchor": "bottom"
+    },
+    "front_fine": {
+     "x": 0.67,
+     "y": 1.0,
+     "w": 0.34,
+     "anchor": "bottom"
+    },
+    "front_grand": {
+     "x": 0.67,
+     "y": 1.0,
+     "w": 0.34,
+     "anchor": "bottom"
+    }
+   }
+  },
+  "easel": {
+   "slot": "shopkit/easel",
+   "file": "/assets/shopkit/easel.webp",
+   "px": [
+    374,
+    512
+   ],
+   "spot": "pavement_left",
+   "z": 9,
+   "on": {
+    "front_base": {
+     "x": 0.12,
+     "y": 1.0,
+     "w": 0.14,
+     "anchor": "bottom"
+    },
+    "front_fine": {
+     "x": 0.12,
+     "y": 1.0,
+     "w": 0.14,
+     "anchor": "bottom"
+    },
+    "front_grand": {
+     "x": 0.12,
+     "y": 1.0,
+     "w": 0.14,
+     "anchor": "bottom"
+    }
+   }
+  },
+  "fountain": {
+   "slot": "shopkit/fountain",
+   "file": "/assets/shopkit/fountain.webp",
+   "px": [
+    438,
+    512
+   ],
+   "spot": "yard",
+   "z": 9,
+   "on": {
+    "front_base": {
+     "x": -0.1,
+     "y": 1.0,
+     "w": 0.3,
+     "anchor": "bottom"
+    },
+    "front_fine": {
+     "x": -0.1,
+     "y": 1.0,
+     "w": 0.3,
+     "anchor": "bottom"
+    },
+    "front_grand": {
+     "x": -0.1,
+     "y": 1.0,
+     "w": 0.3,
+     "anchor": "bottom"
+    }
+   }
+  },
+  "cart": {
+   "slot": "shopkit/cart",
+   "file": "/assets/shopkit/cart.webp",
+   "px": [
+    512,
+    490
+   ],
+   "spot": "yard",
+   "z": 9,
+   "on": {
+    "front_base": {
+     "x": -0.12,
+     "y": 1.0,
+     "w": 0.34,
+     "anchor": "bottom"
+    },
+    "front_fine": {
+     "x": -0.12,
+     "y": 1.0,
+     "w": 0.34,
+     "anchor": "bottom"
+    },
+    "front_grand": {
+     "x": -0.12,
+     "y": 1.0,
+     "w": 0.34,
+     "anchor": "bottom"
+    }
+   }
+  },
+  "banner_wars": {
+   "slot": "shopkit/banner_wars",
+   "file": "/assets/shopkit/banner_wars.webp",
+   "px": [
+    303,
+    512
+   ],
+   "spot": "banner",
+   "z": 8,
+   "on": {
+    "front_base": {
+     "x": -0.04,
+     "y": 0.285,
+     "w": 0.23,
+     "anchor": "top"
+    },
+    "front_fine": {
+     "x": -0.04,
+     "y": 0.285,
+     "w": 0.23,
+     "anchor": "top"
+    },
+    "front_grand": {
+     "x": -0.04,
+     "y": 0.285,
+     "w": 0.23,
+     "anchor": "top"
+    }
+   }
+  }
+ }
+}

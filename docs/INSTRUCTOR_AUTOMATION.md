@@ -10,9 +10,11 @@ front door.
 
 | Need | How it's served | Login needed? |
 |---|---|---|
-| Weekly lecture prep | **Monday Brief** email: playbook + class summary + at-risk students + gradebook CSV attached | No |
-| Grades into the LMS | CSV attached to the Brief (imports into Canvas/Moodle/Blackboard) or `gradebook.csv` endpoint | No (attachment) |
-| Course pacing | Calendar-paced worlds close daily and advance weeks via the worker; script beats (festival, drought, ceiling, auctions, tournament) fire on schedule | No |
+| Weekly lecture prep | **Monday Brief** email: the sixty-second version, playbook, class summary, the students to check in with, gradebook CSV attached | No |
+| Grades into the LMS | CSV attached to the Brief, for the LMS gradebook, or the `gradebook.csv` endpoint | No (attachment) |
+| Course pacing | Calendar-paced worlds close daily and advance weeks via the worker; script beats (festival, drought, ceiling, auctions, lighthouse fund, tournament) fire on schedule | No |
+| A lecture-day experiment | **One-click lessons** in the console bundle related interventions with a preview of what happens and when ("Shortage by nightfall" starts a drought and caps bread at once) | One click |
+| Knowing what to do when they visit | The console opens on a **This week** card: about half an hour itemised from the class's own data | Yes |
 | Sign-in when they do visit | Magic link by email | — |
 
 ### Monday Brief mechanics
@@ -60,7 +62,9 @@ deployments.
    Monday Brief machinery.
 2. **Disengagement nudge**: when `active_players` collapses mid-course,
    email the instructor a one-liner with the at-risk roster (the digest
-   already lists individuals weekly; this is the mid-week safety net).
+   already lists individuals weekly; this is the mid-week safety net). The
+   list itself exists: `pedagogy/checkin.py` feeds the Brief's "Check in
+   with", the This week card and the Feed's disengagement card.
 3. **End-of-course recap email**: epilogue triggers a final brief with the
    full-semester arc and final gradebook.
 
@@ -68,7 +72,8 @@ deployments.
 
 - **Ceiling repeals and other "live in lecture" moments** — the playbook
   suggests doing these in class on purpose; automating them destroys the
-  teaching beat.
+  teaching beat. A one-click lesson schedules its own repeal a few days on,
+  so the instructor still picks the moment by choosing when to click.
 - **Targeted interventions** (antitrust against a specific student, licenses,
   fines) — judgment calls.
 - **Grade weights, week pacing for manual-paced worlds, ending the world** —

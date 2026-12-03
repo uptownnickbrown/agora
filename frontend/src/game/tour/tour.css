@@ -1,0 +1,15 @@
+/* Pip's tour for demo visitors: the arrival coach (arrival/arrival.css: .a2-coach, .a2-arr__hole) with its own buttons. */
+.a2-tourcoach .a2-coach { padding-bottom: 6px; }
+.a2-tourcoach__btns { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-top: 2px; }
+.a2 .a2-tourcoach__next {
+  min-height: 44px; padding: 0 16px; border-radius: 14px; font: 800 14px/1 var(--f-ui); color: #2F2206; cursor: pointer;
+  background: linear-gradient(#F7DC8B, #E0B043 55%, #D09C2F); border: 1.5px solid #6F5210; box-shadow: 0 3px 0 #7C5C12;
+}
+.a2 .a2-tourcoach__next:active { transform: translateY(2px); box-shadow: 0 1px 0 #7C5C12; }
+.a2 .a2-tourcoach__skip {
+  min-height: 44px; padding: 0 10px; font: 700 13.5px/1 var(--f-ui); color: var(--wood-d); cursor: pointer;
+  text-decoration: underline; text-underline-offset: 3px; background: none; border: 0;
+}
+/* A bubble parked at the bottom must not bury the end of the page (Pip's question and "Back to the shop" on the
+   reveal, the last goods on the Market board): give the scroller room to bring its last controls clear of it. */
+body:has(> .a2-tourcoach .a2-coach.is-bottom) .a2-view:not(.a2-view--town)::after { content: ""; display: block; height: 200px; }

@@ -1,0 +1,24 @@
+/* The playtest drawer. Plain and dense on purpose: it is a tool, not the game. */
+.a2-dev { display: flex; flex-direction: column; gap: 18px; }
+.a2-dev__sec { display: flex; flex-direction: column; gap: 8px; }
+.a2-dev__head { display: flex; align-items: baseline; gap: 10px; }
+.a2-dev__head > span { font-size: 13px; color: var(--ink3); }
+.a2-dev__row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.a2-dev__week { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+.a2-dev__presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+.a2-dev__preset {
+  position: relative; display: flex; flex-direction: column; gap: 3px; text-align: left;
+  padding: 10px 12px; border-radius: var(--r-md); border: 2px solid var(--line);
+  background: var(--cream); color: var(--ink); font: inherit; cursor: pointer;
+  box-shadow: 0 2px 0 rgba(94, 70, 48, .2); transition: transform var(--t-press), border-color var(--t-fast);
+}
+.a2-dev__preset:hover { border-color: var(--wood); }
+.a2-dev__preset:active { transform: translateY(2px); box-shadow: none; }
+.a2-dev__preset:disabled { opacity: .55; cursor: default; }
+.a2-dev__preset b { font-family: var(--f-display); font-size: 16px; }
+.a2-dev__preset span:not(.a2-tag) { font-size: 13px; line-height: 1.35; color: var(--ink2); }
+.a2-dev__preset .a2-tag { position: absolute; top: 8px; right: 8px; }
+.a2-dev__foot { margin: 0; font-size: 13px; color: var(--ink3); }
+.a2-dev__foot a { color: var(--terra-d); font-weight: 700; }
+@media (max-width: 560px) { .a2-dev__week { margin-left: 0; } }
+.a2-dev__note { margin: 6px 0 0; font: 500 13px/1.4 var(--f-ui); color: var(--ink2); }

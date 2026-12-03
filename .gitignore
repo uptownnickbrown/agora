@@ -18,3 +18,7 @@ qa/demo*/
 qa/prod*/
 qa/feedback/
 qa/assessment-feedback/
+qa/video/
+
+# TypeScript incremental build cache
+*.tsbuildinfo

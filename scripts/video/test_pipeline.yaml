@@ -1,0 +1,55 @@
+# A 15 second proof of the picture path, built from what the app shows today:
+#   backend/.venv/bin/python scripts/video/capture.py --all --spec scripts/video/test_pipeline.yaml
+#   backend/.venv/bin/python scripts/video/voice.py --spec scripts/video/test_pipeline.yaml
+#   backend/.venv/bin/python scripts/video/build.py --spec scripts/video/test_pipeline.yaml --out qa/video/test_pipeline
+# Same schema as tour.yaml (see the notes at the top of that file).
+
+film:
+  size: [1920, 1080]
+  fps: 30
+  fade_in: 0.7
+  fade_out: 0.8
+  poster: {at: 2.0}
+
+voice:
+  voice: Sulafat
+  style: >-
+    A warm, wry storyteller, quietly amused by the small town being described.
+    Relaxed documentary narration at an easy, natural pace that keeps moving; plain
+    and friendly, with a smile in the voice, never salesy.
+  lead: 0.5
+  tail: 5.1
+  max_pause: 0.6
+  takes: 3
+
+captions: {burn: true, font: Inter, size: 38, max_chars: 46}
+
+defaults:
+  phone_scale: 0.84
+  phone_y: 0.46
+
+beats:
+  - id: b1_town
+    say: >-
+      This is Agora, a small market town where an economics class spends seven weeks
+      running shops, working fields and trading with each other.
+    shots:
+      - id: town_push
+        capture: town_day
+        size: desktop
+        screen: Town hub by day, then the same hub repainted for festival night and for the drought.
+        camera: {from: full, to: {zoom: 1.42, x: 0.5, y: 0.55}, ease: soft}
+        then:
+          - {capture: town_festival, at: 0.30, fade: 1.4}
+          - {capture: town_drought, at: 0.66, fade: 1.4}
+      - id: phone_sale
+        capture: market_deal_seq
+        size: phone
+        screen: Bread lane on a phone, point at a buyer, sell three, coins fly to the purse.
+        cue: each other
+        cue_offset: 0.9
+        clip_in: {mark: point, offset: -0.4}
+        transition: crossfade
+        transition_s: 0.5
+        backdrop: scenes/market_lane.webp
+        camera: {from: {zoom: 1.06, x: 0.5, y: 0.47}, to: {zoom: 1.5, x: 0.5, y: 0.47}, ease: soft}

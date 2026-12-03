@@ -9,7 +9,7 @@ import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import AuthSession, MagicToken, User
@@ -58,9 +58,13 @@ async def register(
     email = email.strip().lower()
     if await db.scalar(select(User).where(User.email == email)):
         raise GameError("an account with that email already exists")
+    # Validated where it is written (length, one line, no markup): this name is
+    # shown to classmates, mailed to the instructor and read by a model.
+    from .profile import clean_person_name
+
     user = User(
         email=email,
-        display_name=display_name.strip()[:120],
+        display_name=clean_person_name(display_name),
         password_hash=_hash_password(password) if password else None,
     )
     db.add(user)
@@ -75,14 +79,34 @@ async def request_magic_link(db: AsyncSession, email: str) -> str:
     return token
 
 
+async def email_verified(db: AsyncSession, user: User) -> bool:
+    """Has the owner of this address proved it is theirs? Registering proves
+    nothing (anyone can type any address), so the proof is a sign-in link that
+    was mailed to the address and redeemed."""
+    return bool(await db.scalar(
+        select(func.count()).select_from(MagicToken).where(
+            MagicToken.email == (user.email or "").lower(), MagicToken.used.is_(True))))
+
+
 async def redeem_magic_link(db: AsyncSession, token: str) -> AuthSession:
     row = await db.get(MagicToken, token)
     if row is None or row.used or _aware(row.expires_at) < _now():
         raise GameError("invalid or expired sign-in link")
-    row.used = True
     user = await db.scalar(select(User).where(User.email == row.email))
     if user is None:
-        raise GameError("no account for that email — register first")
+        raise GameError("no account for that email. Register first.")
+    first_proof = not await email_verified(db, user)
+    row.used = True
+    if first_proof:
+        # The first proof that the address's owner is here. Whoever registered
+        # the account may have been someone else typing this address: every
+        # session opened before now ends, and a student account's password
+        # (chosen by whoever registered) goes with them. From here on the
+        # account answers to the mailbox. Staff keep their password.
+        await db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+        if not (user.is_instructor or user.is_platform_admin):
+            user.password_hash = None
+    await db.flush()
     return await _create_session(db, user)
 
 

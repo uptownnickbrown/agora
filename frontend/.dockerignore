@@ -1,0 +1,7 @@
+# Keep local builds identical to Railway's (which builds from a clean git
+# checkout): the image installs its own Linux node_modules, and `COPY . .`
+# must not overwrite them with the host's, or bring a stale dist/ or tsc cache.
+node_modules
+dist
+*.tsbuildinfo
+.DS_Store

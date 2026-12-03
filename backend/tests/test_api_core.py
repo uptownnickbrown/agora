@@ -1,6 +1,7 @@
 """API tests: auth, world lifecycle, trading, production, shops, daily close."""
 import pytest
 
+from app import template as T
 from tests.conftest import hdr, join, make_world, register
 
 pytestmark = pytest.mark.anyio
@@ -119,21 +120,32 @@ async def test_facility_production_at_close(game):
     client = game["client"]
     wid = game["world_id"]
     alice, prof = game["students"][0], game["instructor"]
+    # balance v3: a tier-1 farm is 450 coppers (about six days of its own net),
+    # more than the 200 a merchant starts with, so the test saves up first.
+    import uuid as _uuid
+
+    from app.models import Player
+    async with game["session_factory"]() as db:
+        (await db.get(Player, _uuid.UUID(alice["player_id"]))).coins = 600
+        await db.commit()
     r = await client.post(f"/worlds/{wid}/facilities", headers=hdr(alice["token"]),
                           json={"kind": "farm"})
     assert r.status_code == 200, r.text
     state = (await client.get(f"/worlds/{wid}/state", headers=hdr(alice["token"]))).json()
     coins_before = state["player"]["coins"]
+    assert coins_before == 600 - T.FACILITIES["farm"].build_cost[0] == 150
     grain_before = state["inventory"].get("grain", 0)
 
     r = await client.post(f"/worlds/{wid}/instructor/close-day", headers=hdr(prof["token"]))
     assert r.status_code == 200, r.text
 
     state = (await client.get(f"/worlds/{wid}/state", headers=hdr(alice["token"]))).json()
-    assert state["inventory"].get("grain", 0) == grain_before + 4  # tier 1 output
-    # upkeep of 4, plus the day-2 streak chest (11) this state fetch opened
-    assert state["daily_bonus"]["coins"] == 11
-    assert state["player"]["coins"] == coins_before - 4 + 11
+    farm = T.FACILITIES["farm"]
+    # tier-1 field output (economy v2: 12 a day, a hired hand with aptitude)
+    assert state["inventory"].get("grain", 0) == grain_before + farm.output_per_day[0] == 42
+    # upkeep of 12, plus whatever streak chest this state fetch opened
+    chest = (state.get("daily_bonus") or {}).get("coins", 0)
+    assert state["player"]["coins"] == coins_before - farm.upkeep[0] + chest
 
 
 async def test_shop_retail_demand(game):
@@ -141,8 +153,9 @@ async def test_shop_retail_demand(game):
     wid = game["world_id"]
     alice, prof = game["students"][0], game["instructor"]
     good = alice["aptitude"]
+    # priced at the going rate (economy v2 anchors raw goods near 8, not 30)
     r = await client.post(f"/worlds/{wid}/shop", headers=hdr(alice["token"]),
-                          json={"good_id": good, "price": 25, "qty": 20})
+                          json={"good_id": good, "price": T.GOODS[good].anchor, "qty": 20})
     assert r.status_code == 200, r.text
     await client.post(f"/worlds/{wid}/instructor/close-day", headers=hdr(prof["token"]))
     r = await client.get(f"/worlds/{wid}/shop", headers=hdr(alice["token"]))

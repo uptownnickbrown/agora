@@ -1,0 +1,60 @@
+/* The front door: the town painting, the name on the gate, and a parchment
+   deck that holds sign-in or the world picker. */
+.a2-door {
+  position: fixed; inset: 0;
+  display: flex; flex-direction: column;
+  overflow-y: auto; overscroll-behavior: contain;
+  background: #EFE6CF;
+}
+.a2-door[data-variant="night"] { background: #1B2B3A; }
+.a2-door[data-variant="dusk"] { background: #F3C9A2; }
+.a2-door__art {
+  position: absolute; inset: 0 0 auto 0; height: min(64vh, 560px);
+  background: center 24% / cover no-repeat;
+}
+.a2-door__art::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(rgba(30, 20, 8, .5) 0%, rgba(30, 20, 8, .08) 34%, rgba(30, 20, 8, 0) 60%, rgba(30, 20, 8, .25) 100%);
+}
+.a2-door__brand {
+  position: relative; flex: none;
+  display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px;
+  padding: calc(var(--safe-t) + 22px) 20px 0;
+  min-height: min(34vh, 300px);
+  color: #FFF8E6;
+}
+.a2-door__brand img { width: 72px; height: 72px; object-fit: contain; filter: drop-shadow(0 4px 6px rgba(30, 15, 5, .5)); }
+.a2-door__brand h1 { margin: 2px 0 0; font: 900 44px/1 var(--f-display); letter-spacing: .1em; text-shadow: 0 3px 0 rgba(40, 22, 8, .8), 0 0 26px rgba(40, 22, 8, .6); }
+.a2-door__brand p { margin: 4px 0 0; max-width: 30ch; font: 600 15px/1.35 var(--f-ui); text-shadow: 0 1px 0 rgba(40, 22, 8, .9), 0 0 14px rgba(40, 22, 8, .7); }
+.a2-door__deck {
+  position: relative; flex: 1 0 auto;
+  margin-top: auto;
+  border-radius: 26px 26px 0 0;
+  box-shadow: var(--shadow-sheet);
+  padding: 20px 16px calc(22px + var(--safe-b));
+}
+.a2-door__deck > * { max-width: 420px; margin-left: auto; margin-right: auto; }
+.a2-door .a2-toasts { position: fixed; bottom: calc(16px + var(--safe-b)); }
+.a2 .a2-worldrow { padding: 12px 14px; }
+.a2-worldrow__in { display: flex; align-items: center; gap: 12px; color: var(--ink2); }
+.a2-worldrow__in img { width: 38px; height: 38px; object-fit: contain; flex: none; }
+.a2-worldrow__in b { display: block; font: 800 18px/1.1 var(--f-display); color: var(--ink-strong); }
+.a2-worldrow__in small { font: 600 13px/1.3 var(--f-ui); color: var(--ink2); }
+.a2-joinrow { display: flex; gap: 10px; align-items: flex-end; }
+.a2-joinrow .a2-field { flex: 1; }
+.a2-joinrow .a2-btn { height: 48px; }
+
+@media (min-width: 760px) {
+  .a2-door { align-items: center; justify-content: center; padding: 32px; }
+  .a2-door__art { inset: 0; height: auto; background-position: center 40%; }
+  .a2-door__art::after { background: radial-gradient(90% 80% at 50% 45%, rgba(30, 20, 8, .12), rgba(30, 20, 8, .55)); }
+  .a2-door__brand { min-height: 0; padding: 0 0 22px; }
+  .a2-door__brand img { width: 88px; height: 88px; }
+  .a2-door__brand h1 { font-size: 56px; }
+  .a2-door__brand p { font-size: 17px; max-width: 40ch; }
+  .a2-door__deck {
+    flex: none; margin-top: 0; width: 460px; max-width: 100%;
+    border-radius: 26px; padding: 24px 22px 22px;
+    box-shadow: 0 0 0 1.5px var(--wood-dd), 0 5px 0 1.5px var(--wood-dd), 0 30px 70px rgba(20, 10, 0, .5);
+  }
+}

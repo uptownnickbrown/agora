@@ -1,0 +1,12 @@
+/* The lighthouse drawing (town/Lighthouse.tsx): the stone rises with the fund; once lit, the beam turns slowly. */
+.a2-lh { display: block; overflow: visible; }
+.a2-lh .a2-lh__fill, .a2-lh .a2-lh__edge { transition: y 1.1s var(--out, ease-out), height 1.1s var(--out, ease-out), opacity .4s; }
+.a2-lh .a2-lh__head { transition: opacity .6s; }
+.a2-lh.is-lit .a2-lh__beam { transform-origin: 34px 24px; animation: a2-lh-beam 6s ease-in-out infinite; }
+@keyframes a2-lh-beam { 0%, 100% { opacity: .75; transform: scaleX(1); } 50% { opacity: 1; transform: scaleX(1.08); } }
+@media (prefers-reduced-motion: reduce) {
+  .a2-lh .a2-lh__fill, .a2-lh .a2-lh__edge { transition: none; }
+  .a2-lh.is-lit .a2-lh__beam { animation: none; }
+}
+.a2-lh.is-still .a2-lh__fill, .a2-lh.is-still .a2-lh__edge { transition: none; }
+.a2-lh.is-still .a2-lh__beam { animation: none; }

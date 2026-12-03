@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -5,13 +6,34 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .api import admin, auth, demo, fun, instructor, market, student, tutor, ws
+from .api import dev as dev_api
+from .api import game as game_api
+from .api import crier as crier_api
+from .api import forecast as forecast_api
+from .api import shop as shop_api
+from .api import guildhall as guildhall_api
+from .api import finale as finale_api
+from .api import ring as ring_api
+from .api import followups as followups_api
+from .api import patrons as patrons_api
 from .config import get_settings
 from .services.common import GameError
+
+log = logging.getLogger("agora.api")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Dev/SQLite convenience: create the schema in place. Postgres uses alembic.
     settings = get_settings()
+    # One line an operator can grep for: the playtest kit can mint coins and
+    # close days, so say out loud whether this server has it.
+    if DEV_TOOLS_MOUNTED:
+        log.warning("dev tools: ON (env=%s, AGORA_DEV_TOOLS=true): /dev routes are "
+                    "mounted. Never run a class on this server.", settings.env)
+    else:
+        log.info("dev tools: off (env=%s, AGORA_DEV_TOOLS=%s)", settings.env,
+                 str(bool(settings.dev_tools)).lower())
     if settings.env in ("dev", "test") and settings.database_url.startswith("sqlite"):
         from .db import Base, make_engine
 
@@ -75,6 +97,17 @@ app.include_router(instructor.router)
 app.include_router(ws.router)
 app.include_router(admin.router)
 app.include_router(demo.router)
+app.include_router(game_api.router)
+app.include_router(crier_api.router)
+app.include_router(shop_api.router)
+app.include_router(forecast_api.router)
+app.include_router(guildhall_api.router)
+app.include_router(finale_api.router)
+app.include_router(ring_api.router)
+app.include_router(followups_api.router)
+app.include_router(patrons_api.router)
+# Playtest kit: mounted only when AGORA_DEV_TOOLS=true AND env is dev or test.
+DEV_TOOLS_MOUNTED = dev_api.mount(app)
 
 
 @app.get("/health")

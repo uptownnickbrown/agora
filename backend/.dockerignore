@@ -1,0 +1,10 @@
+# Keep local builds identical to Railway's (a clean git checkout) and the
+# build context small: none of this is copied by the Dockerfile anyway.
+.venv
+venv
+**/__pycache__
+**/*.pyc
+*.egg-info
+.pytest_cache
+.ruff_cache
+.DS_Store
