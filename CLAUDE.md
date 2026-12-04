@@ -6,6 +6,9 @@ tutor and a mastery model turn play into graded evidence of learning. Solo
 project, moves fast, deployed on Railway. `README.md` covers what's built; this
 file is the orientation an agent needs to work in the code safely.
 
+**Picking the work back up?** `docs/NEXT.md` lists what is left from the Agora 2
+release, in priority order, with the evidence for each item. Start there.
+
 ## Layout
 
 - `backend/` — Python 3.11, FastAPI, SQLAlchemy 2 (async), Postgres in prod /
